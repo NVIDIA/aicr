@@ -5,7 +5,8 @@
   "generatedBy": "aicr",
   "results": {
     "tool": {
-      "name": "aicr"
+      "name": "aicr",
+      "version": "0.0.0-baseline"
     },
     "summary": {
       "tests": 32,

@@ -2997,19 +2997,19 @@ The validation baseline pins what today's code reports for a fixed set of runs, 
 | Exit code, and the combined report `--output` writes | `pkg/cli/testdata/baseline/<scenario>/{exit,report}.json` | `phases.json` |
 | The default (minimal) evidence predicate and the redacted reports the bundle carries | `pkg/evidence/attestation/testdata/baseline/<scenario>/` | `phases.json` |
 | `aicr evidence verify` output for that unsigned bundle | `pkg/evidence/verifier/testdata/baseline/<scenario>/verify.json` | `phases.json` |
-| CNCF requirement outcomes for the run's combined report | `pkg/evidence/cncf/testdata/baseline/<scenario>/requirements.json` | `phases.json` |
+| CNCF requirement outcomes for the run's combined report, on the checklist the snapshot's Kubernetes minor selects | `pkg/evidence/cncf/testdata/baseline/<scenario>/requirements.json` | `phases.json` |
 
-The scenarios, defined in `pkg/validator/testdata/baseline/scenarios.yaml`, run on one representative recipe, `h100-eks-ubuntu-training-kubeflow`. Its resolved form is frozen in `pkg/validator/testdata/baseline/recipe.yaml`, because the live recipe changes with every chart bump. A test fails if the frozen copy's declared checks drift from the live leaf's. Each scenario's fake validator checks print what an image built on `validators.Run` prints: the result stamp with the Job's nonce, and a termination message on a deliberate skip. The scenarios are:
+The scenarios, defined in `pkg/validator/testdata/baseline/scenarios.yaml`, run on one representative recipe, `h100-eks-ubuntu-training-kubeflow`. Its resolved form is frozen in `pkg/validator/testdata/baseline/recipe.yaml`, because the live recipe changes with every chart bump. A test fails if the frozen copy's declared checks drift from the live leaf's. Stage 1 also writes `snapshot.yaml` beside it, the snapshot the runs were checked against, which the evidence goldens build from. The shared helpers (loading a scenario, comparing a golden, normalizing a report) live in `pkg/validator/baselinetest`. Each scenario's fake validator checks print what an image built on `validators.Run` prints: the result stamp with the Job's nonce, and a termination message on a deliberate skip. The scenarios are:
 
 - `all-pass`, `check-fails` and `fail-fast`: the normal paths, and a deployment failure with and without fail-fast.
 - `self-skip-reason`: a check that skips itself with a reason code.
 - `all-skipped-live-phase`: every performance check skips itself ([#4621](https://github.com/NVIDIA/aicr/issues/4621)).
 - `goroutine-panic-stamped` and `exit-2-unstamped`: exit 2 after the stamp with no termination message, and exit 2 with no stamp ([#4622](https://github.com/NVIDIA/aicr/issues/4622)).
 - `recovered-panic`: a check panics and `validators.Run` exits 4.
-- `timeout`: a check outlives its Job deadline, and the Job fails with `DeadlineExceeded`.
+- `timeout`: a check outlives its Job deadline, and the Job fails with `DeadlineExceeded` after its pod is gone. The SIGTERM variant, where the check reports exit 3 before its pod goes, and the orchestrator's own wait expiring are not pinned.
 - `no-cluster` and `skip-check`: `--no-cluster` ([#4623](https://github.com/NVIDIA/aicr/issues/4623)) and a check withheld with `--skip-check`.
 - `observation-only`: an observation-only check passes without its `observationOnly` marker.
-- `interrupted`: the run is canceled during a conformance check.
+- `interrupted`: the run is canceled once a conformance check's Job is created, before its pod starts.
 
 **Tokens.** Values that move between runs or with the frozen recipe's canonical form are replaced: report timestamps by `2026-01-01T00:00:00Z` and durations by 0, and the catalog digest, the recipe and manifest digests, the bundle's temporary directory and the attestation time by `<catalog-digest>`, `<recipe-digest>`, `<manifest-digest>`, `<bundle>` and `<attested-at>`. CTRF and BOM digests are kept: their inputs are fixed.
 

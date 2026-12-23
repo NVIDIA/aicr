@@ -140,15 +140,19 @@ func loadFrom(t testing.TB, dir string) Run {
 	return run
 }
 
-// MarshalGolden renders v as indented JSON with a trailing newline.
+// MarshalGolden renders v as indented JSON with a trailing newline. HTML
+// characters stay literal, so tokens such as <catalog-digest> read as written.
 func MarshalGolden(t testing.TB, v any) []byte {
 	t.Helper()
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
 		t.Fatalf("marshal golden: %v", err)
 		return nil
 	}
-	return append(data, '\n')
+	return buf.Bytes()
 }
 
 // Compare checks got against the golden file at path. With AICR_UPDATE_GOLDEN=1

@@ -8,7 +8,7 @@
     "validatorImages": null,
     "recipe": {
       "name": "h100-eks-ubuntu-training-kubeflow",
-      "digest": "\u003crecipe-digest\u003e"
+      "digest": "<recipe-digest>"
     },
     "fingerprint": {
       "service": {
@@ -26,7 +26,7 @@
         "source": "os.release"
       },
       "k8sVersion": {
-        "value": "1.34.0",
+        "value": "1.37.0",
         "source": "k8s.server.version"
       },
       "region": {
@@ -101,7 +101,7 @@
       "imageCount": 0
     },
     "manifest": {
-      "digest": "\u003cmanifest-digest\u003e",
+      "digest": "<manifest-digest>",
       "fileCount": 6
     },
     "redaction": {

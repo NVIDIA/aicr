@@ -11,13 +11,19 @@
         "digest": ""
       },
       {
+        "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+        "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "platform": "linux/amd64"
+      },
+      {
         "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
-        "digest": ""
+        "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "platform": "linux/amd64"
       }
     ],
     "recipe": {
       "name": "h100-eks-ubuntu-training-kubeflow",
-      "digest": "\u003crecipe-digest\u003e"
+      "digest": "<recipe-digest>"
     },
     "fingerprint": {
       "service": {
@@ -35,7 +41,7 @@
         "source": "os.release"
       },
       "k8sVersion": {
-        "value": "1.34.0",
+        "value": "1.37.0",
         "source": "k8s.server.version"
       },
       "region": {
@@ -89,13 +95,13 @@
         "failed": 0,
         "skipped": 3,
         "other": 1,
-        "ctrfDigest": "sha256:58c5327088e8024cfca38018e2da70efea9bdf771197053b0c3d50e6e9eacc12"
+        "ctrfDigest": "sha256:f62c9d95a5d4699848d6487c7e470240129c9d13c93d637b0767651401937ae3"
       },
       "deployment": {
         "passed": 4,
         "failed": 0,
         "skipped": 0,
-        "ctrfDigest": "sha256:3ec13d97b429830834ea3cd653044520e3427a42178458507871ed57eaf57f80"
+        "ctrfDigest": "sha256:fd0c017f10c031cbf0042a3aff2a3440dbf43527e4b186c9cdebd21368ebe2f0"
       }
     },
     "bom": {
@@ -105,7 +111,7 @@
       "imageCount": 0
     },
     "manifest": {
-      "digest": "\u003cmanifest-digest\u003e",
+      "digest": "<manifest-digest>",
       "fileCount": 5
     },
     "redaction": {

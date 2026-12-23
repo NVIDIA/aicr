@@ -8,7 +8,8 @@
     "validatorImages": [
       {
         "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
-        "digest": ""
+        "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "platform": "linux/amd64"
       }
     ],
     "recipe": {
@@ -31,7 +32,7 @@
         "source": "os.release"
       },
       "k8sVersion": {
-        "value": "1.34.0",
+        "value": "1.37.0",
         "source": "k8s.server.version"
       },
       "region": {
@@ -90,7 +91,7 @@
         "passed": 3,
         "failed": 1,
         "skipped": 0,
-        "ctrfDigest": "sha256:a2665de43c1077ee91072bc2b552e87ecfb8bd1129d445890e1124c3002dfcd1"
+        "ctrfDigest": "sha256:bf074e84d97308d337b027b193e7259c4d84123eb1908c6372129fb05c366949"
       },
       "performance": {
         "passed": 0,

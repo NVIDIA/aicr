@@ -179,3 +179,10 @@ func TestCommittedScenarios(t *testing.T) {
 	}
 	CheckScenarioSet(t, Dir())
 }
+
+func TestMarshalGoldenKeepsTokensLiteral(t *testing.T) {
+	got := string(MarshalGolden(t, map[string]string{"digest": "<catalog-digest>"}))
+	if !strings.Contains(got, `"<catalog-digest>"`) {
+		t.Errorf("MarshalGolden escaped the token: %s", got)
+	}
+}

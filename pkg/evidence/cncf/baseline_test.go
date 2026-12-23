@@ -19,6 +19,8 @@ import (
 	"testing"
 
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/fingerprint"
+	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/validator/baselinetest"
 	"aicr.run/pkg/validator/ctrf"
 )
@@ -36,6 +38,17 @@ type baselineRequirements struct {
 // aicr validate --cncf-submission aggregates it.
 func TestBaselineRequirements(t *testing.T) {
 	root := filepath.Join("testdata", "baseline")
+	// The checklist follows the snapshot's Kubernetes minor, as
+	// WriteCNCFSubmission picks it when no conformance version is named.
+	snap, err := snapshotter.LoadFromFile(t.Context(), filepath.Join(baselinetest.Dir(), "snapshot.yaml"))
+	if err != nil {
+		t.Fatalf("load the baseline snapshot: %v", err)
+	}
+	server := fingerprint.FromMeasurements(snap.Measurements).K8sVersion.Value
+	version, ok := VersionForKubernetes(server)
+	if !ok {
+		t.Fatalf("no carried CNCF checklist for the baseline snapshot's Kubernetes %s", server)
+	}
 	for _, scenario := range baselinetest.Scenarios(t) {
 		t.Run(scenario, func(t *testing.T) {
 			run := baselinetest.Load(t, scenario)
@@ -45,7 +58,7 @@ func TestBaselineRequirements(t *testing.T) {
 			}
 			combined := ctrf.MergeReports("aicr", "0.0.0-baseline", reports)
 			baselinetest.NormalizeReport(combined)
-			agg, err := AggregateSubmission(LatestVersion, combined, AggregateOptions{})
+			agg, err := AggregateSubmission(version, combined, AggregateOptions{})
 			if err != nil {
 				t.Fatalf("aggregate: %v", err)
 			}

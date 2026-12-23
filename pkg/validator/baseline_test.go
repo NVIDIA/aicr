@@ -17,8 +17,10 @@ package validator
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -32,7 +34,6 @@ import (
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/validator/baselinetest"
-	"aicr.run/pkg/validator/catalog"
 	v1 "aicr.run/pkg/validator/v1"
 )
 
@@ -67,6 +68,41 @@ func loadBaselineScenarios(t *testing.T) []baselineScenario {
 	return doc.Scenarios
 }
 
+// validateBaselineScenario rejects a scenario that would silently test less
+// than it says: an outcome or skip for a check the frozen recipe does not
+// declare (it would fall back to a pass), and a Never outcome that nothing
+// cancels (the run would wait out the orchestrator's envelope).
+func validateBaselineScenario(sc baselineScenario, declared map[string]bool) error {
+	for check, o := range sc.Outcomes {
+		if !declared[check] {
+			return fmt.Errorf("scenario %s: outcome for %s, which the frozen recipe does not declare", sc.Name, check)
+		}
+		if o.Never && !o.CancelOnStart {
+			return fmt.Errorf("scenario %s: %s never ends and nothing cancels the run", sc.Name, check)
+		}
+	}
+	for _, check := range sc.SkipChecks {
+		if !declared[check] {
+			return fmt.Errorf("scenario %s: skips %s, which the frozen recipe does not declare", sc.Name, check)
+		}
+	}
+	return nil
+}
+
+// declaredBaselineChecks returns every check the validation input declares.
+func declaredBaselineChecks(input *v1.ValidationInput) map[string]bool {
+	declared := map[string]bool{}
+	for _, phase := range []*v1.ValidationPhase{input.Config.Deployment, input.Config.Conformance, input.Config.Performance} {
+		if phase == nil {
+			continue
+		}
+		for _, check := range phase.Checks {
+			declared[check] = true
+		}
+	}
+	return declared
+}
+
 // baselineSnapshot satisfies the frozen recipe's readiness constraints.
 func baselineSnapshot() *snapshotter.Snapshot {
 	fixed, err := time.Parse(time.RFC3339, baselinetest.FixedTime)
@@ -76,7 +112,7 @@ func baselineSnapshot() *snapshotter.Snapshot {
 	snap := &snapshotter.Snapshot{
 		Measurements: []*measurement.Measurement{
 			measurement.NewMeasurement(measurement.TypeK8s).
-				WithSubtypeBuilder(measurement.NewSubtypeBuilder("server").SetString("version", "v1.34.0")).
+				WithSubtypeBuilder(measurement.NewSubtypeBuilder("server").SetString("version", "v1.37.0")).
 				Build(),
 			measurement.NewMeasurement(measurement.TypeOS).
 				WithSubtypeBuilder(measurement.NewSubtypeBuilder("release").
@@ -106,6 +142,9 @@ func runBaselineScenario(t *testing.T, sc baselineScenario) baselinetest.Run {
 	if err != nil {
 		t.Fatalf("validation input: %v", err)
 	}
+	if err = validateBaselineScenario(sc, declaredBaselineChecks(input)); err != nil {
+		t.Fatal(err)
+	}
 	v := New(
 		WithVersion(baselineVersion),
 		WithRunID("baseline"),
@@ -113,14 +152,14 @@ func runBaselineScenario(t *testing.T, sc baselineScenario) baselinetest.Run {
 		WithSkipChecks(sc.SkipChecks...),
 		WithNoCluster(sc.NoCluster),
 		WithDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ".")),
+		// A named kubeconfig routes the client through kubeClientFactory, so
+		// the run can never reach the ambient cluster.
+		WithKubeconfig("in-memory"),
 	)
+	cs := baselineClient(t, sc.Outcomes, cancel)
+	v.kubeClientFactory = func(string) (kubernetes.Interface, error) { return cs, nil }
 
-	var results []*PhaseResult
-	if sc.NoCluster {
-		results, err = v.ValidatePhases(ctx, PhaseOrder, input, baselineSnapshot())
-	} else {
-		results, err = v.runBaselineLive(ctx, t, input, baselineClient(t, sc.Outcomes, cancel))
-	}
+	results, err := v.ValidatePhases(ctx, PhaseOrder, input, baselineSnapshot())
 
 	run := baselinetest.Run{}
 	for _, r := range results {
@@ -136,45 +175,12 @@ func runBaselineScenario(t *testing.T, sc baselineScenario) baselinetest.Run {
 	return run
 }
 
-// runBaselineLive is ValidatePhases' live path (validator.go, from the
-// benchmark runtime ref through runPhases) with the fake cluster in place of
-// prepareCluster's: no namespace, RBAC or informers.
-func (v *Validator) runBaselineLive(ctx context.Context, t *testing.T, input *v1.ValidationInput, cs kubernetes.Interface) ([]*PhaseResult, error) {
-	t.Helper()
-	if err := v.resolveBenchmarkRuntimeRef(ctx, input); err != nil {
-		return nil, err
-	}
-	if err := checkReadiness(input, baselineSnapshot()); err != nil {
-		return nil, err
-	}
-	cat, err := catalog.LoadWithDataProvider(ctx, v.dataProvider, v.Version, v.Commit)
-	if err != nil {
-		t.Fatalf("load the validator catalog: %v", err)
-	}
-	if err = v.preflightDeclaredChecks(cat, PhaseOrder, input); err != nil {
-		return nil, err
-	}
-	if err = v.preflightSkipChecks(cat, PhaseOrder, input); err != nil {
-		return nil, err
-	}
-	if err = v.preflightForwardedEnv(cat, PhaseOrder, input); err != nil {
-		return nil, err
-	}
-	selected := v.selectedCatalog()
-	if err = v.deriveCatalogInputs(ctx, cat, PhaseOrder, input); err != nil {
-		return nil, err
-	}
-	selected = selected.forInput(input)
-	return v.runPhases(ctx, func(phase Phase) (*PhaseResult, error) {
-		return v.runPhase(ctx, cs, nil, cat, selected, phase, input)
-	}, cat, PhaseOrder)
-}
-
 // TestBaselineScenarios pins each scenario's phase results: the per-check CTRF
 // results, extras, skip codes and phase status today's code produces.
 func TestBaselineScenarios(t *testing.T) {
 	writeBaselineSnapshot(t)
-	for _, sc := range loadBaselineScenarios(t) {
+	scenarios := loadBaselineScenarios(t)
+	for _, sc := range scenarios {
 		t.Run(sc.Name, func(t *testing.T) {
 			start := time.Now()
 			run := runBaselineScenario(t, sc)
@@ -184,15 +190,25 @@ func TestBaselineScenarios(t *testing.T) {
 			baselinetest.Compare(t, filepath.Join(baselinetest.Dir(), sc.Name, "phases.json"), baselinetest.MarshalGolden(t, run))
 		})
 	}
+	if os.Getenv("AICR_UPDATE_GOLDEN") == "1" {
+		return
+	}
+	// A scenario renamed or removed in scenarios.yaml must not leave a
+	// phases.json that downstream packages keep pinning.
+	var defined []string
+	for _, sc := range scenarios {
+		defined = append(defined, sc.Name)
+	}
+	slices.Sort(defined)
+	if committed := baselinetest.Scenarios(t); !slices.Equal(defined, committed) {
+		t.Errorf("scenarios.yaml defines %v but testdata/baseline holds phases.json for %v; delete the stale directories", defined, committed)
+	}
 }
 
 // TestBaselineScenariosAreDeterministic guards against goldens that move
 // between runs.
 func TestBaselineScenariosAreDeterministic(t *testing.T) {
 	for _, sc := range loadBaselineScenarios(t) {
-		if sc.Name != "all-pass" && sc.Name != "self-skip-reason" {
-			continue
-		}
 		first := baselinetest.MarshalGolden(t, runBaselineScenario(t, sc))
 		second := baselinetest.MarshalGolden(t, runBaselineScenario(t, sc))
 		if !bytes.Equal(first, second) {
@@ -210,4 +226,26 @@ func writeBaselineSnapshot(t *testing.T) {
 		t.Fatalf("marshal the baseline snapshot: %v", err)
 	}
 	baselinetest.Compare(t, filepath.Join(baselinetest.Dir(), "snapshot.yaml"), data)
+}
+
+func TestBaselineScenarioValidation(t *testing.T) {
+	declared := map[string]bool{"operator-health": true}
+	tests := []struct {
+		name    string
+		sc      baselineScenario
+		wantErr bool
+	}{
+		{"declared check", baselineScenario{Name: "ok", Outcomes: map[string]checkOutcome{"operator-health": {Exit: 1}}}, false},
+		{"undeclared check", baselineScenario{Name: "renamed", Outcomes: map[string]checkOutcome{"gone": {Exit: 1}}}, true},
+		{"never without cancel", baselineScenario{Name: "hang", Outcomes: map[string]checkOutcome{"operator-health": {Never: true}}}, true},
+		{"never with cancel", baselineScenario{Name: "cancel", Outcomes: map[string]checkOutcome{"operator-health": {Never: true, CancelOnStart: true}}}, false},
+		{"undeclared skip check", baselineScenario{Name: "skip", SkipChecks: []string{"gone"}}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := validateBaselineScenario(tt.sc, declared); (err != nil) != tt.wantErr {
+				t.Errorf("validateBaselineScenario() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
 }

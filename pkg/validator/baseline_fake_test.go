@@ -26,6 +26,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -63,6 +64,10 @@ type checkOutcome struct {
 	CancelOnStart bool `json:"cancelOnStart,omitempty"`
 }
 
+// baselineImageDigest is the registry digest every fake validator pod reports
+// as its container's imageID.
+const baselineImageDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+
 // defaultOutcome is what a check a scenario does not name does: it passes,
 // and an observation-only check marks its pass as an observation, as a real
 // image built on validators.Run does.
@@ -86,7 +91,11 @@ func (o checkOutcome) stdout(nonce string) string {
 		if err != nil {
 			panic(err)
 		}
-		lines = append(lines, ctrf.ExtraLinePrefix+string(stamp), ctrf.PlatformLinePrefix+"linux/amd64")
+		platform, err := json.Marshal("linux/amd64")
+		if err != nil {
+			panic(err)
+		}
+		lines = append(lines, ctrf.ExtraLinePrefix+string(stamp), ctrf.PlatformLinePrefix+string(platform))
 	}
 	return strings.Join(append(lines, o.Log...), "\n")
 }
@@ -97,6 +106,28 @@ func (o checkOutcome) stdout(nonce string) string {
 func baselineClient(t *testing.T, outcomes map[string]checkOutcome, cancel context.CancelFunc) kubernetes.Interface {
 	t.Helper()
 	cs := fake.NewSimpleClientset()
+	// prepareCluster applies the run's namespace, ServiceAccount and RBAC
+	// with server-side apply; answer each with the object it sent.
+	applied := map[string]func() runtime.Object{
+		"namespaces":          func() runtime.Object { return &corev1.Namespace{} },
+		"serviceaccounts":     func() runtime.Object { return &corev1.ServiceAccount{} },
+		"roles":               func() runtime.Object { return &rbacv1.Role{} },
+		"rolebindings":        func() runtime.Object { return &rbacv1.RoleBinding{} },
+		"clusterroles":        func() runtime.Object { return &rbacv1.ClusterRole{} },
+		"clusterrolebindings": func() runtime.Object { return &rbacv1.ClusterRoleBinding{} },
+	}
+	cs.PrependReactor("patch", "*", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		newObj, ok := applied[a.GetResource().Resource]
+		if !ok {
+			return false, nil, nil
+		}
+		obj := newObj()
+		if err := json.Unmarshal(a.(clienttesting.PatchAction).GetPatch(), obj); err != nil {
+			t.Error(err)
+			return true, nil, err
+		}
+		return true, obj, nil
+	})
 	var mu sync.Mutex
 	podLogs := map[string]string{}
 	cs.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
@@ -131,8 +162,10 @@ func baselineClient(t *testing.T, outcomes map[string]checkOutcome, cancel conte
 					Name: j.Name + "-pod", Namespace: j.Namespace,
 					Labels: map[string]string{"batch.kubernetes.io/job-name": j.Name},
 				},
+				Spec: j.Spec.Template.Spec,
 				Status: corev1.PodStatus{Phase: phase, ContainerStatuses: []corev1.ContainerStatus{{
-					Name: "validator",
+					Name:    "validator",
+					ImageID: validatorImageID(&j),
 					State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
 						ExitCode: outcome.Exit, Message: outcome.Termination,
 					}},
@@ -160,6 +193,22 @@ func baselineClient(t *testing.T, outcomes map[string]checkOutcome, cancel conte
 		defer mu.Unlock()
 		return podLogs[namespace+"/"+pod]
 	}}
+}
+
+// validatorImageID is the imageID a kubelet reports for the Job's validator
+// container: its repository at baselineImageDigest.
+func validatorImageID(j *batchv1.Job) string {
+	for _, c := range j.Spec.Template.Spec.Containers {
+		if c.Name != "validator" {
+			continue
+		}
+		repo := c.Image
+		if i := strings.LastIndex(repo, ":"); i > strings.LastIndex(repo, "/") {
+			repo = repo[:i]
+		}
+		return repo + "@" + baselineImageDigest
+	}
+	return ""
 }
 
 // jobNonce returns the result nonce DeployJob gave the Job's containers.
@@ -266,6 +315,11 @@ func TestBaselineFakeCheckOutcome(t *testing.T) {
 			for k, want := range tt.wantExtra {
 				if got := tests[0].Extra[k]; got != want {
 					t.Errorf("extra[%s] = %q, want %q (extra %v)", k, got, want, tests[0].Extra)
+				}
+			}
+			if tt.outcome.Stamp {
+				if imgs := tests[0].Images; len(imgs) == 0 || imgs[0].Platform != "linux/amd64" || imgs[0].Digest != baselineImageDigest {
+					t.Errorf("images = %+v, want the validator image with platform linux/amd64 and digest %s", imgs, baselineImageDigest)
 				}
 			}
 			if tt.outcome.Termination != "" && tests[0].Message != tt.outcome.Termination {

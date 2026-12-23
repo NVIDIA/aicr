@@ -32,7 +32,8 @@
         "images": [
           {
             "image": "ghcr.io/nvidia/aicr-validators/performance:v0.0.0-baseline",
-            "digest": ""
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
           }
         ]
       },
@@ -49,7 +50,8 @@
         "images": [
           {
             "image": "ghcr.io/nvidia/aicr-validators/performance:v0.0.0-baseline",
-            "digest": ""
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
           }
         ]
       },
@@ -66,7 +68,8 @@
         "images": [
           {
             "image": "ghcr.io/nvidia/aicr-validators/performance:v0.0.0-baseline",
-            "digest": ""
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
           }
         ]
       }

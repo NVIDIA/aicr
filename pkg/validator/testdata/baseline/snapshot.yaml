@@ -3,7 +3,7 @@ kind: Snapshot
 measurements:
   - subtypes:
       - data:
-          version: v1.34.0
+          version: v1.37.0
         subtype: server
     type: K8s
   - subtypes:

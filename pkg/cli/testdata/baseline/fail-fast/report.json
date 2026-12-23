@@ -5,7 +5,8 @@
   "generatedBy": "aicr",
   "results": {
     "tool": {
-      "name": "aicr"
+      "name": "aicr",
+      "version": "0.0.0-baseline"
     },
     "summary": {
       "tests": 28,
@@ -34,7 +35,8 @@
         "images": [
           {
             "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
-            "digest": ""
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
           }
         ]
       },
@@ -55,7 +57,8 @@
         "images": [
           {
             "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
-            "digest": ""
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
           }
         ]
       },
@@ -75,7 +78,8 @@
         "images": [
           {
             "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
-            "digest": ""
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
           }
         ]
       },
@@ -95,7 +99,8 @@
         "images": [
           {
             "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
-            "digest": ""
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
           }
         ]
       },
@@ -320,7 +325,7 @@
       "extra": {
         "catalog": {
           "mode": "embedded",
-          "digest": "\u003ccatalog-digest\u003e"
+          "digest": "<catalog-digest>"
         }
       }
     }

@@ -32,6 +32,9 @@ import (
 	"aicr.run/pkg/validator/ctrf"
 )
 
+// baselineCLIVersion is the version the baseline's CLI runs as.
+const baselineCLIVersion = "0.0.0-baseline"
+
 // baselineExit is the exit golden of one baseline scenario.
 type baselineExit struct {
 	ExitCode  int    `json:"exitCode"`
@@ -77,7 +80,7 @@ func baselineRunError(run baselinetest.Run) error {
 // TestBaselineValidateExit pins, for every baseline scenario, the exit code
 // aicr validate reports and the combined report it writes to --output.
 func TestBaselineValidateExit(t *testing.T) {
-	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()))
+	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()), aicr.WithVersion(baselineCLIVersion))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -126,6 +129,9 @@ func TestBaselineValidateExit(t *testing.T) {
 			var report ctrf.Report
 			if err := json.Unmarshal(data, &report); err != nil {
 				t.Fatalf("decode the combined report: %v", err)
+			}
+			if got := report.Results.Tool.Version; got != baselineCLIVersion {
+				t.Errorf("combined report tool.version = %q, want %q, as a real CLI run records", got, baselineCLIVersion)
 			}
 			baselinetest.NormalizeReport(&report)
 			baselinetest.Compare(t, filepath.Join(golden, "report.json"), baselinetest.MarshalGolden(t, &report))
