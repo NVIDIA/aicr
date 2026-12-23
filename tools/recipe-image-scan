@@ -50,7 +50,8 @@
 # keep their counts. The catalog line counts each manifest once across the
 # reports, and each unsuppressed advisory once at the highest severity any
 # report lists it with, so an advisory two distros grade differently is not
-# counted twice.
+# counted twice. An advisory is keyed by its CVE when its ID or an alias is one,
+# so GHSA-x in one scan and its CVE in another count once.
 set -euo pipefail
 
 die() {
@@ -175,7 +176,9 @@ summary() {
             def rank: {"Critical": 3, "High": 2, "Medium": 1}[.] // 0;
             length as $recipes
             | ([.[].images[]?.scans[]? | .manifestDigest // "\(.reference) \(.platform)"] | unique | length) as $manifests
-            | [.[].images[]?.scans[]?.findings[]? | select(.suppressed != true) | {id, rank: (.severity | rank)}]
+            | [.[].images[]?.scans[]?.findings[]? | select(.suppressed != true)
+               | {id: ((([.id] + (.aliases // [])) | map(select(startswith("CVE-"))) | sort | first) // .id),
+                  rank: (.severity | rank)}]
             | group_by(.id) | map(max_by(.rank).rank) as $ranks
             | def distinct($r): [$ranks[] | select(. == $r)] | length;
             "Catalog: \($recipes) recipes, \($manifests) distinct manifests scanned, distinct advisories: \(distinct(3)) Critical, \(distinct(2)) High, \(distinct(1)) Medium."' \

@@ -151,27 +151,29 @@ bash "${TOOL}" leaves "${WORK_DIR}/missing.json" >/dev/null 2>&1 && fail "leaves
 
 # summary: one row per report, findings summed over every matched scan.
 mkdir -p "${WORK_DIR}/reports"
-# CVE-2 is High in one distro and Medium in another, CVE-3 is suppressed, and
-# recipe-b's two scans, one image on two platforms, have no manifestDigest.
+# CVE-2 is High in one distro and Medium in another, CVE-3 is suppressed, CVE-9
+# is GHSA-9's alias in recipe-a and its own ID in recipe-b, and recipe-b's two
+# scans, one image on two platforms, have no manifestDigest.
 cat >"${WORK_DIR}/reports/recipe-a.json" <<EOF
 {"coverage": {"images": 4, "nodeProvided": 1, "digests": 3, "unresolved": 1, "missingPlatforms": 0, "uncheckedPlatforms": 2, "unscannedPlatforms": 1, "scans": 2,
   "incompleteComponents": ["aws-efa"]},
  "images": [{"scans": [
    {"manifestDigest": "${M1}", "counts": {"Critical": 1, "High": 2},
-    "findings": [{"id": "CVE-1", "severity": "Critical"}, {"id": "CVE-2", "severity": "High"}]},
+    "findings": [{"id": "CVE-1", "severity": "Critical"}, {"id": "CVE-2", "severity": "High"},
+                 {"id": "GHSA-9", "aliases": ["CVE-9"], "severity": "High"}]},
    {"manifestDigest": "${M2}", "counts": {"High": 1, "Medium": 4},
     "findings": [{"id": "CVE-2", "severity": "Medium"}, {"id": "CVE-3", "severity": "Medium", "suppressed": true}]}]}, {}]}
 EOF
 cat >"${WORK_DIR}/reports/recipe-b.json" <<'EOF'
 {"coverage": {"images": 1, "digests": 1, "unresolved": 0, "missingPlatforms": 0, "unscannedPlatforms": 0, "scans": 1},
  "images": [{"scans": [{"reference": "docker.io/library/r@sha256:r", "platform": "linux/amd64", "counts": {"Medium": 2},
-   "findings": [{"id": "CVE-4", "severity": "Medium"}]},
+   "findings": [{"id": "CVE-4", "severity": "Medium"}, {"id": "CVE-9", "severity": "Medium"}]},
    {"reference": "docker.io/library/r@sha256:r", "platform": "linux/arm64", "counts": {}}]}]}
 EOF
 summary="$(bash "${TOOL}" summary "${WORK_DIR}/reports" "${WORK_DIR}/scans-0/failures.txt" "${WORK_DIR}/scans-1/failures.txt")"
 grep -qF '| recipe-a | 4 | 1 | 3 | 1 | 0 | 2 | 1 | 2 | no | 1 | 3 | 4 |' <<<"${summary}" || fail "summary-row: ${summary}"
 grep -q '| Critical | High | Medium |$' <<<"${summary}" || fail "summary-has-a-medium-column: ${summary}"
-grep -qxF 'Catalog: 2 recipes, 4 distinct manifests scanned, distinct advisories: 1 Critical, 1 High, 1 Medium.' <<<"${summary}" ||
+grep -qxF 'Catalog: 2 recipes, 4 distinct manifests scanned, distinct advisories: 1 Critical, 2 High, 1 Medium.' <<<"${summary}" ||
     fail "summary-catalog-line: ${summary}"
 grep -q 'docker.io/alpine/kubectl' <<<"${summary}" || fail "summary-lists-failed-scans"
 # Without failure files, summary must not wait on stdin.
