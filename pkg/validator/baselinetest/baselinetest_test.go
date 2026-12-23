@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -163,4 +164,18 @@ func TestDirLocatesBaselineFixtures(t *testing.T) {
 	if got := RecipePath(); filepath.Dir(got) != Dir() || filepath.Base(got) != recipeFile {
 		t.Errorf("RecipePath() = %q, want %s under Dir()", got, recipeFile)
 	}
+}
+
+func TestCommittedScenarios(t *testing.T) {
+	scenarios := Scenarios(t)
+	if !slices.Contains(scenarios, "all-pass") || !slices.Contains(scenarios, "interrupted") {
+		t.Fatalf("Scenarios() = %v, want the committed baseline scenarios", scenarios)
+	}
+	if run := Load(t, "all-pass"); len(run.Phases) == 0 || run.Error != nil {
+		t.Errorf("Load(all-pass) = %+v, want phases and no error", run)
+	}
+	if run := Load(t, "interrupted"); run.Error == nil || run.Error.Code != "CANCELED" {
+		t.Errorf("Load(interrupted).Error = %+v, want CANCELED", run.Error)
+	}
+	CheckScenarioSet(t, Dir())
 }

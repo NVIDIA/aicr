@@ -1,0 +1,15 @@
+measurements:
+  - subtypes:
+      - data:
+          version: v1.34.0
+        subtype: server
+    type: K8s
+  - subtypes:
+      - data:
+          ID: ubuntu
+          VERSION_ID: "24.04"
+        subtype: release
+      - data:
+          /proc/sys/kernel/osrelease: 6.8.0-1015-aws
+        subtype: sysctl
+    type: OS

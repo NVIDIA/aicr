@@ -1,0 +1,468 @@
+{
+  "phases": [
+    {
+      "phase": "deployment",
+      "status": "passed",
+      "report": {
+        "reportFormat": "CTRF",
+        "specVersion": "0.0.1",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "generatedBy": "aicr",
+        "results": {
+          "tool": {
+            "name": "aicr",
+            "version": "0.0.0-baseline"
+          },
+          "summary": {
+            "tests": 4,
+            "passed": 4,
+            "failed": 0,
+            "skipped": 0,
+            "pending": 0,
+            "other": 0,
+            "start": 1767225600000,
+            "stop": 1767225600000
+          },
+          "tests": [
+            {
+              "name": "operator-health",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "deployment"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "expected-resources",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "deployment"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "gpu-operator-version",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "deployment"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "check-nvidia-smi",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "deployment"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            }
+          ],
+          "environment": {
+            "extra": {
+              "catalog": {
+                "mode": "embedded",
+                "digest": "\u003ccatalog-digest\u003e"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "phase": "conformance",
+      "status": "passed",
+      "report": {
+        "reportFormat": "CTRF",
+        "specVersion": "0.0.1",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "generatedBy": "aicr",
+        "results": {
+          "tool": {
+            "name": "aicr",
+            "version": "0.0.0-baseline"
+          },
+          "summary": {
+            "tests": 11,
+            "passed": 10,
+            "failed": 0,
+            "skipped": 1,
+            "pending": 0,
+            "other": 0,
+            "start": 1767225600000,
+            "stop": 1767225600000
+          },
+          "tests": [
+            {
+              "name": "dra-support",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "conformance"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "gang-scheduling",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "conformance"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "accelerator-metrics",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "conformance"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "ai-service-metrics",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "conformance"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "pod-autoscaling",
+              "status": "skipped",
+              "duration": 0,
+              "suite": [
+                "conformance"
+              ],
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "cluster-autoscaling",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "conformance"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "observationOnly": "true",
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "robust-controller",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "conformance"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "secure-accelerator-access",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "conformance"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "driver-runtime-management",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "conformance"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "gpu-operator-health",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "conformance"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "platform-health",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "conformance"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            }
+          ],
+          "environment": {
+            "extra": {
+              "catalog": {
+                "mode": "embedded",
+                "digest": "\u003ccatalog-digest\u003e"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "phase": "performance",
+      "status": "passed",
+      "report": {
+        "reportFormat": "CTRF",
+        "specVersion": "0.0.1",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "generatedBy": "aicr",
+        "results": {
+          "tool": {
+            "name": "aicr",
+            "version": "0.0.0-baseline"
+          },
+          "summary": {
+            "tests": 3,
+            "passed": 3,
+            "failed": 0,
+            "skipped": 0,
+            "pending": 0,
+            "other": 0,
+            "start": 1767225600000,
+            "stop": 1767225600000
+          },
+          "tests": [
+            {
+              "name": "nccl-all-reduce-bw",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "performance"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/performance:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "nccl-cre-all-reduce-bw",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "performance"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/performance:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            },
+            {
+              "name": "cre-training-goodput",
+              "status": "passed",
+              "duration": 0,
+              "suite": [
+                "performance"
+              ],
+              "stdout": [
+                ""
+              ],
+              "extra": {
+                "resultSchema": "2"
+              },
+              "images": [
+                {
+                  "image": "ghcr.io/nvidia/aicr-validators/performance:v0.0.0-baseline",
+                  "digest": ""
+                }
+              ]
+            }
+          ],
+          "environment": {
+            "extra": {
+              "catalog": {
+                "mode": "embedded",
+                "digest": "\u003ccatalog-digest\u003e"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "error": null
+}

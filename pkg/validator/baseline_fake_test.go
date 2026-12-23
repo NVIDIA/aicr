@@ -56,12 +56,23 @@ type checkOutcome struct {
 	Log []string `json:"log,omitempty"`
 	// Never leaves the Job running: no condition, no pod.
 	Never bool `json:"never,omitempty"`
+	// Deadline ends the Job as Kubernetes does when it outlives its
+	// activeDeadlineSeconds: Failed/DeadlineExceeded, with the pod deleted.
+	Deadline bool `json:"deadline,omitempty"`
 	// CancelOnStart cancels the run when this check's Job is created.
 	CancelOnStart bool `json:"cancelOnStart,omitempty"`
 }
 
-// passOutcome is the outcome of every check a scenario does not name.
-var passOutcome = checkOutcome{Stamp: true}
+// defaultOutcome is what a check a scenario does not name does: it passes,
+// and an observation-only check marks its pass as an observation, as a real
+// image built on validators.Run does.
+func defaultOutcome(check string) checkOutcome {
+	o := checkOutcome{Stamp: true}
+	if v1.IsObservationOnlyCheck(check) {
+		o.Log = []string{ctrf.ExtraLinePrefix + `{"` + ctrf.ExtraKeyObservationOnly + `":"true"}`}
+	}
+	return o
+}
 
 // stdout renders the container's stdout for a Job carrying nonce.
 func (o checkOutcome) stdout(nonce string) string {
@@ -81,8 +92,8 @@ func (o checkOutcome) stdout(nonce string) string {
 }
 
 // baselineClient is a fake cluster whose validator Jobs end as outcomes says,
-// keyed by check name; a check outcomes does not name passes. cancel runs when
-// a CancelOnStart check's Job is created.
+// keyed by check name; a check outcomes does not name takes defaultOutcome.
+// cancel runs when a CancelOnStart check's Job is created.
 func baselineClient(t *testing.T, outcomes map[string]checkOutcome, cancel context.CancelFunc) kubernetes.Interface {
 	t.Helper()
 	cs := fake.NewSimpleClientset()
@@ -94,14 +105,21 @@ func baselineClient(t *testing.T, outcomes map[string]checkOutcome, cancel conte
 			t.Error(err)
 			return true, nil, err
 		}
-		outcome, named := outcomes[j.Labels[labels.Validator]]
+		check := j.Labels[labels.Validator]
+		outcome, named := outcomes[check]
 		if !named {
-			outcome = passOutcome
+			outcome = defaultOutcome(check)
 		}
 		if outcome.CancelOnStart {
 			cancel()
 		}
-		if !outcome.Never {
+		if outcome.Deadline {
+			j.Status.Conditions = []batchv1.JobCondition{{
+				Type: batchv1.JobFailed, Status: corev1.ConditionTrue,
+				Reason: batchv1.JobReasonDeadlineExceeded, Message: "Job was active longer than specified deadline",
+			}}
+		}
+		if !outcome.Never && !outcome.Deadline {
 			cond := batchv1.JobComplete
 			phase := corev1.PodSucceeded
 			if outcome.Exit != 0 {
