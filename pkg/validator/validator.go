@@ -1401,7 +1401,7 @@ func ensureNamespace(ctx context.Context, clientset kubernetes.Interface, namesp
 // namespace's default ServiceAccount. Server-side apply creates the account if
 // Kubernetes has not done so yet, so a new namespace needs no wait.
 func disableDefaultTokenAutomount(ctx context.Context, clientset kubernetes.Interface, namespace string) error {
-	sa := applycorev1.ServiceAccount(job.KubeDefaultServiceAccount, namespace).
+	sa := applycorev1.ServiceAccount(defaults.KubeDefaultServiceAccount, namespace).
 		WithAutomountServiceAccountToken(false)
 	_, err := clientset.CoreV1().ServiceAccounts(namespace).Apply(
 		ctx, sa, metav1.ApplyOptions{FieldManager: validatorFieldManager, Force: true},

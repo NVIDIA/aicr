@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -180,10 +181,15 @@ func (d *Deployer) resolveServiceAccount(ctx context.Context) error {
 		// The agent pod spec leaves token automount to the ServiceAccount, so
 		// one that disables it yields a pod that cannot reach the apiserver.
 		if sa.AutomountServiceAccountToken != nil && !*sa.AutomountServiceAccountToken {
+			// Enabling automount on "default" would give its token to every pod
+			// in the namespace that names no ServiceAccount.
+			remedy := "remove the field or set it to true"
+			if name == defaults.KubeDefaultServiceAccount {
+				remedy = "leave it as is and name a dedicated ServiceAccount instead"
+			}
 			return errors.NewWithContext(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("ServiceAccount %q in namespace %q sets automountServiceAccountToken: false, so the agent pod "+
-					"would get no token to reach the API server; name a dedicated ServiceAccount that leaves automount enabled",
-					name, d.config.Namespace),
+					"would get no token to reach the API server; %s", name, d.config.Namespace, remedy),
 				map[string]any{attrName: name, attrNamespace: d.config.Namespace})
 		}
 		d.setExistingServiceAccount(name)
