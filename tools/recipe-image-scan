@@ -24,7 +24,8 @@
 # leaves reads `aicr recipe list --format json` and prints, sorted by name, one
 # <name>|<flags> line per leaf overlay, for `aicr recipe <flags>`. Each criterion
 # becomes --<key> <value>; a value of any is left out. A leaf whose criteria are
-# all any is skipped: no query selects it alone, and every query applies it.
+# all any is skipped, and named on stderr: no query selects it alone, and every
+# query applies it.
 # A name, key or value other than [A-Za-z0-9._-] fails the command, because the
 # flags are word-split.
 #
@@ -67,20 +68,23 @@ readonly TCPXO_FLAGS="--gke-tcpxo-interfaces eth1=gpu-nic-0,eth2=gpu-nic-1,eth3=
 
 leaves() {
     local list_file=$1
-    local selectable unsafe
+    local selectable unsafe skipped
     selectable=$(jq -c '
         [.[] | select(.is_leaf == true)
          | {name, criteria: [(.criteria // {}) | to_entries | sort_by(.key)[]
-                             | {key, value: (.value | tostring)} | select(.value != "any")]}
-         | select(.criteria | length > 0)]
+                             | {key, value: (.value | tostring)} | select(.value != "any")]}]
         | sort_by(.name)' "${list_file}") || die "cannot read recipe list ${list_file}"
     unsafe=$(jq -r '
         def safe: test("^[A-Za-z0-9._-]+$");
         [.[] | select((.name | safe | not) or any(.criteria[]; (.key | safe | not) or (.value | safe | not)))
          | .name] | join(", ")' <<<"${selectable}")
     [[ -z "${unsafe}" ]] || die "leaf criteria are not plain words: ${unsafe}"
+    skipped=$(jq -r '[.[] | select(.criteria | length == 0) | .name] | join(", ")' <<<"${selectable}")
+    if [[ -n "${skipped}" ]]; then
+        echo "recipe-image-scan: skipping leaves whose criteria are all any: ${skipped}" >&2
+    fi
     jq -r --arg leaf "${TCPXO_LEAF}" --arg extra "${TCPXO_FLAGS}" '
-        .[] | "\(.name)|\([.criteria[] | "--\(.key) \(.value)"] | join(" "))"
+        .[] | select(.criteria | length > 0) | "\(.name)|\([.criteria[] | "--\(.key) \(.value)"] | join(" "))"
               + (if .name == $leaf then " " + $extra else "" end)' <<<"${selectable}"
 }
 

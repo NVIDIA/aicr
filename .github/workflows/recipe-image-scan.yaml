@@ -75,7 +75,8 @@ jobs:
           set -euo pipefail
           # Generated recipes stay out of the checked-in recipes/ tree.
           mkdir -p recipes-generated inventory
-          ./dist/aicr recipe list --format json --output leaves.json
+          # recipe list writes to stdout; it does not honor --output.
+          ./dist/aicr recipe list --format json >leaves.json
           bash tools/recipe-image-scan leaves leaves.json >leaves.txt
           total=0
           while IFS='|' read -r -u 3 name flags; do
@@ -212,6 +213,9 @@ jobs:
             ./dist/aicr assess --recipe "${recipe}" --digests-from "inventory/${name}.json" \
               --scan-results "scans-${name}" --min-severity medium --format json \
               --output "reports/${name}.json" || status=$?
+            # Each recipe's copy of its scans can pass 200 MB; keeping all of
+            # them would fill the runner's disk.
+            rm -rf "scans-${name}"
             if (( status != 0 && status != 6 )); then
               echo "::error::aicr assess failed for ${name} (exit ${status})"
               rm -f "reports/${name}.json"
