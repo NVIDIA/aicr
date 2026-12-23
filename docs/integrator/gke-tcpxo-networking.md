@@ -340,8 +340,8 @@ not, bump NVCRE first, because the closure tool has no fallback. Then:
    `auth_gated: true`, and no `large`, on the `tcpxo-daemon` leg: the workflow has no
    credentials for Google's registry, so that leg is reported as not scanned
    instead of failing the weekly run.
-5. Update the release this page names (the pair table above and the demo
-   sentence) and the docs that name the release the gcp closure covers:
+5. Update every mention of the pair on this page (the NRI Pod example, the
+   demo sentence, the pair table above and the benchmark note) and the docs that name the release the gcp closure covers:
    `docs/user/air-gap-mirror.md`, `docs/user/validation.md`,
    `docs/user/component-catalog.md` and `docs/contributor/validator.md`.
 6. Commit the regenerated `recipes/components/nvcre/workload-images-gcp.yaml`

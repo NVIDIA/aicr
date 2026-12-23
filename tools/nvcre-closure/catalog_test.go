@@ -749,6 +749,7 @@ func TestScanImages(t *testing.T) {
 		{"template comment between key and colon", "image{{/* workload */}}: {{ .GCPH100TrainingImage }}"},
 		{"template action between key and colon", `image{{ "" }}: nvcr.io/x:1`},
 		{"template action inside the key", `ima{{ "g" }}e: nvcr.io/x:1`},
+		{"field action inside the key", "- im{{ .X }}e: nvcr.io/x:1"},
 		{"key printed by a template action", `{{ "image" }}: nvcr.io/x:1`},
 		{"key built by print", `{{ print "ima" "ge" }}: nvcr.io/x:1`},
 		{"templated key after another flow-mapping key", `- {name: helper, {{ "image" }}: nvcr.io/x:1}`},

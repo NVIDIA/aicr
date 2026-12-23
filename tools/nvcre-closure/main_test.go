@@ -1163,6 +1163,34 @@ func TestRunOutputPaths(t *testing.T) {
 		}
 	})
 
+	t.Run("committed CRLF entry resolves like LF", func(t *testing.T) {
+		t.Parallel()
+		awsRun := func(crlf bool) string {
+			dir, commit, f := gcpRepo(t, func(dir string) {
+				if crlf {
+					gitIn(t, dir, "config", "core.autocrlf", "false")
+					writeFile(t, filepath.Join(dir, "entries", "communication", "nccl.yaml"), strings.ReplaceAll(tcpxoEntry, "\n", "\r\n"))
+				}
+			})
+			if crlf && !strings.Contains(gitIn(t, dir, "cat-file", "-p", "HEAD:entries/communication/nccl.yaml"), "\r\n") {
+				t.Fatal("committed entry has no CRLF")
+			}
+			out := filepath.Join(t.TempDir(), "aws.yaml")
+			if err := run(t.Context(), f.config(&fakeLookup{}), "v0.16.0", "aws", "h100", []string{"communication/nccl"}, out,
+				filepath.Join(dir, "entries"), false); err != nil {
+				t.Fatalf("run (crlf=%v): %v", crlf, err)
+			}
+			data, err := os.ReadFile(out) //nolint:gosec // test output
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			return strings.ReplaceAll(string(data), commit, "COMMIT")
+		}
+		if lf, crlf := awsRun(false), awsRun(true); crlf != lf {
+			t.Errorf("CRLF closure differs from LF:\n--- LF\n%s\n--- CRLF\n%s", lf, crlf)
+		}
+	})
+
 	t.Run("nested checkout is rejected", func(t *testing.T) {
 		t.Parallel()
 		outer, _, f := gcpRepo(t, nil)
