@@ -36,6 +36,7 @@ import (
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/lexpath"
 	"aicr.run/pkg/oci"
 	"github.com/urfave/cli/v3"
 )
@@ -1743,8 +1744,8 @@ func TestPushOCIBundleHelmUsesStagedExactInventoryAndExternalWorkspace(t *testin
 		return nil, stderrors.New("unreachable generic publisher")
 	}
 	deps.packageAndPushHelm = func(_ context.Context, opts oci.HelmChartOptions) (*oci.PackageAndPushResult, error) {
-		if opts.SourceDir == bundleDir || sameOrBelowPath(opts.OutputDir, bundleDir) ||
-			sameOrBelowPath(opts.OutputDir, opts.SourceDir) {
+		if opts.SourceDir == bundleDir || lexpath.Contains(bundleDir, opts.OutputDir) ||
+			lexpath.Contains(opts.SourceDir, opts.OutputDir) {
 
 			t.Fatalf("unsafe publication paths: source=%q output=%q", opts.SourceDir, opts.OutputDir)
 		}
