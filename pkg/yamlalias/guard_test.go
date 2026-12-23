@@ -22,6 +22,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"aicr.run/pkg/yamlalias/yamlaliastest"
 )
 
 // walk steps into every node under n, following each alias, and counts the
@@ -54,17 +56,6 @@ func walk(g *Guard, n *yaml.Node, scalars *int) string {
 	return ""
 }
 
-// fanOut returns a document whose last anchor expands to width^(levels+1)
-// scalars.
-func fanOut(width, levels int) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "a0: &a0 [%s]\n", strings.TrimSuffix(strings.Repeat("x, ", width), ", "))
-	for i := 1; i <= levels; i++ {
-		fmt.Fprintf(&b, "a%d: &a%d [%s]\n", i, i, strings.TrimSuffix(strings.Repeat(fmt.Sprintf("*a%d, ", i-1), width), ", "))
-	}
-	return b.String()
-}
-
 func TestGuard(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -95,19 +86,19 @@ func TestGuard(t *testing.T) {
 		},
 		{
 			name:        "nested fan-out at the node bound",
-			doc:         fanOut(2, 2),
+			doc:         yamlaliastest.FanOut{Width: 2, Levels: 2}.String(),
 			opts:        []Option{WithMaxNodes(37)},
 			wantScalars: 3 + 2 + 4 + 8,
 		},
 		{
 			name:     "nested fan-out one node past the bound",
-			doc:      fanOut(2, 2),
+			doc:      yamlaliastest.FanOut{Width: 2, Levels: 2}.String(),
 			opts:     []Option{WithMaxNodes(36)},
 			wantStop: "too many nodes",
 		},
 		{
 			name:     "nested fan-out that would expand to 8^10 scalars",
-			doc:      fanOut(8, 9),
+			doc:      yamlaliastest.FanOut{Width: 8, Levels: 9}.String(),
 			opts:     []Option{WithMaxNodes(100000)},
 			wantStop: "too many nodes",
 		},
@@ -252,7 +243,7 @@ func TestCheck(t *testing.T) {
 		},
 		{
 			name: "aliased-node bound passed in nested fan-out",
-			doc:  fanOut(8, 9),
+			doc:  yamlaliastest.FanOut{Width: 8, Levels: 9}.String(),
 			opts: []Option{WithMaxAliasedNodes(100000)},
 			want: "past max nodes at *a4, line 6",
 		},
