@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -227,10 +228,24 @@ func newRootCmd() *cli.Command {
 			trustCmd(),
 			skillCmd(),
 		},
-		ShellComplete: completeWithAllFlags,
+		ShellComplete:  completeWithAllFlags,
+		ExitErrHandler: handleExitError,
 	}
 	setShellComplete(cmd)
 	return cmd
+}
+
+// cliExitType is the dynamic type of every error cli.Exit returns.
+var cliExitType = reflect.TypeOf(cli.Exit("", 0))
+
+// handleExitError lets the library exit on an error cli.Exit returned, such as
+// an unknown help topic, and leaves every other error to Execute.
+// The library's default handler exits with the status of any ExitCoder in the
+// error chain, so a failed helm or git would set aicr's exit code.
+func handleExitError(_ context.Context, _ *cli.Command, err error) {
+	if reflect.TypeOf(err) == cliExitType {
+		cli.HandleExitCoder(err)
+	}
 }
 
 // setShellComplete recursively assigns completeWithAllFlags to all subcommands
