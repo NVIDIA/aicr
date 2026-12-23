@@ -294,6 +294,14 @@ constrained:
       DeclaredCoverage: type
       DeclaredCoverage.Compact: behavioral
       StructureHealth: type
+  pkg/lexpath:
+    reason: >-
+      The CLI refuses an image-reference target that is a guarded output
+      directory or lies below it. Contains compares the text of the two paths
+      and makes no recipe, bundle or validation decision.
+    permanent: true
+    symbols:
+      Contains: behavioral
   pkg/mirror:
     reason: >-
       Client.MirrorInventory discovers a recipe's images and charts, but the

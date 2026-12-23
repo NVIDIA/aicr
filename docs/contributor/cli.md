@@ -302,9 +302,19 @@ Handlers return errors. `Execute` in `root.go` calls
 | `ErrCodeCanceled` | 9 | Canceled |
 | (unstructured) | 1 | Generic |
 
+The root command's `ExitErrHandler`, `handleExitError`, keeps the CLI
+library from choosing the exit code. Without it the library exits with
+the status of any error in the chain that has an `ExitCode` method, such
+as the `*exec.ExitError` of a failed helm or git. It lets the library
+exit only on an error `cli.Exit` returned, which the library raises for
+an unknown command (`aicr nosuchcmd` exits 3) and a failed completion
+script.
+
 Rules:
 
 - Never call `os.Exit` from a handler — return the error.
+- Never return `cli.Exit` from a handler. The library would exit with
+  its code and skip the mapping above.
 - Never `fmt.Errorf` in CLI code: use `pkg/errors.New` /
   `errors.Wrap` with a code.
 - Don't re-wrap an error that already has the right code; that
@@ -395,6 +405,9 @@ Rules:
 
 - Capture user output via `cmd.Writer` (or `cmd.Root().Writer` when
   building the tree by hand). Do not parse stderr.
+- The exception is `root_exit_test.go`, which runs `Execute` in a child
+  test process and checks its exit code and stderr. The exit code and
+  the `command failed` line exist only in `Execute`.
 - Anything that resolves a recipe against an actual cluster or
   deploys a Job must pass `--no-cluster` in tests. The validator and
   collector honor it; live-cluster tests belong in `tests/e2e` or

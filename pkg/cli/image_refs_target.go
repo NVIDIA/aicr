@@ -27,6 +27,7 @@ import (
 	"sync"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/lexpath"
 )
 
 // imageRefsGuard is the output an image-reference file must stay out of: the
@@ -337,18 +338,7 @@ func prepareGuardedImageRefsTarget(
 }
 
 func pathsConflict(candidate, bundle string) bool {
-	return sameOrBelowPath(candidate, bundle) ||
-		sameOrBelowPath(strings.ToLower(candidate), strings.ToLower(bundle))
-}
-
-func sameOrBelowPath(candidate, root string) bool {
-	candidate = filepath.Clean(candidate)
-	root = filepath.Clean(root)
-	if candidate == root {
-		return true
-	}
-	rel, err := filepath.Rel(root, candidate)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return lexpath.Contains(strings.ToLower(bundle), strings.ToLower(candidate))
 }
 
 func (t *imageRefsTarget) validateParent(ctx context.Context) error {
