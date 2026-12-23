@@ -238,6 +238,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/fileformat` | Dependency-free YAML and JSON checks by file name extension, and the decode of a stream that must hold one document |
 | `pkg/uatbroker` | UAT reservation registry resolution and nightly version-matrix schedule. [uat.md](uat.md) |
 | `pkg/yamlalias` | Guard for a recursive walk of a YAML node tree that follows aliases, which refuses an alias cycle and bounds the walk |
+| `pkg/lexpath` | Dependency-free check of whether a path is a given directory or lies below it, from the text of the paths alone |
 
 ## Community-Standard Deployment Targets
 

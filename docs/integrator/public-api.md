@@ -42,6 +42,7 @@ in the [Go library integration guide](./go-library.md).
 | `pkg/valuepath` | Internal, with Public (evolving) exceptions | Lookup of a value at a dotted path in a Helm values map. `State` and its constants, `Lookup` and `Get` are Public (evolving), since `pkg/recipe.PathObservation` exposes `State`. Anything else the package exports is Internal. |
 | `pkg/digestform` | Internal | Form check of a content digest string, against one table of the digest algorithms AICR accepts. |
 | `pkg/yamlalias` | Internal | Guard for a recursive walk of a YAML node tree that follows aliases, which refuses an alias cycle and bounds the walk. |
+| `pkg/lexpath` | Internal | Check of whether a path is a given directory or lies below it, from the text of the paths alone. |
 | `pkg/snapshotter` | Public (evolving) | Snapshot orchestration. The facade exposes its own `Snapshot` and `AgentConfig` types; `pkg/snapshotter` is the underlying implementation. |
 | `pkg/serializer` | Internal | YAML/JSON serialization helpers. |
 | `pkg/manifest` | Internal | Helm-compatible manifest rendering, and the reader of rendered manifests into objects. |

@@ -47,6 +47,7 @@ import (
 	"syscall"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/lexpath"
 )
 
 // options is the parsed command line.
@@ -160,9 +161,5 @@ func within(dir, path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rel, err := filepath.Rel(absDir, absPath)
-	if err != nil {
-		return false, err
-	}
-	return rel == "." || filepath.IsLocal(rel), nil
+	return lexpath.Contains(absDir, absPath), nil
 }
