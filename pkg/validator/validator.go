@@ -50,11 +50,6 @@ import (
 // namespace, RBAC, and Job objects share a single conflict domain.
 const validatorFieldManager = "aicr"
 
-// kubeDefaultServiceAccount is the ServiceAccount Kubernetes creates in every
-// namespace and assigns to pods that name none. It is not the ServiceAccount
-// validator Jobs run as.
-const kubeDefaultServiceAccount = "default"
-
 // keyRunID is the structured error context key carrying the run ID.
 const keyRunID = "runID"
 
@@ -1406,7 +1401,7 @@ func ensureNamespace(ctx context.Context, clientset kubernetes.Interface, namesp
 // namespace's default ServiceAccount. Server-side apply creates the account if
 // Kubernetes has not done so yet, so a new namespace needs no wait.
 func disableDefaultTokenAutomount(ctx context.Context, clientset kubernetes.Interface, namespace string) error {
-	sa := applycorev1.ServiceAccount(kubeDefaultServiceAccount, namespace).
+	sa := applycorev1.ServiceAccount(job.KubeDefaultServiceAccount, namespace).
 		WithAutomountServiceAccountToken(false)
 	_, err := clientset.CoreV1().ServiceAccounts(namespace).Apply(
 		ctx, sa, metav1.ApplyOptions{FieldManager: validatorFieldManager, Force: true},

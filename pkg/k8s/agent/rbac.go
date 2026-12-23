@@ -144,6 +144,9 @@ func namespaceForbidden(name string, cause error, msg string) error {
 // trust to the ServiceAccount NAME, so a per-run name can never be trusted
 // by either and copying the annotations onto one would not help.
 //
+// An existing ServiceAccount that sets automountServiceAccountToken: false is
+// refused, because the agent pod would start with no API token.
+//
 // When the name does not exist, the value stays a prefix and the run
 // creates <prefix>-<RunID> plus its RBAC, exactly as before. An unset
 // Config.ServiceAccountName is never probed: the fallback base ("aicr") is
@@ -172,8 +175,17 @@ func (d *Deployer) resolveServiceAccount(ctx context.Context) error {
 		return nil
 	}
 
-	switch _, err := d.clientset.CoreV1().ServiceAccounts(d.config.Namespace).Get(ctx, name, metav1.GetOptions{}); {
+	switch sa, err := d.clientset.CoreV1().ServiceAccounts(d.config.Namespace).Get(ctx, name, metav1.GetOptions{}); {
 	case err == nil:
+		// The agent pod spec leaves token automount to the ServiceAccount, so
+		// one that disables it yields a pod that cannot reach the apiserver.
+		if sa.AutomountServiceAccountToken != nil && !*sa.AutomountServiceAccountToken {
+			return errors.NewWithContext(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("ServiceAccount %q in namespace %q sets automountServiceAccountToken: false, so the agent pod "+
+					"would get no token to reach the API server; name a dedicated ServiceAccount that leaves automount enabled",
+					name, d.config.Namespace),
+				map[string]any{attrName: name, attrNamespace: d.config.Namespace})
+		}
 		d.setExistingServiceAccount(name)
 		slog.Info("using the existing ServiceAccount named by --service-account-name; aicr manages no RBAC for this run",
 			attrServiceAccount, name,

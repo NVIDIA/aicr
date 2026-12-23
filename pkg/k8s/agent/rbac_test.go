@@ -62,6 +62,9 @@ func TestResolveServiceAccount(t *testing.T) {
 		// seeded, when non-empty, pre-creates a ServiceAccount of that
 		// name in the namespace.
 		seeded string
+		// seededAutomount is automountServiceAccountToken on the seeded
+		// ServiceAccount; nil leaves it unset.
+		seededAutomount *bool
 		// getErr, when non-nil, is returned by every ServiceAccount Get.
 		getErr error
 		// wantErrCode is the structured code the failure must carry. A
@@ -81,6 +84,23 @@ func TestResolveServiceAccount(t *testing.T) {
 			seeded:        "irsa-snapshotter",
 			wantExisting:  "irsa-snapshotter",
 			wantLogSubstr: "aicr manages no RBAC for this run",
+		},
+		{
+			name:            "automount explicitly on is adopted",
+			configured:      "irsa-snapshotter",
+			seeded:          "irsa-snapshotter",
+			seededAutomount: new(true),
+			wantExisting:    "irsa-snapshotter",
+			wantLogSubstr:   "aicr manages no RBAC for this run",
+		},
+		{
+			name:            "automount off is refused before deploying",
+			configured:      "default",
+			seeded:          "default",
+			seededAutomount: new(false),
+			wantErr:         true,
+			wantErrCode:     aicrerrors.ErrCodeInvalidRequest,
+			notWantLog:      "aicr manages no RBAC for this run",
 		},
 		{
 			name:       "no match keeps prefix mode",
@@ -118,7 +138,8 @@ func TestResolveServiceAccount(t *testing.T) {
 			clientset := fake.NewClientset()
 			if tt.seeded != "" {
 				if _, err := clientset.CoreV1().ServiceAccounts(testNamespace).Create(ctx, &corev1.ServiceAccount{
-					ObjectMeta: metav1.ObjectMeta{Name: tt.seeded, Namespace: testNamespace},
+					ObjectMeta:                   metav1.ObjectMeta{Name: tt.seeded, Namespace: testNamespace},
+					AutomountServiceAccountToken: tt.seededAutomount,
 				}, metav1.CreateOptions{}); err != nil {
 					t.Fatalf("seeding ServiceAccount: %v", err)
 				}

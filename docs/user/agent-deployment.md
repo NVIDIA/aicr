@@ -285,7 +285,8 @@ In `aicr-validation`, name a dedicated ServiceAccount, not `default`. An
 `aicr validate` run without `--validator-service-account-name` sets
 `automountServiceAccountToken: false` on that namespace's `default`
 ServiceAccount (CIS 5.1.5), so an agent pod running as `default` would get no
-token to reach the API server.
+token to reach the API server. aicr refuses any existing ServiceAccount with
+that setting before it deploys the agent.
 
 ### Migrating a pre-created ServiceAccount
 

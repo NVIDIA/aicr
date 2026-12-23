@@ -42,9 +42,10 @@ import (
 // not delete each other's RBAC during end-of-run cleanup.
 const rbacNamePrefix = "aicr-validator"
 
-// kubeDefaultServiceAccount is the ServiceAccount Kubernetes assigns to pods
-// that name none.
-const kubeDefaultServiceAccount = "default"
+// KubeDefaultServiceAccount is the ServiceAccount Kubernetes creates in every
+// namespace and assigns to pods that name none. It is not the ServiceAccount
+// validator Jobs run as.
+const KubeDefaultServiceAccount = "default"
 
 // ServiceAccountName returns the per-run ServiceAccount name used by the
 // validator Jobs deployed for runID. Each `aicr validate` invocation generates
@@ -273,7 +274,7 @@ func VerifyServiceAccount(ctx context.Context, clientset kubernetes.Interface, n
 		// Enabling automount on "default" would give its token to every pod in
 		// the namespace that names no ServiceAccount.
 		remedy := "remove the field or set it to true"
-		if name == kubeDefaultServiceAccount {
+		if name == KubeDefaultServiceAccount {
 			remedy = "leave it as is and name a dedicated ServiceAccount bound to cluster-admin instead"
 		}
 		return errors.New(errors.ErrCodeInvalidRequest,
