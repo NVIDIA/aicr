@@ -178,6 +178,15 @@ linters:
           deny:
             - pkg: aicr.run
               desc: "pkg/yamlalias imports no other package of this module, so that every package can import it without a cycle."
+        # Every package of this module may import pkg/lexpath, so it imports
+        # none of them.
+        lexpath-leaf:
+          list-mode: lax
+          files:
+            - "**/pkg/lexpath/*.go"
+          deny:
+            - pkg: aicr.run
+              desc: "pkg/lexpath imports no other package of this module, so that every package can import it without a cycle."
 
   exclusions:
     generated: lax

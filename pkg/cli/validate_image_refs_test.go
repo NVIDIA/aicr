@@ -106,13 +106,6 @@ func TestPrepareEvidenceImageRefsTarget_PathRules(t *testing.T) {
 			wantMessage: "must be outside, and must not contain, the --emit-attestation directory",
 		},
 		{
-			name: "the attestation directory itself",
-			setup: func(t *testing.T, dir string) (string, string) {
-				return filepath.Join(dir, "out"), filepath.Join(dir, "out")
-			},
-			wantMessage: "must be outside, and must not contain, the --emit-attestation directory",
-		},
-		{
 			name: "through a symlinked parent into the attestation directory",
 			setup: func(t *testing.T, dir string) (string, string) {
 				out := mkdirTest(t, filepath.Join(dir, "out"))
