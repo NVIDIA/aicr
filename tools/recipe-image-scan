@@ -38,7 +38,8 @@
 # scan runs grype over every line whose index modulo shards is shard, pinning
 # the image index digest and the platform, and records a failed scan in
 # <out-dir>/failures.txt instead of stopping. SCAN_TIMEOUT bounds one scan in
-# seconds (default 1200).
+# seconds (default 1200). SCAN_VEX names an OpenVEX document every scan applies;
+# a SCAN_VEX that does not exist fails the shard before it scans anything.
 #
 # select copies the results of a recipe's own manifests, so its report does not
 # list every other recipe's scans as unmatched.
@@ -114,6 +115,11 @@ scan() {
     local plan_file=$1 shard=$2 shards=$3 out_dir=$4
     [[ "${shards}" =~ ^[1-9][0-9]*$ && "${shard}" =~ ^[0-9]+$ && "${shard}" -lt "${shards}" ]] ||
         die "shard ${shard} of ${shards} is not a valid shard"
+    local vex_args=()
+    if [[ -n "${SCAN_VEX:-}" ]]; then
+        [[ -f "${SCAN_VEX}" ]] || die "SCAN_VEX ${SCAN_VEX} does not exist"
+        vex_args=(--vex "${SCAN_VEX}")
+    fi
     mkdir -p "${out_dir}"
     local index=0 line repository digest platform file status
     while IFS= read -r line; do
@@ -127,7 +133,7 @@ scan() {
         echo "scanning ${repository}@${digest} ${platform}"
         status=0
         timeout "${SCAN_TIMEOUT:-1200}" grype "registry:${repository}@${digest}" --platform "${platform}" \
-            -o json --file "${out_dir}/${file}" -q || status=$?
+            "${vex_args[@]}" -o json --file "${out_dir}/${file}" -q || status=$?
         if (( status != 0 )); then
             rm -f "${out_dir}/${file}"
             echo "${repository}@${digest} ${platform}: grype exited ${status}" >>"${out_dir}/failures.txt"
