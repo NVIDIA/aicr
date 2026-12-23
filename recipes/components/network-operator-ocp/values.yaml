@@ -23,7 +23,7 @@ name: nic-cluster-policy
 ofedDriver:
   image: doca-driver
   repository: nvcr.io/nvidia/mellanox
-  version: doca3.3.0-26.01-1.0.0.0-0
+  version: doca3.5.0-26.07-0.7.7.0-1
   upgradePolicy:
     autoUpgrade: true
     drain:
@@ -45,7 +45,7 @@ ofedDriver:
 rdmaSharedDevicePlugin:
   image: k8s-rdma-shared-dev-plugin
   repository: nvcr.io/nvidia/mellanox
-  version: network-operator-v26.4.1
+  version: network-operator-v26.7.1
   config: |
     {
       "configList": [{
@@ -61,7 +61,7 @@ rdmaSharedDevicePlugin:
 nvIpam:
   image: nvidia-k8s-ipam
   repository: nvcr.io/nvidia/mellanox
-  version: network-operator-v26.4.1
+  version: network-operator-v26.7.1
   enableWebhook: false
 
 # --- Fields present in network-operator/values.yaml but NOT in NicClusterPolicy CR ---
