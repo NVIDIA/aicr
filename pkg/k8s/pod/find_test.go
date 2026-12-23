@@ -137,6 +137,18 @@ func TestGetPodForJob(t *testing.T) {
 	}
 }
 
+func TestGetPodForJobWithUIDSkipsUnownedPod(t *testing.T) {
+	p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: "unowned-pod", Namespace: "default",
+		Labels: map[string]string{"batch.kubernetes.io/job-name": "validator-job"},
+	}}
+	client := fake.NewSimpleClientset(p)
+	got, err := pod.GetPodForJobWithUID(t.Context(), client, p.Namespace, "validator-job", "applied")
+	if got != nil || !stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")) {
+		t.Fatalf("GetPodForJobWithUID() = (%v, %v), want no matching Pod", got, err)
+	}
+}
+
 // TestGetPodForJob_TieredSelection exercises the active-vs-failed and
 // terminating-orphan filters: a Running pod outranks a Failed orphan, the
 // youngest active pod wins on ties, and a Failed pod is returned only when

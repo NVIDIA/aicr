@@ -38,6 +38,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
@@ -841,37 +842,72 @@ func TestExtractResultPreservesNameAndPhase(t *testing.T) {
 	}
 }
 
-func TestHandleTimeoutDoesNotCreditAnotherJob(t *testing.T) {
+func TestExtractResultPodNotFoundOnlyUsesAppliedJobCondition(t *testing.T) {
+	const message = "confirmed Job failure"
 	for _, tt := range []struct {
-		name  string
-		cause error
-		want  string
+		name string
+		uid  types.UID
+		want string
 	}{
-		{"identity conflict", errors.New(errors.ErrCodeConflict, "Job was replaced"), "Job was replaced"},
-		{"deadline", context.DeadlineExceeded, "timeout"},
+		{"applied Job", "applied", message},
+		{"replacement Job", "replacement", "pod not found for Job"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			replacement := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default", UID: "replacement"}}
+			job := &batchv1.Job{
+				ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default", UID: tt.uid},
+				Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{
+					Type: batchv1.JobFailed, Status: corev1.ConditionTrue,
+					Reason: batchv1.JobReasonBackoffLimitExceeded, Message: message,
+				}}},
+			}
+			d := NewDeployer(Config{Clientset: fake.NewClientset(job), Namespace: job.Namespace})
+			d.jobName, d.jobUID = job.Name, "applied"
+			result := d.ExtractResult(t.Context())
+			if result.CTRFStatus() != ctrf.StatusOther || !strings.Contains(result.TerminationMsg, tt.want) {
+				t.Fatalf("result = %+v, want an inconclusive result containing %q", result, tt.want)
+			}
+			if tt.uid != d.jobUID && strings.Contains(result.TerminationMsg, message) {
+				t.Errorf("result contains the replacement Job's failure: %q", result.TerminationMsg)
+			}
+		})
+	}
+}
+
+func TestHandleTimeoutUsesOnlyResultsFromAnUnconflictedJob(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		ownerUID types.UID
+		cause    error
+		want     string
+	}{
+		{"applied pod after identity conflict", "applied", errors.New(errors.ErrCodeConflict, "Job was replaced"), "[CONFLICT] Job was replaced"},
+		{"replacement pod after timeout", "replacement", context.DeadlineExceeded, "timeout"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			owner := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default", UID: tt.ownerUID}}
 			passed := &corev1.Pod{
 				ObjectMeta: metav1.ObjectMeta{
-					Name: "replacement-pod", Namespace: replacement.Namespace,
-					Labels:          map[string]string{"batch.kubernetes.io/job-name": replacement.Name},
-					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(replacement, batchv1.SchemeGroupVersion.WithKind("Job"))},
+					Name: "passed-pod", Namespace: owner.Namespace,
+					Labels:          map[string]string{"batch.kubernetes.io/job-name": owner.Name},
+					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(owner, batchv1.SchemeGroupVersion.WithKind("Job"))},
 				},
 				Status: corev1.PodStatus{
 					Phase: corev1.PodSucceeded,
 					ContainerStatuses: []corev1.ContainerStatus{{
 						Name:  ValidatorContainerName,
-						State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Message: "replacement passed"}},
+						State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Message: "pod passed"}},
 					}},
 				},
 			}
 			cs := fake.NewClientset(passed)
-			d := NewDeployer(Config{Clientset: cs, Namespace: replacement.Namespace})
-			d.jobName, d.jobUID = replacement.Name, "applied"
+			d := NewDeployer(Config{Clientset: cs, Namespace: owner.Namespace})
+			d.jobName, d.jobUID = owner.Name, "applied"
 			got := d.HandleTimeout(t.Context(), tt.cause)
 			if got.ExitCode != -1 || got.FromContainer || !strings.Contains(got.TerminationMsg, tt.want) {
 				t.Errorf("timeout result = %+v, want a non-passing result describing %q", got, tt.want)
+			}
+			if tt.ownerUID == d.jobUID && strings.Contains(got.TerminationMsg, "pod never reached running state") {
+				t.Errorf("message describes a confirmed absence after an identity conflict: %q", got.TerminationMsg)
 			}
 		})
 	}

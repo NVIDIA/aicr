@@ -1658,13 +1658,15 @@ before the check's verdict is recorded at all.
 
 When the wait for a check's Job fails without cancellation (a timeout, or an
 API connection lost mid-run), the orchestrator records what it can read of the
-check: `other` with the wait cause, unless the validator container had already
-terminated, in which case the check keeps the verdict of that exit code. It then
-deletes the Job and waits for the pod to terminate. The check's pod dies with
-the Job, so a check that runs its workload in a namespace of its own never gets
-to delete it, and the orchestrator does, within
-`ValidatorWorkloadNamespaceCleanupTimeout` (3m). It deletes a namespace only
-when all of these hold:
+check: `other` with the wait cause, unless the applied Job's validator container
+had already terminated, in which case the check keeps its verdict. A UID
+conflict reports `other` with the identity error and does not use a Pod verdict.
+The orchestrator attempts Job deletion and waits for its Pods to stop. A check
+that ran its workload in a separate namespace may have missed its own teardown.
+The orchestrator deletes that namespace within
+`ValidatorWorkloadNamespaceCleanupTimeout` (3m) only when Job deletion was
+accepted or the Job was absent, Pod termination was confirmed, and there was
+no identity conflict. It also requires all of the following:
 
 - it carries `aicr.run/run-id=<run-id>`;
 - it carries the ownership labels `inference-perf` and the
@@ -1681,6 +1683,12 @@ named in the check's message. Each delete is pinned to the listed UID, and
 transient API failures are retried within the 3m. The step does not run with
 `--no-cleanup` or on the interrupted (canceled) paths; the namespaces then stay,
 and the check's message says nothing about them.
+
+If the Job identity changed, Job deletion was not confirmed, or Pod termination
+was not confirmed, the check's CTRF message includes
+`workload namespace cleanup skipped: <reason>`. The verdict is unchanged.
+Any remaining namespaces are left in place. An operator should verify the run,
+namespace ownership and workload termination before removing them.
 
 The same cleanup runs when the wait succeeds but the Job ended `Failed`
 because its pod was killed rather than exiting on its own, since the check's

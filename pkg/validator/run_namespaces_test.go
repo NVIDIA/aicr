@@ -851,12 +851,13 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 		uidConflict      bool
 		wantGone         bool
 		wantCleanupMsg   bool
+		wantSkipped      string
 	}{
 		{name: "abandoned check's namespace is deleted", check: ncclCheck, waitFails: true, wantGone: true},
 		{name: "delete failure is recorded on the result", check: ncclCheck, waitFails: true, deleteFails: true, wantCleanupMsg: true},
-		{name: "a failed Job deletion leaves the workload namespace", check: ncclCheck, waitFails: true, jobDeleteFails: true},
-		{name: "unknown Pod termination leaves the workload namespace", check: ncclCheck, waitFails: true, terminationFails: true},
-		{name: "a Job UID conflict leaves the workload namespace", check: ncclCheck, uidConflict: true},
+		{name: "a failed Job deletion leaves the workload namespace", check: ncclCheck, waitFails: true, jobDeleteFails: true, wantSkipped: "validator Job deletion was not confirmed"},
+		{name: "unknown Pod termination leaves the workload namespace", check: ncclCheck, waitFails: true, terminationFails: true, wantSkipped: "validator Pod termination was not confirmed"},
+		{name: "a Job UID conflict leaves the workload namespace", check: ncclCheck, uidConflict: true, wantSkipped: "validator Job identity changed"},
 		{name: "retained inference-perf namespace is kept", check: v1.InferencePerfCheckName, waitFails: true, retain: "1"},
 		{name: "no-cleanup keeps the abandoned check's namespace", check: ncclCheck, waitFails: true, noCleanup: true},
 		{name: "completed check leaves cleanup to the check", check: ncclCheck},
@@ -943,6 +944,14 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 			}
 			if has := strings.Contains(result.Message, "workload namespace cleanup failed: "); has != tt.wantCleanupMsg {
 				t.Errorf("message=%q, cleanup failure recorded = %v, want %v", result.Message, has, tt.wantCleanupMsg)
+			}
+			const skipPrefix = "workload namespace cleanup skipped: "
+			if tt.wantSkipped != "" {
+				if !strings.Contains(result.Message, skipPrefix+tt.wantSkipped) {
+					t.Errorf("message=%q, want %q", result.Message, skipPrefix+tt.wantSkipped)
+				}
+			} else if strings.Contains(result.Message, skipPrefix) {
+				t.Errorf("message=%q, unexpected cleanup skip", result.Message)
 			}
 			if tt.wantCleanupMsg {
 				rec := loggingtest.FindRecord(t, logs.Bytes(), "failed to clean up workload namespaces of abandoned or killed validator")

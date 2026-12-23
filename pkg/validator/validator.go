@@ -969,19 +969,18 @@ func (v *Validator) runPhase(
 
 		// Cleanup Job
 		var deleted time.Time
-		var jobStopped bool
+		var jobCleanupErr, podTerminationErr error
 		if v.Cleanup {
-			cleanupErr := deployer.CleanupJob(captureCtx)
+			jobCleanupErr = deployer.CleanupJob(captureCtx)
 			if live && ctx.Err() != nil {
 				// Cancellation may have cut the live delete short.
 				live = false
 				captureCtx, captureCancel = detachedCleanupContext(ctx)
-				cleanupErr = deployer.CleanupJob(captureCtx)
+				jobCleanupErr = deployer.CleanupJob(captureCtx)
 			}
-			if cleanupErr != nil {
-				slog.Warn("failed to cleanup Job", "name", entry.Name, "error", cleanupErr)
+			if jobCleanupErr != nil {
+				slog.Warn("failed to cleanup Job", "name", entry.Name, "error", jobCleanupErr)
 			}
-			jobStopped = cleanupErr == nil
 			deleted = time.Now()
 		}
 
@@ -1000,9 +999,9 @@ func (v *Validator) runPhase(
 
 		if v.Cleanup {
 			termCtx, termCancel := context.WithTimeout(ctx, defaults.K8sPodTerminationWaitTimeout)
-			if termErr := deployer.WaitForPodTermination(termCtx); termErr != nil {
-				slog.Warn("failed to wait for pod termination", "name", entry.Name, "error", termErr)
-				jobStopped = false
+			podTerminationErr = deployer.WaitForPodTermination(termCtx)
+			if podTerminationErr != nil {
+				slog.Warn("failed to wait for pod termination", "name", entry.Name, "error", podTerminationErr)
 			}
 			termCancel()
 		}
@@ -1010,9 +1009,17 @@ func (v *Validator) runPhase(
 		// Reap after the Job delete was accepted (or the Job was absent) and
 		// no active pods remained. An identity conflict does not establish
 		// abandonment of the workload.
-		abandoned := waitErr != nil && !stderrors.Is(waitErr, errors.New(errors.ErrCodeConflict, ""))
-		if (abandoned || killed) && jobStopped && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
-			v.cleanupAbandonedCheck(ctx, clientset, builder, result)
+		if v.Cleanup && (waitErr != nil || killed) && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
+			switch {
+			case stderrors.Is(waitErr, errors.New(errors.ErrCodeConflict, "")):
+				builder.AppendMessage(result.Name, result.Phase, "workload namespace cleanup skipped: validator Job identity changed")
+			case jobCleanupErr != nil:
+				builder.AppendMessage(result.Name, result.Phase, "workload namespace cleanup skipped: validator Job deletion was not confirmed")
+			case podTerminationErr != nil:
+				builder.AppendMessage(result.Name, result.Phase, "workload namespace cleanup skipped: validator Pod termination was not confirmed")
+			default:
+				v.cleanupAbandonedCheck(ctx, clientset, builder, result)
+			}
 		}
 
 		if ctx.Err() != nil {
