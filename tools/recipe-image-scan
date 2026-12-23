@@ -44,8 +44,12 @@
 # list every other recipe's scans as unmatched.
 #
 # summary prints a Markdown table of the reports' coverage and their
-# unsuppressed Critical and High finding counts, then the failed scans. Lower
-# severities are left out of the table as noise; the reports keep them.
+# unsuppressed Critical, High and Medium finding counts, then a catalog line,
+# then the failed scans. Lower severities are left out as noise; the reports
+# keep their counts. The catalog line counts each manifest once across the
+# reports, and each unsuppressed advisory once at the highest severity any
+# report lists it with, so an advisory two distros grade differently is not
+# counted twice.
 set -euo pipefail
 
 die() {
@@ -148,9 +152,9 @@ select_recipe() {
 summary() {
     local reports_dir=$1
     shift
-    echo "| Recipe | Images | Node-provided | Digests | Unresolved | Missing platforms | Unchecked platforms | Unscanned platforms | Scans | Complete | Critical | High |"
-    echo "|---|---|---|---|---|---|---|---|---|---|---|---|"
-    local f
+    echo "| Recipe | Images | Node-provided | Digests | Unresolved | Missing platforms | Unchecked platforms | Unscanned platforms | Scans | Complete | Critical | High | Medium |"
+    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+    local f reports=()
     for f in "${reports_dir}"/*.json; do
         [[ -e "${f}" ]] || continue
         jq -r --arg recipe "$(basename "${f}" .json)" '
@@ -158,8 +162,21 @@ summary() {
             | def total($s): [$counts[][$s] // 0] | add // 0;
             (.coverage | .unresolved == 0 and .missingPlatforms == 0 and (.uncheckedPlatforms // 0) == 0
                 and .unscannedPlatforms == 0 and ((.incompleteComponents // []) | length) == 0) as $complete
-            | "| \($recipe) | \(.coverage.images) | \(.coverage.nodeProvided // 0) | \(.coverage.digests) | \(.coverage.unresolved) | \(.coverage.missingPlatforms) | \(.coverage.uncheckedPlatforms // 0) | \(.coverage.unscannedPlatforms) | \(.coverage.scans) | \(if $complete then "yes" else "no" end) | \(total("Critical")) | \(total("High")) |"' "${f}"
+            | "| \($recipe) | \(.coverage.images) | \(.coverage.nodeProvided // 0) | \(.coverage.digests) | \(.coverage.unresolved) | \(.coverage.missingPlatforms) | \(.coverage.uncheckedPlatforms // 0) | \(.coverage.unscannedPlatforms) | \(.coverage.scans) | \(if $complete then "yes" else "no" end) | \(total("Critical")) | \(total("High")) | \(total("Medium")) |"' "${f}"
+        reports+=("${f}")
     done
+    if [[ ${#reports[@]} -gt 0 ]]; then
+        echo
+        jq -r -s '
+            def rank: {"Critical": 3, "High": 2, "Medium": 1}[.] // 0;
+            length as $recipes
+            | ([.[].images[]?.scans[]? | .manifestDigest // "\(.reference) \(.platform)"] | unique | length) as $manifests
+            | [.[].images[]?.scans[]?.findings[]? | select(.suppressed != true) | {id, rank: (.severity | rank)}]
+            | group_by(.id) | map(max_by(.rank).rank) as $ranks
+            | def distinct($r): [$ranks[] | select(. == $r)] | length;
+            "Catalog: \($recipes) recipes, \($manifests) distinct manifests scanned, distinct advisories: \(distinct(3)) Critical, \(distinct(2)) High, \(distinct(1)) Medium."' \
+            "${reports[@]}"
+    fi
     local failures=""
     if [[ $# -gt 0 ]]; then
         failures=$(cat "$@" 2>/dev/null || true)
