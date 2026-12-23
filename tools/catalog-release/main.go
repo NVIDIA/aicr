@@ -78,7 +78,7 @@ func run(ctx context.Context, args []string) error {
 		fs.StringVar(&o.identity, "identity", "", "certificate identity regexp the signature must match; begins https://github.com/NVIDIA/aicr/")
 		fs.StringVar(&o.aicrVersion, "aicr-version", "", "AICR version that will use the catalog")
 		fs.StringVar(&o.out, "out", "catalog", "directory to extract the verified catalog to; must not exist")
-		fs.StringVar(&o.report, "report", "report.json", "where to write the verification report; must not exist")
+		fs.StringVar(&o.report, "report", "report.json", "where to write the verification report, outside -out; must not exist")
 		if err := fs.Parse(args[1:]); err != nil {
 			return errors.Wrap(errors.ErrCodeInvalidRequest, "parse fetch flags", err)
 		}

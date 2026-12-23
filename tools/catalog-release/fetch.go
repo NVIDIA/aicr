@@ -15,6 +15,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	stderrors "errors"
@@ -22,6 +23,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -32,6 +34,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	evattest "aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/lexpath"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe"
 )
@@ -98,6 +101,14 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	aicrVersion, err := semver.NewVersion(o.aicrVersion)
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInvalidRequest, "-aicr-version must be SemVer", err)
+	}
+	absOut, outErr := filepath.Abs(o.out)
+	absReport, reportErr := filepath.Abs(o.report)
+	if err = cmp.Or(outErr, reportErr); err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "compare -report "+o.report+" with -out "+o.out, err)
+	}
+	if lexpath.Contains(absOut, absReport) {
+		return errors.New(errors.ErrCodeInvalidRequest, "-report "+o.report+" is inside -out "+o.out)
 	}
 	if _, statErr := os.Stat(o.out); statErr == nil {
 		return errors.New(errors.ErrCodeInvalidRequest, "-out "+o.out+" already exists")
