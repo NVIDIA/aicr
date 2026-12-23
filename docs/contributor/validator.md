@@ -2984,6 +2984,48 @@ Tolerance and range semantics (e.g. NCCL's 10% slack) live in the
 **check** that produces the measurement, not in the operator. The
 operator vocabulary stays minimal on purpose.
 
+## Validation baseline
+
+The validation baseline pins what today's code reports for a fixed set of runs, so that every change to validation results or evidence shows up as a reviewed diff in committed golden files. It is step 2 of the [ADR-034](https://github.com/NVIDIA/aicr/blob/main/docs/design/034-validation-results-and-evidence-trust.md) adoption plan ([#3923](https://github.com/NVIDIA/aicr/issues/3923)). Nothing in it touches a cluster, the network or a GPU, and `make test` runs all of it.
+
+**What is pinned, and where.**
+
+| Golden | Location | Built from |
+|---|---|---|
+| Every stock leaf recipe's declared checks per phase | `pkg/validator/v1/testdata/baseline/declared-checks.yaml` | The embedded catalog, resolved live |
+| Phase results: per-check CTRF results, extras, skip codes, phase status, and the run's error | `pkg/validator/testdata/baseline/<scenario>/phases.json` | The scenario, run through the real orchestration against a fake cluster |
+| Exit code, and the combined report `--output` writes | `pkg/cli/testdata/baseline/<scenario>/{exit,report}.json` | `phases.json` |
+| The default (minimal) evidence predicate and the redacted reports the bundle carries | `pkg/evidence/attestation/testdata/baseline/<scenario>/` | `phases.json` |
+| `aicr evidence verify` output for that unsigned bundle | `pkg/evidence/verifier/testdata/baseline/<scenario>/verify.json` | `phases.json` |
+| CNCF requirement outcomes for the run's combined report | `pkg/evidence/cncf/testdata/baseline/<scenario>/requirements.json` | `phases.json` |
+
+The scenarios, defined in `pkg/validator/testdata/baseline/scenarios.yaml`, run on one representative recipe, `h100-eks-ubuntu-training-kubeflow`. Its resolved form is frozen in `pkg/validator/testdata/baseline/recipe.yaml`, because the live recipe changes with every chart bump. A test fails if the frozen copy's declared checks drift from the live leaf's. Each scenario's fake validator checks print what an image built on `validators.Run` prints: the result stamp with the Job's nonce, and a termination message on a deliberate skip. The scenarios are:
+
+- `all-pass`, `check-fails` and `fail-fast`: the normal paths, and a deployment failure with and without fail-fast.
+- `self-skip-reason`: a check that skips itself with a reason code.
+- `all-skipped-live-phase`: every performance check skips itself ([#4621](https://github.com/NVIDIA/aicr/issues/4621)).
+- `goroutine-panic-stamped` and `exit-2-unstamped`: exit 2 after the stamp with no termination message, and exit 2 with no stamp ([#4622](https://github.com/NVIDIA/aicr/issues/4622)).
+- `recovered-panic`: a check panics and `validators.Run` exits 4.
+- `timeout`: a check outlives its Job deadline, and the Job fails with `DeadlineExceeded`.
+- `no-cluster` and `skip-check`: `--no-cluster` ([#4623](https://github.com/NVIDIA/aicr/issues/4623)) and a check withheld with `--skip-check`.
+- `observation-only`: an observation-only check passes without its `observationOnly` marker.
+- `interrupted`: the run is canceled during a conformance check.
+
+**Tokens.** Values that move between runs or with the frozen recipe's canonical form are replaced: report timestamps by `2026-01-01T00:00:00Z` and durations by 0, and the catalog digest, the recipe and manifest digests, the bundle's temporary directory and the attestation time by `<catalog-digest>`, `<recipe-digest>`, `<manifest-digest>`, `<bundle>` and `<attested-at>`. CTRF and BOM digests are kept: their inputs are fixed.
+
+**Regenerating.** A golden that differs fails its test. When the change is intended, regenerate in this order, read the diff, and add a line under [Deltas](#deltas):
+
+```shell
+AICR_UPDATE_GOLDEN=1 go test ./pkg/validator/ ./pkg/validator/v1/ -run Baseline
+AICR_UPDATE_GOLDEN=1 go test ./pkg/cli/ ./pkg/evidence/... -run Baseline
+```
+
+Downstream goldens are built from the committed `phases.json`, so the first command must run before the second. To refresh the frozen recipe after its declared checks change, run `AICR_REFREEZE_BASELINE_RECIPE=1 go test ./pkg/validator/v1/ -run TestBaselineFrozenRecipeMatchesLiveLeaf`, then regenerate.
+
+### Deltas
+
+Each pull request that changes a baseline golden on purpose adds one line here: the pull request, the scenarios it changes, and why.
+
 ## Testing checklist
 
 Patterns common to all four surfaces.
