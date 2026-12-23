@@ -756,12 +756,15 @@ these images for the plugin release AICR's `gke-nccl-tcpxo` installer pins
 neither `gke` entry pins from it, and it does not cover v1.0.16 or v1.0.17.
 
 On every combination, `cre-training-goodput` also needs Megatron-LM source at
-pod start, and the image AICR pins does not carry it. The workload clones
-`https://github.com/NVIDIA/Megatron-LM.git` at the tag `core_v0.15.2`, which is
-a mutable tag rather than a commit, so the cluster needs egress to
-`github.com` and two runs can build different source. A disconnected cluster
-cannot run AICR's goodput check; see
-[Air-Gapped Image Mirroring](air-gap-mirror.md#aicr-agent-and-validator-images).
+pod start, and neither the image AICR pins nor the one the catalog names
+carries it. The workload clones `https://github.com/NVIDIA/Megatron-LM.git` at
+the tag `core_v0.15.2`, which is a mutable tag rather than a commit, so the
+cluster needs egress to `github.com` and two runs can build different source. A
+disconnected cluster cannot run AICR's goodput check on the combinations that
+pin an image; on `gke` x `h100`, which pulls by tag, a mirror can serve an
+image containing `/opt/megatron-lm` under the catalog's training image tag
+instead; see [Air-Gapped Image
+Mirroring](air-gap-mirror.md#aicr-agent-and-validator-images).
 
 #### Relation to the TrainJob check
 

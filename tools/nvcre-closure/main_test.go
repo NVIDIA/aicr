@@ -1288,4 +1288,15 @@ func TestReadCommitBlob(t *testing.T) {
 	}
 	_, err := readCommitBlob(t.Context(), dir, first, "absent.go")
 	errorstest.WantReportedCode(t, err, errors.ErrCodeConflict)
+
+	writeFile(t, filepath.Join(dir, "limit.txt"), strings.Repeat("x", maxSourceBytes))
+	writeFile(t, filepath.Join(dir, "big.txt"), strings.Repeat("x", maxSourceBytes+1))
+	gitIn(t, dir, "add", "limit.txt", "big.txt")
+	gitIn(t, dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "sizes")
+	third := gitIn(t, dir, "rev-parse", "HEAD")
+	if data, limitErr := readCommitBlob(t.Context(), dir, third, "limit.txt"); limitErr != nil || len(data) != maxSourceBytes {
+		t.Errorf("readCommitBlob(limit.txt) = %d bytes, %v; want %d bytes", len(data), limitErr, maxSourceBytes)
+	}
+	_, err = readCommitBlob(t.Context(), dir, third, "big.txt")
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "exceeds the size limit")
 }

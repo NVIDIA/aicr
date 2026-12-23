@@ -497,17 +497,26 @@ its nodes' container runtime to redirect those registries to your mirror, for ex
 containerd registry mirror per host. A digest reference resolves through such a
 mirror unchanged.
 
-`cre-training-goodput` also needs Megatron-LM source at pod start, which no
-image mirror supplies. The workload uses a mounted workspace if one is present,
-then copies `/opt/megatron-lm` from its image, and only when neither exists
-clones `https://github.com/NVIDIA/Megatron-LM.git` at the tag `core_v0.15.2`
-(commit `45b404c8aa2f` when last checked). The pinned `pytorch` images do not
-carry `/opt/megatron-lm`. The `Certification` AICR generates sets only the
-pinned image from the qualification entry: it mounts no workspace, takes no
-custom image, and sets no alternative source repository. So AICR's check cannot
-run on a disconnected cluster; it fails at the clone. A `Certification` you
-write yourself can supply the source through a workspace or an image that
-carries it; see the nvcre row of the [Component Catalog](component-catalog.md).
+`cre-training-goodput` also needs Megatron-LM source at pod start, which
+mirroring the unmodified upstream images does not supply. The workload uses a
+mounted workspace if one is present, then copies `/opt/megatron-lm` from its
+image, and only when neither exists clones
+`https://github.com/NVIDIA/Megatron-LM.git` at the tag `core_v0.15.2` (commit
+`45b404c8aa2f` when last checked). The pinned `pytorch` images do not carry
+`/opt/megatron-lm`. The `Certification` AICR generates mounts no workspace and
+sets no alternative source repository, and on `eks` x `h100`, `eks` x `gb300`
+and `aks` x `h100` it pins the qualification entry's image by digest. So on
+those combinations AICR's check cannot run on a disconnected cluster; it fails
+at the clone. On `gke` x `h100` the entry pins no image and CRE pulls its
+training image by tag (`nvcr.io/nvidia/pytorch:25.06-py3` for plugin v1.0.15),
+so a mirror that serves, at that tag, an image built from it with Megatron-LM
+added at `/opt/megatron-lm` lets the check copy the source instead of cloning
+it. With plugin v1.0.15 or v1.0.16 the NCCL check there pulls the same tag, so
+the replacement must keep everything the upstream image carries, and with
+v1.0.15 its digest differs from the one `workload-images-gcp.yaml` records. A
+`Certification` you write yourself can supply the source through a workspace or
+an image that carries it on any combination; see the nvcre row of the
+[Component Catalog](component-catalog.md).
 
 `h100-eks-ubuntu-training-kubeflow` and `h100-aks-ubuntu-training-kubeflow`
 declare `cre-training-goodput`, so on a disconnected cluster their performance
