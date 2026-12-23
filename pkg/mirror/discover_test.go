@@ -33,6 +33,7 @@ import (
 	"aicr.run/pkg/helm"
 	"aicr.run/pkg/helm/helmtest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/yamlalias/yamlaliastest"
 )
 
 func newProfiledRecipe() *recipe.RecipeResult {
@@ -1082,12 +1083,7 @@ spec:
 // mirrorAliasFanOut returns a Pod whose aliases lead the image walk to about
 // 10 * 2^levels nodes.
 func mirrorAliasFanOut(levels int) []byte {
-	var b strings.Builder
-	b.WriteString("kind: Pod\na0: &a0 {image: nvcr.io/nvidia/app:v1}\n")
-	for i := 1; i <= levels; i++ {
-		fmt.Fprintf(&b, "a%d: &a%d [*a%d, *a%d]\n", i, i, i-1, i-1)
-	}
-	return []byte(b.String())
+	return []byte("kind: Pod\n" + yamlaliastest.FanOut{Width: 2, Levels: levels, Leaf: "{image: nvcr.io/nvidia/app:v1}"}.String())
 }
 
 // aliasDiscoveryRecipe returns a recipe whose component app has rendered as

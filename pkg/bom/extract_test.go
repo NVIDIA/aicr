@@ -30,6 +30,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/yamlalias/yamlaliastest"
 )
 
 func TestEachYAMLDocument(t *testing.T) {
@@ -1323,12 +1324,8 @@ spec:
 // is a sequence of two aliases to the anchor below it, so the walk reaches
 // 10*(2^levels-1) - 6*levels nodes through aliases.
 func aliasFanOut(levels int, indent string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%sa0: &a0 {image: example.com/a:1}\n", indent)
-	for i := 1; i <= levels; i++ {
-		fmt.Fprintf(&b, "%sa%d: &a%d [*a%d, *a%d]\n", indent, i, i, i-1, i-1)
-	}
-	return b.String()
+	doc := yamlaliastest.FanOut{Width: 2, Levels: levels, Leaf: "{image: example.com/a:1}"}.String()
+	return strings.TrimSuffix(indent+strings.ReplaceAll(doc, "\n", "\n"+indent), indent)
 }
 
 // aliasList returns a mapping with an image and a sequence of n aliases to one

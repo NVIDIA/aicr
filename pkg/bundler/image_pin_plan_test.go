@@ -35,6 +35,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/oci"
+	"aicr.run/pkg/yamlalias/yamlaliastest"
 	"aicr.run/recipes"
 )
 
@@ -587,17 +588,6 @@ func TestPlanImagePinsNilResolver(t *testing.T) {
 	}
 }
 
-// planAliasFanOut returns a render whose anchor at each of levels nesting
-// levels is a sequence of two aliases to the anchor below it.
-func planAliasFanOut(levels int) []byte {
-	var b strings.Builder
-	b.WriteString("kind: Pod\na0: &a0 {image: " + pinTestImage + "}\n")
-	for i := 1; i <= levels; i++ {
-		fmt.Fprintf(&b, "a%d: &a%d [*a%d, *a%d]\n", i, i, i-1, i-1)
-	}
-	return []byte(b.String())
-}
-
 func TestPlanImagePinsRefuses(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -628,7 +618,7 @@ func TestPlanImagePinsRefuses(t *testing.T) {
 		},
 		{
 			name:     "a render whose YAML aliases pass the node limit",
-			render:   planAliasFanOut(40),
+			render:   []byte("kind: Pod\n" + yamlaliastest.FanOut{Width: 2, Levels: 40, Leaf: "{image: " + pinTestImage + "}"}.String()),
 			wantCode: errors.ErrCodeInvalidRequest,
 			wantText: fmt.Sprintf("read the images of the rendered chart: its YAML aliases lead to more than %d nodes",
 				defaults.ImageWalkAliasNodeLimit),
