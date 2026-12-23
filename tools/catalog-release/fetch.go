@@ -113,7 +113,7 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	if _, statErr := os.Stat(o.out); statErr == nil {
 		return errors.New(errors.ErrCodeInvalidRequest, "-out "+o.out+" already exists")
 	}
-	switch _, statErr := os.Stat(o.report); {
+	switch _, statErr := os.Lstat(o.report); {
 	case statErr == nil:
 		return errors.New(errors.ErrCodeInvalidRequest, "-report "+o.report+" already exists")
 	case !stderrors.Is(statErr, fs.ErrNotExist):

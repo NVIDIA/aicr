@@ -249,17 +249,20 @@ func TestFetchRemovesOutOnFailureAfterExtraction(t *testing.T) {
 func TestFetchRefusesAReportPath(t *testing.T) {
 	earlier := []byte(`{"contentDigest": "sha256:earlier"}` + "\n")
 	tests := []struct {
-		name      string
-		out       string
-		outExists bool
-		report    func(dir string) string
-		wantMsg   func(out string) string
+		name         string
+		out          string
+		outExists    bool
+		danglingLink bool
+		report       func(dir string) string
+		wantMsg      func(out string) string
 	}{
 		{name: "existing report", report: func(dir string) string { return filepath.Join(dir, "report.json") },
 			wantMsg: func(string) string { return " already exists" }},
 		{name: "report under a regular file", report: func(dir string) string {
 			return filepath.Join(dir, "report.json", "report.json")
 		}, wantMsg: func(string) string { return " cannot be checked" }},
+		{name: "dangling symlink at report", danglingLink: true, report: func(dir string) string { return filepath.Join(dir, "link.json") },
+			wantMsg: func(string) string { return " already exists" }},
 		{name: "report inside out", report: func(dir string) string { return filepath.Join(dir, "catalog", "report.json") },
 			wantMsg: func(out string) string { return " is inside -out " + out }},
 		{name: "report is an existing out", outExists: true, report: func(dir string) string { return filepath.Join(dir, "catalog") },
@@ -292,6 +295,11 @@ func TestFetchRefusesAReportPath(t *testing.T) {
 				return "", errors.New(errors.ErrCodeInternal, "catalog does not load")
 			}
 			report := tt.report(dir)
+			if tt.danglingLink {
+				if err := os.Symlink(filepath.Join(out, "extra.json"), report); err != nil {
+					t.Fatal(err)
+				}
+			}
 			err := fetch(context.Background(), fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest,
 				identity: testIdentity, aicrVersion: "v1.6.2", out: out, report: report}, deps)
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "-report "+report+tt.wantMsg(out))
