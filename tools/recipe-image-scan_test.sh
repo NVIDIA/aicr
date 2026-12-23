@@ -114,24 +114,6 @@ grep -q -- "registry:nvcr.io/nvidia/gpu-operator@${D1} --platform linux/arm64/v8
     fail "scan-pins-the-index-digest-and-platform"
 cat "${WORK_DIR}"/scans-*/failures.txt 2>/dev/null | grep -q 'docker.io/alpine/kubectl' || fail "scan-records-a-failure"
 [[ "$(find "${WORK_DIR}" -path '*/scans-*' -name '*.json' | wc -l)" -eq 3 ]] || fail "scan-keeps-going-after-a-failure"
-grep -q -- '--vex' "${GRYPE_LOG}" && fail "scan-passes-no-vex-unless-asked"
-
-# scan with SCAN_VEX: every grype call gets the document; a missing one stops
-# the shard before anything is scanned.
-echo '{}' >"${WORK_DIR}/vex.json"
-export GRYPE_LOG="${WORK_DIR}/grype-vex.log"
-if ! SCAN_VEX="${WORK_DIR}/vex.json" PATH="${WORK_DIR}/bin:${PATH}" \
-    bash "${TOOL}" scan "${plan}" 0 2 "${WORK_DIR}/scans-vex" >/dev/null; then
-    fail "scan-with-vex-runs"
-fi
-[[ -s "${GRYPE_LOG}" ]] || fail "scan-with-vex-scans"
-grep -v -q -- "--vex ${WORK_DIR}/vex.json" "${GRYPE_LOG}" && fail "scan-passes-the-vex-document: $(cat "${GRYPE_LOG}")"
-export GRYPE_LOG="${WORK_DIR}/grype-novex.log"
-if SCAN_VEX="${WORK_DIR}/missing-vex.json" PATH="${WORK_DIR}/bin:${PATH}" \
-    bash "${TOOL}" scan "${plan}" 0 2 "${WORK_DIR}/scans-novex" >/dev/null 2>&1; then
-    fail "scan-fails-on-a-missing-vex-document"
-fi
-[[ -e "${GRYPE_LOG}" ]] && fail "scan-scans-nothing-without-its-vex-document"
 
 # select: a recipe gets the results of its own manifests only.
 mkdir -p "${WORK_DIR}/all"

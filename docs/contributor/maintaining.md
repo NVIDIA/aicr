@@ -581,7 +581,7 @@ The workflow has three jobs:
    - Two leaves get special handling. A leaf whose criteria are all `any`, today only `monitoring-hpa`, is skipped and named in the job log: no query selects it alone, and every recipe already applies it. `h100-gke-cos-training-kubeflow` gets a placeholder `--gke-tcpxo-interfaces` mapping, the one the recipe-overlays chainsaw test uses, because its recipe fails closed without one and the mapping changes no image.
    - A leaf whose criteria resolve to a recipe that does not apply it, or that fails to resolve or to assess, is listed in `inventory/failures.txt`, and the job goes on with the rest.
    - `aicr assess` without scans lists each recipe's images. `tools/recipe-image-scan plan` then plans one scan for each distinct platform manifest the recipes need, so an image that several recipes deploy is scanned once.
-2. **Scan.** Twelve shards run grype, at the version `.settings.yaml` pins, over the plan. Each scan applies the committed `.openvex.json`. A matrix of one job per image would pass the 256-job limit. A scan that fails is listed in the summary, and its image platform counts as unscanned.
+2. **Scan.** Twelve shards run grype, at the version `.settings.yaml` pins, over the plan. A matrix of one job per image would pass the 256-job limit. A scan that fails is listed in the summary, and its image platform counts as unscanned.
 3. **Assess.** It runs `aicr assess --scan-results --min-severity medium` for each recipe, against that recipe's own scans. `--digests-from` points at the recipe's inventory report, so a tag that moves or fails to resolve again between the jobs keeps the digest that was planned and scanned.
    - The summary has one row per recipe, with coverage and unsuppressed Critical, High and Medium finding counts summed over the matched scans. Lower severities are left out as noise, though each scan's `counts` still cover every severity.
    - A catalog line follows the rows. It counts each manifest once across recipes, and each unsuppressed advisory once at the highest severity any report gives it.
@@ -589,7 +589,7 @@ The workflow has three jobs:
 
 The `recipe-image-inventory` artifact holds the generated recipes, the inventory reports, `inventory/failures.txt` and the plan. The `recipe-image-assessments` artifact holds the `ImageAssessment` reports.
 
-Registries are read anonymously, so an image in a private registry, such as the EKS EFA plugin in ECR, is reported unresolved. The workflow writes no VEX and caches no scans: every run scans every planned manifest.
+Registries are read anonymously, so an image in a private registry, such as the EKS EFA plugin in ECR, is reported unresolved. The workflow applies no VEX and writes none. `.openvex.json` covers AICR's own images, and grype matches a bare `pkg:oci/<name>` product to any repository with that name, so applying it to upstream images could hide a finding in an unrelated image. It caches no scans: every run scans every planned manifest.
 
 ## PR Approval Reminder
 

@@ -24,10 +24,11 @@
 #    each digest publishes. tools/recipe-image-scan plans one scan per distinct
 #    platform manifest across the recipes. A leaf that fails is recorded and
 #    the rest go on.
-# 2. scan: a fixed number of shards run grype over the plan, applying the
-#    committed .openvex.json. A matrix of one job per image would pass the
-#    256-job limit; a failed scan is recorded and the image platform counts as
-#    unscanned.
+# 2. scan: a fixed number of shards run grype over the plan. A matrix of one
+#    job per image would pass the 256-job limit; a failed scan is recorded and
+#    the image platform counts as unscanned. No VEX is applied: .openvex.json
+#    covers AICR's own images, and grype matches a bare pkg:oci/<name> product
+#    to any repository with that name.
 # 3. assess: run `aicr assess --scan-results --min-severity medium` per recipe
 #    and summarize coverage and Critical, High and Medium finding counts.
 #    --digests-from reuses the inventory's digests, so a tag that moves or fails
@@ -157,7 +158,6 @@ jobs:
       - name: Scan this shard's platform manifests
         env:
           SHARD: ${{ matrix.shard }}
-          SCAN_VEX: .openvex.json
         run: bash tools/recipe-image-scan scan plan.jsonl "${SHARD}" 12 scans
       - name: Upload the scan results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
