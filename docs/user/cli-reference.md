@@ -4068,7 +4068,7 @@ use may pull the image, it needs a digest like any other.
 **Scan results.** Each file is one Grype JSON result (`grype <image> -o json`)
 for one image platform. `--scan-results` takes files and directories; a
 directory's `*.json` files are read in name order, without descending. A file
-is refused when it exceeds 128 MiB, does not decode, scans anything but a
+is refused when it exceeds 512 MiB, does not decode, scans anything but a
 container image, or names no image digest. A scan matches every recipe image
 whose index or platform manifest digest it records. A scan that matches none
 of them is matched to an image without a digest whose reference it was given,

@@ -29,7 +29,7 @@ const (
 // of results one assessment reads, and the size of an earlier assessment it
 // reuses digests from.
 const (
-	ScanResultBytes      = 128 << 20
+	ScanResultBytes      = 512 << 20
 	ScanResultFiles      = 10000
 	ImageAssessmentBytes = 128 << 20
 )
