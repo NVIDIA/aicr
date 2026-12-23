@@ -1165,6 +1165,35 @@ func TestDiscover_ReadsPastYAMLAliasLimitWithNotice(t *testing.T) {
 	}
 }
 
+// The full read of 40 levels would take hours, so Discover returns only if the
+// read stops when the context ends.
+func TestDiscover_StopsReadingPastYAMLAliasLimitWithContext(t *testing.T) {
+	const manifestPath = "components/app/manifests/app.yaml"
+	tests := []struct {
+		name     string
+		rendered []byte
+		manifest []byte
+	}{
+		{name: "in the chart render", rendered: mirrorAliasFanOut(40)},
+		{name: "in a manifest", manifest: mirrorAliasFanOut(40)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			previous := warnDeprecated
+			warnDeprecated = func(deprecation.Notice) { cancel() }
+			t.Cleanup(func() { warnDeprecated = previous })
+
+			rec, renderer := aliasDiscoveryRecipe(manifestPath, tt.rendered, tt.manifest)
+			_, err := NewLister(WithHelmRenderer(renderer)).Discover(ctx, rec)
+			if !stderrors.Is(err, context.Canceled) {
+				t.Errorf("Discover() error = %v, want context.Canceled", err)
+			}
+		})
+	}
+}
+
 func TestDiscover_PropagatesManifestReadCancellation(t *testing.T) {
 	const manifestPath = "components/test/manifests/canceled.yaml"
 	ctx, cancel := context.WithCancel(context.Background())

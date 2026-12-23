@@ -347,7 +347,7 @@ func (l *Lister) DiscoverComponent(
 		} else {
 			renders = append(renders, rendered)
 			set, extractErr := bom.ExtractImageSetFromYAML(rendered,
-				warnPastAliasLimit(logKeyComponent, compRef.Name))
+				warnPastAliasLimit(gctx, logKeyComponent, compRef.Name))
 			if extractErr != nil {
 				if refusal := extractionRefusal(extractErr); refusal != "" {
 					return nil, errors.WrapWithContext(
@@ -464,7 +464,7 @@ func extractManifestImages(
 		return acc, nil
 	}
 	set, extractErr := bom.ExtractImageSetFromYAML(content,
-		warnPastAliasLimit(logKeyComponent, compName, "path", mPath))
+		warnPastAliasLimit(ctx, logKeyComponent, compName, "path", mPath))
 	if extractErr != nil {
 		if refusal := extractionRefusal(extractErr); refusal != "" {
 			return acc, errors.WrapWithContext(
@@ -518,11 +518,11 @@ var aliasLimitNotice = deprecation.Notice{
 }
 
 // warnPastAliasLimit returns the option with which discovery reads a chart
-// render or manifest past defaults.ImageWalkAliasNodeLimit through v1.x. It
-// logs a warning with attrs for each such document, and aliasLimitNotice once
-// per process.
-func warnPastAliasLimit(attrs ...any) bom.ExtractOption {
-	return bom.WithAliasLimitWarning(func(err error) {
+// render or manifest past defaults.ImageWalkAliasNodeLimit through v1.x, until
+// ctx ends. It logs a warning with attrs for each such document, and
+// aliasLimitNotice once per process.
+func warnPastAliasLimit(ctx context.Context, attrs ...any) bom.ExtractOption {
+	return bom.WithAliasLimitWarning(ctx, func(err error) {
 		slog.Warn("YAML aliases pass the image walk's limit, reading them in full",
 			append(attrs, "error", err)...)
 		warnDeprecated(aliasLimitNotice)

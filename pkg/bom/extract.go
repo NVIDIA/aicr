@@ -17,6 +17,7 @@ package bom
 import (
 	"bytes"
 	"cmp"
+	"context"
 
 	// go-digest rejects a sha256, sha384 or sha512 digest unless its hash is
 	// linked, so linking them here keeps acceptance the same in every binary.
@@ -336,18 +337,19 @@ func ExtractImageSetFromYAML(data []byte, opts ...ExtractOption) (ImageSet, erro
 	for _, opt := range opts {
 		opt(&o)
 	}
-	set, err := extractImageSet(data, yamlalias.New(yamlalias.WithMaxAliasedNodes(defaults.ImageWalkAliasNodeLimit)))
+	set, err := extractImageSet(o.ctx, data, yamlalias.New(yamlalias.WithMaxAliasedNodes(defaults.ImageWalkAliasNodeLimit)))
 	if o.aliasLimitWarning == nil || !IsYAMLAliasLimitExceeded(err) {
 		return set, err
 	}
 	o.aliasLimitWarning(err)
-	return extractImageSet(data, yamlalias.New())
+	return extractImageSet(o.ctx, data, yamlalias.New())
 }
 
 // ExtractOption sets an option of ExtractImageSetFromYAML.
 type ExtractOption func(*extractOptions)
 
 type extractOptions struct {
+	ctx               context.Context
 	aliasLimitWarning func(error)
 }
 
@@ -355,14 +357,15 @@ type extractOptions struct {
 // lead past defaults.ImageWalkAliasNodeLimit nodes in full. It calls warn
 // once, with the error it would otherwise return, and walks data again with no
 // limit, so nested aliases can make the walk take time exponential in the size
-// of data. A cycle still returns an error.
-func WithAliasLimitWarning(warn func(error)) ExtractOption {
-	return func(o *extractOptions) { o.aliasLimitWarning = warn }
+// of data. A cycle still returns an error. When ctx ends, the walk stops and
+// returns an ErrCodeCanceled or ErrCodeTimeout error that wraps ctx's error.
+func WithAliasLimitWarning(ctx context.Context, warn func(error)) ExtractOption {
+	return func(o *extractOptions) { o.ctx, o.aliasLimitWarning = ctx, warn }
 }
 
 // extractImageSet is ExtractImageSetFromYAML with aliases, the guard shared
-// with the walks of YAML embedded in data.
-func extractImageSet(data []byte, aliases *yamlalias.Guard) (ImageSet, error) {
+// with the walks of YAML embedded in data. A nil ctx never ends the walk.
+func extractImageSet(ctx context.Context, data []byte, aliases *yamlalias.Guard) (ImageSet, error) {
 	data = stripHelmTemplates(data)
 	x := &extraction{
 		seen:       map[string]struct{}{},
@@ -370,6 +373,7 @@ func extractImageSet(data []byte, aliases *yamlalias.Guard) (ImageSet, error) {
 		containers: map[*yaml.Node]*containerFields{},
 		scanned:    map[*yaml.Node]bool{},
 		aliases:    aliases,
+		ctx:        ctx,
 	}
 	err := EachYAMLDocument(data, func(node *yaml.Node) error {
 		x.kind = documentKind(node)
@@ -432,6 +436,7 @@ type extraction struct {
 	containers map[*yaml.Node]*containerFields
 	scanned    map[*yaml.Node]bool
 	aliases    *yamlalias.Guard
+	ctx        context.Context
 }
 
 // aliasCycleError reports an alias the walk reaches inside the node it refers
@@ -600,6 +605,9 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 	if n == nil {
 		return nil
 	}
+	if x.ctx != nil && x.ctx.Err() != nil {
+		return errors.WrapCtxErr(x.ctx.Err(), errors.ErrCodeTimeout, "image walk stopped")
+	}
 	// The guard has only an aliased-node bound, so Enter refuses nothing else.
 	if x.aliases.Enter() != yamlalias.Within {
 		return errors.Wrap(errors.ErrCodeInvalidRequest, "runaway YAML aliases",
@@ -733,8 +741,11 @@ func walkEmbeddedYAMLScalar(n *yaml.Node, x *extraction) error {
 		return nil
 	}
 	x.scanned[n] = true
-	set, err := extractImageSet([]byte(n.Value), x.aliases)
+	set, err := extractImageSet(x.ctx, []byte(n.Value), x.aliases)
 	if err != nil {
+		if x.ctx != nil && x.ctx.Err() != nil {
+			return err
+		}
 		if !IsInvalidStructuredImageDescriptor(err) && !IsYAMLAliasCycle(err) && !IsYAMLAliasLimitExceeded(err) {
 			return nil
 		}

@@ -15,6 +15,8 @@
 package bom
 
 import (
+	"cmp"
+	"context"
 	stderrors "errors"
 	"fmt"
 	"os"
@@ -1414,7 +1416,7 @@ func TestExtractImageSetFromYAML_WithAliasLimitWarning(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var warns []error
-			set, err := ExtractImageSetFromYAML([]byte(tt.in), WithAliasLimitWarning(func(err error) {
+			set, err := ExtractImageSetFromYAML([]byte(tt.in), WithAliasLimitWarning(t.Context(), func(err error) {
 				warns = append(warns, err)
 			}))
 			if len(warns) != tt.wantWarns {
@@ -1433,6 +1435,67 @@ func TestExtractImageSetFromYAML_WithAliasLimitWarning(t *testing.T) {
 			}
 			if !reflect.DeepEqual(set.Images, tt.want) {
 				t.Errorf("ExtractImageSetFromYAML() images = %v, want %v", set.Images, tt.want)
+			}
+		})
+	}
+}
+
+// endsAfter is a context whose Err reports context.Canceled once armed and
+// asked n more times.
+type endsAfter struct {
+	context.Context
+	armed bool
+	n     int
+}
+
+func (c *endsAfter) Err() error {
+	if !c.armed {
+		return nil
+	}
+	if c.n == 0 {
+		return context.Canceled
+	}
+	c.n--
+	return nil
+}
+
+// The full read of 40 levels would take hours, so these return only if the
+// walk stops when its context ends.
+func TestExtractImageSetFromYAML_WithAliasLimitWarningStopsWithContext(t *testing.T) {
+	expired, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	tests := []struct {
+		name      string
+		in        string
+		ctx       context.Context
+		wantWarns int
+		wantCode  errors.ErrorCode
+		wantCause error
+	}{
+		{name: "canceled during the full read", in: aliasFanOut(40, ""),
+			wantWarns: 1, wantCode: errors.ErrCodeCanceled, wantCause: context.Canceled},
+		{name: "canceled during the full read of embedded YAML",
+			in:        "kind: ConfigMap\ndata:\n  config.yaml: |\n" + aliasFanOut(40, "    "),
+			wantWarns: 1, wantCode: errors.ErrCodeCanceled, wantCause: context.Canceled},
+		{name: "past its deadline", in: aliasFanOut(40, ""), ctx: expired,
+			wantCode: errors.ErrCodeTimeout, wantCause: context.DeadlineExceeded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// The walk passes the document's first nodes before it ends.
+			ends := &endsAfter{Context: t.Context(), n: 50}
+			ctx := cmp.Or[context.Context](tt.ctx, ends)
+			warns := 0
+			_, err := ExtractImageSetFromYAML([]byte(tt.in), WithAliasLimitWarning(ctx, func(error) {
+				warns++
+				ends.armed = true
+			}))
+			if warns != tt.wantWarns {
+				t.Errorf("warned %d times, want %d", warns, tt.wantWarns)
+			}
+			errorstest.WantReportedCode(t, err, tt.wantCode)
+			if !stderrors.Is(err, tt.wantCause) {
+				t.Errorf("error %v does not wrap %v", err, tt.wantCause)
 			}
 		})
 	}
