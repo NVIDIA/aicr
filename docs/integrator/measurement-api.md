@@ -759,7 +759,7 @@ high-cardinality keys keep only a collapsed summary) and as the legacy folded `d
 type: NodeTopology
 subtypes:
   - subtype: summary
-    data: {node-count: 8, taint-count: 1, label-count: 3, group-count: 2}
+    data: {node-count: 8, taint-count: 0, label-count: 4, group-count: 3}
   - subtype: label
     items:
       # The folded key is this reading's alone, so the names are not repeated.
@@ -767,28 +767,33 @@ subtypes:
           key: nvidia.com/gpu.product
           value: NVIDIA-H100-80GB-HBM3
         data:
-          node-count: 4
+          node-count: 8
           node-list-ref: nvidia.com/gpu.product
           truncated: true
-          groups: g-3a7f9c12e4b0
+          groups: g-096b9c12ad03,g-0f5af43e8e89,g-466f5d8712f7
+      - context: {key: zone, value: us-east}
+        data: {node-count: 3, node-list-ref: zone.us-east, truncated: false, groups: g-0f5af43e8e89}
       # Two readings fold onto "zone.us-west" — the label "zone" with value
       # "us-west", and a label literally named "zone.us-west" — so neither can
       # reference it and both carry their own names.
       - context: {key: zone, value: us-west}
-        data: {node-count: 1, node-list: gpu-node-01, truncated: false, groups: g-3a7f9c12e4b0}
+        data: {node-count: 4, node-list: "gpu-node-01,gpu-node-02,gpu-node-03,gpu-node-04", truncated: false, groups: g-096b9c12ad03}
       - context: {key: zone.us-west, value: "true"}
-        data: {node-count: 2, node-list: "gpu-node-01,gpu-node-02", truncated: false, groups: g-81d2e6a4c9f3}
+        data: {node-count: 1, node-list: gpu-node-05, truncated: false, groups: g-466f5d8712f7}
     data:
-      nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3|gpu-node-01,gpu-node-02 (+2 more)
-      zone.us-west: true|gpu-node-01,gpu-node-02
+      nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3|gpu-node-01,gpu-node-02,gpu-node-03,gpu-node-04,gpu-node-05 (+3 more)
+      zone.us-east: us-east|gpu-node-06,gpu-node-07,gpu-node-08
+      zone.us-west: us-west|gpu-node-01,gpu-node-02,gpu-node-03,gpu-node-04
   - subtype: group
     data:
-      nodes: "gpu-node-01,gpu-node-02,..."
+      nodes: "gpu-node-01,gpu-node-02,gpu-node-03,gpu-node-04,gpu-node-05,gpu-node-06,gpu-node-07,gpu-node-08"
     items:
-      - context: {id: g-3a7f9c12e4b0}
+      - context: {id: g-096b9c12ad03}
         data: {node-count: 4, sample-nodes: "gpu-node-01,gpu-node-02,gpu-node-03,gpu-node-04"}
-      - context: {id: g-81d2e6a4c9f3}
-        data: {node-count: 4, sample-nodes: "gpu-node-05,gpu-node-06,gpu-node-07,gpu-node-08"}
+      - context: {id: g-0f5af43e8e89}
+        data: {node-count: 3, sample-nodes: "gpu-node-06,gpu-node-07,gpu-node-08"}
+      - context: {id: g-466f5d8712f7}
+        data: {node-count: 1, sample-nodes: gpu-node-05}
 ```
 
 | Field | Where | Required | Meaning |
@@ -889,7 +894,10 @@ every group that carries it):
 
    Consumers fail closed on collapsed keys: `NodeTopology.gpu-nodes.label`
    rejects both positive and negated (`!key`) selectors targeting a collapsed
-   key, and `pkg/fingerprint` treats a collapsed key as unknown.
+   key, generic constraint evaluation of a scalar path on a collapsed label
+   key fails with `INVALID_REQUEST` instead of treating the key as absent
+   (which would exclude the constraint gracefully), and `pkg/fingerprint`
+   treats a collapsed key as unknown.
 
 2. **Stable node groups.** Nodes sharing identical non-collapsed labels and
    taints are partitioned into groups identified by a deterministic SHA-256

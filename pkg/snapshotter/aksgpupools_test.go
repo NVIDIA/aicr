@@ -418,6 +418,45 @@ func TestWriteSnapshotConfigMapKeepsSizeCheckCode(t *testing.T) {
 	}
 }
 
+// TestWriteSnapshotConfigMapInPodSizeHint pins that the local-agent-mode hint
+// is added only to an oversized snapshot write from inside the agent pod, and
+// that the shared ConfigMap writer keeps a caller-neutral message.
+func TestWriteSnapshotConfigMapInPodSizeHint(t *testing.T) {
+	big := strings.Repeat("x", 2*1024*1024)
+	doc := "kind: Snapshot\napiVersion: aicr.run/v1\nmeasurements:\n  - type: NodeTopology\n    subtypes:\n      - subtype: label\n        data:\n          huge: " + big + "\n"
+	const hint = "on a GPU node of the target cluster"
+	for _, tc := range []struct {
+		name     string
+		inPod    bool
+		wantHint bool
+	}{
+		{"in the agent pod", true, true},
+		{"outside the cluster", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.inPod {
+				t.Setenv("KUBERNETES_SERVICE_HOST", "10.0.0.1")
+			} else {
+				t.Setenv("KUBERNETES_SERVICE_HOST", "")
+			}
+			err := writeSnapshotConfigMap(t.Context(), "cm://ns/name", "/nonexistent/kubeconfig", []byte(doc), serializer.FormatYAML)
+			if err == nil {
+				t.Fatal("writeSnapshotConfigMap(oversized) = nil, want size error")
+			}
+			var structured *errors.StructuredError
+			if !stderrors.As(err, &structured) || structured.Code != errors.ErrCodeInvalidRequest {
+				t.Fatalf("error = %v, want ErrCodeInvalidRequest", err)
+			}
+			if got := strings.Contains(err.Error(), hint); got != tc.wantHint {
+				t.Errorf("hint present = %v, want %v (error: %v)", got, tc.wantHint, err)
+			}
+			if !strings.Contains(err.Error(), "write the output to a file instead of a ConfigMap") {
+				t.Errorf("error = %v, want the caller-neutral file remedy", err)
+			}
+		})
+	}
+}
+
 // TestRawSnapshotDocRoundTrip pins the header/marshal contract of the
 // generic-document wrapper the ConfigMap rewrite serializes through: kind
 // and string metadata must come from the document itself (version-skew

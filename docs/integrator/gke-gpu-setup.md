@@ -103,7 +103,7 @@ combination is deterministic:
 | all GPU nodes `gke-no-default-nvidia-gpu-device-plugin=true` | ❌ fails closed: constraint expects no labeled GPU node | ✅ resolves (still subject to the pool-creation check below) |
 | mixed (some labeled, some not) | ❌ fails closed naming the observed state | ❌ fails closed |
 | no identifiable GPU nodes (nothing carries `cloud.google.com/gke-accelerator`) | ❌ fails closed: empty GPU-node set | ❌ same |
-| truncated reading, only in snapshots without a NodeTopology `group` subtype (`--max-nodes-per-entry` actually cut a participating label reading) | ❌ fails closed — a truncated node list cannot prove set membership; recapture with a cap larger than the node count, or with the default, which caps lists at 5 (a cap larger than the node count truncates nothing and validates normally) | ❌ same |
+| truncated reading, only in snapshots without a NodeTopology `group` subtype (`--max-nodes-per-entry` actually cut a participating label reading) | ❌ fails closed — a truncated node list cannot prove set membership; recapture with a current aicr, whose snapshots are decided from node groups | ❌ same |
 | collapsed label key or inconsistent groups, only in snapshots with a `group` subtype (a participating label key has more than 64 distinct values, or group references are missing or disagree with the recorded node counts) | ❌ fails closed | ❌ same |
 
 A wrong selection can never silently produce a mismatched recipe — the error

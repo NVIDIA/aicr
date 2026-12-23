@@ -989,3 +989,25 @@ func TestCollectPinsCollapsedMinMaxSampleCapTaintGroupsAndGoldenID(t *testing.T)
 		}
 	})
 }
+
+// TestAssignGroupIDsPrefixCollision pins that two signatures sharing a 12-hex
+// prefix both get the full 64-hex ID, while a signature with a unique prefix
+// keeps the short ID.
+func TestAssignGroupIDsPrefixCollision(t *testing.T) {
+	t.Parallel()
+
+	shared := "0123456789ab"
+	a := shared + strings.Repeat("a", 52)
+	b := shared + strings.Repeat("b", 52)
+	c := "fedcba987654" + strings.Repeat("c", 52)
+	ids := assignGroupIDs(map[string]string{"sig-a": a, "sig-b": b, "sig-c": c})
+	if ids["sig-a"] != "g-"+a {
+		t.Errorf("sig-a ID = %q, want full hash %q", ids["sig-a"], "g-"+a)
+	}
+	if ids["sig-b"] != "g-"+b {
+		t.Errorf("sig-b ID = %q, want full hash %q", ids["sig-b"], "g-"+b)
+	}
+	if ids["sig-c"] != "g-fedcba987654" {
+		t.Errorf("sig-c ID = %q, want short prefix g-fedcba987654", ids["sig-c"])
+	}
+}

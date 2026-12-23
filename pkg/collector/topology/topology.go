@@ -255,6 +255,25 @@ func partitionLabels(
 	return normal, collapsed, collapsedKeys
 }
 
+// assignGroupIDs maps each group signature to its ID: "g-" plus the first
+// groupIDPrefixLen hex characters of its hash, or "g-" plus the full hash for
+// every signature whose prefix is shared with a different signature.
+func assignGroupIDs(sigHash map[string]string) map[string]string {
+	prefixCount := make(map[string]int, len(sigHash))
+	for _, full := range sigHash {
+		prefixCount[full[:groupIDPrefixLen]]++
+	}
+	ids := make(map[string]string, len(sigHash))
+	for sig, full := range sigHash {
+		if prefixCount[full[:groupIDPrefixLen]] > 1 {
+			ids[sig] = "g-" + full
+			continue
+		}
+		ids[sig] = "g-" + full[:groupIDPrefixLen]
+	}
+	return ids
+}
+
 // buildNodeGroups partitions nodes into groups sharing identical low-cardinality
 // labels and taints, assigning each group a deterministic hash-based ID.
 func buildNodeGroups(nodes []nodeSnapshot, collapsedKeys map[string]bool) ([]nodeGroup, map[string]string) {
@@ -264,34 +283,22 @@ func buildNodeGroups(nodes []nodeSnapshot, collapsedKeys map[string]bool) ([]nod
 
 	bySig := make(map[string][]string)
 	sigHash := make(map[string]string)
-	prefixOwners := make(map[string]string)
 
 	for _, n := range nodes {
 		sig := nodeSignature(n, collapsedKeys)
 		bySig[sig] = append(bySig[sig], n.name)
 		if _, ok := sigHash[sig]; !ok {
 			sum := sha256.Sum256([]byte(sig))
-			full := hex.EncodeToString(sum[:])
-			sigHash[sig] = full
-			prefix := full[:groupIDPrefixLen]
-			if prev, exists := prefixOwners[prefix]; exists && prev != sig {
-				prefixOwners[prefix] = "" // collision: use full hash
-			} else if !exists {
-				prefixOwners[prefix] = sig
-			}
+			sigHash[sig] = hex.EncodeToString(sum[:])
 		}
 	}
 
+	groupIDs := assignGroupIDs(sigHash)
 	groups := make([]nodeGroup, 0, len(bySig))
 	nodeToGroup := make(map[string]string, len(nodes))
 	for sig, memberNodes := range bySig {
 		sort.Strings(memberNodes)
-		full := sigHash[sig]
-		prefix := full[:groupIDPrefixLen]
-		id := "g-" + prefix
-		if prefixOwners[prefix] == "" {
-			id = "g-" + full
-		}
+		id := groupIDs[sig]
 		groups = append(groups, nodeGroup{id: id, nodes: memberNodes})
 		for _, name := range memberNodes {
 			nodeToGroup[name] = id

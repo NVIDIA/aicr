@@ -1310,9 +1310,31 @@ func writeSnapshotConfigMap(ctx context.Context, uri, kubeconfig string, snapsho
 	}
 	writer := serializer.NewConfigMapWriterWithKubeconfig(namespace, name, kubeconfig, format)
 	if err := writer.Serialize(ctx, payload); err != nil {
-		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to write snapshot ConfigMap")
+		err = errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to write snapshot ConfigMap")
+		return withInPodSnapshotSizeHint(err)
 	}
 	return nil
+}
+
+// withInPodSnapshotSizeHint adds snapshot-specific advice to the size check's
+// error when the write runs inside the agent pod. The shared ConfigMap writer
+// serves every cm:// output, so its own message stays caller-neutral. Local
+// agent mode records GPU, OS and SystemD readings from the host that runs it,
+// so it must run on a GPU node of the target cluster.
+func withInPodSnapshotSizeHint(err error) error {
+	var structured *errors.StructuredError
+	if os.Getenv("KUBERNETES_SERVICE_HOST") == "" || !stderrors.As(err, &structured) {
+		return err
+	}
+	if structured.Code != errors.ErrCodeInvalidRequest ||
+		!strings.Contains(structured.Message, "exceeding the Kubernetes ConfigMap limit") {
+
+		return err
+	}
+	hinted := *structured
+	hinted.Message += "; in Job mode the snapshot is always staged in a ConfigMap, so rerun in local agent mode " +
+		"(AICR_AGENT_MODE=true aicr snapshot -o <path>) on a GPU node of the target cluster to write a file"
+	return &hinted
 }
 
 // configMapPayload picks what the ConfigMap writer serializes.

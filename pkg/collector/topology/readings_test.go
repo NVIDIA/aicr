@@ -1108,3 +1108,50 @@ func TestDecoderRejections(t *testing.T) {
 		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "is not a boolean")
 	})
 }
+
+// TestLabelReadingsLiteralReadingOnCollapsedKeyName pins that a collapsed
+// summary is left out of the fold counts. A literal label named like the
+// collapsed key ("rack.zone") references its own data entry "rack.zone"; if
+// the collapsed item were counted as folding onto that name, the reference
+// would be rejected as shared.
+func TestLabelReadingsLiteralReadingOnCollapsedKeyName(t *testing.T) {
+	t.Parallel()
+
+	st := &measurement.Subtype{
+		Name: "label",
+		Data: map[string]measurement.Reading{
+			"rack.zone": measurement.Str("true|gpu-a,gpu-b"),
+		},
+		Items: []measurement.ItemEntry{
+			{
+				Context: map[string]string{"key": "rack.zone"},
+				Data: map[string]measurement.Reading{
+					"collapsed":           measurement.Bool(true),
+					"node-count":          measurement.Int(65),
+					"distinct-values":     measurement.Int(65),
+					"min-nodes-per-value": measurement.Int(1),
+					"max-nodes-per-value": measurement.Int(1),
+				},
+			},
+			{
+				Context: map[string]string{"key": "rack.zone", "value": "true"},
+				Data: map[string]measurement.Reading{
+					"node-count":    measurement.Int(2),
+					"node-list-ref": measurement.Str("rack.zone"),
+					"truncated":     measurement.Bool(false),
+				},
+			},
+		},
+	}
+	got, err := LabelReadings(st)
+	if err != nil {
+		t.Fatalf("LabelReadings() error = %v, want the literal reading to decode", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("len(readings) = %d, want 2", len(got))
+	}
+	lit := got[1]
+	if lit.Collapsed || lit.Key != "rack.zone" || lit.NodeCount != 2 || strings.Join(lit.Nodes, ",") != "gpu-a,gpu-b" {
+		t.Errorf("literal reading = %+v, want key rack.zone with nodes gpu-a,gpu-b", lit)
+	}
+}

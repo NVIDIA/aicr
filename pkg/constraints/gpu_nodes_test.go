@@ -1690,3 +1690,52 @@ func TestEvaluateGPUNodesLabel_GroupFailClosedCases(t *testing.T) {
 		errorstest.WantError(t, res.Error, errors.ErrCodeInvalidRequest, "collapsed")
 	})
 }
+
+// TestEvaluateGPUNodesLabel_DuplicateGroupIDCountedOnce pins that a reading
+// listing the same group ID twice counts that group's nodes once. Counting it
+// twice would make the group sum disagree with the reading's node-count and
+// reject a snapshot whose membership is otherwise consistent.
+func TestEvaluateGPUNodesLabel_DuplicateGroupIDCountedOnce(t *testing.T) {
+	t.Parallel()
+
+	node := func(name string, labels map[string]string) *corev1.Node {
+		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}
+	}
+	objects := []runtime.Object{
+		node("gpu-a", map[string]string{"cloud.google.com/gke-accelerator": "nvidia-h100-80gb", optOutLabel: "true"}),
+		node("gpu-b", map[string]string{"cloud.google.com/gke-accelerator": "nvidia-h100-80gb", optOutLabel: "true"}),
+	}
+	m, err := (&topology.Collector{ClientSet: fake.NewClientset(objects...)}).Collect(context.Background())
+	if err != nil {
+		t.Fatalf("Collect() failed: %v", err)
+	}
+	snap := &snapshotter.Snapshot{Measurements: []*measurement.Measurement{providerMeasurement("gke"), m}}
+	c := recipe.Constraint{Name: GPUNodesLabelConstraintName, Value: optOutLabel + "=true"}
+	if res := Evaluate(c, snap); res.Error != nil || !res.Passed {
+		t.Fatalf("baseline evaluation: passed=%v err=%v", res.Passed, res.Error)
+	}
+
+	duplicated := 0
+	for i := range m.Subtypes {
+		st := &m.Subtypes[i]
+		if st.Name != "label" {
+			continue
+		}
+		for j := range st.Items {
+			if g, ok := st.Items[j].Data["groups"]; ok {
+				st.Items[j].Data["groups"] = measurement.Str(g.String() + "," + strings.Split(g.String(), ",")[0])
+				duplicated++
+			}
+		}
+	}
+	if duplicated == 0 {
+		t.Fatal("collector output has no groups field to duplicate")
+	}
+	res := Evaluate(c, snap)
+	if res.Error != nil {
+		t.Fatalf("duplicate group ID rejected: %v", res.Error)
+	}
+	if !res.Passed {
+		t.Errorf("Passed = false, want true (actual=%q)", res.Actual)
+	}
+}
