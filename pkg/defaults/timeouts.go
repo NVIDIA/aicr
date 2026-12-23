@@ -1334,6 +1334,14 @@ const (
 	// from an OCI registry or a GitOps clone alongside the record naming it.
 	MaxBundleValuesBytes int64 = 1 * 1024 * 1024 // 1 MiB
 
+	// MaxBundleManifestAliasedNodes caps the YAML nodes that a walk of one
+	// rendered manifest read back out of a bundle reaches through aliases,
+	// across all of its documents. No manifest a component ships uses an
+	// anchor, and the heaviest anchor use in the repository reaches about
+	// 200 nodes. The cap is some 500 times that, so it stops only alias
+	// fan-out, where a few hundred bytes reach millions of nodes.
+	MaxBundleManifestAliasedNodes = 100_000
+
 	// MaxManifestFileBytes caps the size of an in-bundle manifest.json
 	// file read by the verifier. A manifest entry is ~150 bytes (path +
 	// size + sha256); 1 MiB allows ~6k entries — well above any realistic
