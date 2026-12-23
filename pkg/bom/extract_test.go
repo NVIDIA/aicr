@@ -1393,6 +1393,8 @@ func TestExtractImageSetFromYAML_AliasNodeLimit(t *testing.T) {
 
 func TestExtractImageSetFromYAML_WithAliasLimitWarning(t *testing.T) {
 	limit := defaults.ImageWalkAliasNodeLimit
+	// The walk passes the limit before it reaches the key after.
+	const after = "after: {image: example.com/b:1}\n"
 	tests := []struct {
 		name      string
 		in        string
@@ -1401,10 +1403,11 @@ func TestExtractImageSetFromYAML_WithAliasLimitWarning(t *testing.T) {
 		wantCycle bool
 	}{
 		{name: "under the limit", in: aliasList(limit, ""), want: []string{"example.com/a:1"}},
-		{name: "past the limit", in: aliasFanOut(16, ""), want: []string{"example.com/a:1"}, wantWarns: 1},
+		{name: "past the limit", in: aliasFanOut(16, "") + after,
+			want: []string{"example.com/a:1", "example.com/b:1"}, wantWarns: 1},
 		{name: "past the limit inside embedded YAML",
-			in:   "kind: ConfigMap\ndata:\n  config.yaml: |\n" + aliasFanOut(16, "    "),
-			want: []string{"example.com/a:1"}, wantWarns: 1},
+			in:   "kind: ConfigMap\ndata:\n  config.yaml: |\n" + aliasFanOut(16, "    ") + "    " + after,
+			want: []string{"example.com/a:1", "example.com/b:1"}, wantWarns: 1},
 		{name: "a cycle past the limit", in: aliasFanOut(16, "") + "loop: &l [*l]\n",
 			wantWarns: 1, wantCycle: true},
 	}

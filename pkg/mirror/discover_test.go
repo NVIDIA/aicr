@@ -1133,13 +1133,15 @@ func TestDiscover_RejectsCyclicYAMLAlias(t *testing.T) {
 // in full, with the deprecation notice.
 func TestDiscover_ReadsPastYAMLAliasLimitWithNotice(t *testing.T) {
 	const manifestPath = "components/app/manifests/app.yaml"
+	// The walk passes the limit before it reaches the key after.
+	doc := append(mirrorAliasFanOut(16), "after: {image: nvcr.io/nvidia/after:v1}\n"...)
 	tests := []struct {
 		name     string
 		rendered []byte
 		manifest []byte
 	}{
-		{name: "in the chart render", rendered: mirrorAliasFanOut(16)},
-		{name: "in a manifest", manifest: mirrorAliasFanOut(16)},
+		{name: "in the chart render", rendered: doc},
+		{name: "in a manifest", manifest: doc},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1153,7 +1155,7 @@ func TestDiscover_ReadsPastYAMLAliasLimitWithNotice(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Discover() error = %v", err)
 			}
-			if want := []string{"nvcr.io/nvidia/app:v1"}; !slices.Equal(list.Images, want) {
+			if want := []string{"nvcr.io/nvidia/after:v1", "nvcr.io/nvidia/app:v1"}; !slices.Equal(list.Images, want) {
 				t.Errorf("Images = %v, want %v", list.Images, want)
 			}
 			if len(notices) != 1 || notices[0].Subject != aliasLimitNotice.Subject || notices[0].RemovedIn != "v2.0.0" {
