@@ -15,10 +15,18 @@
 
 # Plans, shards and summarizes the Recipe Image Scan workflow (#1473).
 #
+#   recipe-image-scan leaves <list-file>
 #   recipe-image-scan plan <inventory-dir> <plan-file>
 #   recipe-image-scan scan <plan-file> <shard> <shards> <out-dir>
 #   recipe-image-scan select <plan-file> <recipe> <scans-dir> <out-dir>
 #   recipe-image-scan summary <reports-dir> [failures-file...]
+#
+# leaves reads `aicr recipe list --format json` and prints, sorted by name, one
+# <name>|<flags> line per leaf overlay, for `aicr recipe <flags>`. Each criterion
+# becomes --<key> <value>; a value of any is left out. A leaf whose criteria are
+# all any is skipped: no query selects it alone, and every query applies it.
+# A name, key or value other than [A-Za-z0-9._-] fails the command, because the
+# flags are word-split.
 #
 # plan reads every <recipe>.json ImageAssessment in inventory-dir, as
 # `aicr assess --format json` writes it, and writes one JSON line per manifest
@@ -43,6 +51,32 @@ set -euo pipefail
 die() {
     echo "recipe-image-scan: $*" >&2
     exit 2
+}
+
+# h100-gke-cos-training-kubeflow ships torch-distributed-tcpxo, so recipe
+# generation fails closed without the eth1..eth8 to network mapping (#2296).
+# The mapping changes no image; the value is the one the recipe-overlays chainsaw
+# test uses.
+readonly TCPXO_LEAF="h100-gke-cos-training-kubeflow"
+readonly TCPXO_FLAGS="--gke-tcpxo-interfaces eth1=gpu-nic-0,eth2=gpu-nic-1,eth3=gpu-nic-2,eth4=gpu-nic-3,eth5=gpu-nic-4,eth6=gpu-nic-5,eth7=gpu-nic-6,eth8=gpu-nic-7"
+
+leaves() {
+    local list_file=$1
+    local selectable unsafe
+    selectable=$(jq -c '
+        [.[] | select(.is_leaf == true)
+         | {name, criteria: [(.criteria // {}) | to_entries | sort_by(.key)[]
+                             | {key, value: (.value | tostring)} | select(.value != "any")]}
+         | select(.criteria | length > 0)]
+        | sort_by(.name)' "${list_file}") || die "cannot read recipe list ${list_file}"
+    unsafe=$(jq -r '
+        def safe: test("^[A-Za-z0-9._-]+$");
+        [.[] | select((.name | safe | not) or any(.criteria[]; (.key | safe | not) or (.value | safe | not)))
+         | .name] | join(", ")' <<<"${selectable}")
+    [[ -z "${unsafe}" ]] || die "leaf criteria are not plain words: ${unsafe}"
+    jq -r --arg leaf "${TCPXO_LEAF}" --arg extra "${TCPXO_FLAGS}" '
+        .[] | "\(.name)|\([.criteria[] | "--\(.key) \(.value)"] | join(" "))"
+              + (if .name == $leaf then " " + $extra else "" end)' <<<"${selectable}"
 }
 
 plan() {
@@ -140,9 +174,10 @@ summary() {
 
 command -v jq >/dev/null 2>&1 || die "jq is required"
 case "${1:-}" in
+    leaves) [[ $# -eq 2 ]] || die "usage: leaves <list-file>"; leaves "$2" ;;
     plan) [[ $# -eq 3 ]] || die "usage: plan <inventory-dir> <plan-file>"; plan "$2" "$3" ;;
     scan) [[ $# -eq 5 ]] || die "usage: scan <plan-file> <shard> <shards> <out-dir>"; scan "$2" "$3" "$4" "$5" ;;
     select) [[ $# -eq 5 ]] || die "usage: select <plan-file> <recipe> <scans-dir> <out-dir>"; select_recipe "$2" "$3" "$4" "$5" ;;
     summary) [[ $# -ge 2 ]] || die "usage: summary <reports-dir> [failures-file...]"; shift; summary "$@" ;;
-    *) die "usage: recipe-image-scan plan|scan|select|summary ..." ;;
+    *) die "usage: recipe-image-scan leaves|plan|scan|select|summary ..." ;;
 esac

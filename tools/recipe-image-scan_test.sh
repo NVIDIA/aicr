@@ -126,6 +126,28 @@ if bash "${TOOL}" select "${WORK_DIR}/missing.jsonl" recipe-b "${WORK_DIR}/all" 
     fail "select-fails-on-an-unreadable-plan"
 fi
 
+# leaves: one line per leaf a query can select, criteria mapped to flags.
+cat >"${WORK_DIR}/list.json" <<'EOF'
+[{"name":"b-leaf","criteria":{"service":"eks","accelerator":"h100","intent":"training"},"is_leaf":true},
+ {"name":"a-leaf","criteria":{"service":"any","accelerator":"gb200"},"is_leaf":true},
+ {"name":"mid","criteria":{"service":"eks"},"is_leaf":false},
+ {"name":"all-any","criteria":{"intent":"any"},"is_leaf":true},
+ {"name":"h100-gke-cos-training-kubeflow","criteria":{"service":"gke","accelerator":"h100","os":"cos","intent":"training","platform":"kubeflow"},"is_leaf":true}]
+EOF
+leaves="$(bash "${TOOL}" leaves "${WORK_DIR}/list.json")" || fail "leaves-runs"
+[[ "$(sed -n 1p <<<"${leaves}")" == "a-leaf|--accelerator gb200" ]] || fail "leaves-drops-any-and-sorts: ${leaves}"
+grep -qxF 'b-leaf|--accelerator h100 --intent training --service eks' <<<"${leaves}" || fail "leaves-maps-criteria-to-flags"
+grep -q '^mid|' <<<"${leaves}" && fail "leaves-skips-non-leaves"
+grep -q '^all-any|' <<<"${leaves}" && fail "leaves-skips-a-leaf-with-only-any"
+grep -q '^h100-gke-cos-training-kubeflow|.* --gke-tcpxo-interfaces eth1=gpu-nic-0,.*eth8=gpu-nic-7$' <<<"${leaves}" ||
+    fail "leaves-adds-the-tcpxo-placeholder"
+echo '[{"name":"x","criteria":{"service":"eks; rm"},"is_leaf":true}]' >"${WORK_DIR}/bad.json"
+if out="$(bash "${TOOL}" leaves "${WORK_DIR}/bad.json" 2>/dev/null)"; then
+    fail "leaves-rejects-an-unsafe-value"
+fi
+[[ -z "${out}" ]] || fail "leaves-prints-nothing-when-it-rejects: ${out}"
+bash "${TOOL}" leaves "${WORK_DIR}/missing.json" >/dev/null 2>&1 && fail "leaves-fails-on-an-unreadable-list"
+
 # summary: one row per report, findings summed over every matched scan.
 mkdir -p "${WORK_DIR}/reports"
 cat >"${WORK_DIR}/reports/recipe-a.json" <<'EOF'
