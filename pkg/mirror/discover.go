@@ -16,6 +16,7 @@ package mirror
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -221,6 +222,9 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 	}
 
 	if err := g.Wait(); err != nil {
+		if _, coded := stderrors.AsType[*errors.StructuredError](err); !coded && ctx.Err() != nil {
+			return nil, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "component discovery failed")
+		}
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "component discovery failed")
 	}
 

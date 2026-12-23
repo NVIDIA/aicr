@@ -1187,6 +1187,7 @@ func TestDiscover_StopsReadingPastYAMLAliasLimitWithContext(t *testing.T) {
 
 			rec, renderer := aliasDiscoveryRecipe(manifestPath, tt.rendered, tt.manifest)
 			_, err := NewLister(WithHelmRenderer(renderer)).Discover(ctx, rec)
+			errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 			if !stderrors.Is(err, context.Canceled) {
 				t.Errorf("Discover() error = %v, want context.Canceled", err)
 			}
