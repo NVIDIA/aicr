@@ -21,7 +21,7 @@ build_tools:
   # renovate: datasource=github-releases depName=goreleaser/goreleaser depType=build_tools
   goreleaser: 'v2.20.6'
   # renovate: datasource=github-releases depName=ko-build/ko depType=build_tools
-  ko: 'v0.19.1'
+  ko: 'v0.19.2'
   # renovate: datasource=github-releases depName=google/go-containerregistry depType=build_tools
   crane: 'v0.22.1'
   # renovate: datasource=github-releases depName=orhun/git-cliff depType=build_tools
@@ -84,14 +84,14 @@ linting:
 # Security Tools
 security_tools:
   # renovate: datasource=github-releases depName=anchore/grype depType=security_tools
-  grype: 'v0.122.1'
+  grype: 'v0.124.0'
   # The release image checks (.github/actions/image-checks) install this Grype
   # directly rather than through anchore/scan-action, whose bundled default
   # would otherwise decide the scanner, and one run writes both the SARIF and
   # the JSON report that names the vulnerability database. Refreshed by
   # tools/update-grype-checksums via Renovate postUpgradeTasks; flat,
   # uniquely-named key for the reason given on oras_sha256_linux_amd64.
-  grype_sha256_linux_amd64: 'f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538'
+  grype_sha256_linux_amd64: 'eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe'
   # Secret scan of the release images (.github/actions/image-checks, ruleset
   # .gitleaks.toml). Installed from the release binary; gitleaks/gitleaks-action
   # is not used.
@@ -111,7 +111,7 @@ security_tools:
   # renovate: datasource=github-releases depName=sigstore/cosign depType=security_tools
   cosign: 'v3.1.6'
   # renovate: datasource=github-releases depName=anchore/syft depType=security_tools
-  syft: 'v1.57.2'
+  syft: 'v1.58.0'
   # Attaches the aiperf-bench third-party source archive as an OCI 1.1 referrer
   # (tools/generate-aiperf-source). Cosign cannot attach arbitrary artifacts, so
   # this is a separate dependency from the signing/attestation path.
