@@ -43,7 +43,7 @@ type baselineExit struct {
 // facade converts validator results.
 func baselinePhaseResults(t *testing.T, run baselinetest.Run) []*aicr.PhaseResult {
 	t.Helper()
-	var out []*aicr.PhaseResult
+	out := make([]*aicr.PhaseResult, 0, len(run.Phases))
 	for _, p := range run.Phases {
 		s := p.Report.Results.Summary
 		raw, err := json.Marshal(p.Report)
