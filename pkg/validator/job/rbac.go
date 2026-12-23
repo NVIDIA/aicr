@@ -43,8 +43,7 @@ import (
 const rbacNamePrefix = "aicr-validator"
 
 // KubeDefaultServiceAccount is the ServiceAccount Kubernetes creates in every
-// namespace and assigns to pods that name none. It is not the ServiceAccount
-// validator Jobs run as.
+// namespace and assigns to pods that name none.
 const KubeDefaultServiceAccount = "default"
 
 // ServiceAccountName returns the per-run ServiceAccount name used by the
