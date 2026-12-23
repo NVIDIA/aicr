@@ -23,6 +23,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"aicr.run/pkg/yamlalias/yamlaliastest"
 )
 
 const testTable = `
@@ -156,9 +158,9 @@ func TestClassifyRejectsMalformed(t *testing.T) {
 		"dotted key":       "a: 1\na.b: 1\n",
 		"bracketed key":    "a:\n  \"[0]\": 1\n",
 		"alias cycle":      "a: &x [*x]\n",
-		"alias expansion":  aliasBomb(),
+		"alias expansion":  yamlaliastest.FanOut{Width: 8, Levels: 7, Leaf: "[x]"}.String(),
 		"too many empties": "a:\n" + strings.Repeat("  - []\n", maxLeaves+1),
-		"empty-map bomb":   strings.Replace(aliasBomb(), "[x]", "{}", 1),
+		"empty-map bomb":   yamlaliastest.FanOut{Width: 8, Levels: 7, Leaf: "{}"}.String(),
 		// An empty root key would overwrite testing_tools.gitea_image. An
 		// alias or merge key would hide the key a YAML reader resolves.
 		"empty root key": "testing_tools:\n  gitea_image: g2\n\"\":\n  testing_tools:\n    gitea_image: g1\n",
@@ -603,23 +605,6 @@ func TestRunReplaySignedHistory(t *testing.T) {
 	if !strings.Contains(w.String(), "all=false groups=kwok-git  bump gitea") {
 		t.Errorf("replay output lacks the gitea bump:\n%s", w.String())
 	}
-}
-
-// aliasBomb returns a small document whose aliases expand to 8^7 leaves.
-func aliasBomb() string {
-	var b strings.Builder
-	b.WriteString("a0: &a0 [x]\n")
-	for i := 1; i <= 7; i++ {
-		fmt.Fprintf(&b, "a%d: &a%d [", i, i)
-		for j := 0; j < 8; j++ {
-			if j > 0 {
-				b.WriteString(", ")
-			}
-			fmt.Fprintf(&b, "*a%d", i-1)
-		}
-		b.WriteString("]\n")
-	}
-	return b.String()
 }
 
 func TestLeavesAllowsExactlyMaxLeaves(t *testing.T) {

@@ -168,11 +168,13 @@ linters:
             - pkg: aicr.run
               desc: "pkg/digestform imports no package of this module, so that every package can import it without a cycle."
         # Every package of this module may import pkg/yamlalias, so it imports
-        # none of them.
+        # none of them. Its tests may, since Go refuses an import cycle through
+        # a test.
         yamlalias-leaf:
           list-mode: lax
           files:
             - "**/pkg/yamlalias/*.go"
+            - "!$test"
           deny:
             - pkg: aicr.run
               desc: "pkg/yamlalias imports no other package of this module, so that every package can import it without a cycle."
