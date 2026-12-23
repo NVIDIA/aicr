@@ -489,7 +489,7 @@ func decodeLabelEntriesFromItems(labels *measurement.Subtype, key string) ([]lab
 		if r.Truncated {
 			return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("label reading %q is truncated — node-set constraints cannot be evaluated on a partial "+
-					"node list; regenerate the snapshot without --max-nodes-per-entry", r.RawKey),
+					"node list; recapture the snapshot with a current aicr build, whose snapshots are decided from node groups", r.RawKey),
 				map[string]any{ctxConstraint: GPUNodesLabelConstraintName, ctxReading: r.RawKey})
 		}
 		if !validNodeNames(r.Nodes) {
@@ -637,7 +637,7 @@ func decodeLabelEntriesFromData(data map[string]measurement.Reading, key string)
 		if e.truncated {
 			return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("label reading %q is truncated — node-set constraints cannot be evaluated on a partial "+
-					"node list; regenerate the snapshot without --max-nodes-per-entry", e.raw),
+					"node list; recapture the snapshot with a current aicr build, whose snapshots are decided from node groups", e.raw),
 				map[string]any{ctxConstraint: GPUNodesLabelConstraintName, ctxReading: e.raw})
 		}
 	}
