@@ -17,41 +17,7 @@ name: Mirror E2E
 on:
   push:
     branches: [main]
-    paths:
-      - 'pkg/mirror/**'
-      - 'pkg/helm/**'
-      - 'pkg/bom/**'
-      - 'pkg/bundler/config/**'
-      - 'pkg/cli/**'
-      - 'pkg/client/v1/**'
-      - 'pkg/component/**'
-      - 'pkg/constraints/expr/**'
-      - 'pkg/deprecation/**'
-      - 'pkg/digestform/**'
-      - 'pkg/errors/**'
-      - 'pkg/manifest/**'
-      - 'pkg/recipe/**'
-      - 'pkg/serializer/**'
-      - 'pkg/valuepath/**'
-      - 'pkg/defaults/timeouts.go'
-      - 'cmd/aicr/**'
-      - 'recipes/**'
-      - 'tools/mirror-e2e'
-      - 'tools/common'
-      - 'Makefile'
-      - '.goreleaser.yaml'
-      - '.go-version'
-      - 'go.mod'
-      - 'go.sum'
-      - '.settings.yaml'
-      - '.github/actions/load-versions/**'
-      - '.github/workflows/mirror-e2e.yaml'
-      - '.github/actions/setup-build-tools/**'
-      - '.github/actions/prep-kind-runner/**'
-      - '!**.md'
-  pull_request:
-    branches: [main]
-    paths:
+    paths: &paths
       - 'pkg/mirror/**'
       - 'pkg/helm/**'
       - 'pkg/bom/**'
@@ -85,6 +51,9 @@ on:
       - '.github/actions/setup-build-tools/**'
       - '.github/actions/prep-kind-runner/**'
       - '!**.md'
+  pull_request:
+    branches: [main]
+    paths: *paths
   workflow_dispatch: {}
 
 permissions:
