@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -28,6 +27,7 @@ import (
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/upgrade"
+	"aicr.run/pkg/yamlalias/yamlaliastest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -638,18 +638,10 @@ const aliasCycle = "a: &a {b: *a}\n"
 
 const sharedAnchor = "a: &a {x: 1}\nb: *a\nc: *a\n"
 
-// fanOut returns a document of depth+1 anchors, each but the first holding
-// ten aliases to the one before, with leaf the ten scalars of the first. A
-// walk that follows aliases reaches more than ten times as many nodes at
-// each level.
+// fanOut returns a fan-out of ten aliases a level, with anchors l0 to
+// l<depth> and leaf the scalar of l0.
 func fanOut(depth int, leaf string) string {
-	var b strings.Builder
-	b.WriteString("l0: &l0 [" + strings.Repeat(leaf+", ", 9) + leaf + "]\n")
-	for i := 1; i <= depth; i++ {
-		alias := "*l" + strconv.Itoa(i-1)
-		b.WriteString("l" + strconv.Itoa(i) + ": &l" + strconv.Itoa(i) + " [" + strings.Repeat(alias+", ", 9) + alias + "]\n")
-	}
-	return b.String()
+	return yamlaliastest.FanOut{Width: 10, Levels: depth, Name: "l", Scalar: leaf}.String()
 }
 
 func TestSameYAML(t *testing.T) {
