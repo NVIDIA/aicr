@@ -24,6 +24,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/lexpath"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 )
@@ -322,8 +323,7 @@ func confineToBundle(bundleDir, path string) error {
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInvalidRequest, "resolve bundle file "+path, err)
 	}
-	rel, err := filepath.Rel(realRoot, realPath)
-	if err != nil || !filepath.IsLocal(rel) {
+	if !lexpath.Contains(realRoot, realPath) {
 		return errors.New(errors.ErrCodeInvalidRequest, "bundle file escapes bundle dir: "+path)
 	}
 	return nil

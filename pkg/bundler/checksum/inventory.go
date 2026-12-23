@@ -27,13 +27,13 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"syscall"
 
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/lexpath"
 )
 
 const inventoryIOBufferSize = 32 * 1024
@@ -477,8 +477,8 @@ func (a *privateBundleStageAllocation) prepare(ctx context.Context) error {
 	a.tempOpen = true
 
 	if os.SameFile(a.source.info, a.temp.info) ||
-		pathIsEqualOrBelow(a.temp.path, a.source.path) ||
-		pathIsEqualOrBelow(a.temp.resolved, a.source.resolved) {
+		lexpath.Contains(a.source.path, a.temp.path) ||
+		lexpath.Contains(a.source.resolved, a.temp.resolved) {
 
 		return errors.New(errors.ErrCodeInternal,
 			"configured temporary root aliases or is inside the bundle source")
@@ -823,14 +823,6 @@ func ensureStableDirectoryRootWithCode(
 		return errors.New(code, "held "+label+" root identity changed")
 	}
 	return nil
-}
-
-func pathIsEqualOrBelow(candidate, root string) bool {
-	rel, err := filepath.Rel(root, candidate)
-	if err != nil {
-		return false
-	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 func randomPrivateBundleStageName() (string, error) {
