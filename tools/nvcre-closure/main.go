@@ -55,6 +55,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/lexpath"
 	"aicr.run/pkg/serializer"
 )
 
@@ -370,10 +371,11 @@ func resolveInRoot(root, path string, fields map[string]interface{}) (string, er
 		}
 		return "", errors.WrapWithContext(code, "resolve catalog file", err, fields)
 	}
-	rel, err := filepath.Rel(root, resolved)
-	if err != nil || !filepath.IsLocal(rel) {
+	if !lexpath.Contains(root, resolved) {
+		// The cause is set only when the two paths cannot be related at all.
+		_, relErr := filepath.Rel(root, resolved)
 		return "", errors.WrapWithContext(errors.ErrCodeInvalidRequest,
-			"catalog file resolves outside the catalog", err, fields)
+			"catalog file resolves outside the catalog", relErr, fields)
 	}
 	return resolved, nil
 }
