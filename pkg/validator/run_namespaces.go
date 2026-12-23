@@ -54,11 +54,11 @@ type runNamespaceCleanup struct {
 	Terminating []string
 }
 
-// checkWorkloadNamespace returns the namespace this check may have left
-// behind. A sibling check can still be running after an unconfirmed delete.
-func checkWorkloadNamespace(check, runID string) string {
+// checkWorkloadNamespace follows the dispatched check, since a catalog
+// entry's name can be an alias or even the name of a different check.
+func checkWorkloadNamespace(entry v1.ValidatorEntry, runID string) string {
 	suffix := v1.WorkloadNamespaceSuffix(runID)
-	switch check {
+	switch entry.Check() {
 	case v1.InferencePerfCheckName:
 		return v1.InferencePerfNamespace(suffix)
 	case v1.NCCLAllReduceBWCheckName:
@@ -76,8 +76,7 @@ func checkWorkloadNamespace(check, runID string) string {
 // defaults.ValidatorWorkloadNamespaceCleanupTimeout, after result's wait
 // failed or its pod was killed, and appends to result's CTRF message what it
 // could not remove. The result's status never changes.
-func (v *Validator) cleanupAbandonedCheck(ctx context.Context, clientset kubernetes.Interface, builder *ctrf.Builder, result *ctrf.ValidatorResult) {
-	target := checkWorkloadNamespace(result.Name, v.RunID)
+func (v *Validator) cleanupAbandonedCheck(ctx context.Context, clientset kubernetes.Interface, builder *ctrf.Builder, result *ctrf.ValidatorResult, target string) {
 	if target == "" {
 		return
 	}
@@ -414,6 +413,11 @@ func pauseBeforeRetry(ctx context.Context) error {
 // reason a retry within the remaining budget can clear: an unavailable,
 // overloaded or timed-out apiserver, or a dropped connection.
 func isTransientAPIError(err error) bool {
+	// A definitive API refusal takes precedence over transport error
+	// strings embedded in the response, e.g. an admission policy timeout.
+	if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) || apierrors.IsConflict(err) {
+		return false
+	}
 	return apierrors.IsServiceUnavailable(err) ||
 		apierrors.IsServerTimeout(err) ||
 		apierrors.IsTimeout(err) ||

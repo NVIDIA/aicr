@@ -406,7 +406,7 @@ func (v *Validator) ValidatePhases(
 	if err = v.preflightSkipChecks(cat, phases, validationInput); err != nil {
 		return nil, err
 	}
-	if err = v.preflightForwardedEnv(cat, phases, validationInput); err != nil {
+	if err = v.preflightSelectedEntries(cat, phases, validationInput); err != nil {
 		return nil, err
 	}
 	if err = v.preflightBundle(ctx); err != nil {
@@ -549,7 +549,7 @@ func (v *Validator) ValidatePhase(
 	if err = v.preflightSkipChecks(cat, []Phase{phase}, validationInput); err != nil {
 		return nil, err
 	}
-	if err = v.preflightForwardedEnv(cat, []Phase{phase}, validationInput); err != nil {
+	if err = v.preflightSelectedEntries(cat, []Phase{phase}, validationInput); err != nil {
 		return nil, err
 	}
 	if err = v.preflightBundle(ctx); err != nil {
@@ -764,16 +764,17 @@ func (v *Validator) preflightDeclaredChecks(
 			strings.Join(problems, "\n  - "))
 }
 
-// preflightForwardedEnv fails closed, before the cluster is prepared or any
-// Job is deployed, when the process environment holds a value that must not
-// reach the Job of a check this run would deploy. A check that is not
-// declared, or is named in skipChecks, deploys no Job and is not judged.
-func (v *Validator) preflightForwardedEnv(
+// preflightSelectedEntries checks only Jobs this run will deploy. A
+// workload namespace is shared across phases for a given check and run ID.
+// Reject aliases that would reuse it before either Job starts, even when
+// the caller requests multiple phases or validates offline.
+func (v *Validator) preflightSelectedEntries(
 	cat *catalog.ValidatorCatalog,
 	phases []Phase,
 	validationInput *v1.ValidationInput,
 ) error {
 
+	owners := make(map[string]string)
 	for _, phase := range phases {
 		for _, entry := range v1.FilterEntriesByValidation(cat.ForPhase(phase), phase, validationInput) {
 			if v.skipsCheck(entry.Name) {
@@ -782,6 +783,16 @@ func (v *Validator) preflightForwardedEnv(
 			if err := v1.ValidateForwardedEnv(entry); err != nil {
 				return err
 			}
+			target := checkWorkloadNamespace(entry, v.RunID)
+			if target == "" {
+				continue
+			}
+			if previous, ok := owners[target]; ok {
+				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+					"%s and %s/%s share the workload namespace for %q: select only one entry per run",
+					previous, phase, entry.Name, entry.Check()))
+			}
+			owners[target] = string(phase) + "/" + entry.Name
 		}
 	}
 	return nil
@@ -979,7 +990,7 @@ func (v *Validator) runPhase(
 				jobCleanupErr = deployer.CleanupJob(captureCtx)
 			}
 			if jobCleanupErr != nil {
-				slog.Warn("failed to cleanup Job", "name", entry.Name, "error", jobCleanupErr)
+				slog.Warn("validator Job deletion request failed", "name", entry.Name, "error", jobCleanupErr)
 			}
 			deleted = time.Now()
 		}
@@ -999,12 +1010,23 @@ func (v *Validator) runPhase(
 
 		abandoned := v.Cleanup && (waitErr != nil || killed) && !v1.RetainsWorkloadNamespace(entry)
 		identityChanged := stderrors.Is(waitErr, errors.New(errors.ErrCodeConflict, ""))
+		target := checkWorkloadNamespace(entry, v.RunID)
 		if v.Cleanup {
 			termCtx, termCancel := context.WithTimeout(ctx, defaults.K8sPodTerminationWaitTimeout)
+			canReap := abandoned && !identityChanged && target != ""
+			// A transient error may hide an accepted DELETE. Confirm absence
+			// once within the termination budget. Any Job (including a
+			// replacement) or an inconclusive read keeps the original error.
+			if canReap && jobCleanupErr != nil && isTransientAPIError(jobCleanupErr) && termCtx.Err() == nil {
+				_, getErr := clientset.BatchV1().Jobs(v.Namespace).Get(termCtx, deployer.JobName(), metav1.GetOptions{})
+				if apierrors.IsNotFound(getErr) {
+					jobCleanupErr = nil
+				}
+			}
 			podTerminationErr = deployer.WaitForPodTermination(termCtx)
 			// Only retry when confirming Pod termination can still permit
 			// namespace cleanup. Keep the original termination deadline.
-			if abandoned && !identityChanged && jobCleanupErr == nil && checkWorkloadNamespace(entry.Name, v.RunID) != "" {
+			if canReap && jobCleanupErr == nil {
 				for podTerminationErr != nil && isTransientAPIError(podTerminationErr) && termCtx.Err() == nil {
 					if pauseBeforeRetry(termCtx) != nil {
 						break
@@ -1030,7 +1052,7 @@ func (v *Validator) runPhase(
 			case podTerminationErr != nil:
 				builder.AppendMessage(result.Name, result.Phase, "workload namespace cleanup skipped: validator Pod termination was not confirmed")
 			default:
-				v.cleanupAbandonedCheck(ctx, clientset, builder, result)
+				v.cleanupAbandonedCheck(ctx, clientset, builder, result, target)
 			}
 		}
 

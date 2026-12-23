@@ -17,6 +17,7 @@ package validator
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -568,7 +569,7 @@ func TestCleanupAbandonedCheckMessages(t *testing.T) {
 				result := &ctrf.ValidatorResult{Name: "inference-perf", Phase: string(PhasePerformance), ExitCode: -1, TerminationMsg: "validation failed: x"}
 				builder.AddResult(result)
 
-				New(WithRunID(testRunID)).cleanupAbandonedCheck(t.Context(), cs, builder, result)
+				New(WithRunID(testRunID)).cleanupAbandonedCheck(t.Context(), cs, builder, result, inferenceNS().Name)
 
 				got := builder.Build().Results.Tests[0]
 				if !strings.HasPrefix(got.Message, "validation failed: x; ") || !strings.Contains(got.Message, tt.want) ||
@@ -1071,46 +1072,73 @@ func TestRunPhaseCanceledSkipsKilledClassification(t *testing.T) {
 }
 
 func TestRunPhaseAbandonKeepsOtherChecksNamespaces(t *testing.T) {
-	const first, second = v1.NCCLAllReduceBWCheckName, v1.NCCLAllReduceBWNetCheckName
-	earlier := ncclNS(testRunID)
-	later := testNamespace(v1.NCCLPerfNamespace("net", runSuffix(testRunID)), ownedBy(testRunID, labels.ValueNCCLPerf), false)
-	cs := abandonClient(t, true, earlier, later, inferenceNS())
-	var deletes atomic.Int32
-	cs.PrependReactor("delete", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
-		if deletes.Add(1) == 1 {
-			return true, nil, apierrors.NewForbidden(batchv1.Resource("jobs"), a.(clienttesting.DeleteAction).GetName(), nil)
-		}
-		return false, nil, nil
-	})
-	cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
-		{Name: first, Phase: "performance", Image: "example.com/check:v1"},
-		{Name: second, Phase: "performance", Image: "example.com/check:v1"},
-	}}
-	v := New(WithRunID(testRunID), WithCleanup(true))
-	got, err := v.runPhase(t.Context(), cs, nil, cat, catalogSelection{}, PhasePerformance,
-		validationWithChecks(map[Phase][]string{PhasePerformance: {first, second}}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	results := got.Report.Results.Tests
-	if len(results) != 2 || !strings.Contains(results[0].Message, "validator Job deletion was not confirmed") {
-		t.Fatalf("expected the first check to skip cleanup, got %+v", results)
-	}
-	if !namespaceExists(t, cs, earlier.Name) || !namespaceExists(t, cs, inferenceNS().Name) {
-		t.Error("the second check deleted another check's namespace")
-	}
-	if namespaceExists(t, cs, later.Name) {
-		t.Error("the second check left its own abandoned namespace")
+	const ordinary, network = v1.NCCLAllReduceBWCheckName, v1.NCCLAllReduceBWNetCheckName
+	for _, tt := range []struct{ name, first, second string }{
+		{"catalog names", ordinary, network},
+		{"swapped names", network, ordinary},
+		{"aliases", "site-default", "site-net"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			first, second := tt.first, tt.second
+			earlier := ncclNS(testRunID)
+			later := testNamespace(v1.NCCLPerfNamespace("net", runSuffix(testRunID)), ownedBy(testRunID, labels.ValueNCCLPerf), false)
+			cs := abandonClient(t, true, earlier, later, inferenceNS())
+			var deletes atomic.Int32
+			cs.PrependReactor("delete", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+				if deletes.Add(1) == 1 {
+					return true, nil, apierrors.NewForbidden(batchv1.Resource("jobs"), a.(clienttesting.DeleteAction).GetName(), nil)
+				}
+				return false, nil, nil
+			})
+			cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
+				{Name: first, Args: []string{ordinary}, Phase: "performance", Image: "example.com/check:v1"},
+				{Name: second, Args: []string{network}, Phase: "performance", Image: "example.com/check:v1"},
+			}}
+			v := New(WithRunID(testRunID), WithCleanup(true))
+			got, err := v.runPhase(t.Context(), cs, nil, cat, catalogSelection{}, PhasePerformance,
+				validationWithChecks(map[Phase][]string{PhasePerformance: {first, second}}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			results := got.Report.Results.Tests
+			var commands []string
+			for _, action := range cs.Actions() {
+				if action.Matches("patch", "jobs") {
+					var applied batchv1.Job
+					if err := json.Unmarshal(action.(clienttesting.PatchAction).GetPatch(), &applied); err != nil {
+						t.Fatal(err)
+					}
+					commands = append(commands, applied.Spec.Template.Spec.Containers[0].Args[0])
+				}
+			}
+			if !slices.Equal(commands, []string{ordinary, network}) {
+				t.Fatalf("dispatched checks = %v, want default then NET", commands)
+			}
+			if len(results) != 2 || results[0].Name != first || results[1].Name != second {
+				t.Fatalf("expected report names %s and %s, got %+v", first, second, results)
+			}
+			if !strings.Contains(results[0].Message, "validator Job deletion was not confirmed") {
+				t.Fatalf("expected the first check to skip cleanup, got %+v", results)
+			}
+			if !namespaceExists(t, cs, earlier.Name) || !namespaceExists(t, cs, inferenceNS().Name) {
+				t.Error("the second check deleted another check's namespace")
+			}
+			if namespaceExists(t, cs, later.Name) {
+				t.Error("the second check left its own abandoned namespace")
+			}
+		})
 	}
 }
 
 func TestRunPhaseRetriesTransientPodListAfterJobDeletion(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
+		check      string
 		persistent bool
 	}{
-		{name: "recovers"},
-		{name: "exhausts the original budget", persistent: true},
+		{name: "recovers", check: v1.NCCLAllReduceBWCheckName},
+		{name: "alias recovers", check: "site-default"},
+		{name: "exhausts the original budget", check: v1.NCCLAllReduceBWCheckName, persistent: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1128,9 +1156,9 @@ func TestRunPhaseRetriesTransientPodListAfterJobDeletion(t *testing.T) {
 					}
 					return false, nil, nil
 				})
-				const check = v1.NCCLAllReduceBWCheckName
+				check := tt.check
 				cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
-					{Name: check, Phase: "performance", Image: "example.com/check:v1"},
+					{Name: check, Args: []string{v1.NCCLAllReduceBWCheckName}, Phase: "performance", Image: "example.com/check:v1"},
 				}}
 				v := New(WithRunID(testRunID), WithCleanup(true))
 				start := time.Now()
@@ -1156,6 +1184,108 @@ func TestRunPhaseRetriesTransientPodListAfterJobDeletion(t *testing.T) {
 					t.Errorf("unexpected result after retry: %+v", result)
 				}
 			})
+		})
+	}
+}
+
+// A lost DELETE response does not tell us whether the Job still exists.
+// Only a confirmed absence followed by Pod termination permits cleanup.
+func TestRunPhaseConfirmsJobDeletion(t *testing.T) {
+	const unconfirmed = "validator Job deletion was not confirmed"
+	for _, tt := range []struct {
+		name         string
+		remove       bool
+		replace      bool
+		forbidGet    bool
+		forbidPods   bool
+		forbidDelete bool
+		wantSkip     string
+	}{
+		{name: "lost acknowledgement", remove: true},
+		{name: "unknown Pods", remove: true, forbidPods: true, wantSkip: "validator Pod termination was not confirmed"},
+		{name: "replacement", remove: true, replace: true, wantSkip: unconfirmed},
+		{name: "still present", wantSkip: unconfirmed},
+		{name: "unreadable", remove: true, forbidGet: true, wantSkip: unconfirmed},
+		{name: "denied delete", forbidDelete: true, wantSkip: unconfirmed},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ns := ncclNS(testRunID)
+			cs := abandonClient(t, true, ns)
+			jobs := batchv1.SchemeGroupVersion.WithResource("jobs")
+			var deletes, reads atomic.Int32
+			cs.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+				var j batchv1.Job
+				if err := json.Unmarshal(a.(clienttesting.PatchAction).GetPatch(), &j); err != nil {
+					return true, nil, err
+				}
+				j.UID = "applied"
+				return true, &j, cs.Tracker().Add(&j)
+			})
+			cs.PrependReactor("delete", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+				d := a.(clienttesting.DeleteAction)
+				pre := d.GetDeleteOptions().Preconditions
+				if deletes.Add(1) != 1 || pre == nil || pre.UID == nil || *pre.UID != "applied" {
+					t.Error("expected exactly one delete pinned to the applied UID")
+				}
+				if tt.forbidDelete {
+					// A network-related message must not override a definitive status.
+					return true, nil, apierrors.NewForbidden(batchv1.Resource("jobs"), d.GetName(), fmt.Errorf("policy check: i/o timeout"))
+				}
+				if tt.remove {
+					if err := cs.Tracker().Delete(jobs, d.GetNamespace(), d.GetName()); err != nil {
+						t.Error(err)
+					}
+				}
+				if tt.replace {
+					next := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: d.GetName(), Namespace: d.GetNamespace(), UID: "replacement"}}
+					if err := cs.Tracker().Add(next); err != nil {
+						t.Error(err)
+					}
+				}
+				return true, nil, apierrors.NewServiceUnavailable("lost delete response")
+			})
+			cs.PrependReactor("get", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+				if deletes.Load() > 0 {
+					reads.Add(1)
+					if tt.forbidGet {
+						return true, nil, apierrors.NewForbidden(batchv1.Resource("jobs"), a.(clienttesting.GetAction).GetName(), nil)
+					}
+				}
+				return false, nil, nil
+			})
+			if tt.forbidPods {
+				cs.PrependReactor("list", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+					if deletes.Load() > 0 {
+						return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), "", nil)
+					}
+					return false, nil, nil
+				})
+			}
+			const check = v1.NCCLAllReduceBWCheckName
+			cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{{Name: check, Phase: "performance", Image: "example.com/check:v1"}}}
+			got, err := New(WithRunID(testRunID), WithCleanup(true)).runPhase(t.Context(), cs, nil, cat, catalogSelection{}, PhasePerformance,
+				validationWithChecks(map[Phase][]string{PhasePerformance: {check}}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantReads := int32(1)
+			if tt.forbidDelete {
+				wantReads = 0
+			}
+			if deletes.Load() != 1 || reads.Load() != wantReads {
+				t.Errorf("Job deletes and confirmation reads = %d, %d, want 1, %d", deletes.Load(), reads.Load(), wantReads)
+			}
+			result := got.Report.Results.Tests[0]
+			if result.Status != ctrf.StatusOther || !strings.Contains(result.Message, "injected wait failure") {
+				t.Errorf("unexpected verdict or cleanup report: %+v", result)
+			}
+			wantGone := tt.wantSkip == ""
+			if strings.Contains(result.Message, "cleanup skipped") == wantGone || !strings.Contains(result.Message, tt.wantSkip) {
+				t.Errorf("message = %q, want skip reason %q", result.Message, tt.wantSkip)
+			}
+			if namespaceDeleted(cs) != wantGone || namespaceExists(t, cs, ns.Name) == wantGone {
+				t.Errorf("namespace deletion, want %v", wantGone)
+			}
 		})
 	}
 }

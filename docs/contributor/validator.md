@@ -1688,8 +1688,19 @@ and the check's message says nothing about them.
 If the Job identity changed, Job deletion was not confirmed, or Pod termination
 was not confirmed, the check's CTRF message includes
 `workload namespace cleanup skipped: <reason>`. The verdict is unchanged.
-The orchestrator retries transient Pod list and watch failures within the same
-90-second termination wait. A later check can only remove its own namespace.
+When a transient error leaves the Job DELETE outcome unknown and cleanup
+is otherwise eligible, the orchestrator issues one GET for that Job. Only
+`NotFound` clears the delete error. An existing Job, even a replacement or one
+still terminating, or a failed read leaves the namespace in place. The GET
+and retries of transient Pod list and watch failures share the 90-second
+termination wait. A successful Pod check is still required.
+
+Selection and reporting use the catalog name. Preflight, retention, retries
+and cleanup use the dispatched check from `ValidatorEntry.Check()`. The Job
+receives the orchestrator's `AICR_RUN_ID` even if a catalog supplies its own
+value. Before preparing the cluster, the orchestrator rejects two selected,
+unskipped entries targeting one workload namespace across the requested
+phases. Separate invocations must use distinct run IDs.
 Before deleting a remaining namespace, verify that it belongs to the run
 and that its workload has stopped.
 
