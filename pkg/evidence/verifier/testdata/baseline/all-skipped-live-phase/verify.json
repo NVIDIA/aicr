@@ -1,0 +1,172 @@
+{
+  "input": "dir",
+  "predicate": {
+    "schemaVersion": "1.1.0",
+    "attestedAt": "<attested-at>",
+    "aicrVersion": "0.0.0-baseline",
+    "validatorCatalogVersion": "1.0.0",
+    "validatorImages": [
+      {
+        "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+        "digest": ""
+      },
+      {
+        "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
+        "digest": ""
+      },
+      {
+        "image": "ghcr.io/nvidia/aicr-validators/performance:v0.0.0-baseline",
+        "digest": ""
+      }
+    ],
+    "recipe": {
+      "name": "h100-eks-ubuntu-training-kubeflow",
+      "digest": "<recipe-digest>"
+    },
+    "fingerprint": {
+      "service": {
+        "value": ""
+      },
+      "accelerator": {
+        "value": ""
+      },
+      "gpuModel": {
+        "value": ""
+      },
+      "os": {
+        "value": "ubuntu",
+        "version": "24.04",
+        "source": "os.release"
+      },
+      "k8sVersion": {
+        "value": "1.34.0",
+        "source": "k8s.server.version"
+      },
+      "region": {
+        "value": ""
+      },
+      "nodeCount": {
+        "value": 0
+      },
+      "gpuNodeCount": {
+        "value": 0
+      }
+    },
+    "criteriaMatch": {
+      "matched": true,
+      "perDimension": [
+        {
+          "dimension": "service",
+          "recipeRequires": "eks",
+          "match": "unknown"
+        },
+        {
+          "dimension": "accelerator",
+          "recipeRequires": "h100",
+          "match": "unknown"
+        },
+        {
+          "dimension": "os",
+          "recipeRequires": "ubuntu",
+          "fingerprintProvides": "ubuntu",
+          "match": "matched"
+        },
+        {
+          "dimension": "intent",
+          "recipeRequires": "training",
+          "match": "unknown"
+        },
+        {
+          "dimension": "platform",
+          "recipeRequires": "kubeflow",
+          "match": "unknown"
+        },
+        {
+          "dimension": "nodes",
+          "match": "matched"
+        }
+      ]
+    },
+    "phases": {
+      "conformance": {
+        "passed": 11,
+        "failed": 0,
+        "skipped": 0,
+        "ctrfDigest": "sha256:8a1d0b7d25bef4ea592b93eeda21642945621210cf52ba93c9dd78e74c51cc5f"
+      },
+      "deployment": {
+        "passed": 4,
+        "failed": 0,
+        "skipped": 0,
+        "ctrfDigest": "sha256:3ec13d97b429830834ea3cd653044520e3427a42178458507871ed57eaf57f80"
+      },
+      "performance": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 3,
+        "ctrfDigest": "sha256:16614d85fd0e5ba7cf88db83d5b3010742f663675e74cebe1ae932ce0dbd6cc3"
+      }
+    },
+    "bom": {
+      "format": "CycloneDX",
+      "version": "1.6",
+      "digest": "sha256:02f6a105355f47d032e4a79def266aabfb1c12f6611cb7d176bd596525e0b0fb",
+      "imageCount": 0
+    },
+    "manifest": {
+      "digest": "<manifest-digest>",
+      "fileCount": 6
+    },
+    "redaction": {
+      "policy": "minimal",
+      "version": "v17",
+      "applied": [
+        "ctrf.environment.extra.artifacts.bound",
+        "ctrf.environment.extra.bound",
+        "ctrf.tests.extra.allowlist",
+        "ctrf.tests.images.bound",
+        "ctrf.tests.omit:message",
+        "ctrf.tests.omit:stdout",
+        "ctrf.tests.runtimeProvenance.bound",
+        "snapshot.header.allowlist",
+        "snapshot.measurements.allowlist"
+      ]
+    }
+  },
+  "predicateType": "https://aicr.run/recipe-evidence/v4",
+  "recipeName": "h100-eks-ubuntu-training-kubeflow",
+  "steps": [
+    {
+      "step": 1,
+      "name": "materialize-bundle",
+      "status": "passed",
+      "detail": "bundle at <bundle>"
+    },
+    {
+      "step": 2,
+      "name": "signature-verify",
+      "status": "skipped",
+      "detail": "no signature attached (unsigned bundle — pending signature)"
+    },
+    {
+      "step": 3,
+      "name": "predicate-parse",
+      "status": "passed",
+      "detail": "predicate 1.1.0 for recipe h100-eks-ubuntu-training-kubeflow (from unsigned statement.intoto.json)"
+    },
+    {
+      "step": 4,
+      "name": "manifest-hash-check",
+      "status": "passed",
+      "detail": "manifest digest matches predicate; bundle files, phase digests, and recipe identity (name/profile/digest) verified"
+    },
+    {
+      "step": 5,
+      "name": "render-summary",
+      "status": "informational",
+      "detail": "report assembled"
+    }
+  ],
+  "exit": 0,
+  "pending": true
+}

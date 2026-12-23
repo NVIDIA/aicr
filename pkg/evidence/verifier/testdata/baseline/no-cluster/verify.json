@@ -1,0 +1,159 @@
+{
+  "input": "dir",
+  "predicate": {
+    "schemaVersion": "1.1.0",
+    "attestedAt": "<attested-at>",
+    "aicrVersion": "0.0.0-baseline",
+    "validatorCatalogVersion": "1.0.0",
+    "validatorImages": null,
+    "recipe": {
+      "name": "h100-eks-ubuntu-training-kubeflow",
+      "digest": "<recipe-digest>"
+    },
+    "fingerprint": {
+      "service": {
+        "value": ""
+      },
+      "accelerator": {
+        "value": ""
+      },
+      "gpuModel": {
+        "value": ""
+      },
+      "os": {
+        "value": "ubuntu",
+        "version": "24.04",
+        "source": "os.release"
+      },
+      "k8sVersion": {
+        "value": "1.34.0",
+        "source": "k8s.server.version"
+      },
+      "region": {
+        "value": ""
+      },
+      "nodeCount": {
+        "value": 0
+      },
+      "gpuNodeCount": {
+        "value": 0
+      }
+    },
+    "criteriaMatch": {
+      "matched": true,
+      "perDimension": [
+        {
+          "dimension": "service",
+          "recipeRequires": "eks",
+          "match": "unknown"
+        },
+        {
+          "dimension": "accelerator",
+          "recipeRequires": "h100",
+          "match": "unknown"
+        },
+        {
+          "dimension": "os",
+          "recipeRequires": "ubuntu",
+          "fingerprintProvides": "ubuntu",
+          "match": "matched"
+        },
+        {
+          "dimension": "intent",
+          "recipeRequires": "training",
+          "match": "unknown"
+        },
+        {
+          "dimension": "platform",
+          "recipeRequires": "kubeflow",
+          "match": "unknown"
+        },
+        {
+          "dimension": "nodes",
+          "match": "matched"
+        }
+      ]
+    },
+    "phases": {
+      "conformance": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 17,
+        "ctrfDigest": "sha256:f527a71b70ca1fd5f8aaf7757d04c4a7ea1018f2c3202b6d58aafe493e41a168"
+      },
+      "deployment": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 8,
+        "ctrfDigest": "sha256:7e49190c1040b0c8d183142cc958b33a00f633562e1cf5019932bd85a7cba0d1"
+      },
+      "performance": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 7,
+        "ctrfDigest": "sha256:81580547ca975c689dd4b691d71af7d601a796d43cf3a32e04fcf13e799f8f73"
+      }
+    },
+    "bom": {
+      "format": "CycloneDX",
+      "version": "1.6",
+      "digest": "sha256:02f6a105355f47d032e4a79def266aabfb1c12f6611cb7d176bd596525e0b0fb",
+      "imageCount": 0
+    },
+    "manifest": {
+      "digest": "<manifest-digest>",
+      "fileCount": 6
+    },
+    "redaction": {
+      "policy": "minimal",
+      "version": "v17",
+      "applied": [
+        "ctrf.environment.extra.artifacts.bound",
+        "ctrf.environment.extra.bound",
+        "ctrf.tests.extra.allowlist",
+        "ctrf.tests.images.bound",
+        "ctrf.tests.omit:message",
+        "ctrf.tests.omit:stdout",
+        "ctrf.tests.runtimeProvenance.bound",
+        "snapshot.header.allowlist",
+        "snapshot.measurements.allowlist"
+      ]
+    }
+  },
+  "predicateType": "https://aicr.run/recipe-evidence/v4",
+  "recipeName": "h100-eks-ubuntu-training-kubeflow",
+  "steps": [
+    {
+      "step": 1,
+      "name": "materialize-bundle",
+      "status": "passed",
+      "detail": "bundle at <bundle>"
+    },
+    {
+      "step": 2,
+      "name": "signature-verify",
+      "status": "skipped",
+      "detail": "no signature attached (unsigned bundle — pending signature)"
+    },
+    {
+      "step": 3,
+      "name": "predicate-parse",
+      "status": "passed",
+      "detail": "predicate 1.1.0 for recipe h100-eks-ubuntu-training-kubeflow (from unsigned statement.intoto.json)"
+    },
+    {
+      "step": 4,
+      "name": "manifest-hash-check",
+      "status": "passed",
+      "detail": "manifest digest matches predicate; bundle files, phase digests, and recipe identity (name/profile/digest) verified"
+    },
+    {
+      "step": 5,
+      "name": "render-summary",
+      "status": "informational",
+      "detail": "report assembled"
+    }
+  ],
+  "exit": 0,
+  "pending": true
+}
