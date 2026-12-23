@@ -282,11 +282,12 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		// Only the helm deployer's install scripts write the component
 		// label, so only that deployer spends it; every other one keeps
 		// the stamp as its only signal.
-		var owned map[string]bool
-		if inventory.Deployer(deployer) == inventory.DeployerHelm {
-			owned = cluster.owned
+		owned := cluster.owned
+		if inventory.Deployer(deployer) != inventory.DeployerHelm {
+			owned = nil
 		}
-		warnUnattributedRemovals(results, cluster.stamped, owned, cluster.unproven, helmSourced)
+		warnUnattributedRemovals(results, cluster.stamped, owned,
+			inventory.Deployer(deployer) == inventory.DeployerHelm, cluster.unproven, helmSourced)
 		predecessorUnproven = carryReplacementDiagnostics(results, cluster.unproven, cluster.passedOverStamped)
 	}
 	if deployer == "" && upgrade.RequiresDeployer(results) {
@@ -511,8 +512,15 @@ func carryReplacementDiagnostics(
 // announceUnattributedRemovals is the warning hook for removed rows whose
 // ownership the cluster read cannot establish, a variable so tests can
 // observe the announcement without logger setup.
-var announceUnattributedRemovals = func(components []string) {
-	slog.Warn("upgrade-check reports removed rows whose ownership cannot be established from a release stamp or, under the helm deployer, a component label",
+var announceUnattributedRemovals = func(components []string, labelSourced bool) {
+	// Name the component label only where it is read: under the other
+	// Helm-sourced deployers it would point at a signal that never
+	// silences the warning.
+	evidence := "a release stamp"
+	if labelSourced {
+		evidence += " or component label"
+	}
+	slog.Warn("upgrade-check reports removed rows whose ownership cannot be established from "+evidence,
 		"components", components,
 		"reason", "AICR direct upstream installs are also unstamped, and a stamp is recorded chart metadata, not verified ownership",
 		"remedy", "compare against the bundle or recipe you deployed, which is your record of what AICR installed")
@@ -540,8 +548,11 @@ var announceUnattributedRemovals = func(components []string) {
 // matching, so no removed row exists for a joined predecessor. Version
 // and replaced rows are never named, and artifact comparisons never
 // reach this function.
+//
+// labelSourced says the deployer reads the component label (helm only), so
+// the announcement names that signal only where it applies.
 func warnUnattributedRemovals(results []upgrade.ComponentResult, stamped, owned map[string]bool,
-	unproven map[string][]upgrade.ReportUnproven, helmSourced bool) {
+	labelSourced bool, unproven map[string][]upgrade.ReportUnproven, helmSourced bool) {
 
 	if !helmSourced {
 		return
@@ -556,7 +567,7 @@ func warnUnattributedRemovals(results []upgrade.ComponentResult, stamped, owned 
 		}
 	}
 	if len(names) > 0 {
-		announceUnattributedRemovals(names)
+		announceUnattributedRemovals(names, labelSourced)
 	}
 }
 

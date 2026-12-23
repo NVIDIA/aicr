@@ -234,8 +234,9 @@ type Result struct {
 	// older client's upgrade writes the record without them, and a rollback
 	// can drop the label or restore a removed one depending on the Helm
 	// version (3.13 builds the rollback revision without the release labels,
-	// 3.19 copies the restored revision's), so it persists only through
-	// label-preserving clients and is not proof of current AICR ownership.
+	// later versions copy the restored revision's), so it persists only
+	// through label-preserving clients and is not proof of current AICR
+	// ownership.
 	// Like a stamp it is recorded provenance that anyone able to write the
 	// namespace can set, not verified ownership. A label naming a different
 	// component is ignored: it never re-attributes a record. An Argo CD

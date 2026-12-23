@@ -765,7 +765,7 @@ func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 	var announced [][]string
 	restore := announceUnattributedRemovals
-	announceUnattributedRemovals = func(components []string) {
+	announceUnattributedRemovals = func(components []string, _ bool) {
 		announced = append(announced, components)
 	}
 	t.Cleanup(func() { announceUnattributedRemovals = restore })
@@ -858,7 +858,7 @@ func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			announced = nil
 			before := slices.Clone(tt.results)
-			warnUnattributedRemovals(tt.results, stamped, tt.owned, tt.unproven, tt.helmSourced)
+			warnUnattributedRemovals(tt.results, stamped, tt.owned, tt.owned != nil, tt.unproven, tt.helmSourced)
 			if !reflect.DeepEqual(tt.results, before) {
 				t.Fatalf("results = %+v, want rows reported unchanged (%+v)", tt.results, before)
 			}
@@ -891,32 +891,39 @@ func TestWarnUnattributedRemovalsEmitsStructuredWarning(t *testing.T) {
 		{Component: "synthetic-foreign", Change: upgrade.ChangeRemoved, From: "2.0.0"},
 		{Component: "synthetic-retired", Change: upgrade.ChangeRemoved, From: "1.0.0"},
 	}
-	warnUnattributedRemovals(results, map[string]bool{"synthetic-retired": true}, nil, nil, true)
+	announce := func(labelSourced bool) map[string]any {
+		t.Helper()
+		logs.Reset()
+		warnUnattributedRemovals(results, map[string]bool{"synthetic-retired": true}, nil, labelSourced, nil, true)
 
-	var records []map[string]any
-	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
-		if line == "" {
-			continue
+		var records []map[string]any
+		for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+			if line == "" {
+				continue
+			}
+			var record map[string]any
+			if err := json.Unmarshal([]byte(line), &record); err != nil {
+				t.Fatalf("log line %q is not JSON: %v", line, err)
+			}
+			records = append(records, record)
 		}
-		var record map[string]any
-		if err := json.Unmarshal([]byte(line), &record); err != nil {
-			t.Fatalf("log line %q is not JSON: %v", line, err)
+		if len(records) != 1 {
+			t.Fatalf("records = %v, want exactly one WARN record", records)
 		}
-		records = append(records, record)
+		return records[0]
 	}
-	if len(records) != 1 {
-		t.Fatalf("records = %v, want exactly one WARN record", records)
-	}
-	record := records[0]
+	record := announce(true)
 	if record["level"] != "WARN" {
 		t.Errorf("level = %v, want WARN", record["level"])
 	}
 	if msg, _ := record["msg"].(string); !strings.Contains(msg, "ownership cannot be established") {
 		t.Errorf("msg = %q, want it to state ownership cannot be established", msg)
-	} else if !strings.Contains(msg, "under the helm deployer") {
-		// The label is read only under helm, so the message must not
-		// imply the other Helm-sourced deployers use it.
-		t.Errorf("msg = %q, want the component label qualified to the helm deployer", msg)
+	} else if !strings.Contains(msg, "component label") {
+		t.Errorf("msg = %q, want the component label named under helm", msg)
+	}
+	// A deployer that does not read the label must not have it named.
+	if msg, _ := announce(false)["msg"].(string); strings.Contains(msg, "component label") {
+		t.Errorf("msg = %q, want no component label outside helm", msg)
 	}
 	components, _ := record["components"].([]any)
 	if len(components) != 1 || components[0] != "synthetic-foreign" {
@@ -943,7 +950,7 @@ func TestWarnUnattributedRemovalsEmitsStructuredWarning(t *testing.T) {
 func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 	var announced [][]string
 	restore := announceUnattributedRemovals
-	announceUnattributedRemovals = func(components []string) {
+	announceUnattributedRemovals = func(components []string, _ bool) {
 		announced = append(announced, components)
 	}
 	t.Cleanup(func() { announceUnattributedRemovals = restore })
@@ -1171,7 +1178,7 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 func TestUpgradeCheckArtifactComparisonDoesNotWarn(t *testing.T) {
 	var announced [][]string
 	restore := announceUnattributedRemovals
-	announceUnattributedRemovals = func(components []string) {
+	announceUnattributedRemovals = func(components []string, _ bool) {
 		announced = append(announced, components)
 	}
 	t.Cleanup(func() { announceUnattributedRemovals = restore })
