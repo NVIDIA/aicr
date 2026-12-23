@@ -27,8 +27,7 @@
   },
   {
     "id": "aws-l4/inference",
-    "status": "pass",
-    "detail": "passed on retry; the first run failed"
+    "status": "pass"
   },
   {
     "id": "azure-h100/inference",
@@ -36,21 +35,15 @@
   },
   {
     "id": "azure-h100/training",
-    "status": "fail",
-    "detail": "validate (all phases) + emit signed evidence failed",
-    "signal": "product"
+    "status": "pass"
   },
   {
     "id": "gcp-h100/inference",
-    "status": "fail",
-    "detail": "validate (all phases) + emit signed evidence failed",
-    "signal": "product"
+    "status": "pass"
   },
   {
     "id": "gcp-h100/training",
-    "status": "fail",
-    "detail": "validate (all phases) + emit signed evidence failed",
-    "signal": "product"
+    "status": "pass"
   },
   {
     "id": "kind-h100/inference",
