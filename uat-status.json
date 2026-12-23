@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-22T08:19:59Z",
+  "generatedAt": "2026-12-23T08:07:47Z",
   "repo": "NVIDIA/aicr",
   "windowDays": 3,
-  "commit": "126d768a4ec851191336dac0666648f72ae679fc",
-  "runUrl": "https://github.com/NVIDIA/aicr/actions/runs/51009205099",
+  "commit": "c70a11d1290d2d59cb4d766cdf0bf8334f38d8e5",
+  "runUrl": "https://github.com/NVIDIA/aicr/actions/runs/51282899476",
   "summary": {
     "total": 12,
-    "pass": 6,
-    "fail": 3,
+    "pass": 9,
+    "fail": 0,
     "noRun": 0,
     "inProgress": 0,
     "optedOut": 3
@@ -28,9 +28,9 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "50982998609",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50982998609",
-        "createdAt": "2026-12-22T05:39:59Z",
+        "id": "51259252371",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51259252371",
+        "createdAt": "2026-12-23T05:46:08Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -45,9 +45,9 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "50968545294",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50968545294",
-        "createdAt": "2026-12-22T04:03:23Z",
+        "id": "51243324934",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51243324934",
+        "createdAt": "2026-12-23T04:03:27Z",
         "conclusion": "success"
       },
       "passed": 2,
@@ -61,11 +61,10 @@
       "accelerator": "l4",
       "intent": "inference",
       "status": "pass",
-      "detail": "passed on retry; the first run failed",
       "lastRun": {
-        "id": "50980246779",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50980246779",
-        "createdAt": "2026-12-22T05:21:48Z",
+        "id": "51243327780",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51243327780",
+        "createdAt": "2026-12-23T04:03:28Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -80,13 +79,64 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "50969320041",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50969320041",
-        "createdAt": "2026-12-22T04:08:29Z",
+        "id": "51252901360",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51252901360",
+        "createdAt": "2026-12-23T05:05:42Z",
         "conclusion": "success"
       },
       "passed": 2,
       "completed": 3
+    },
+    {
+      "id": "azure-h100/training",
+      "reservation": "azure-h100",
+      "cloud": "azure",
+      "service": "AKS",
+      "accelerator": "h100",
+      "intent": "training",
+      "status": "pass",
+      "lastRun": {
+        "id": "51243324803",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51243324803",
+        "createdAt": "2026-12-23T04:03:27Z",
+        "conclusion": "success"
+      },
+      "passed": 2,
+      "completed": 4
+    },
+    {
+      "id": "gcp-h100/inference",
+      "reservation": "gcp-h100",
+      "cloud": "gcp",
+      "service": "GKE",
+      "accelerator": "h100",
+      "intent": "inference",
+      "status": "pass",
+      "lastRun": {
+        "id": "51253833753",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51253833753",
+        "createdAt": "2026-12-23T05:11:35Z",
+        "conclusion": "success"
+      },
+      "passed": 2,
+      "completed": 4
+    },
+    {
+      "id": "gcp-h100/training",
+      "reservation": "gcp-h100",
+      "cloud": "gcp",
+      "service": "GKE",
+      "accelerator": "h100",
+      "intent": "training",
+      "status": "pass",
+      "lastRun": {
+        "id": "51243321773",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51243321773",
+        "createdAt": "2026-12-23T04:03:26Z",
+        "conclusion": "success"
+      },
+      "passed": 2,
+      "completed": 4
     },
     {
       "id": "kind-h100/inference",
@@ -97,9 +147,9 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "50972324587",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50972324587",
-        "createdAt": "2026-12-22T04:28:45Z",
+        "id": "51247443240",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51247443240",
+        "createdAt": "2026-12-23T04:29:54Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -114,70 +164,13 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "50968525432",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50968525432",
-        "createdAt": "2026-12-22T04:03:15Z",
+        "id": "51243316701",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51243316701",
+        "createdAt": "2026-12-23T04:03:24Z",
         "conclusion": "success"
       },
       "passed": 3,
       "completed": 3
-    },
-    {
-      "id": "azure-h100/training",
-      "reservation": "azure-h100",
-      "cloud": "azure",
-      "service": "AKS",
-      "accelerator": "h100",
-      "intent": "training",
-      "status": "fail",
-      "detail": "validate (all phases) + emit signed evidence failed",
-      "signal": "product",
-      "lastRun": {
-        "id": "50980366941",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50980366941",
-        "createdAt": "2026-12-22T05:22:36Z",
-        "conclusion": "failure"
-      },
-      "passed": 2,
-      "completed": 4
-    },
-    {
-      "id": "gcp-h100/inference",
-      "reservation": "gcp-h100",
-      "cloud": "gcp",
-      "service": "GKE",
-      "accelerator": "h100",
-      "intent": "inference",
-      "status": "fail",
-      "detail": "validate (all phases) + emit signed evidence failed",
-      "signal": "product",
-      "lastRun": {
-        "id": "50978877345",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50978877345",
-        "createdAt": "2026-12-22T05:12:56Z",
-        "conclusion": "failure"
-      },
-      "passed": 2,
-      "completed": 4
-    },
-    {
-      "id": "gcp-h100/training",
-      "reservation": "gcp-h100",
-      "cloud": "gcp",
-      "service": "GKE",
-      "accelerator": "h100",
-      "intent": "training",
-      "status": "fail",
-      "detail": "validate (all phases) + emit signed evidence failed",
-      "signal": "product",
-      "lastRun": {
-        "id": "50970126618",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/50970126618",
-        "createdAt": "2026-12-22T04:13:51Z",
-        "conclusion": "failure"
-      },
-      "passed": 2,
-      "completed": 4
     },
     {
       "id": "aws-gb300-1",
