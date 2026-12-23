@@ -54,15 +54,37 @@ type runNamespaceCleanup struct {
 	Terminating []string
 }
 
+// checkWorkloadNamespace returns the namespace this check may have left
+// behind. A sibling check can still be running after an unconfirmed delete.
+func checkWorkloadNamespace(check, runID string) string {
+	suffix := v1.WorkloadNamespaceSuffix(runID)
+	switch check {
+	case v1.InferencePerfCheckName:
+		return v1.InferencePerfNamespace(suffix)
+	case v1.NCCLAllReduceBWCheckName:
+		return v1.NCCLPerfNamespace("default", suffix)
+	case v1.NCCLAllReduceBWNetCheckName:
+		return v1.NCCLPerfNamespace("net", suffix)
+	case v1.NCCLAllReduceBWNvlsCheckName:
+		return v1.NCCLPerfNamespace("nvls", suffix)
+	default:
+		return ""
+	}
+}
+
 // cleanupAbandonedCheck runs cleanupRunNamespaces, within
 // defaults.ValidatorWorkloadNamespaceCleanupTimeout, after result's wait
 // failed or its pod was killed, and appends to result's CTRF message what it
 // could not remove. The result's status never changes.
 func (v *Validator) cleanupAbandonedCheck(ctx context.Context, clientset kubernetes.Interface, builder *ctrf.Builder, result *ctrf.ValidatorResult) {
+	target := checkWorkloadNamespace(result.Name, v.RunID)
+	if target == "" {
+		return
+	}
 	nsCtx, cancel := context.WithTimeout(ctx, defaults.ValidatorWorkloadNamespaceCleanupTimeout)
 	defer cancel()
 
-	res, err := v.cleanupRunNamespaces(nsCtx, clientset)
+	res, err := v.cleanupRunNamespaces(nsCtx, clientset, target)
 	if len(res.Skipped) > 0 {
 		builder.AppendMessage(result.Name, result.Phase,
 			"run-labeled namespaces not named for this run left in place: "+strings.Join(res.Skipped, ", "))
@@ -92,8 +114,8 @@ func runNamespaceSelector(runID string) string {
 		labels.Component, labels.ValueInferencePerf, labels.ValueNCCLPerf)
 }
 
-// cleanupRunNamespaces deletes the workload namespaces this run's performance
-// checks created and waits until each is gone. A check deletes its own
+// cleanupRunNamespaces deletes only the requested workload namespaces of
+// this run and waits until each is gone. A check deletes its own
 // namespace; the orchestrator calls this only after abandoning a check, whose
 // pod was killed with its Job before that cleanup could run, or after a
 // check's Job ended Failed because its pod was killed.
@@ -109,7 +131,7 @@ func runNamespaceSelector(runID string) string {
 // was accepted, naming the namespaces whose deletion was not accepted or never
 // attempted. A wait cut short by the deadline after every delete was accepted
 // is not an error, and returns those namespaces in Terminating.
-func (v *Validator) cleanupRunNamespaces(ctx context.Context, clientset kubernetes.Interface) (runNamespaceCleanup, error) {
+func (v *Validator) cleanupRunNamespaces(ctx context.Context, clientset kubernetes.Interface, targets ...string) (runNamespaceCleanup, error) {
 	var res runNamespaceCleanup
 	if v.RunID == "" {
 		return res, nil
@@ -132,7 +154,9 @@ func (v *Validator) cleanupRunNamespaces(ctx context.Context, clientset kubernet
 			res.Skipped = append(res.Skipped, ns.Name)
 			continue
 		}
-		pending[ns.Name] = ns.UID
+		if slices.Contains(targets, ns.Name) {
+			pending[ns.Name] = ns.UID
+		}
 	}
 
 	var undeleted []string
@@ -386,7 +410,7 @@ func pauseBeforeRetry(ctx context.Context) error {
 	}
 }
 
-// isTransientAPIError reports whether a namespace List or Watch failed for a
+// isTransientAPIError reports whether a cleanup API call failed for a
 // reason a retry within the remaining budget can clear: an unavailable,
 // overloaded or timed-out apiserver, or a dropped connection.
 func isTransientAPIError(err error) bool {

@@ -1673,13 +1673,14 @@ no identity conflict. It also requires all of the following:
   `nccl-all-reduce-bw*` checks stamp on the namespace they create
   (`app.kubernetes.io/managed-by=aicr-validator` and
   `app.kubernetes.io/component` of `inference-perf` or `nccl-perf`);
-- its name is one those checks derive for the run
+- its name matches the failed check and its variant for this run
   (`aicr-inference-perf-<h>` or `aicr-nccl-perf-<variant>-<h>`, where `<h>`
   is the first 4 bytes of the run ID's SHA-256 in hex; see
   `pkg/validator/v1.IsRunWorkloadNamespace`).
 
-A namespace that carries the labels but not such a name is left in place and
-named in the check's message. Each delete is pinned to the listed UID, and
+A namespace with those labels and a name that no check derives for this
+run is left in place and named in the check's message. Valid sibling check
+namespaces are ignored. Each delete is pinned to the listed UID, and
 transient API failures are retried within the 3m. The step does not run with
 `--no-cleanup` or on the interrupted (canceled) paths; the namespaces then stay,
 and the check's message says nothing about them.
@@ -1687,8 +1688,10 @@ and the check's message says nothing about them.
 If the Job identity changed, Job deletion was not confirmed, or Pod termination
 was not confirmed, the check's CTRF message includes
 `workload namespace cleanup skipped: <reason>`. The verdict is unchanged.
-Any remaining namespaces are left in place. An operator should verify the run,
-namespace ownership and workload termination before removing them.
+The orchestrator retries transient Pod list and watch failures within the same
+90-second termination wait. A later check can only remove its own namespace.
+Before deleting a remaining namespace, verify that it belongs to the run
+and that its workload has stopped.
 
 The same cleanup runs when the wait succeeds but the Job ended `Failed`
 because its pod was killed rather than exiting on its own, since the check's

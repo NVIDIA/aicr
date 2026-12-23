@@ -997,9 +997,21 @@ func (v *Validator) runPhase(
 		}
 		captureCancel()
 
+		abandoned := v.Cleanup && (waitErr != nil || killed) && !v1.RetainsWorkloadNamespace(entry)
+		identityChanged := stderrors.Is(waitErr, errors.New(errors.ErrCodeConflict, ""))
 		if v.Cleanup {
 			termCtx, termCancel := context.WithTimeout(ctx, defaults.K8sPodTerminationWaitTimeout)
 			podTerminationErr = deployer.WaitForPodTermination(termCtx)
+			// Only retry when confirming Pod termination can still permit
+			// namespace cleanup. Keep the original termination deadline.
+			if abandoned && !identityChanged && jobCleanupErr == nil && checkWorkloadNamespace(entry.Name, v.RunID) != "" {
+				for podTerminationErr != nil && isTransientAPIError(podTerminationErr) && termCtx.Err() == nil {
+					if pauseBeforeRetry(termCtx) != nil {
+						break
+					}
+					podTerminationErr = deployer.WaitForPodTermination(termCtx)
+				}
+			}
 			if podTerminationErr != nil {
 				slog.Warn("failed to wait for pod termination", "name", entry.Name, "error", podTerminationErr)
 			}
@@ -1009,9 +1021,9 @@ func (v *Validator) runPhase(
 		// Reap after the Job delete was accepted (or the Job was absent) and
 		// no active pods remained. An identity conflict does not establish
 		// abandonment of the workload.
-		if v.Cleanup && (waitErr != nil || killed) && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
+		if abandoned && ctx.Err() == nil {
 			switch {
-			case stderrors.Is(waitErr, errors.New(errors.ErrCodeConflict, "")):
+			case identityChanged:
 				builder.AppendMessage(result.Name, result.Phase, "workload namespace cleanup skipped: validator Job identity changed")
 			case jobCleanupErr != nil:
 				builder.AppendMessage(result.Name, result.Phase, "workload namespace cleanup skipped: validator Job deletion was not confirmed")

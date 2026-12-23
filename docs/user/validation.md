@@ -1861,19 +1861,21 @@ aicr validate \
   validator container from the applied Job had already exited. A Job identity
   conflict reports `other` with the conflict and does not use a Pod verdict.
   Once Job deletion is accepted or the Job is absent and its Pods have stopped,
-  the run tries to delete the workload namespaces its performance checks
-  created. It selects those labeled with the run ID and the checks' ownership
-  labels and named for the run
+  the run tries to delete only the failed check's workload namespace.
+  It must carry the run ID and ownership labels and have the name derived
+  for that check and run
   (`aicr-inference-perf-<h>` or `aicr-nccl-perf-<variant>-<h>`). The same
   deletion runs when a check's Job fails because its pod was killed
   (OOMKilled, exited 137 from SIGKILL, evicted, or lost with its node)
   instead of exiting on its own.
-  A Job identity conflict, an unconfirmed Job deletion or an unconfirmed Pod
-  termination leaves any workload namespaces in place. The report adds
+  The run retries temporary Pod list and watch failures within the original
+  90-second termination wait. A Job identity conflict, an unconfirmed Job
+  deletion or an unconfirmed Pod termination leaves the workload namespace
+  in place. A later check cannot remove it during its own cleanup. The report adds
   `workload namespace cleanup skipped: <reason>` to the check's message and
   keeps its verdict. Verify that the namespace belongs to the run and that
   its workloads have stopped before removing it manually.
-  That needs
+  The run's namespace deletion needs
   `list`, `watch` and `delete` on `namespaces`. The Role above does not grant
   them, so under it the List is refused (`Forbidden`) before anything is
   deleted, the namespaces stay until you delete them, and

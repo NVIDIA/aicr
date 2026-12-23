@@ -941,8 +941,8 @@ func TestWaitForCompletionRefusesDifferentJobUID(t *testing.T) {
 			if !tc.wantConflict && err != nil {
 				t.Fatalf("WaitForCompletion() returned %v, want success", err)
 			}
-			if tc.wantConflict && !stderrors.Is(err, aicrerrors.New(aicrerrors.ErrCodeConflict, "")) {
-				t.Fatalf("WaitForCompletion() returned %v, want conflict", err)
+			if tc.wantConflict {
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeConflict)
 			}
 		})
 	}

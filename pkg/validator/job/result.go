@@ -559,6 +559,9 @@ func parseSentinels(logs string) (cleaned string, s sentinels) {
 // wait returned an error. Uses a fresh context since the parent may be
 // canceled.
 //
+// An ErrCodeConflict cause records "validation failed: <cause>" without
+// reading a Pod, even if the applied Job has a terminated Pod.
+//
 // waitCause is the error returned by WaitForCompletion. It classifies the
 // failure so the rendered TerminationMsg reflects the ACTUAL cause: a genuine
 // context-deadline expiry (stdlib DeadlineExceeded or a pkg/errors

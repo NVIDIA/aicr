@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/k8s/pod"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -144,7 +145,8 @@ func TestGetPodForJobWithUIDSkipsUnownedPod(t *testing.T) {
 	}}
 	client := fake.NewSimpleClientset(p)
 	got, err := pod.GetPodForJobWithUID(t.Context(), client, p.Namespace, "validator-job", "applied")
-	if got != nil || !stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")) {
+	errorstest.WantReportedCode(t, err, errors.ErrCodeNotFound)
+	if got != nil {
 		t.Fatalf("GetPodForJobWithUID() = (%v, %v), want no matching Pod", got, err)
 	}
 }

@@ -257,7 +257,8 @@ func TestCleanupRunNamespaces(t *testing.T) {
 			}
 			v := New(WithRunID(tt.runID))
 
-			res, err := v.cleanupRunNamespaces(t.Context(), cs)
+			res, err := v.cleanupRunNamespaces(t.Context(), cs,
+				ours.Name, ours2.Name, decoyName.Name, decoyUnowned.Name, otherRun.Name)
 
 			if tt.wantCode == "" {
 				if err != nil {
@@ -303,7 +304,7 @@ func TestCleanupRunNamespacesDeleteAndSelector(t *testing.T) {
 		return false, nil, nil
 	})
 
-	if _, err := New(WithRunID(testRunID)).cleanupRunNamespaces(t.Context(), cs); err != nil {
+	if _, err := New(WithRunID(testRunID)).cleanupRunNamespaces(t.Context(), cs, ns.Name); err != nil {
 		t.Fatal(err)
 	}
 	want := "aicr.run/run-id=" + testRunID +
@@ -356,7 +357,7 @@ func TestCleanupRunNamespacesRetriesTransientDelete(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 			defer cancel()
 
-			res, err := New(WithRunID(testRunID)).cleanupRunNamespaces(ctx, cs)
+			res, err := New(WithRunID(testRunID)).cleanupRunNamespaces(ctx, cs, ns.Name)
 
 			if len(res.Terminating) != 0 {
 				t.Errorf("terminating = %v, want none: the delete was never accepted", res.Terminating)
@@ -435,7 +436,7 @@ func TestCleanupRunNamespacesWaitsForTermination(t *testing.T) {
 			}
 			done := make(chan outcome, 1)
 			go func() {
-				res, err := New(WithRunID(testRunID)).cleanupRunNamespaces(ctx, cs)
+				res, err := New(WithRunID(testRunID)).cleanupRunNamespaces(ctx, cs, ns.Name)
 				done <- outcome{res, err}
 			}()
 
@@ -508,7 +509,7 @@ func TestCleanupAbandonedCheckMessages(t *testing.T) {
 				})
 			},
 			want: "workload namespace cleanup failed: [TIMEOUT] deletion not attempted: " +
-				inferenceNS().Name + ", " + ncclNS(testRunID).Name,
+				inferenceNS().Name,
 			notWant:      "deletion requested",
 			wantNoDelete: true,
 		},
@@ -849,15 +850,20 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 		jobDeleteFails   bool
 		terminationFails bool
 		uidConflict      bool
+		deleteConflict   bool
 		wantGone         bool
 		wantCleanupMsg   bool
 		wantSkipped      string
 	}{
 		{name: "abandoned check's namespace is deleted", check: ncclCheck, waitFails: true, wantGone: true},
+		{name: "abandoned NVLS namespace is deleted", check: v1.NCCLAllReduceBWNvlsCheckName, waitFails: true, wantGone: true},
+		{name: "abandoned inference namespace is deleted", check: v1.InferencePerfCheckName, waitFails: true, wantGone: true},
+		{name: "unrelated check cannot delete an NCCL namespace", check: "other-check", waitFails: true},
 		{name: "delete failure is recorded on the result", check: ncclCheck, waitFails: true, deleteFails: true, wantCleanupMsg: true},
 		{name: "a failed Job deletion leaves the workload namespace", check: ncclCheck, waitFails: true, jobDeleteFails: true, wantSkipped: "validator Job deletion was not confirmed"},
 		{name: "unknown Pod termination leaves the workload namespace", check: ncclCheck, waitFails: true, terminationFails: true, wantSkipped: "validator Pod termination was not confirmed"},
 		{name: "a Job UID conflict leaves the workload namespace", check: ncclCheck, uidConflict: true, wantSkipped: "validator Job identity changed"},
+		{name: "identity change takes precedence over delete conflict", check: ncclCheck, uidConflict: true, deleteConflict: true, wantSkipped: "validator Job identity changed"},
 		{name: "retained inference-perf namespace is kept", check: v1.InferencePerfCheckName, waitFails: true, retain: "1"},
 		{name: "no-cleanup keeps the abandoned check's namespace", check: ncclCheck, waitFails: true, noCleanup: true},
 		{name: "completed check leaves cleanup to the check", check: ncclCheck},
@@ -867,6 +873,12 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 			t.Setenv("AICR_INFERENCE_PERF_NO_CLEANUP", tt.retain)
 			logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
 			ours := ncclNS(testRunID)
+			switch tt.check {
+			case v1.InferencePerfCheckName:
+				ours = inferenceNS()
+			case v1.NCCLAllReduceBWNvlsCheckName:
+				ours = testNamespace(v1.NCCLPerfNamespace("nvls", runSuffix(testRunID)), ownedBy(testRunID, labels.ValueNCCLPerf), false)
+			}
 			otherRun := ncclNS("another-run")
 			unlabeled := testNamespace("unlabeled", nil, false)
 			cs := abandonClient(t, tt.waitFails, ours, otherRun, unlabeled)
@@ -882,10 +894,16 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 					current.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
 					return true, &applied, cs.Tracker().Add(current)
 				})
-				// The Job is gone by cleanup time. Even a successful cleanup
-				// outcome cannot turn the preceding conflict into abandonment.
 				cs.PrependReactor("delete", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
-					return true, nil, apierrors.NewNotFound(batchv1.Resource("jobs"), a.(clienttesting.DeleteAction).GetName())
+					del := a.(clienttesting.DeleteAction)
+					if tt.deleteConflict {
+						pre := del.GetDeleteOptions().Preconditions
+						if pre == nil || pre.UID == nil || *pre.UID != "applied" {
+							t.Errorf("delete preconditions = %+v, want applied UID", pre)
+						}
+						return true, nil, apierrors.NewConflict(batchv1.Resource("jobs"), del.GetName(), nil)
+					}
+					return true, nil, apierrors.NewNotFound(batchv1.Resource("jobs"), del.GetName())
 				})
 			}
 			if tt.jobDeleteFails {
@@ -925,6 +943,9 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 			result := got.Report.Results.Tests[0]
 			wantStatus := ctrf.StatusPassed
 			if tt.uidConflict {
+				if !slices.ContainsFunc(cs.Actions(), func(a clienttesting.Action) bool { return a.Matches("delete", "jobs") }) {
+					t.Fatal("missing Job delete attempt")
+				}
 				wantStatus = ctrf.StatusOther
 				if !strings.Contains(result.Message, "Job was replaced") {
 					t.Errorf("message=%q, want the Job identity conflict", result.Message)
@@ -1046,5 +1067,95 @@ func TestRunPhaseCanceledSkipsKilledClassification(t *testing.T) {
 	}
 	if !namespaceExists(t, cs, ours.Name) {
 		t.Error("deleted the run's workload namespace after the run was canceled")
+	}
+}
+
+func TestRunPhaseAbandonKeepsOtherChecksNamespaces(t *testing.T) {
+	const first, second = v1.NCCLAllReduceBWCheckName, v1.NCCLAllReduceBWNetCheckName
+	earlier := ncclNS(testRunID)
+	later := testNamespace(v1.NCCLPerfNamespace("net", runSuffix(testRunID)), ownedBy(testRunID, labels.ValueNCCLPerf), false)
+	cs := abandonClient(t, true, earlier, later, inferenceNS())
+	var deletes atomic.Int32
+	cs.PrependReactor("delete", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if deletes.Add(1) == 1 {
+			return true, nil, apierrors.NewForbidden(batchv1.Resource("jobs"), a.(clienttesting.DeleteAction).GetName(), nil)
+		}
+		return false, nil, nil
+	})
+	cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
+		{Name: first, Phase: "performance", Image: "example.com/check:v1"},
+		{Name: second, Phase: "performance", Image: "example.com/check:v1"},
+	}}
+	v := New(WithRunID(testRunID), WithCleanup(true))
+	got, err := v.runPhase(t.Context(), cs, nil, cat, catalogSelection{}, PhasePerformance,
+		validationWithChecks(map[Phase][]string{PhasePerformance: {first, second}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := got.Report.Results.Tests
+	if len(results) != 2 || !strings.Contains(results[0].Message, "validator Job deletion was not confirmed") {
+		t.Fatalf("expected the first check to skip cleanup, got %+v", results)
+	}
+	if !namespaceExists(t, cs, earlier.Name) || !namespaceExists(t, cs, inferenceNS().Name) {
+		t.Error("the second check deleted another check's namespace")
+	}
+	if namespaceExists(t, cs, later.Name) {
+		t.Error("the second check left its own abandoned namespace")
+	}
+}
+
+func TestRunPhaseRetriesTransientPodListAfterJobDeletion(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		persistent bool
+	}{
+		{name: "recovers"},
+		{name: "exhausts the original budget", persistent: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ns := ncclNS(testRunID)
+				cs := abandonClient(t, true, ns)
+				var deleted atomic.Bool
+				var attempts atomic.Int32
+				cs.PrependReactor("delete", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) {
+					deleted.Store(true)
+					return false, nil, nil
+				})
+				cs.PrependReactor("list", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+					if deleted.Load() && (attempts.Add(1) == 1 || tt.persistent) {
+						return true, nil, apierrors.NewServiceUnavailable("temporary Pod list failure")
+					}
+					return false, nil, nil
+				})
+				const check = v1.NCCLAllReduceBWCheckName
+				cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
+					{Name: check, Phase: "performance", Image: "example.com/check:v1"},
+				}}
+				v := New(WithRunID(testRunID), WithCleanup(true))
+				start := time.Now()
+				got, err := v.runPhase(t.Context(), cs, nil, cat, catalogSelection{}, PhasePerformance,
+					validationWithChecks(map[Phase][]string{PhasePerformance: {check}}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				result := got.Report.Results.Tests[0]
+				if tt.persistent {
+					if elapsed := time.Since(start); elapsed != defaults.K8sPodTerminationWaitTimeout || attempts.Load() < 2 {
+						t.Errorf("Pod lists after delete = %d over %v, want retries within the termination budget", attempts.Load(), elapsed)
+					}
+					if !namespaceExists(t, cs, ns.Name) || !strings.Contains(result.Message, "validator Pod termination was not confirmed") {
+						t.Errorf("expected skipped cleanup after retries: %+v", result)
+					}
+					return
+				}
+				if attempts.Load() != 2 || namespaceExists(t, cs, ns.Name) {
+					t.Errorf("Pod lists after delete = %d, want a retry and namespace removal", attempts.Load())
+				}
+				if result.Status != ctrf.StatusOther || strings.Contains(result.Message, "cleanup skipped") {
+					t.Errorf("unexpected result after retry: %+v", result)
+				}
+			})
+		})
 	}
 }
