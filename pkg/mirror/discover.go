@@ -494,14 +494,18 @@ func extractManifestImages(
 
 // extractionRefusal names the refusal in err, an error from
 // bom.ExtractImageSetFromYAML, that fails discovery: an invalid structured
-// image descriptor or a YAML alias inside the node it refers to. It returns ""
-// for an error that is only a warning.
+// image descriptor, a YAML alias inside the node it refers to, or YAML aliases
+// past defaults.ImageWalkAliasNodeLimit nodes, which reach discovery only
+// without warnPastAliasLimit. It returns "" for an error that is only a
+// warning.
 func extractionRefusal(err error) string {
 	switch {
 	case bom.IsInvalidStructuredImageDescriptor(err):
 		return "invalid structured image descriptor"
 	case bom.IsYAMLAliasCycle(err):
 		return "cyclic YAML alias"
+	case bom.IsYAMLAliasLimitExceeded(err):
+		return "runaway YAML aliases"
 	}
 	return ""
 }

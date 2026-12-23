@@ -1194,6 +1194,29 @@ func TestDiscover_StopsReadingPastYAMLAliasLimitWithContext(t *testing.T) {
 	}
 }
 
+func TestExtractionRefusal(t *testing.T) {
+	tests := []struct {
+		name string
+		in   []byte
+		want string
+	}{
+		{name: "cyclic alias", in: []byte("kind: Pod\nspec: &a [*a]\n"), want: "cyclic YAML alias"},
+		{name: "past the alias limit", in: mirrorAliasFanOut(16), want: "runaway YAML aliases"},
+		{name: "undecodable YAML", in: []byte("kind: [\n"), want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := bom.ExtractImageSetFromYAML(tt.in)
+			if err == nil {
+				t.Fatal("ExtractImageSetFromYAML() error = nil")
+			}
+			if got := extractionRefusal(err); got != tt.want {
+				t.Errorf("extractionRefusal(%v) = %q, want %q", err, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestDiscover_PropagatesManifestReadCancellation(t *testing.T) {
 	const manifestPath = "components/test/manifests/canceled.yaml"
 	ctx, cancel := context.WithCancel(context.Background())
