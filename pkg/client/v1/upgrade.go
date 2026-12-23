@@ -512,7 +512,7 @@ func carryReplacementDiagnostics(
 // ownership the cluster read cannot establish, a variable so tests can
 // observe the announcement without logger setup.
 var announceUnattributedRemovals = func(components []string) {
-	slog.Warn("upgrade-check reports removed rows whose ownership cannot be established from a release stamp or component label",
+	slog.Warn("upgrade-check reports removed rows whose ownership cannot be established from a release stamp or, under the helm deployer, a component label",
 		"components", components,
 		"reason", "AICR direct upstream installs are also unstamped, and a stamp is recorded chart metadata, not verified ownership",
 		"remedy", "compare against the bundle or recipe you deployed, which is your record of what AICR installed")

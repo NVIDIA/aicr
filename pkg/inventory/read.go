@@ -231,10 +231,13 @@ type Result struct {
 	// does not establish it, even when Helm merged the label into that
 	// revision: nothing was successfully installed or upgraded there. Helm
 	// 3.13 and later merge a release's labels into later upgrades, while an
-	// older client's upgrade writes the record without them, so it
-	// persists only through label-preserving clients and is not proof of
-	// current AICR ownership. Like a stamp it is recorded provenance that
-	// anyone able to write the namespace can set, not verified ownership. A label naming a different
+	// older client's upgrade writes the record without them, and a rollback
+	// can drop the label or restore a removed one depending on the Helm
+	// version (3.13 builds the rollback revision without the release labels,
+	// 3.19 copies the restored revision's), so it persists only through
+	// label-preserving clients and is not proof of current AICR ownership.
+	// Like a stamp it is recorded provenance that anyone able to write the
+	// namespace can set, not verified ownership. A label naming a different
 	// component is ignored: it never re-attributes a record. An Argo CD
 	// Application carries no such label and never appears here. Nil when
 	// no chosen record is deployed with a matching label.

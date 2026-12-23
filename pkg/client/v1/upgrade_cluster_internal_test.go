@@ -913,6 +913,10 @@ func TestWarnUnattributedRemovalsEmitsStructuredWarning(t *testing.T) {
 	}
 	if msg, _ := record["msg"].(string); !strings.Contains(msg, "ownership cannot be established") {
 		t.Errorf("msg = %q, want it to state ownership cannot be established", msg)
+	} else if !strings.Contains(msg, "under the helm deployer") {
+		// The label is read only under helm, so the message must not
+		// imply the other Helm-sourced deployers use it.
+		t.Errorf("msg = %q, want the component label qualified to the helm deployer", msg)
 	}
 	components, _ := record["components"].([]any)
 	if len(components) != 1 || components[0] != "synthetic-foreign" {
