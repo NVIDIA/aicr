@@ -643,6 +643,17 @@ func TestInstalledVersions(t *testing.T) {
 			wantOwned: map[string]bool{"null": true},
 		},
 		{
+			// A raw value that merely looks escaped is not canonical: the
+			// comparison is against LabelComponentValue of the attributed
+			// component, never a stripped prefix.
+			name: "a raw x- prefixed label is not canonical and does not mark ownership", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system", Status: "deployed",
+					ChartVersion: "1.20.2", ComponentLabel: "x-cert-manager"},
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
 			// The mirror case: the chosen record carries the label and the
 			// passed-over one does not, so ownership is marked.
 			name: "a labeled chosen install marks ownership beside an unlabeled record in another namespace", deployer: DeployerHelm, comps: comps,

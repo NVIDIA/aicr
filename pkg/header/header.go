@@ -137,27 +137,22 @@ const (
 const LabelComponent = Domain + "/component"
 
 // labelComponentEscape prefixes a component name that Helm would otherwise
-// misread, or that already looks escaped. Escaping is applied to the whole
-// name, so decoding strips exactly one prefix and the two functions are
-// inverse for every name.
+// misread, or that already looks escaped. Escaping the whole name keeps the
+// mapping injective, so a reader compares a stored value against
+// LabelComponentValue of the component it attributed, never by stripping a
+// prefix the writer might not have added.
 const labelComponentEscape = "x-"
 
 // LabelComponentValue encodes a component name for LabelComponent. Helm
 // deletes a release label whose value is "null", so a component named null
 // is written as x-null, and a name already starting with x- gains another
-// x- so it cannot decode as something else. Every other name is unchanged.
+// x-. Every other name is unchanged.
 func LabelComponentValue(component string) string {
 	if component == "null" || strings.HasPrefix(component, labelComponentEscape) {
 		return labelComponentEscape + component
 	}
 
 	return component
-}
-
-// LabelComponentName decodes a LabelComponent value back to the component
-// name it was written for, inverting LabelComponentValue.
-func LabelComponentName(value string) string {
-	return strings.TrimPrefix(value, labelComponentEscape)
 }
 
 // AlphaRemovedIn is the release that stopped reading the alpha apiVersion

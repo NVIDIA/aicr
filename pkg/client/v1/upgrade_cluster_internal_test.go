@@ -960,6 +960,9 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 		deployer string
 		result   inventory.Result
 		want     []string
+		// wantRows pins rows that must still report, keyed by component,
+		// so a silent warning can never be achieved by dropping the row.
+		wantRows map[string]upgrade.ChangeKind
 	}{
 		{
 			name:     "helm names the unattributed component",
@@ -1071,6 +1074,7 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 				Owned:  map[string]bool{"synthetic-foreign": true},
 				Source: distinctSourceInfo(),
 			},
+			wantRows: map[string]upgrade.ChangeKind{"synthetic-foreign": upgrade.ChangeRemoved},
 		},
 		{
 			name:     "argocd-helm stays silent",
@@ -1161,9 +1165,14 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 			} else if len(announced) != before {
 				t.Fatalf("announced = %v, want silent for this run", announced[before:])
 			}
+			rows := map[string]upgrade.ChangeKind{}
 			for _, c := range report.Components {
-				if c.Component == "synthetic-foreign" && c.Change != upgrade.ChangeRemoved {
-					t.Errorf("synthetic-foreign change = %s, want removed row reported", c.Change)
+				rows[c.Component] = c.Change
+			}
+			for component, want := range tt.wantRows {
+				if got := rows[component]; got != want {
+					t.Errorf("%s change = %q, want %q: a row the warning leaves alone must still report",
+						component, got, want)
 				}
 			}
 		})
