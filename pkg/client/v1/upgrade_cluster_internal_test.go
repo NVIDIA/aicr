@@ -927,14 +927,16 @@ func TestWarnUnattributedRemovalsEmitsStructuredWarning(t *testing.T) {
 	if msg, _ := outside["msg"].(string); strings.Contains(msg, "component label") {
 		t.Errorf("msg = %q, want no component label outside helm", msg)
 	}
-	if reason, _ := outside["reason"].(string); strings.Contains(reason, "component label") {
-		t.Errorf("reason = %q, want no component label outside helm", reason)
+	outsideReason, _ := outside["reason"].(string)
+	if strings.Contains(outsideReason, "component label") {
+		t.Errorf("reason = %q, want no component label outside helm", outsideReason)
 	}
-	// Under helm the reason also says the label can be absent and is not
-	// verified ownership.
-	if reason, _ := record["reason"].(string); !strings.Contains(reason, "may be absent on releases from older bundles or Helm versions") {
-		t.Errorf("reason = %q, want the label's absence explained", reason)
-	}
+	assertReasonNames(t, outsideReason, "direct upstream installs are also unstamped", "not verified ownership")
+	// Under helm the reason names the release label, says it can be absent,
+	// and keeps the not-verified-ownership caveat.
+	helmReason, _ := record["reason"].(string)
+	assertReasonNames(t, helmReason,
+		"release label", "may be absent on releases from older bundles or Helm versions", "not verified ownership")
 	components, _ := record["components"].([]any)
 	if len(components) != 1 || components[0] != "synthetic-foreign" {
 		t.Errorf("components = %v, want [synthetic-foreign]", record["components"])
@@ -947,6 +949,17 @@ func TestWarnUnattributedRemovalsEmitsStructuredWarning(t *testing.T) {
 	}
 	if remedy, _ := record["remedy"].(string); !strings.Contains(remedy, "bundle or recipe you deployed") {
 		t.Errorf("remedy = %q, want the deployed bundle or recipe remedy", remedy)
+	}
+}
+
+// assertReasonNames fails for each wanted fragment the reason lacks, so
+// dropping any one of them fails the test.
+func assertReasonNames(t *testing.T, reason string, want ...string) {
+	t.Helper()
+	for _, fragment := range want {
+		if !strings.Contains(reason, fragment) {
+			t.Errorf("reason = %q, want it to contain %q", reason, fragment)
+		}
 	}
 }
 
