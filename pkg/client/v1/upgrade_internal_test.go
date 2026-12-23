@@ -27,6 +27,8 @@ import (
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/upgrade"
+	"aicr.run/pkg/yamlalias/yamlaliastest"
+	"gopkg.in/yaml.v3"
 )
 
 // The projection is the only place either axis can be lost: what it drops, the
@@ -386,6 +388,71 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			wantDistinct: true,
 		},
 		{
+			name: "one anchor used twice",
+			from: map[string]string{earlierFile: policy + sharedAnchor},
+			to:   map[string]string{currentFile: policy + sharedAnchor},
+		},
+		{
+			name:         "a difference under a shared anchor",
+			from:         map[string]string{earlierFile: policy + sharedAnchor},
+			to:           map[string]string{currentFile: policy + strings.Replace(sharedAnchor, "x: 1", "x: 2", 1)},
+			wantDistinct: true,
+		},
+		{
+			name:         "a difference after aliases to an earlier document",
+			from:         map[string]string{earlierFile: policy + sharedAnchor + "---\nd: *a\n---\ne: *a\n"},
+			to:           map[string]string{currentFile: policy + sharedAnchor + "---\nd: *a\n---\ne: *a\nf: 1\n"},
+			wantDistinct: true,
+		},
+		{
+			name:         "a difference under fan-out within the bound",
+			from:         map[string]string{earlierFile: policy + "---\n" + fanOut(3, "x")},
+			to:           map[string]string{currentFile: policy + "---\n" + fanOut(3, "y")},
+			wantDistinct: true,
+		},
+		// A rendering with an alias cycle, or with fan-out past the bound,
+		// cannot be compared, so it counts as a change.
+		{
+			name:         "an alias cycle, on one side",
+			from:         map[string]string{earlierFile: policy + "---\n" + aliasCycle},
+			to:           map[string]string{currentFile: policy},
+			wantDistinct: true,
+		},
+		{
+			name:         "an alias cycle, on both sides",
+			from:         map[string]string{earlierFile: policy + "---\n" + aliasCycle},
+			to:           map[string]string{currentFile: policy + "---\n" + aliasCycle},
+			wantDistinct: true,
+		},
+		{
+			name:         "fan-out past the bound, on one side",
+			from:         map[string]string{earlierFile: policy + "---\n" + fanOut(9, "x")},
+			to:           map[string]string{currentFile: policy},
+			wantDistinct: true,
+		},
+		{
+			name:         "fan-out past the bound, on both sides",
+			from:         map[string]string{earlierFile: policy + "---\n" + fanOut(9, "x")},
+			to:           map[string]string{currentFile: policy + "---\n" + fanOut(9, "y")},
+			wantDistinct: true,
+		},
+		{
+			name:         "fan-out past the bound across documents",
+			from:         map[string]string{earlierFile: policy + "---\n" + fanOut(3, "x") + strings.Repeat("---\nm: *l3\n", 8)},
+			to:           map[string]string{currentFile: policy + "---\n" + fanOut(3, "x") + strings.Repeat("---\nm: *l3\n", 8)},
+			wantDistinct: true,
+		},
+		{
+			name: "an alias cycle before a document that is not YAML",
+			from: map[string]string{earlierFile: policy + "---\n" + aliasCycle + "---\nkind: [unclosed\n"},
+			to:   map[string]string{currentFile: policy},
+		},
+		{
+			name: "an alias cycle against a recipe file",
+			from: map[string]string{earlierFile: policy + "---\n" + aliasCycle},
+			to:   nil,
+		},
+		{
 			// Another release may render a file of the same name. The
 			// manifest is found in its own component's release, so the
 			// change to it is still seen.
@@ -563,4 +630,50 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			t.Error("a file outside the bundle was read through a symlink and compared")
 		}
 	})
+}
+
+// aliasCycle holds an alias that refers to the mapping it is in, which
+// yaml.v3 parses into a node containing itself.
+const aliasCycle = "a: &a {b: *a}\n"
+
+const sharedAnchor = "a: &a {x: 1}\nb: *a\nc: *a\n"
+
+// fanOut returns a fan-out of ten aliases a level, with anchors l0 to
+// l<depth> and leaf the scalar of l0.
+func fanOut(depth int, leaf string) string {
+	return yamlaliastest.FanOut{Width: 10, Levels: depth, Name: "l", Scalar: leaf}.String()
+}
+
+func TestSameYAML(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		a, b string
+		want bool
+	}{
+		{name: "one anchor used twice", a: sharedAnchor, b: sharedAnchor, want: true},
+		{name: "a difference under a shared anchor", a: sharedAnchor, b: strings.Replace(sharedAnchor, "x: 1", "x: 2", 1)},
+		{name: "fan-out within the bound", a: fanOut(3, "x"), b: fanOut(3, "x"), want: true},
+		{name: "a difference under fan-out within the bound", a: fanOut(3, "x"), b: fanOut(3, "y")},
+		// A node that holds an alias cycle, or fan-out past the bound, is the
+		// same as no other.
+		{name: "an alias cycle", a: aliasCycle, b: aliasCycle},
+		{name: "fan-out past the bound", a: fanOut(9, "x"), b: fanOut(9, "x")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var a, b yaml.Node
+			if err := yaml.Unmarshal([]byte(tt.a), &a); err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+			if err := yaml.Unmarshal([]byte(tt.b), &b); err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+			if got := sameYAML(&a, &b); got != tt.want {
+				t.Errorf("sameYAML() = %v, want %v", got, tt.want)
+			}
+		})
+	}
 }
