@@ -31,12 +31,14 @@ import (
 	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/bundler/config"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/inventory"
 	k8sclient "aicr.run/pkg/k8s/client"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/upgrade"
+	"aicr.run/pkg/yamlalias"
 	"gopkg.in/yaml.v3"
 )
 
@@ -1240,7 +1242,9 @@ func componentIdentities(
 // YAML, a site changed the file along with its name, and the earlier path
 // stands so that the manifest list is reported as changed. A recipe file, a
 // bundle that keeps the manifest as a template and an omitted target hold no
-// rendering to compare, as they hold no object names.
+// rendering to compare, as they hold no object names. A rendering that
+// manifestGuard refuses cannot be compared, so when the other artifact
+// holds a rendering too, the list is reported as changed whatever it holds.
 //
 // A recipe lists a manifest under a component, and any component may list
 // it, so the rendering is looked for in the release of the component the
@@ -1265,9 +1269,12 @@ func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeR
 				if !slices.Contains(recipe.CurrentManifestPaths(listed, nil), current) {
 					continue
 				}
-				source, sourceOK := renderedManifest(ctx, fromRef, declared, ref.Name, pre, earlier, current)
-				target, targetOK := renderedManifest(ctx, toRef, declaredTo, ref.Name, pre, earlier, current)
-				if !sourceOK || !targetOK || slices.EqualFunc(source, target, sameYAML) {
+				source, sourceRefused, sourceOK := renderedManifest(ctx, fromRef, declared, ref.Name, pre, earlier, current)
+				target, targetRefused, targetOK := renderedManifest(ctx, toRef, declaredTo, ref.Name, pre, earlier, current)
+				if !sourceOK || !targetOK {
+					continue
+				}
+				if !sourceRefused && !targetRefused && slices.EqualFunc(source, target, sameYAML) {
 					continue
 				}
 				if distinct == nil {
@@ -1286,26 +1293,28 @@ func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeR
 // renderedManifest returns the YAML documents the bundle at ref rendered for
 // the manifest renamed from earlier to current, which the recipe lists under
 // component, to apply before the chart when pre is set and after it
-// otherwise. declared names the recipe's components. It reports false when ref is not a bundle directory, when the
-// bundle does not record the release that renders the manifest, when that
-// release holds the manifest under both names or not at all, when the
-// rendering cannot be read whole or is not YAML, and when it is still a
-// template.
+// otherwise. declared names the recipe's components. ok is false when ref is
+// not a bundle directory, when the bundle does not record the release that
+// renders the manifest, when that release holds the manifest under both
+// names or not at all, when the rendering cannot be read whole or is not
+// YAML, and when it is still a template. When a rendering that is YAML
+// throughout fails manifestGuard's check, refused and ok are true and
+// documents is nil.
 //
 // The release is the one the bundle's own record names, not one guessed from
 // a directory name: another release may hold a file of the same name.
-func renderedManifest(ctx context.Context, ref string, declared []string, component string, pre bool, earlier, current string) ([]*yaml.Node, bool) {
+func renderedManifest(ctx context.Context, ref string, declared []string, component string, pre bool, earlier, current string) (documents []*yaml.Node, refused, ok bool) {
 	dir, isBundle := bundleDirectory(ref)
 	if !isBundle {
-		return nil, false
+		return nil, false, false
 	}
 	info, err := bundleinfo.Read(ctx, dir)
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	release := manifestRelease(info.Layout.Releases, declared, component, pre)
 	if release == nil {
-		return nil, false
+		return nil, false, false
 	}
 	// A deployer writes the manifest into the release's templates
 	// directory, under its file name or under its whole catalog path.
@@ -1317,7 +1326,7 @@ func renderedManifest(ctx context.Context, ref string, declared []string, compon
 		for _, file := range []string{path.Base(catalogPath), catalogPath} {
 			content, exists, readErr := bundleinfo.ReadFile(dir, path.Join(release.Path, "templates", file))
 			if readErr != nil {
-				return nil, false
+				return nil, false, false
 			}
 			if exists {
 				data = content
@@ -1326,35 +1335,71 @@ func renderedManifest(ctx context.Context, ref string, declared []string, compon
 		}
 	}
 	if found != 1 {
-		return nil, false
+		return nil, false, false
 	}
 	// A deployer that leaves the manifest a template renders it later,
 	// from the file name and from values this file does not hold, so its
 	// bytes are no proof of what is deployed.
 	if bytes.Contains(data, []byte("{{")) {
-		return nil, false
+		return nil, false, false
 	}
-	var documents []*yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	// One decoder resolves an alias to an anchor in an earlier document,
+	// so one guard checks the whole stream.
+	guard := manifestGuard()
 	for {
 		var document yaml.Node
 		err := decoder.Decode(&document)
 		if stderrors.Is(err, io.EOF) {
-			return documents, true
+			if refused {
+				return nil, true, true
+			}
+			return documents, false, true
 		}
 		if err != nil {
-			return nil, false
+			return nil, false, false
+		}
+		// A stream that is not YAML throughout is no rendering, whether or
+		// not the guard refused an earlier document, so decoding goes on.
+		if refused {
+			continue
+		}
+		if found, _ := guard.Check(&document); found != yamlalias.Clean {
+			refused = true
+			continue
 		}
 		documents = append(documents, &document)
 	}
+}
+
+// manifestGuard returns a guard for a walk of one rendered manifest, bounded
+// by defaults.MaxBundleManifestAliasedNodes.
+func manifestGuard() *yamlalias.Guard {
+	return yamlalias.New(yamlalias.WithMaxAliasedNodes(defaults.MaxBundleManifestAliasedNodes))
 }
 
 // sameYAML reports whether two YAML nodes hold the same data: the same
 // structure, with sequences in the same order, and the same type and text
 // for every scalar. Comments and layout are not data. Scalars are compared as
 // written and not as the values they parse to, because what reads the
-// manifest may keep two spellings of one date or number apart.
+// manifest may keep two spellings of one date or number apart. A node that
+// holds an alias cycle, or that reaches more nodes through aliases than
+// manifestGuard allows, is the same as no other.
 func sameYAML(a, b *yaml.Node) bool {
+	for _, n := range []*yaml.Node{a, b} {
+		if n == nil {
+			continue
+		}
+		if found, _ := manifestGuard().Check(n); found != yamlalias.Clean {
+			return false
+		}
+	}
+	return sameYAMLNode(a, b)
+}
+
+// sameYAMLNode reports whether a and b hold the same data, as sameYAML does.
+// A manifestGuard check must have found both clean, or the walk may not end.
+func sameYAMLNode(a, b *yaml.Node) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
@@ -1370,13 +1415,13 @@ func sameYAML(a, b *yaml.Node) bool {
 	if a.Kind == yaml.ScalarNode && (plainScalar(a) != plainScalar(b) || a.Style&fixed != b.Style&fixed) {
 		return false
 	}
-	if !sameYAML(a.Alias, b.Alias) {
+	if !sameYAMLNode(a.Alias, b.Alias) {
 		return false
 	}
 	if a.Kind == yaml.MappingNode {
 		return sameYAMLMapping(a, b)
 	}
-	return slices.EqualFunc(a.Content, b.Content, sameYAML)
+	return slices.EqualFunc(a.Content, b.Content, sameYAMLNode)
 }
 
 // sameYAMLMapping reports whether two mappings hold the same keys with the
@@ -1391,14 +1436,14 @@ func sameYAMLMapping(a, b *yaml.Node) bool {
 	for i := 0; i < len(a.Content); i += 2 {
 		found := false
 		for j := 0; j < len(b.Content); j += 2 {
-			if !sameYAML(a.Content[i], b.Content[j]) {
+			if !sameYAMLNode(a.Content[i], b.Content[j]) {
 				continue
 			}
 			if found || matched[j/2] {
 				return false
 			}
 			found, matched[j/2] = true, true
-			if !sameYAML(a.Content[i+1], b.Content[j+1]) {
+			if !sameYAMLNode(a.Content[i+1], b.Content[j+1]) {
 				return false
 			}
 		}
