@@ -1,0 +1,311 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.0.1",
+  "timestamp": "2026-01-01T00:00:00Z",
+  "generatedBy": "aicr",
+  "results": {
+    "tool": {
+      "name": "aicr"
+    },
+    "summary": {
+      "tests": 32,
+      "passed": 0,
+      "failed": 0,
+      "skipped": 32,
+      "pending": 0,
+      "other": 0,
+      "start": 1767225600000,
+      "stop": 1767225600000
+    },
+    "tests": [
+      {
+        "name": "operator-health",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "expected-resources",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "secondary-network-attachment",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "gpu-operator-version",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "check-nvidia-smi",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "gke-gpu-nic-networks",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "gke-gpu-nic-topology",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "snapshot-requirements",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "dra-support",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "gang-scheduling",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "accelerator-metrics",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "ai-service-metrics",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "inference-gateway",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "pod-autoscaling",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "cluster-autoscaling",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "robust-controller",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "secure-accelerator-access",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "driver-runtime-management",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "slinky-slurm-health",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "slinky-slurm-imex-channel",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "slinky-slurm-gpu-access",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "workload-sandboxing",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "gpu-operator-health",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "platform-health",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "dynamo-snapshot-restore",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "nccl-all-reduce-bw",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "inference-perf",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "nccl-all-reduce-bw-net",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "nccl-all-reduce-bw-nvls",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "nccl-cre-all-reduce-bw",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "nccl-cre-all-reduce-bw-net",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "message": "skipped - no-cluster mode"
+      },
+      {
+        "name": "cre-training-goodput",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "message": "skipped - no-cluster mode"
+      }
+    ]
+  }
+}

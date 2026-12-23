@@ -26,6 +26,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/header"
 	"aicr.run/pkg/measurement"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
@@ -68,7 +69,11 @@ func loadBaselineScenarios(t *testing.T) []baselineScenario {
 
 // baselineSnapshot satisfies the frozen recipe's readiness constraints.
 func baselineSnapshot() *snapshotter.Snapshot {
-	return &snapshotter.Snapshot{
+	fixed, err := time.Parse(time.RFC3339, baselinetest.FixedTime)
+	if err != nil {
+		panic(err)
+	}
+	snap := &snapshotter.Snapshot{
 		Measurements: []*measurement.Measurement{
 			measurement.NewMeasurement(measurement.TypeK8s).
 				WithSubtypeBuilder(measurement.NewSubtypeBuilder("server").SetString("version", "v1.34.0")).
@@ -81,6 +86,8 @@ func baselineSnapshot() *snapshotter.Snapshot {
 				Build(),
 		},
 	}
+	snap.InitWithTime(header.KindSnapshot, snapshotter.FullAPIVersion, baselineVersion, fixed)
+	return snap
 }
 
 // runBaselineScenario runs one scenario as aicr validate would on a live
