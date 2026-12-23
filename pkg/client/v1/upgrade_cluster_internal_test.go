@@ -921,9 +921,19 @@ func TestWarnUnattributedRemovalsEmitsStructuredWarning(t *testing.T) {
 	} else if !strings.Contains(msg, "component label") {
 		t.Errorf("msg = %q, want the component label named under helm", msg)
 	}
-	// A deployer that does not read the label must not have it named.
-	if msg, _ := announce(false)["msg"].(string); strings.Contains(msg, "component label") {
+	// A deployer that does not read the label must not have it named, in
+	// the message or the reason.
+	outside := announce(false)
+	if msg, _ := outside["msg"].(string); strings.Contains(msg, "component label") {
 		t.Errorf("msg = %q, want no component label outside helm", msg)
+	}
+	if reason, _ := outside["reason"].(string); strings.Contains(reason, "component label") {
+		t.Errorf("reason = %q, want no component label outside helm", reason)
+	}
+	// Under helm the reason also says the label can be absent and is not
+	// verified ownership.
+	if reason, _ := record["reason"].(string); !strings.Contains(reason, "may be absent on releases from older bundles or Helm versions") {
+		t.Errorf("reason = %q, want the label's absence explained", reason)
 	}
 	components, _ := record["components"].([]any)
 	if len(components) != 1 || components[0] != "synthetic-foreign" {
@@ -949,9 +959,11 @@ func TestWarnUnattributedRemovalsEmitsStructuredWarning(t *testing.T) {
 // package-level warning hook.
 func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 	var announced [][]string
+	var labelSourced []bool
 	restore := announceUnattributedRemovals
-	announceUnattributedRemovals = func(components []string, _ bool) {
+	announceUnattributedRemovals = func(components []string, labels bool) {
 		announced = append(announced, components)
+		labelSourced = append(labelSourced, labels)
 	}
 	t.Cleanup(func() { announceUnattributedRemovals = restore })
 
@@ -1161,6 +1173,12 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 			if tt.want != nil {
 				if len(announced) != before+1 || !reflect.DeepEqual(announced[before], tt.want) {
 					t.Fatalf("announced = %v, want %v for this run", announced[before:], tt.want)
+				}
+				// Only helm reads the component label, so only its
+				// announcement may explain the label.
+				if want := tt.deployer == "helm"; labelSourced[before] != want {
+					t.Errorf("labelSourced = %v for %s, want %v: only helm reads the component label",
+						labelSourced[before], tt.deployer, want)
 				}
 			} else if len(announced) != before {
 				t.Fatalf("announced = %v, want silent for this run", announced[before:])

@@ -517,12 +517,15 @@ var announceUnattributedRemovals = func(components []string, labelSourced bool) 
 	// Helm-sourced deployers it would point at a signal that never
 	// silences the warning.
 	evidence := "a release stamp"
+	reason := "AICR direct upstream installs are also unstamped, and a stamp is recorded chart metadata, not verified ownership"
 	if labelSourced {
 		evidence += " or component label"
+		reason = "AICR direct upstream installs are also unstamped, a stamp or component label is recorded chart metadata, " +
+			"not verified ownership, and the label may be absent on releases from older bundles or Helm versions"
 	}
 	slog.Warn("upgrade-check reports removed rows whose ownership cannot be established from "+evidence,
 		"components", components,
-		"reason", "AICR direct upstream installs are also unstamped, and a stamp is recorded chart metadata, not verified ownership",
+		"reason", reason,
 		"remedy", "compare against the bundle or recipe you deployed, which is your record of what AICR installed")
 }
 
