@@ -287,6 +287,14 @@ func TestCombinedReportCarriesOutcome(t *testing.T) {
 			wantVerdict: outcome.StateIncomplete,
 		},
 		{
+			name:        "empty phases default to PhaseOrder",
+			phases:      []Phase{},
+			results:     []*PhaseResult{passing(PhaseDeployment), passing(PhaseConformance)},
+			wantPhases:  []string{"deployment", "conformance", "performance"},
+			wantStates:  []string{"demonstrated", "demonstrated", "incomplete"},
+			wantVerdict: outcome.StateIncomplete,
+		},
+		{
 			name:        "single report is not mutated",
 			phases:      []Phase{PhaseDeployment},
 			results:     []*PhaseResult{passing(PhaseDeployment), {Phase: PhaseConformance}},
@@ -320,6 +328,19 @@ func TestCombinedReportCarriesOutcome(t *testing.T) {
 			for _, p := range got.Phases {
 				phases = append(phases, p.Phase)
 				states = append(states, p.State)
+				if slices.ContainsFunc(tt.results, func(pr *PhaseResult) bool { return pr != nil && string(pr.Phase) == p.Phase }) {
+					continue
+				}
+				var checks []string
+				for _, c := range p.Checks {
+					checks = append(checks, c.Name)
+					if c.Result != string(outcome.NotRun) {
+						t.Errorf("%s/%s = %q, want not-run", p.Phase, c.Name, c.Result)
+					}
+				}
+				if want := validatorv1.DeclaredChecks(validatorv1.Phase(p.Phase), input); len(want) == 0 || !slices.Equal(checks, want) {
+					t.Errorf("%s checks = %v, want the declared %v", p.Phase, checks, want)
+				}
 			}
 			if !slices.Equal(phases, tt.wantPhases) || !slices.Equal(states, tt.wantStates) {
 				t.Errorf("phases = %v %v, want %v %v", phases, states, tt.wantPhases, tt.wantStates)
