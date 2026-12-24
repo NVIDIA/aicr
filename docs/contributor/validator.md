@@ -1186,7 +1186,7 @@ fails its key's shape (an IP under `nodesTotal`, `305.44` under
 | signed decimal (`+1.8`, `-12.3`) | `passMargin` (percent above or below `thresholdGbps`) |
 | `true` or `false` | `nodeLocal`, `versionSatisfied`, `observationOnly` |
 | `v` plus one to three numeric parts, optional `-alpha`, `-beta`, or `-rc` suffix (`v25.3.0-rc.1`) | `detectedVersion` |
-| closed set | `skipReason` (below), `runtimeSource` (`delivered-artifact`, `recipe-supplied-runtime`, `cluster-capability`), `transport` (`default`, `net`, `nvls`), `fabric` (`efa`), `configuredPolicy` (every GPU allocation policy), `resolvedMode` (`device-plugin-extended-resource`, `dra-resource-claim`), `resultSchema` (the versions a reader knows, today `1` and `2`) |
+| closed set | `skipReason` (below), `runtimeSource` (`delivered-artifact`, `recipe-supplied-runtime`, `cluster-capability`), `transport` (`default`, `net`, `nvls`), `fabric` (`efa`), `configuredPolicy` (every GPU allocation policy), `resolvedMode` (`device-plugin-extended-resource`, `dra-resource-claim`), `failReason` (`deadline-exceeded`), `resultSchema` (the versions a reader knows, today `1` and `2`) |
 
 Codes are closed sets rather than a shape regex, because a kebab-case regex
 would still pass an identifier like `customer-prod-cluster`. The `skipReason`
@@ -1201,6 +1201,15 @@ codes are:
 
 `named-in-skip-checks` is the one code minted by a *caller* (`--skip-check`)
 rather than a check.
+
+The orchestrator records these `skipReason` codes itself, for a check it did
+not run or got no verdict from:
+
+`fail-fast`, `canceled`, `timed-out`, `no-cluster`, `crashed`,
+`unattributed`, `not-applicable`, `unsupported`
+
+It also records `failReason: deadline-exceeded` on a failed check whose Job
+outlived its deadline.
 
 A new key (with its value validator) or `skipReason` code goes into the
 allowlist, with a `redact.PolicyVersion` bump, in the same change that emits
@@ -1223,6 +1232,7 @@ page are the contract.
 | `secondary-network-attachment` | `nodesValidated`, `nodesTotal`, `nodesFailed`, `nodesSkipped`, counting networks |
 | `cluster-autoscaling`, on every passing path | `observationOnly` |
 | any check, on an in-pod skip | `skipReason` |
+| any check, recorded by the orchestrator | `skipReason`, `failReason` |
 | any check, on every result whose stamp write succeeded, whose logs the orchestrator read, and whose log the kubelet did not rotate past the stamp | `resultSchema`, stamped by the runner before the check starts |
 
 - NCCL publishes `transport`, `workerNodes`, and `gpusInvolved` before the
