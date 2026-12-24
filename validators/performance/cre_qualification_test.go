@@ -160,14 +160,15 @@ var creUnpinned = map[string]map[creCombination]string{
 			"on the cluster, so a fixed pin would override that choice",
 	},
 	checkNameCRETrainingGoodput: {
-		creGKEH100: "no committed closure covers gcp; once one does, pin the image from it and drop this exemption",
+		creGKEH100: "CRE derives its workload image at run time from the TCPXO plugin release it detects " +
+			"on the cluster, so a fixed pin would override that choice",
 	},
 }
 
 // nvcreClosureFor names the committed NVCRE workload closure each qualified
 // combination pins its image from, with the platform and gpuArchitecture
-// selectors the closure was derived for. A combination absent here has no
-// closure to pin from.
+// selectors the closure was derived for. A combination absent here pins no
+// image: it is listed in creUnpinned with the reason.
 var nvcreClosureFor = map[creCombination]struct {
 	path, platform, architecture string
 }{
@@ -203,8 +204,8 @@ func TestCREQualifiedImagesMatchWorkloadClosure(t *testing.T) {
 				}
 				source, ok := nvcreClosureFor[combination]
 				if !ok {
-					t.Fatalf("%s is qualified on %s x %s, which no committed closure covers; "+
-						"derive one for its platform and pin its image from it",
+					t.Fatalf("%s is qualified on %s x %s, which has no closure in nvcreClosureFor; "+
+						"pin its image from the committed closure for its platform, or list it in creUnpinned with the reason",
 						checkName, combination.Service, combination.Accelerator)
 				}
 				data, err := os.ReadFile(source.path)
