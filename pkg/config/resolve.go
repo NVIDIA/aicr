@@ -490,6 +490,17 @@ type ValidateResolved struct {
 	// "0s" / disabled-timeout value distinct from absence.
 	Timeout *time.Duration
 
+	// ScaleEnvironment is spec.validate.scale.environment: the cluster a
+	// scale run is measured on. Empty if unset, which only a no-cluster scale
+	// run may be.
+	ScaleEnvironment string
+
+	// ScaleRunnerNodeSelector is spec.validate.scale.runnerNodeSelector, the
+	// hard placement of the scale runner pod alone. Nil if unset; non-nil
+	// empty if `{}` was explicit. Distinct from NodeSelector, which places
+	// the agent and inner workloads and which a scale run rejects.
+	ScaleRunnerNodeSelector map[string]string
+
 	// Nil when spec.validate.evidence.cncf is unset.
 	EvidenceCNCF *EvidenceCNCFResolved
 
@@ -629,6 +640,20 @@ func (v *ValidateSpec) Resolve() (*ValidateResolved, error) {
 			}
 			out.Timeout = &d
 		}
+	}
+
+	if v.Scale != nil {
+		// Only the label grammar is judged here, so the spec path can be
+		// named. Whether the selection is usable for THIS run, and whether an
+		// environment was recorded at all, are the validator's scale preflight
+		// to decide: both depend on the phase selection and on --no-cluster,
+		// neither of which this layer can see.
+		if err := bundlercfg.ValidateNodeSelector(v.Scale.RunnerNodeSelector); err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
+				"invalid spec.validate.scale.runnerNodeSelector", err)
+		}
+		out.ScaleRunnerNodeSelector = maps.Clone(v.Scale.RunnerNodeSelector)
+		out.ScaleEnvironment = v.Scale.Environment
 	}
 
 	if v.Evidence != nil {

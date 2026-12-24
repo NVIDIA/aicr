@@ -90,12 +90,17 @@ func floorOptions() Options {
 
 // --- object builders -------------------------------------------------------
 
+// testNamespaceObj builds a check namespace as production stamps one: the
+// ownership token AND the orchestrator's run ID, which the deployment probe
+// puts on its own namespace (validators/deployment/probe_namespace.go). A
+// fixture carrying only the token would let a guard keyed on the run ID look
+// correctly scoped while silently covering every check namespace.
 func testNamespaceObj(name, token string, age time.Duration) *corev1.Namespace {
 	return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
 		Name:              name,
 		UID:               types.UID("uid-" + name),
 		CreationTimestamp: created(age),
-		Labels:            map[string]string{labels.GPUTestRun: token},
+		Labels:            map[string]string{labels.GPUTestRun: token, labels.RunID: "run-of-" + token},
 	}}
 }
 
@@ -2159,10 +2164,254 @@ func TestAcceptTestNamespace(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := acceptTestNamespace(tt.ns, tt.token); got != tt.want {
+			if got := acceptTestNamespace(tt.ns, map[string]string{labels.GPUTestRun: tt.token}); got != tt.want {
 				t.Errorf("acceptTestNamespace(%q, %q) = %v, want %v", tt.ns, tt.token, got, tt.want)
 			}
 		})
+	}
+}
+
+// scaleRunID and scaleCheck are one run and one check whose derived namespace
+// the scale-ownership tests accept; every other case edits exactly one thing
+// about them and must be kept.
+const (
+	scaleRunID = "run-2026-12-15-a"
+	scaleCheck = "scale-api-object-load"
+)
+
+// scaleLoadLabels is the full ownership label set a scale run stamps on a
+// generated load namespace.
+// It comes from the producer's own constructor, so a label the producer stops
+// stamping fails these tests instead of silently widening what is deleted.
+func scaleLoadLabels() map[string]string {
+	return v1.ScaleLoadNamespaceLabels(scaleRunID, hexToken32a, scaleCheck)
+}
+
+// TestAcceptScaleLoadNamespace is a destructive-path guard: every "false" row
+// is a namespace a sweep must leave alone. The decoys are deliberately close
+// to the real thing — the exact name with no labels, the exact labels on
+// another name, one label dropped or altered at a time — because an
+// over-broad predicate here deletes a user's workload.
+func TestAcceptScaleLoadNamespace(t *testing.T) {
+	owned := v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0)
+	otherRun := v1.ScaleLoadNamespace("some-other-run", scaleCheck, 0)
+	if owned == otherRun {
+		t.Fatalf("test setup: two runs derived the same namespace %q", owned)
+	}
+
+	tests := []struct {
+		name   string
+		ns     string
+		mutate func(map[string]string)
+		want   bool
+	}{
+		{"owned", owned, nil, true},
+		{"owned iteration 1", v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 1), nil, true},
+		{"owned iteration 999999", v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 999999), nil, true},
+
+		{"no labels at all", owned, func(l map[string]string) { clear(l) }, false},
+		{"only the run id", owned, func(l map[string]string) {
+			clear(l)
+			l[labels.RunID] = scaleRunID
+		}, false},
+		{"component label dropped", owned, func(l map[string]string) { delete(l, labels.Component) }, false},
+		{"component label of another producer", owned, func(l map[string]string) {
+			l[labels.Component] = labels.ValueNCCLPerf
+		}, false},
+		{"managed-by dropped", owned, func(l map[string]string) { delete(l, labels.ManagedBy) }, false},
+		{"managed-by is the generic aicr value", owned, func(l map[string]string) {
+			l[labels.ManagedBy] = labels.ValueAICR
+		}, false},
+		{"name label dropped", owned, func(l map[string]string) { delete(l, labels.Name) }, false},
+		{"run id dropped", owned, func(l map[string]string) { delete(l, labels.RunID) }, false},
+		{"run id of another run", owned, func(l map[string]string) { l[labels.RunID] = "some-other-run" }, false},
+		{"check hash dropped", owned, func(l map[string]string) { delete(l, labels.ScaleCheck) }, false},
+		{"check hash of another check", owned, func(l map[string]string) {
+			l[labels.ScaleCheck] = v1.ScaleCheckHash("a-different-check")
+		}, false},
+		{"gpu-test-run token dropped", owned, func(l map[string]string) { delete(l, labels.GPUTestRun) }, false},
+		{"gpu-test-run token of the wrong shape", owned, func(l map[string]string) {
+			l[labels.GPUTestRun] = hexToken8
+		}, false},
+
+		{"the labels copied onto a user namespace", "team-scale-lab", nil, false},
+		{"the labels copied onto a lookalike under the prefix", "aicr-scale-prod", nil, false},
+		{"another run's derived name with this run's labels", otherRun, nil, false},
+		{"the prefix alone", "aicr-scale-", nil, false},
+		{"a longer run suffix", owned + "0", nil, false},
+		{"an uppercase check hash", strings.ToUpper(owned), nil, false},
+		{"a trailing iteration of zero", owned + "-0", nil, false},
+		{"a zero-padded iteration", owned + "-01", nil, false},
+		{"a non-numeric iteration", owned + "-x", nil, false},
+		{"an iteration past the label limit", owned + "-1" + strings.Repeat("0", v1.ScaleMaxIterationDigits), nil, false},
+		{"a nested name", owned + "-1-2", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := scaleLoadLabels()
+			if tt.mutate != nil {
+				tt.mutate(l)
+			}
+			if got := acceptTestNamespace(tt.ns, l); got != tt.want {
+				t.Errorf("acceptTestNamespace(%q, %v) = %v, want %v", tt.ns, l, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestScaleLoadNamespaceSurvivesTheWholeSweep proves the decoys survive the
+// planner, not just the predicate: a sweep plans a delete for the owned
+// namespace and keeps the two lookalikes.
+func TestScaleLoadNamespaceSurvivesTheWholeSweep(t *testing.T) {
+	noSettle(t)
+	owned := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0), hexToken32a, old)
+	owned.Labels = scaleLoadLabels()
+
+	// A pre-existing user namespace under the prefix, labeled only with the
+	// run token (which is all the server-side selector requires).
+	unlabeled := testNamespaceObj("aicr-scale-prod", hexToken32a, old)
+
+	// A namespace that copied every ownership label but kept its own name.
+	copied := testNamespaceObj("team-scale-lab", hexToken32a, old)
+	copied.Labels = scaleLoadLabels()
+
+	// The owned namespace with exactly one label perturbed. The two decoys
+	// above differ from it in several ways at once, so dropping any single
+	// conjunct from acceptScaleLoadNamespace would still reject them and this
+	// test would still pass. This one fails the predicate by one label and
+	// nothing else, which is what makes the planner's answer evidence.
+	nearMiss := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 1), hexToken32a, old)
+	nearMiss.Labels = scaleLoadLabels()
+	nearMiss.Labels[labels.Component] = labels.ValueNCCLPerf
+
+	report, _ := planWith(t, testOptions(), []runtime.Object{owned, unlabeled, copied, nearMiss})
+	wantStatus(t, report, kindNamespace, owned.Name, StatusWouldDelete, "")
+	wantStatus(t, report, kindNamespace, unlabeled.Name, StatusSkipped, reasonForeignNamespace)
+	wantStatus(t, report, kindNamespace, copied.Name, StatusSkipped, reasonForeignNamespace)
+	wantStatus(t, report, kindNamespace, nearMiss.Name, StatusSkipped, reasonForeignNamespace)
+}
+
+// TestOrdinaryCheckNamespaceOfALiveRunIsStillDeleted scopes the Job guard
+// above to the scale family. The deployment probe stamps a run ID on its own
+// namespace too, and liveRunIDs counts a Job that has finished but not yet
+// aged out of its TTL, so extending the guard to every check namespace would
+// hold back the leaked residue this sweep exists to reclaim — and hold it
+// back under a reason that says the run is still going.
+func TestOrdinaryCheckNamespaceOfALiveRunIsStillDeleted(t *testing.T) {
+	noSettle(t)
+	ns := testNamespaceObj(defaults.GPUTestNamespacePrefix+hexToken32a, hexToken32a, old)
+
+	report, _ := planWith(t, testOptions(), []runtime.Object{ns, validatorJob("default", ns.Labels[labels.RunID])})
+	wantStatus(t, report, kindNamespace, ns.Name, StatusWouldDelete, "")
+}
+
+// TestScaleLoadNamespaceOfALiveRunIsNeverDeleted pins the guard that the pod
+// check cannot supply. A scale scenario's load is typically API objects, not
+// pods, so namespaceHasLivePods reports false for a namespace a run is at that
+// moment measuring; without the run-liveness check the sweeper would delete
+// the load out from under it.
+func TestScaleLoadNamespaceOfALiveRunIsNeverDeleted(t *testing.T) {
+	noSettle(t)
+	ns := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0), hexToken32a, old)
+	ns.Labels = scaleLoadLabels()
+
+	// No pods at all: the namespace holds generated API objects, which is
+	// exactly the case the pod guard cannot see.
+	report, _ := planWith(t, testOptions(), []runtime.Object{ns, validatorJob("default", scaleRunID)})
+	wantStatus(t, report, kindNamespace, ns.Name, StatusSkipped, "run "+scaleRunID+" still has a validator Job")
+}
+
+// TestScaleLoadNamespaceOfADeadRunIsDeleted is the other half: the liveness
+// guard must not become a leak of its own once the run is gone.
+func TestScaleLoadNamespaceOfADeadRunIsDeleted(t *testing.T) {
+	noSettle(t)
+	ns := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0), hexToken32a, old)
+	ns.Labels = scaleLoadLabels()
+
+	report, _ := planWith(t, testOptions(), []runtime.Object{ns, validatorJob("default", "some-other-run")})
+	wantStatus(t, report, kindNamespace, ns.Name, StatusWouldDelete, "")
+}
+
+// TestScaleCheckHashIsComparedCaseSensitively covers the predicate from the
+// sweep side with a label the producer would never write. An uppercased
+// namespace name cannot reach the scale predicate at all, because the prefix
+// match is case-sensitive too, so the label is what has to carry the case.
+func TestScaleCheckHashIsComparedCaseSensitively(t *testing.T) {
+	ns := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0), hexToken32a, old)
+	ns.Labels = scaleLoadLabels()
+	ns.Labels[labels.ScaleCheck] = strings.ToUpper(v1.ScaleCheckHash(scaleCheck))
+	if acceptTestNamespace(ns.Name, ns.Labels) {
+		t.Error("a namespace whose check-hash label differs in case was accepted as owned")
+	}
+}
+
+// TestScaleLoadNamespaceKeptByTheSettleWindow pins the second half of the
+// scale namespace guard. The plan's run-liveness check reads one instant, and
+// a run with cleanup on shows no Job at all between two of its checks, so a
+// sweep issued in that gap sees a dead run. The load is API objects, so the
+// pod guard reports nothing either: the settle observation is the only thing
+// that sees the run come back.
+func TestScaleLoadNamespaceKeptByTheSettleWindow(t *testing.T) {
+	useSettle(t, 200*time.Millisecond)
+	ns := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0), hexToken32a, old)
+	ns.Labels = scaleLoadLabels()
+
+	// No validator Job at plan time: the run is between checks.
+	report, cs := planWith(t, testOptions(), []runtime.Object{ns})
+	wantStatus(t, report, kindNamespace, ns.Name, StatusWouldDelete, "")
+
+	fw := watchJobs(t, cs, 1)
+	fw.Add(validatorJob(testNamespace, scaleRunID))
+	dyn := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), testPodGroupListKinds)
+
+	if err := Execute(context.Background(), cs, dyn, report); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	wantStatus(t, report, kindNamespace, ns.Name, StatusSkipped, "started a validator Job while the sweep waited")
+	for _, d := range deleteActions(cs) {
+		if d.GetName() == ns.Name {
+			t.Error("deleted a scale load namespace whose run reappeared during the settle window")
+		}
+	}
+}
+
+// TestScaleLoadNamespaceCarriesItsRunID guards the plumbing the test above
+// depends on: with no RunID on the Object, the settle observation would enroll
+// the namespace under the empty key and no reappearing Job could keep it.
+func TestScaleLoadNamespaceCarriesItsRunID(t *testing.T) {
+	noSettle(t)
+	ns := testNamespaceObj(v1.ScaleLoadNamespace(scaleRunID, scaleCheck, 0), hexToken32a, old)
+	ns.Labels = scaleLoadLabels()
+
+	report, _ := planWith(t, testOptions(), []runtime.Object{ns})
+	for _, obj := range report.Objects {
+		if obj.Kind == kindNamespace && obj.Name == ns.Name {
+			if obj.RunID != scaleRunID {
+				t.Errorf("planned namespace RunID = %q, want %q", obj.RunID, scaleRunID)
+			}
+			return
+		}
+	}
+	t.Fatal("the scale load namespace is not in the plan")
+}
+
+// TestDataConfigMapOwnsScaleReport keeps the scale CTRF ConfigMap from
+// leaking: the scale phase is explicit-only, so it is absent from every
+// default-run phase list and easy to leave out of a recovery path.
+func TestDataConfigMapOwnsScaleReport(t *testing.T) {
+	const runID = "run-1"
+	for _, phase := range v1.ReportingPhases {
+		if !dataConfigMapOwnsName(ctrf.ConfigMapName(runID, string(phase)), runID) {
+			t.Errorf("the %s CTRF ConfigMap is not recognized as owned", phase)
+		}
+	}
+	// A phase that writes no report must not be claimed: ownership is what
+	// licenses the delete.
+	if dataConfigMapOwnsName(ctrf.ConfigMapName(runID, "readiness"), runID) {
+		t.Error("a ConfigMap of a phase that writes no report is recognized as owned")
+	}
+	if dataConfigMapOwnsName(ctrf.ConfigMapName("another-run", string(v1.PhaseScale)), runID) {
+		t.Error("another run's scale CTRF ConfigMap is recognized as owned")
 	}
 }
 

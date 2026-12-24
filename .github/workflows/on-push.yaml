@@ -32,7 +32,7 @@ env:
   # Keep in sync with build-docker matrix.phase. `aiperf-bench` is an ancillary
   # image (Python-based, not a Go validator) required by the inference-perf
   # check; it uses an alternate Dockerfile via matrix overrides.
-  VALIDATOR_PHASES: "deployment performance conformance aiperf-bench"
+  VALIDATOR_PHASES: "deployment performance conformance scale aiperf-bench"
   EXPECTED_PLATFORMS: "linux/amd64 linux/arm64"
 
 concurrency:
@@ -84,7 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [deployment, performance, conformance, aiperf-bench]  # keep in sync with VALIDATOR_PHASES
+        phase: [deployment, performance, conformance, scale, aiperf-bench]  # keep in sync with VALIDATOR_PHASES
         arch: [amd64, arm64]
         include:
           - arch: amd64

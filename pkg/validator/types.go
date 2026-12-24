@@ -99,6 +99,20 @@ type Validator struct {
 	// from turning a red run green.
 	SkipChecks []string
 
+	// ScaleEnvironment is the one-line name of the cluster a scale run is
+	// measured on, recorded verbatim after trimming as the CTRF report's
+	// testEnvironment. A live scale run requires it (ADR-033): a scale claim
+	// is about a particular cluster, and a result that does not say which is
+	// not evidence of anything. Empty, the default, is what every run that is
+	// not a scale run carries, and what a --no-cluster scale run may carry.
+	ScaleEnvironment string
+
+	// ScaleRunnerNodeSelector constrains where the scale runner pod itself
+	// runs, as a hard requirement. It never reaches the generated load, and
+	// never any other phase. Empty, the default, schedules the runner the way
+	// every other orchestrator pod is scheduled.
+	ScaleRunnerNodeSelector map[string]string
+
 	// dataProvider supplies the recipe data files used to load the validator
 	// catalog. When nil, catalog.Load falls back to the package-global provider.
 	dataProvider recipe.DataProvider

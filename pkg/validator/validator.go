@@ -184,10 +184,18 @@ func (v *Validator) PreflightServiceAccount(ctx context.Context) error {
 // ServiceAccountName, verifies the administrator-provisioned ServiceAccount
 // instead), then data ConfigMaps and the informer factory. The caller must
 // close stopCh and handle cleanup deferrals.
+//
+// mountSnapshot says whether the run's Jobs mount a snapshot. It is a
+// parameter rather than "snap is nil" because the two are not the same
+// question: a run that mounts the snapshot ConfigMap but never had it written
+// leaves its pods waiting on a volume that does not exist. Only the scale
+// phase passes false, which is also the only phase whose Job plan omits the
+// mount (BuildScaleJobPlan).
 func (v *Validator) prepareCluster(
 	ctx context.Context,
 	validationInput *v1.ValidationInput,
 	snap *snapshotter.Snapshot,
+	mountSnapshot bool,
 ) (cs *clusterState, err error) {
 
 	clientset, err := v.kubeClient()
@@ -243,7 +251,7 @@ func (v *Validator) prepareCluster(
 		}
 	}()
 
-	if cmErr := v.ensureDataConfigMaps(ctx, clientset, snap, validationInput); cmErr != nil {
+	if cmErr := v.ensureDataConfigMaps(ctx, clientset, snap, validationInput, mountSnapshot); cmErr != nil {
 		return nil, errors.PropagateOrWrap(cmErr, errors.ErrCodeInternal, "failed to create data ConfigMaps")
 	}
 
@@ -424,7 +432,7 @@ func (v *Validator) ValidatePhases(
 	}
 	selected = selected.forInput(validationInput)
 
-	cs, err := v.prepareCluster(ctx, validationInput, snap)
+	cs, err := v.prepareCluster(ctx, validationInput, snap, true)
 	if err != nil {
 		return nil, err
 	}
@@ -514,11 +522,13 @@ func (v *Validator) ValidatePhase(
 ) (result *PhaseResult, err error) {
 
 	if phase == PhaseScale {
+		// The result travels with the error: an interrupted scale run's
+		// partial report is the only record of what it did to the cluster.
 		results, scaleErr := v.validateScale(ctx, validationInput)
-		if scaleErr != nil {
+		if len(results) == 0 {
 			return nil, scaleErr
 		}
-		return results[0], nil
+		return results[0], scaleErr
 	}
 
 	// Lower any nccl-benchmark-runtime-ref into its inline carrier before the
@@ -566,7 +576,7 @@ func (v *Validator) ValidatePhase(
 	}
 	selected = selected.forInput(validationInput)
 
-	cs, err := v.prepareCluster(ctx, validationInput, snap)
+	cs, err := v.prepareCluster(ctx, validationInput, snap, true)
 	if err != nil {
 		return nil, err
 	}
@@ -788,8 +798,6 @@ func (v *Validator) preflightForwardedEnv(
 }
 
 // runPhase executes all validators for a single phase sequentially.
-//
-//nolint:funlen // Orchestration function with sequential lifecycle steps
 func (v *Validator) runPhase(
 	ctx context.Context,
 	clientset kubernetes.Interface,
@@ -855,8 +863,6 @@ func (v *Validator) runPhase(
 		default:
 		}
 
-		slog.Info("running validator", "name", entry.Name, "phase", phase)
-
 		deployer := job.NewDeployer(job.Config{
 			Clientset:                clientset,
 			Factory:                  factory,
@@ -875,156 +881,25 @@ func (v *Validator) runPhase(
 			ExcludeControlPlaneNodes: excludeCP,
 		})
 
-		// Deploy
-		if deployErr := deployer.DeployJob(ctx); deployErr != nil {
-			slog.Warn("failed to deploy validator Job", "name", entry.Name, "error", deployErr)
-			builder.AddResult(&ctrf.ValidatorResult{
-				Name:           entry.Name,
-				Phase:          entry.Phase,
-				ExitCode:       -1,
-				TerminationMsg: fmt.Sprintf("failed to deploy Job: %v", deployErr),
-			})
-			if ctx.Err() != nil {
-				// An interrupted apply may have persisted the Job before its
-				// response was lost. Its run-scoped name is already known.
-				cleanupCtx, cleanupCancel := detachedCleanupContext(ctx)
-				var deleted time.Time
-				if v.Cleanup {
-					if cleanupErr := deployer.CleanupJob(cleanupCtx); cleanupErr != nil {
-						slog.Warn("failed to cleanup interrupted Job apply", "name", entry.Name, "error", cleanupErr)
-					}
-					deleted = time.Now()
+		notRun := entries[i+1:]
+		exit := v.runValidatorJob(ctx, deployer, entry, phase, builder, validatorJobHooks{
+			afterCapture: func(_ error, result *ctrf.ValidatorResult) {
+				requireCatalogInputVersion(selected, entry.Check(), result)
+			},
+			// An abandoned check's pod died with its Job, and a killed check's
+			// pod died before its teardown ran; either way the check's cleanup
+			// never ran, so its workload namespace would keep holding GPUs.
+			afterTermination: func(ctx context.Context, waitErr error, killed bool, result *ctrf.ValidatorResult) {
+				if (waitErr != nil || killed) && !v1.RetainsWorkloadNamespace(entry) {
+					v.cleanupAbandonedCheck(ctx, clientset, builder, result)
 				}
-				partial, cancelErr := v.interruptedPhase(ctx, cleanupCtx, clientset, builder, phase, entries[i+1:], start)
-				if v.Cleanup {
-					waitForInterruptedPodTermination(cleanupCtx, deployer, entry.Name, deleted)
-				}
-				cleanupCancel()
-				return partial, cancelErr
-			}
-			continue
-		}
-
-		// Wait
-		timeout := entry.Timeout
-		if timeout == 0 {
-			timeout = defaults.ValidatorDefaultTimeout
-		}
-
-		waitErr := deployer.WaitForCompletion(ctx, timeout)
-
-		// Without cancellation, normal capture and Job deletion keep the
-		// caller's context (the CLI leaves it uncapped), and timeout/infra
-		// capture keeps its own fresh cleanup window. Once cancellation is
-		// observed, capture, deletion and report persistence share that one
-		// detached budget, which the interrupted pod wait extends only to
-		// cover the pod's SIGTERM grace from Job deletion.
-		live := waitErr == nil && ctx.Err() == nil
-		captureCtx, captureCancel := ctx, context.CancelFunc(func() {})
-		if !live {
-			captureCtx, captureCancel = detachedCleanupContext(ctx)
-		}
-		var result *ctrf.ValidatorResult
-		if waitErr != nil {
-			// Timeout or infra error — extract what we can.
-			// Thread waitErr so the rendered message reflects the ACTUAL cause
-			// (infra/unavailable vs a genuine deadline), not always the
-			// configured catalog timeout (issue #1966).
-			result = deployer.HandleTimeout(captureCtx, waitErr)
-			slog.Warn("validator wait failed", "name", entry.Name, "phase", phase, "runID", v.RunID, "error", waitErr)
-		} else {
-			// Normal completion — extract exit code, termination msg, stdout
-			result = deployer.ExtractResult(captureCtx)
-		}
-		if live && ctx.Err() != nil {
-			// Cancellation may have cut the live capture short; repeat it
-			// within the detached budget rather than lose the verdict.
-			live = false
-			captureCtx, captureCancel = detachedCleanupContext(ctx)
-			result = deployer.ExtractResult(captureCtx)
-		}
-		// A Job that ended Failed because its pod was killed (OOM, lost
-		// node, eviction) skipped the check's own teardown just as an
-		// abandoned one did. Classified only when the reap below could run;
-		// a pod whose fate is unknown is not reaped, since the reap deletes.
-		var killed bool
-		if waitErr == nil && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
-			var killedErr error
-			if killed, killedErr = deployer.KilledBeforeTeardown(); killedErr != nil {
-				slog.Warn("leaving workload namespaces of failed validator: could not tell whether its pod was killed",
-					"name", entry.Name, "runID", v.RunID, "error", killedErr)
-			}
-		}
-		requireCatalogInputVersion(selected, entry.Check(), result)
-
-		builder.AddResult(result)
-		slog.Info("validator completed", "name", entry.Name, "status", result.CTRFStatus())
-
-		// Surface per-check summary lines to the CLI's own output. The preceding
-		// "validator completed" line already names the validator, so echoed
-		// summaries are emitted without a redundant key.
-		for _, summary := range extractResultSummaries(result.Stdout) {
-			slog.Info(summary)
-		}
-
-		// Cleanup Job
-		var deleted time.Time
-		if v.Cleanup {
-			cleanupErr := deployer.CleanupJob(captureCtx)
-			if live && ctx.Err() != nil {
-				// Cancellation may have cut the live delete short.
-				live = false
-				captureCtx, captureCancel = detachedCleanupContext(ctx)
-				cleanupErr = deployer.CleanupJob(captureCtx)
-			}
-			if cleanupErr != nil {
-				slog.Warn("failed to cleanup Job", "name", entry.Name, "error", cleanupErr)
-			}
-			deleted = time.Now()
-		}
-
-		if ctx.Err() != nil {
-			if live {
-				captureCtx, captureCancel = detachedCleanupContext(ctx)
-			}
-			partial, cancelErr := v.interruptedPhase(ctx, captureCtx, clientset, builder, phase, entries[i+1:], start)
-			if v.Cleanup {
-				waitForInterruptedPodTermination(captureCtx, deployer, entry.Name, deleted)
-			}
-			captureCancel()
-			return partial, cancelErr
-		}
-		captureCancel()
-
-		if v.Cleanup {
-			termCtx, termCancel := context.WithTimeout(ctx, defaults.K8sPodTerminationWaitTimeout)
-			if termErr := deployer.WaitForPodTermination(termCtx); termErr != nil {
-				slog.Warn("failed to wait for pod termination", "name", entry.Name, "error", termErr)
-			}
-			termCancel()
-		}
-
-		// An abandoned check's pod died with its Job, and a killed check's pod
-		// died before its teardown ran; either way the check's cleanup never
-		// ran, so its workload namespace would keep holding GPUs. Runs after the verdict is
-		// recorded, and not on the interrupted paths, which have no budget
-		// for it.
-		if (waitErr != nil || killed) && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
-			v.cleanupAbandonedCheck(ctx, clientset, builder, result)
-		}
-
-		if ctx.Err() != nil {
-			// Cancellation can interrupt the normal termination watch after
-			// capture's budget ended. Persist first, then resume the known
-			// pod wait within the same fresh phase budget, extended only to
-			// cover the pod's grace from the earlier Job deletion.
-			cleanupCtx, cleanupCancel := detachedCleanupContext(ctx)
-			partial, cancelErr := v.interruptedPhase(ctx, cleanupCtx, clientset, builder, phase, entries[i+1:], start)
-			if v.Cleanup {
-				waitForInterruptedPodTermination(cleanupCtx, deployer, entry.Name, deleted)
-			}
-			cleanupCancel()
-			return partial, cancelErr
+			},
+			onInterrupt: func(cleanupCtx context.Context) (*PhaseResult, error) {
+				return v.interruptedPhase(ctx, cleanupCtx, clientset, builder, phase, notRun, start)
+			},
+		})
+		if exit != nil {
+			return exit.result, exit.err
 		}
 	}
 
@@ -1245,10 +1120,18 @@ func EnsureDataConfigMaps(
 	validationInput *v1.ValidationInput,
 ) error {
 
-	snapshotYAML, err := yaml.Marshal(snap)
-	if err != nil {
-		return errors.Wrap(errors.ErrCodeInternal, "failed to serialize snapshot", err)
-	}
+	return ensureDataConfigMaps(ctx, clientset, namespace, runID, snap, validationInput, true)
+}
+
+func ensureDataConfigMaps(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	namespace string,
+	runID string,
+	snap *snapshotter.Snapshot,
+	validationInput *v1.ValidationInput,
+	withSnapshot bool,
+) error {
 
 	stamped := validationInput
 	if validationInput != nil {
@@ -1266,17 +1149,24 @@ func EnsureDataConfigMaps(
 			len(validationYAML), defaults.ConfigMapMaxBytes))
 	}
 
-	snapshotCMName := defaults.SnapshotConfigMapPrefix + runID
-	validationCMName := defaults.ValidationConfigMapPrefix + runID
-
-	for _, cm := range []struct {
+	type dataConfigMap struct {
 		name string
 		key  string
 		data string
-	}{
-		{snapshotCMName, "snapshot.yaml", string(snapshotYAML)},
-		{validationCMName, validationInputKey, string(validationYAML)},
-	} {
+	}
+	configMaps := make([]dataConfigMap, 0, 2)
+	if withSnapshot {
+		snapshotYAML, snapErr := yaml.Marshal(snap)
+		if snapErr != nil {
+			return errors.Wrap(errors.ErrCodeInternal, "failed to serialize snapshot", snapErr)
+		}
+		configMaps = append(configMaps, dataConfigMap{
+			defaults.SnapshotConfigMapPrefix + runID, "snapshot.yaml", string(snapshotYAML)})
+	}
+	configMaps = append(configMaps, dataConfigMap{
+		defaults.ValidationConfigMapPrefix + runID, validationInputKey, string(validationYAML)})
+
+	for _, cm := range configMaps {
 		configMap := &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      cm.name,
@@ -1326,16 +1216,18 @@ func EnsureDataConfigMaps(
 	return nil
 }
 
-// ensureDataConfigMaps creates snapshot and validation ConfigMaps for this run.
-// Delegates to the public EnsureDataConfigMaps function.
+// ensureDataConfigMaps creates this run's data ConfigMaps: the validation
+// input always, and the snapshot only when the run's Jobs mount one.
 func (v *Validator) ensureDataConfigMaps(
 	ctx context.Context,
 	clientset kubernetes.Interface,
 	snap *snapshotter.Snapshot,
 	validationInput *v1.ValidationInput,
+	withSnapshot bool,
 ) error {
 
-	return EnsureDataConfigMaps(ctx, clientset, v.Namespace, v.RunID, snap, v.withoutSkippedCREConstraints(validationInput))
+	return ensureDataConfigMaps(ctx, clientset, v.Namespace, v.RunID, snap,
+		v.withoutSkippedCREConstraints(validationInput), withSnapshot)
 }
 
 // cleanupDataConfigMaps removes snapshot and validation ConfigMaps for this run.
@@ -1355,8 +1247,10 @@ func (v *Validator) cleanupDataConfigMaps(ctx context.Context, clientset kuberne
 		}
 	}
 
-	// Also cleanup CTRF ConfigMaps
-	for _, phase := range PhaseOrder {
+	// Also cleanup CTRF ConfigMaps, for every phase that can write one —
+	// PhaseScale included, which PhaseOrder does not carry because the
+	// default run never selects it.
+	for _, phase := range v1.ReportingPhases {
 		if err := ctrf.DeleteCTRFConfigMap(ctx, clientset, v.Namespace, v.RunID, string(phase)); err != nil {
 			errs = append(errs, errors.Wrap(errors.ErrCodeInternal,
 				fmt.Sprintf("failed to delete CTRF ConfigMap for phase %s", phase), err))
