@@ -30,6 +30,52 @@ import (
 	"aicr.run/pkg/recipe"
 )
 
+// ReadDeclaredImages returns the parsed images.yaml of the named component as
+// dp holds it, or nil when the component has none. A nil dp reads the
+// embedded catalog. It returns:
+//   - an ErrCodeInvalidRequest error when name is not a single path segment,
+//     and the error of bom.ParseDeclaredImages when the file is invalid
+//   - an ErrCodeTimeout or ErrCodeCanceled error when ctx or the read deadline
+//     ends
+//   - the error of recipe.GetManifestContentWithContext when the read fails
+//     otherwise, which keeps the provider's code, or is ErrCodeInternal when
+//     the provider's error has none
+func ReadDeclaredImages(ctx context.Context, dp recipe.DataProvider, name string) (*bom.DeclaredImages, error) {
+	d, readErr, err := readDeclaredImages(ctx, dp, name)
+	if readErr != nil {
+		return nil, readErr
+	}
+	return d, err
+}
+
+// readDeclaredImages is ReadDeclaredImages with the error of a read that fails
+// for a reason other than ctx or the read deadline returned apart, as readErr.
+func readDeclaredImages(ctx context.Context, dp recipe.DataProvider, name string) (
+	d *bom.DeclaredImages, readErr, err error) {
+
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return nil, nil, errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("component name %q is not a single path segment", name))
+	}
+	p := path.Join("components", name, bom.DeclaredImagesFile)
+	readCtx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
+	defer cancel()
+	data, err := recipe.GetManifestContentWithContext(readCtx, dp, p)
+	// A provider may return content after the deadline, so ctx is checked
+	// before the read result.
+	switch {
+	case readCtx.Err() != nil:
+		return nil, nil, errors.WrapCtxErr(readCtx.Err(), errors.ErrCodeTimeout, "read "+p)
+	case err == nil:
+	case stderrors.Is(err, fs.ErrNotExist):
+		return nil, nil, nil
+	default:
+		return nil, err, nil
+	}
+	d, err = bom.ParseDeclaredImages(name, data)
+	return d, nil, err
+}
+
 // declaredImages returns the launched images of the entry in ref's images.yaml
 // that bom.DeclaredImages.ChartFor selects for the chart repository, chart and
 // version ref deploys, as resolveLaunched resolves them against renders, the
@@ -44,33 +90,16 @@ import (
 //   - a file with charts entries on a component that deploys no external
 //     Helm chart
 //
-// It returns an ErrCodeInvalidRequest error for a component name that is not
-// a single path segment, for a malformed file, or for a file with manifests
-// entries or an image with enabledBy, which it does not read yet, and an error
-// when ctx or the read deadline ends.
+// It returns the other errors of ReadDeclaredImages, and an
+// ErrCodeInvalidRequest error for a file with manifests entries or an image
+// with enabledBy, which it does not read yet.
 func declaredImages(ctx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, renders [][]byte, ci *ComponentImages) ([]string, error) {
-	if ref.Name == "" || ref.Name == "." || ref.Name == ".." || strings.ContainsAny(ref.Name, `/\`) {
-		return nil, errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("component name %q is not a single path segment", ref.Name))
-	}
-	p := path.Join("components", ref.Name, bom.DeclaredImagesFile)
-	readCtx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
-	defer cancel()
-	data, err := recipe.GetManifestContentWithContext(readCtx, dp, p)
-	// A provider may return content after the deadline, so ctx is checked
-	// before the read result.
-	switch {
-	case readCtx.Err() != nil:
-		return nil, errors.WrapCtxErr(readCtx.Err(), errors.ErrCodeTimeout, "read "+p)
-	case err == nil:
-	case stderrors.Is(err, fs.ErrNotExist):
-		return nil, nil
-	default:
-		warn(ci, ref.Name, "declared images omitted", err)
+	d, readErr, err := readDeclaredImages(ctx, dp, ref.Name)
+	if readErr != nil {
+		warn(ci, ref.Name, "declared images omitted", readErr)
 		return nil, nil
 	}
-	d, err := bom.ParseDeclaredImages(ref.Name, data)
-	if err != nil {
+	if err != nil || d == nil {
 		return nil, err
 	}
 	if len(d.Manifests) > 0 {
