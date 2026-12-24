@@ -196,7 +196,7 @@ func (o *snapshotCmdOptions) toSnapshotDelivery() snapshotter.SnapshotDelivery {
 // over config values. Returns a fully-typed snapshotCmdOptions that callers
 // can pass to the snapshotter without further parsing.
 func parseSnapshotCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*snapshotCmdOptions, error) {
-	if err := validateSingleValueFlags(cmd, "namespace", "image", "job-name", "service-account-name", flagAddRolesToSA, "timeout", "template", "max-nodes-per-entry", "runtime-class", "output", "format", "config", "os", "requests", "limits", "cluster-config", "aks-gpu-pools", "oke-addons", "gke-gpu-pools"); err != nil {
+	if err := validateSingleValueFlags(cmd, "namespace", "image", "job-name", "service-account-name", flagAddRolesToSA, "timeout", "template", "max-nodes-per-entry", "runtime-class", "output", "format", "config", "os", "requests", "limits", "cluster-config", flagAKSGPUPools, flagOKEAddons, flagGKEGPUPools); err != nil {
 		return nil, err
 	}
 
@@ -337,9 +337,9 @@ func parseSnapshotCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*snapshotCmdOp
 		os:                osVal,
 		maxNodesPerEntry:  intFlagOrConfig(cmd, "max-nodes-per-entry", agent.MaxNodesPerEntry),
 		clusterConfigPath: cmd.String("cluster-config"),
-		aksGPUPoolsPath:   cmd.String("aks-gpu-pools"),
-		okeAddonsPath:     cmd.String("oke-addons"),
-		gkeGPUPoolsPath:   cmd.String("gke-gpu-pools"),
+		aksGPUPoolsPath:   cmd.String(flagAKSGPUPools),
+		okeAddonsPath:     cmd.String(flagOKEAddons),
+		gkeGPUPoolsPath:   cmd.String(flagGKEGPUPools),
 		discoverNetwork:   cmd.Bool("discover-network"),
 		requests:          resourceRequests,
 		limits:            resourceLimits,
@@ -613,19 +613,19 @@ func snapshotCmdFlags() []cli.Flag {
 			Category: catAgentDeployment,
 		},
 		&cli.StringFlag{
-			Name:     "oke-addons",
+			Name:     flagOKEAddons,
 			Usage:    "Path to an `oci ce cluster list-addons --cluster-id <cluster-ocid> --all --output json` dump on the local filesystem. Projects the NvidiaGpuPlugin add-on's control-plane state into the K8s oke-addons subtype as installed or absent. Any other lifecycle state projects a value no profile constraint accepts. The NvidiaNetworkOperator add-on is projected the same way into K8s.oke-addons.nvidia-network-operator, which OKE recipes that deploy network-operator require to be absent. The --all flag on the oci command is required. Without it, removed and non-ACTIVE add-ons are omitted from the dump and would read as absent instead of failing closed. Capturing with --page is not supported. A dump with opc-next-page set is rejected, but a final page alone looks like a complete list. The projection runs controller-side in both agent Job mode (merged into the returned snapshot) and local mode, and a bad file fails the snapshot before any cluster work.",
 			Sources:  cli.EnvVars("AICR_OKE_ADDONS_PATH"),
 			Category: catAgentDeployment,
 		},
 		&cli.StringFlag{
-			Name:     "aks-gpu-pools",
+			Name:     flagAKSGPUPools,
 			Usage:    "Path to an `az aks nodepool list -o json` dump on the local filesystem. Projects each GPU agent pool's gpuProfile.driver into the K8s aks-gpu-pools subtype (Install/None; mixed or AKS-managed pools project a value no profile constraint accepts, ADR-015 DD3). The projection runs controller-side in both agent Job mode (merged into the returned snapshot) and local mode, and a bad file fails the snapshot before any cluster work.",
 			Sources:  cli.EnvVars("AICR_AKS_GPU_POOLS_PATH"),
 			Category: catAgentDeployment,
 		},
 		&cli.StringFlag{
-			Name:     "gke-gpu-pools",
+			Name:     flagGKEGPUPools,
 			Usage:    "Path to a `gcloud container node-pools list --cluster <cluster> --format=json` dump on the local filesystem. Projects each GPU pool's gpuDriverInstallationConfig.gpuDriverVersion into the K8s gke-gpu-pools subtype (Disabled/Installed; mixed or unrecognized driver-version values project a value no profile constraint accepts). Qualifies the pool-creation requirement of the GKE bundle-installer and dra gpuStack values beyond their opt-out node label. The projection runs controller-side in both agent Job mode (merged into the returned snapshot) and local mode, and a bad file fails the snapshot before any cluster work.",
 			Sources:  cli.EnvVars("AICR_GKE_GPU_POOLS_PATH"),
 			Category: catAgentDeployment,

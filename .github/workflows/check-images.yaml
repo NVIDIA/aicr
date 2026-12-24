@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Reusable workflow that runs the release checks on each platform of the seven
+# Reusable workflow that runs the release checks on each platform of the eight
 # AICR release images: vulnerabilities, malware and secrets
 # (.github/actions/image-checks). Each candidate is pulled by its index digest
 # from the digest map resolve-candidates produced, so the bytes checked are
@@ -41,7 +41,7 @@ on:
   workflow_call:
     inputs:
       digest_map:
-        description: 'Canonical seven-image candidate digest map'
+        description: 'Canonical eight-image candidate digest map'
         required: true
         type: string
 
@@ -65,13 +65,13 @@ jobs:
           canonical="$(jq -cS -e '
             if (
               type == "object" and
-              keys == ["aicr", "aicrd", "aiperf-bench", "conformance", "deployment", "gate", "performance"] and
+              keys == ["aicr", "aicrd", "aiperf-bench", "conformance", "deployment", "gate", "performance", "scale"] and
               all(.[]; type == "string" and length == 71 and test("^sha256:[0-9a-f]{64}$"))
             ) then .
             else error("invalid digest map")
             end
           ' <<<"${INPUT_DIGEST_MAP}")" || {
-            echo "::error::digest_map must contain exactly the seven fixed digests"
+            echo "::error::digest_map must contain exactly the eight fixed digests"
             exit 1
           }
           if [[ "${INPUT_DIGEST_MAP}" != "${canonical}" ]]; then
@@ -414,6 +414,8 @@ jobs:
             ref: ghcr.io/nvidia/aicr-validators/performance
           - key: conformance
             ref: ghcr.io/nvidia/aicr-validators/conformance
+          - key: scale
+            ref: ghcr.io/nvidia/aicr-validators/scale
           - key: aiperf-bench
             ref: ghcr.io/nvidia/aicr-validators/aiperf-bench
           - key: gate
@@ -500,6 +502,8 @@ jobs:
             ref: ghcr.io/nvidia/aicr-validators/performance
           - key: conformance
             ref: ghcr.io/nvidia/aicr-validators/conformance
+          - key: scale
+            ref: ghcr.io/nvidia/aicr-validators/scale
           - key: aiperf-bench
             ref: ghcr.io/nvidia/aicr-validators/aiperf-bench
           - key: gate

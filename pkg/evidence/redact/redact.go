@@ -41,7 +41,8 @@
 //     to defaults.ValidatorMaxImageRecords valid records, unaliased. The
 //     environment's catalog identity is kept only as a catalog mode and a
 //     sha256 digest, and its artifact inventory and bindings digests only
-//     beside a kept catalog identity and as sha256 digests.
+//     beside a kept catalog identity and as sha256 digests. The per-test
+//     scale record is omitted whole.
 //
 // Both functions are pure and never alter their inputs.
 package redact
@@ -99,7 +100,11 @@ const (
 	//     digests (boundEnvironment).
 	//   - v17 widened the per-test images carrier (boundImages) to keep an
 	//     image record with a sha512 digest.
-	PolicyVersion = "v17"
+	//   - v18 omits the per-test scale record (ScaleResult). It is a pod's
+	//     own account of a disruptive run, and no minimal-evidence policy
+	//     decides yet what of it may be published; until one does, the
+	//     fail-closed answer is to publish none of it.
+	PolicyVersion = "v18"
 )
 
 // headerMetadataAllowlist is the fail-closed set of snapshot header metadata
@@ -665,6 +670,7 @@ var ctrfAppliedRules = []string{
 	"ctrf.tests.extra.allowlist",
 	"ctrf.tests.images.bound",
 	"ctrf.tests.omit:message",
+	"ctrf.tests.omit:scale",
 	"ctrf.tests.omit:stdout",
 	"ctrf.tests.runtimeProvenance.bound",
 }
@@ -757,11 +763,12 @@ func redactHeader(h header.Header) header.Header {
 	return out
 }
 
-// CTRF returns a redacted deep copy of in with per-test Stdout and Message
-// omitted, each per-test Extra map rebuilt against ctrfExtraAllowlist,
-// Images bounded by boundImages and the environment's catalog identity and
-// artifact inventory and bindings digests bounded by boundEnvironment, plus the sorted list of applied rule
-// identifiers. It never mutates in. Returns (nil, nil) when in is nil.
+// CTRF returns a redacted deep copy of in with per-test Stdout, Message and
+// Scale omitted, each per-test Extra map rebuilt against ctrfExtraAllowlist,
+// Images bounded by boundImages, and the environment's catalog identity and
+// artifact inventory and bindings digests bounded by boundEnvironment, plus
+// the sorted list of applied rule identifiers. It never mutates in. Returns
+// (nil, nil) when in is nil.
 func CTRF(in *ctrf.Report) (*ctrf.Report, []string) {
 	if in == nil {
 		return nil, nil
@@ -780,6 +787,12 @@ func CTRF(in *ctrf.Report) (*ctrf.Report, []string) {
 			tr.Message = ""
 			tr.Extra = allowlistExtra(tr.Extra)
 			tr.RuntimeProvenance = boundRuntimeProvenance(tr.RuntimeProvenance)
+			// Scale results carry no minimal-evidence policy yet, and the
+			// range variable aliases the input's pointer, so dropping it both
+			// fails closed and keeps CTRF from publishing state it shares
+			// with its argument. No scale report reaches here today — Emit
+			// rejects the phase — so this changes nothing observable.
+			tr.Scale = nil
 			// Image refs are kept unaliased, so a mirror registry host is
 			// published.
 			tr.Images = boundImages(tr.Images)

@@ -46,6 +46,13 @@ type ValidatorResult struct {
 	// container's ProvenanceLinePrefix sentinel line; nil when none was emitted.
 	RuntimeProvenance *RuntimeProvenance
 
+	// Scale is the scale scenario outcome parsed from the container's
+	// ScaleLinePrefix sentinel line, with the orchestrator-owned fields
+	// stripped; nil when none was emitted. Stripped is all that happens
+	// here: the orchestrator sets them where it runs the scenario, so a
+	// record this package hands on carries them empty.
+	Scale *ScaleResult
+
 	// Images lists the validator image and the images the check reports
 	// (see TestResult.Images).
 	Images []PodImage
@@ -197,6 +204,11 @@ func (b *Builder) AddResult(r *ValidatorResult) {
 		p.InheritedPaths = append([]string(nil), p.InheritedPaths...)
 		tr.RuntimeProvenance = &p
 	}
+	if r.Scale != nil {
+		// Same defensive copy: every slice and the Window pointer are
+		// caller-owned.
+		tr.Scale = r.Scale.Clone()
+	}
 	if len(r.Images) > 0 {
 		tr.Images = append([]PodImage(nil), r.Images...)
 	}
@@ -220,6 +232,50 @@ func (b *Builder) AppendMessage(name, phase, msg string) {
 		} else {
 			tr.Message += "; " + msg
 		}
+		return
+	}
+}
+
+// SetScaleCleanup records, on the last result of the validator name in phase,
+// what became of the load its scenario created: a ctrf.ScaleCleanup* state
+// and the objects that remain.
+//
+// It is a counterpart to AppendMessage and exists for the same reason: the
+// orchestrator learns this only after the result was recorded, because the
+// inventory is taken once the pod is gone, and AddResult deep-copies the
+// scale record rather than aliasing the caller's. It creates the record when
+// the pod emitted none — a scenario whose pod never wrote a sentinel still
+// has cleanup to report — and does nothing when no such result exists. It
+// never changes the result's status: what a run left behind is not a verdict
+// on the claim.
+func (b *Builder) SetScaleCleanup(name, phase, cleanup string, residue []string) {
+	b.EditScaleRecord(name, phase, func(record *ScaleResult) {
+		record.Cleanup = cleanup
+		record.Residue = append([]string(nil), residue...)
+	})
+}
+
+// EditScaleRecord runs edit on the scale record of the last result of the
+// validator name in phase, creating the record when the pod emitted none and
+// doing nothing when no such result exists.
+//
+// It is how the orchestrator writes what only it knows -- the definition
+// digest it resolved, the runner it chose, what it observed of the pod's
+// execution, and what it later found of the load -- onto a record AddResult
+// has already deep-copied out of the caller's reach.
+//
+// The pointer edit receives is the builder's own, valid for the call alone:
+// edit may change the record but must not retain the pointer.
+func (b *Builder) EditScaleRecord(name, phase string, edit func(*ScaleResult)) {
+	for i := len(b.tests) - 1; i >= 0; i-- {
+		tr := &b.tests[i]
+		if tr.Name != name || len(tr.Suite) != 1 || tr.Suite[0] != phase {
+			continue
+		}
+		if tr.Scale == nil {
+			tr.Scale = &ScaleResult{}
+		}
+		edit(tr.Scale)
 		return
 	}
 }

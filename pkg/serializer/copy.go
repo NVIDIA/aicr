@@ -42,6 +42,16 @@ func DeepCopyAny(v any) any {
 	switch val := v.(type) {
 	case map[string]any:
 		return DeepCopyAnyMap(val)
+	case map[any]any:
+		// yaml.v3 decodes a mapping with any non-string key into this type
+		// rather than map[string]any, so a free-form subtree reaches here
+		// and must be copied too: returned by reference it would alias the
+		// loaded document and let a caller mutate it.
+		out := make(map[any]any, len(val))
+		for k, item := range val {
+			out[k] = DeepCopyAny(item)
+		}
+		return out
 	case []any:
 		cp := make([]any, len(val))
 		for i, item := range val {
