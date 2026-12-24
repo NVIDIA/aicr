@@ -244,7 +244,7 @@ func checkConfigMapSize(data map[string]string, snapshot any, format Format) err
 		"limit": defaults.ConfigMapMaxBytes,
 	}
 	var msg strings.Builder
-	fmt.Fprintf(&msg, "snapshot ConfigMap payload is %d bytes, exceeding the Kubernetes ConfigMap limit of %d bytes (1 MiB)",
+	fmt.Fprintf(&msg, "ConfigMap payload is %d bytes, exceeding the Kubernetes ConfigMap limit of %d bytes (1 MiB)",
 		total, defaults.ConfigMapMaxBytes)
 	if breakdown != "" {
 		fmt.Fprintf(&msg, "; measurement sizes: %s", breakdown)

@@ -38,6 +38,10 @@ const (
 	mofed       = "network.nvidia.com/operator.mofed.wait"
 )
 
+// recaptureRemedy is the remedy named by both truncated-reading errors
+// (the items path and the legacy Data path).
+const recaptureRemedy = "recapture the snapshot with a current aicr"
+
 // providerMeasurement builds the K8s "node" subtype the fingerprint reads to
 // resolve service. Every helper in this file includes it because the
 // evaluator now requires a resolvable service to pick the GPU-node universe
@@ -106,13 +110,14 @@ func TestEvaluateGPUNodesLabel(t *testing.T) {
 	negated := "!" + optOutLabel
 
 	tests := []struct {
-		name       string
-		value      string
-		labels     map[string]string
-		lossless   bool // encode labels as items instead of legacy Data
-		wantPassed bool
-		wantCode   errors.ErrorCode // "" means no error expected
-		wantActual string           // substring match; "" skips the check
+		name        string
+		value       string
+		labels      map[string]string
+		lossless    bool // encode labels as items instead of legacy Data
+		wantPassed  bool
+		wantCode    errors.ErrorCode // "" means no error expected
+		wantActual  string           // substring match; "" skips the check
+		wantMessage string           // substring match on the error message; "" skips the check
 	}{
 		{
 			name:  "positive passes when every GPU node is labeled",
@@ -319,7 +324,8 @@ func TestEvaluateGPUNodesLabel(t *testing.T) {
 				"cloud.google.com/gke-accelerator": "nvidia-h100-80gb|gpu-a,gpu-b",
 				optOutLabel:                        "true|gpu-a (+1 more)",
 			},
-			wantCode: errors.ErrCodeInvalidRequest,
+			wantCode:    errors.ErrCodeInvalidRequest,
+			wantMessage: recaptureRemedy,
 		},
 		{
 			name:  "truncated target reading fails closed for the negated form",
@@ -609,6 +615,9 @@ func TestEvaluateGPUNodesLabel(t *testing.T) {
 				}
 				if errorstest.ReportedCode(result.Error) != tt.wantCode {
 					t.Fatalf("error code = %v, want %s", result.Error, tt.wantCode)
+				}
+				if tt.wantMessage != "" && !strings.Contains(result.Error.Error(), tt.wantMessage) {
+					t.Errorf("error message = %q, want substring %q", result.Error.Error(), tt.wantMessage)
 				}
 				return
 			}
@@ -1171,6 +1180,10 @@ func TestGPUNodesLabelRoundTripsCollectorEncoding(t *testing.T) {
 			}
 			if errorstest.ReportedCode(result.Error) != errors.ErrCodeInvalidRequest {
 				t.Errorf("eval(%q) error code = %v, want %s", value, result.Error, errors.ErrCodeInvalidRequest)
+			}
+			// Items path: the truncated item must name the recapture remedy.
+			if !strings.Contains(result.Error.Error(), recaptureRemedy) {
+				t.Errorf("eval(%q) error message = %q, want substring %q", value, result.Error.Error(), recaptureRemedy)
 			}
 		}
 	})

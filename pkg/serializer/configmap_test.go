@@ -288,6 +288,14 @@ func TestConfigMapWriterSerializeRejectsOversizedPayload(t *testing.T) {
 			t.Errorf("error message %q missing %q", msg, want)
 		}
 	}
+	// The shared writer serves every cm:// output (snapshot, validate, diff,
+	// recipe), so the lead must not call the payload a snapshot.
+	if !strings.Contains(msg, "] ConfigMap payload is ") {
+		t.Errorf("error message %q, want a caller-neutral lead starting with %q", msg, "ConfigMap payload is ")
+	}
+	if strings.Contains(msg, "snapshot ConfigMap payload") {
+		t.Errorf("error message %q calls the payload a snapshot", msg)
+	}
 	// Largest measurement (NodeTopology) must appear before smaller ones (K8s).
 	if strings.Index(msg, "NodeTopology=") > strings.Index(msg, "K8s=") {
 		t.Errorf("expected largest measurement first in %q", msg)
