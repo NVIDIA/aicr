@@ -1347,7 +1347,13 @@ components:
         no path is exempt. A declaration on a manifest-only component is
         also rejected with HTTP 400, because its templates are rendered when
         the bundle is built; the exception is deployer=flux, which renders a
-        manifest-only component at reconcile time. A recipe that carries a
+        manifest-only component at reconcile time, unless the component's
+        images.yaml has manifests entries. Under deployer=flux such a
+        declaration also fails when that images.yaml on the server is
+        invalid, with HTTP 400 (INVALID_REQUEST) although the file is in the
+        server's catalog. An images.yaml the server cannot read stops it from
+        starting, since it reads its whole catalog then. A recipe that
+        carries a
         Kustomize component is rejected whatever the parameters.
         Certain
         gate- or contract-owned paths on present

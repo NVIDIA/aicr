@@ -187,6 +187,10 @@ wait_healthy() {
 
 sync_again() {
   local app="$1" revision="$2" initiator="aicr-readiness-e2e"
+  # Argo CD clears .operation when a running sync finishes, which would drop
+  # the request below, so wait for the last sync to succeed first.
+  kubectl -n argocd wait --for='jsonpath={.status.operationState.phase}=Succeeded' \
+    "application/$app" --timeout=120s
   kubectl -n argocd patch "application/$app" --type=merge --patch "$(
     jq -cn --arg revision "$revision" --arg username "$initiator" \
       '{operation:{initiatedBy:{username:$username},sync:{revision:$revision,prune:true}}}'
