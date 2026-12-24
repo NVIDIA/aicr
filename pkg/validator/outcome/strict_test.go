@@ -1,0 +1,118 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package outcome
+
+import (
+	"slices"
+	"testing"
+
+	"aicr.run/pkg/validator/ctrf"
+)
+
+func phaseOutcome(phase string, state State, checks ...ctrf.CheckOutcome) ctrf.PhaseOutcome {
+	return ctrf.PhaseOutcome{Phase: phase, State: string(state), Checks: checks}
+}
+
+func checkOutcome(name string, result Result) ctrf.CheckOutcome {
+	return ctrf.CheckOutcome{Name: name, Result: string(result)}
+}
+
+func outcomeOf(phases ...ctrf.PhaseOutcome) *ctrf.Outcome {
+	return &ctrf.Outcome{ResultVocabulary: ResultVocabulary, Phases: phases}
+}
+
+func TestStrictFindings(t *testing.T) {
+	tests := []struct {
+		name   string
+		in     *ctrf.Outcome
+		want   []string
+		wantOK bool
+	}{
+		{"demonstrated", outcomeOf(
+			phaseOutcome("deployment", StateDemonstrated, checkOutcome("a", Demonstrated))), nil, true},
+		{"observed", outcomeOf(
+			phaseOutcome("deployment", StateObserved, checkOutcome("a", Observed))), nil, true},
+		{"failed", outcomeOf(
+			phaseOutcome("deployment", StateFailed, checkOutcome("a", Failed))),
+			[]string{"deployment: failed"}, true},
+		{"indeterminate", outcomeOf(
+			phaseOutcome("deployment", StateIndeterminate, checkOutcome("a", Missing))),
+			[]string{"deployment: indeterminate"}, true},
+		{"incomplete", outcomeOf(
+			phaseOutcome("conformance", StateIncomplete, checkOutcome("a", Withheld))),
+			[]string{"conformance: incomplete"}, true},
+		{"skipped with an applicable check", outcomeOf(
+			phaseOutcome("conformance", StateSkipped, checkOutcome("a", Skipped))),
+			[]string{"conformance: skipped"}, true},
+		{"skipped with one applicable check among not-applicable", outcomeOf(
+			phaseOutcome("conformance", StateSkipped, checkOutcome("a", NotApplicable), checkOutcome("b", Skipped))),
+			[]string{"conformance: skipped"}, true},
+		{"skipped with no checks", outcomeOf(
+			phaseOutcome("performance", StateSkipped)), nil, true},
+		{"skipped, all not-applicable", outcomeOf(
+			phaseOutcome("conformance", StateSkipped, checkOutcome("a", NotApplicable), checkOutcome("b", NotApplicable))),
+			nil, true},
+		{"unexpected only", outcomeOf(
+			phaseOutcome("deployment", StateDemonstrated, checkOutcome("a", Demonstrated), checkOutcome("foo", Unexpected))),
+			[]string{"deployment: demonstrated (unexpected: foo)"}, true},
+		{"unexpected in a phase declaring no checks", outcomeOf(
+			phaseOutcome("deployment", StateSkipped, checkOutcome("foo", Unexpected))),
+			[]string{"deployment: skipped (unexpected: foo)"}, true},
+		{"two phases failing, in phase order", outcomeOf(
+			phaseOutcome("deployment", StateFailed, checkOutcome("a", Failed)),
+			phaseOutcome("performance", StateDemonstrated, checkOutcome("b", Demonstrated)),
+			phaseOutcome("conformance", StateIncomplete, checkOutcome("c", NotRun))),
+			[]string{"deployment: failed", "conformance: incomplete"}, true},
+		{"nil outcome", nil, nil, false},
+		{"empty phases", outcomeOf(), nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			findings, ok := StrictFindings(tt.in)
+			if ok != tt.wantOK {
+				t.Errorf("ok = %v, want %v", ok, tt.wantOK)
+			}
+			if tt.in == nil && findings != nil {
+				t.Errorf("findings = %+v, want nil", findings)
+			}
+			var got []string
+			for _, f := range findings {
+				got = append(got, f.String())
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("findings = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStrictFindingString(t *testing.T) {
+	tests := []struct {
+		name string
+		in   StrictFinding
+		want string
+	}{
+		{"state only", StrictFinding{Phase: "conformance", State: StateIncomplete}, "conformance: incomplete"},
+		{"with unexpected", StrictFinding{Phase: "deployment", State: StateDemonstrated, Unexpected: []string{"a", "b"}},
+			"deployment: demonstrated (unexpected: a, b)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.in.String(); got != tt.want {
+				t.Errorf("String() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
