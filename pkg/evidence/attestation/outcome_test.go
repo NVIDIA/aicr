@@ -157,6 +157,15 @@ func TestStampOutcome(t *testing.T) {
 	}
 }
 
+func TestStampOutcomeKeepsCallerPhases(t *testing.T) {
+	backing := make([]validator.Phase, 0, len(validator.PhaseOrder))
+	results := []*validator.PhaseResult{outcomeResult(validator.PhaseDeployment, "dep-check", ctrf.StatusPassed)}
+	stampOutcome(outcomeRecipe(), backing, results)
+	if full := backing[:cap(backing)]; slices.ContainsFunc(full, func(p validator.Phase) bool { return p != "" }) {
+		t.Errorf("caller's backing array = %v, want it untouched", full)
+	}
+}
+
 func TestEmitStampsOutcomeBeforeDigest(t *testing.T) {
 	tests := []struct {
 		name       string

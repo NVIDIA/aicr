@@ -385,6 +385,7 @@ func stampOutcome(rec *recipe.RecipeResult, phases []validator.Phase, results []
 		}
 	}
 	if len(phases) == 0 {
+		phases = nil // never append into the caller's backing array
 		for _, p := range validator.PhaseOrder {
 			if _, ok := reports[p]; ok {
 				phases = append(phases, p)
