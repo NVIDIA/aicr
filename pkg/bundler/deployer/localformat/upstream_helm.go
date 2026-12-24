@@ -26,6 +26,7 @@ import (
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/header"
 	helmutil "aicr.run/pkg/helm"
 )
 
@@ -52,7 +53,10 @@ func shellSingleQuote(s string) string {
 // (IsSafePathComponent rejects separators, not shell metacharacters), and
 // namespaces are not validated here at all, so neither is safe to interpolate
 // bare into a command.
-var shellFuncs = template.FuncMap{"shq": shellSingleQuote}
+var shellFuncs = template.FuncMap{
+	"shq":        shellSingleQuote,
+	"labelValue": header.LabelComponentValue,
+}
 
 var upstreamHelmTmpl = template.Must(
 	template.New("install-upstream-helm.sh.tmpl").

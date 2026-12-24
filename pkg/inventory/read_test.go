@@ -491,6 +491,7 @@ func TestInstalledVersions(t *testing.T) {
 		records      []installedRelease
 		want         map[string]string
 		wantStamped  map[string]bool
+		wantOwned    map[string]bool
 		wantPassed   map[string][]Record
 		wantUnproven map[string][]UnprovenRecord
 		counts       mappingCounts
@@ -575,6 +576,95 @@ func TestInstalledVersions(t *testing.T) {
 				helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil),
 			},
 			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// The label counts only for the component name attribution
+			// already chose, so a matching value marks ownership.
+			name: "a matching component label marks the component owned", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system", Status: "deployed",
+					ChartVersion: "1.20.2", ComponentLabel: "cert-manager"},
+			},
+			want:      map[string]string{"cert-manager": "1.20.2"},
+			wantOwned: map[string]bool{"cert-manager": true},
+		},
+		{
+			// A failed upgrade merges the label into its newest revision,
+			// but it installed nothing: an existing unstamped release must
+			// not become owned from an unfinished attempt.
+			name: "a failed revision with a matching label does not mark ownership", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system", Status: "failed",
+					ChartVersion: "1.20.2", ComponentLabel: "cert-manager"},
+			},
+			want: map[string]string{"cert-manager": ""},
+		},
+		{
+			name: "a pending revision with a matching label does not mark ownership", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system", Status: "pending-upgrade",
+					ChartVersion: "1.20.2", ComponentLabel: "cert-manager"},
+			},
+			want: map[string]string{"cert-manager": ""},
+		},
+		{
+			// A value naming another component is ignored: it never
+			// re-attributes the record or marks the attributed one.
+			name: "a label naming another component is ignored", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system", Status: "deployed",
+					ChartVersion: "1.20.2", ComponentLabel: "gpu-operator"},
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// Only the chosen record decides ownership: a labeled record
+			// passed over for the unlabeled chosen install marks nothing.
+			name: "a labeled record passed over for an unlabeled chosen install does not mark ownership", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "tenant-a", Status: "deployed",
+					ChartVersion: "1.19.0", ComponentLabel: "cert-manager"},
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system", Status: "deployed",
+					ChartVersion: "1.20.2"},
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// The stored value is the escaped form, since Helm would read a
+			// literal null as a removal request, and the reader decodes it
+			// back before comparing.
+			name: "an escaped label for a component named null marks ownership", deployer: DeployerHelm,
+			comps: []Component{{Name: "null", Namespace: "null-system", HasUpstreamChart: true}},
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "null", Namespace: "null-system", Status: "deployed",
+					ChartVersion: "1.0.0", ComponentLabel: header.LabelComponentValue("null")},
+			},
+			want:      map[string]string{"null": "1.0.0"},
+			wantOwned: map[string]bool{"null": true},
+		},
+		{
+			// A raw value that merely looks escaped is not canonical: the
+			// comparison is against LabelComponentValue of the attributed
+			// component, never a stripped prefix.
+			name: "a raw x- prefixed label is not canonical and does not mark ownership", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system", Status: "deployed",
+					ChartVersion: "1.20.2", ComponentLabel: "x-cert-manager"},
+			},
+			want: map[string]string{"cert-manager": "1.20.2"},
+		},
+		{
+			// The mirror case: the chosen record carries the label and the
+			// passed-over one does not, so ownership is marked.
+			name: "a labeled chosen install marks ownership beside an unlabeled record in another namespace", deployer: DeployerHelm, comps: comps,
+			records: []installedRelease{
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "tenant-a", Status: "deployed",
+					ChartVersion: "1.19.0"},
+				{Source: sourceHelm, Name: "cert-manager", Namespace: "cert-manager-system", Status: "deployed",
+					ChartVersion: "1.20.2", ComponentLabel: "cert-manager"},
+			},
+			want:      map[string]string{"cert-manager": "1.20.2"},
+			wantOwned: map[string]bool{"cert-manager": true},
 		},
 		{
 			// The mirror case: the stamp sits in the component's namespace,
@@ -1003,6 +1093,9 @@ func TestInstalledVersions(t *testing.T) {
 			if !reflect.DeepEqual(got.stamped, tt.wantStamped) {
 				t.Errorf("installedVersions() stamped = %v, want %v", got.stamped, tt.wantStamped)
 			}
+			if !reflect.DeepEqual(got.owned, tt.wantOwned) {
+				t.Errorf("installedVersions() owned = %v, want %v", got.owned, tt.wantOwned)
+			}
 			if !reflect.DeepEqual(got.passedOverStamped, tt.wantPassed) {
 				t.Errorf("installedVersions() passedOverStamped = %v, want %v", got.passedOverStamped, tt.wantPassed)
 			}
@@ -1092,6 +1185,24 @@ func TestCombineCarriesStampProvenance(t *testing.T) {
 	}}
 	if !reflect.DeepEqual(got.PassedOverStamped, wantPassed) {
 		t.Errorf("PassedOverStamped = %+v, want %+v", got.PassedOverStamped, wantPassed)
+	}
+}
+
+// TestCombineCarriesComponentLabelOwnership pins that combine surfaces the
+// component-label ownership from the Helm half, the only one that can carry it.
+func TestCombineCarriesComponentLabelOwnership(t *testing.T) {
+	comps := []Component{fixtureCertManager}
+
+	labeled := helmRec("cert-manager", "cert-manager-system", "deployed", "1.20.2", nil)
+	labeled.ComponentLabel = "cert-manager"
+
+	got, err := combine(DeployerHelm, comps, inventoryRead{Records: 1, Releases: []installedRelease{labeled}}, inventoryRead{})
+	if err != nil {
+		t.Fatalf("combine() error = %v", err)
+	}
+	want := map[string]bool{"cert-manager": true}
+	if !reflect.DeepEqual(got.Owned, want) {
+		t.Errorf("Owned = %v, want %v", got.Owned, want)
 	}
 }
 

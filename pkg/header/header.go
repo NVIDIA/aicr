@@ -16,6 +16,7 @@ package header
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -125,6 +126,34 @@ const (
 	AnnotationComponentVersion = Domain + "/component-version"
 	AnnotationGeneratedBy      = Domain + "/generated-by"
 )
+
+// LabelComponent marks a Helm release storage object with the name of the
+// component whose install wrote it, as in aicr.run/component=gpu-operator.
+// An injected -pre, -post or -readiness release is part of its parent's
+// install, so it carries the parent component's name, not the auxiliary
+// release name, and one selector finds every release of a component. The
+// value is LabelComponentValue(component), never the raw name, because
+// Helm reads the value "null" as a request to remove the label.
+const LabelComponent = Domain + "/component"
+
+// labelComponentEscape prefixes a component name that Helm would otherwise
+// misread, or that already looks escaped. Escaping the whole name keeps the
+// mapping injective, so a reader compares a stored value against
+// LabelComponentValue of the component it attributed, never by stripping a
+// prefix the writer might not have added.
+const labelComponentEscape = "x-"
+
+// LabelComponentValue encodes a component name for LabelComponent. Helm
+// deletes a release label whose value is "null", so a component named null
+// is written as x-null, and a name already starting with x- gains another
+// x-. Every other name is unchanged.
+func LabelComponentValue(component string) string {
+	if component == "null" || strings.HasPrefix(component, labelComponentEscape) {
+		return labelComponentEscape + component
+	}
+
+	return component
+}
 
 // AlphaRemovedIn is the release that stopped reading the alpha apiVersion
 // values and the legacy empty header.

@@ -754,16 +754,18 @@ func TestUpgradeCheckFromClusterNamesPassedOverStampedCandidate(t *testing.T) {
 }
 
 // TestWarnUnattributedRemovalsNamesComponents pins the ownership warning:
-// unstamped ordinary removals are named once per run, rows themselves are
-// untouched, and the silent cases are a stamped-only run, an Argo CD read
-// (helmSourced false), and a row carrying an unproven diagnostic. Not
+// unattributed ordinary removals are named once per run, rows themselves
+// are untouched, and the silent cases are a stamped-only run, a run whose
+// removals carry AICR's component label, an Argo CD read (helmSourced
+// false), and a row carrying an unproven diagnostic. A label recorded for
+// a different component does not silence the warned one. Not
 // parallel: it swaps the package-level warning hook, which parallel tests
 // would race, so subtests stay sequential and each resets the captured
 // announcements.
 func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 	var announced [][]string
 	restore := announceUnattributedRemovals
-	announceUnattributedRemovals = func(components []string) {
+	announceUnattributedRemovals = func(components []string, _ bool) {
 		announced = append(announced, components)
 	}
 	t.Cleanup(func() { announceUnattributedRemovals = restore })
@@ -779,6 +781,7 @@ func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 	tests := []struct {
 		name        string
 		results     []upgrade.ComponentResult
+		owned       map[string]bool
 		unproven    map[string][]upgrade.ReportUnproven
 		helmSourced bool
 		want        []string
@@ -836,13 +839,26 @@ func TestWarnUnattributedRemovalsNamesComponents(t *testing.T) {
 			results:     removed[1:],
 			helmSourced: true,
 		},
+		{
+			name:        "silent when the removal carries AICR's component label",
+			results:     removed,
+			owned:       map[string]bool{"synthetic-foreign": true},
+			helmSourced: true,
+		},
+		{
+			name:        "a label recorded for another component does not silence the warned one",
+			results:     removed,
+			owned:       map[string]bool{"synthetic-retired": true},
+			helmSourced: true,
+			want:        []string{"synthetic-foreign"},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			announced = nil
 			before := slices.Clone(tt.results)
-			warnUnattributedRemovals(tt.results, stamped, tt.unproven, tt.helmSourced)
+			warnUnattributedRemovals(tt.results, stamped, tt.owned, tt.owned != nil, tt.unproven, tt.helmSourced)
 			if !reflect.DeepEqual(tt.results, before) {
 				t.Fatalf("results = %+v, want rows reported unchanged (%+v)", tt.results, before)
 			}
@@ -875,29 +891,52 @@ func TestWarnUnattributedRemovalsEmitsStructuredWarning(t *testing.T) {
 		{Component: "synthetic-foreign", Change: upgrade.ChangeRemoved, From: "2.0.0"},
 		{Component: "synthetic-retired", Change: upgrade.ChangeRemoved, From: "1.0.0"},
 	}
-	warnUnattributedRemovals(results, map[string]bool{"synthetic-retired": true}, nil, true)
+	announce := func(labelSourced bool) map[string]any {
+		t.Helper()
+		logs.Reset()
+		warnUnattributedRemovals(results, map[string]bool{"synthetic-retired": true}, nil, labelSourced, nil, true)
 
-	var records []map[string]any
-	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
-		if line == "" {
-			continue
+		var records []map[string]any
+		for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+			if line == "" {
+				continue
+			}
+			var record map[string]any
+			if err := json.Unmarshal([]byte(line), &record); err != nil {
+				t.Fatalf("log line %q is not JSON: %v", line, err)
+			}
+			records = append(records, record)
 		}
-		var record map[string]any
-		if err := json.Unmarshal([]byte(line), &record); err != nil {
-			t.Fatalf("log line %q is not JSON: %v", line, err)
+		if len(records) != 1 {
+			t.Fatalf("records = %v, want exactly one WARN record", records)
 		}
-		records = append(records, record)
+		return records[0]
 	}
-	if len(records) != 1 {
-		t.Fatalf("records = %v, want exactly one WARN record", records)
-	}
-	record := records[0]
+	record := announce(true)
 	if record["level"] != "WARN" {
 		t.Errorf("level = %v, want WARN", record["level"])
 	}
 	if msg, _ := record["msg"].(string); !strings.Contains(msg, "ownership cannot be established") {
 		t.Errorf("msg = %q, want it to state ownership cannot be established", msg)
+	} else if !strings.Contains(msg, "component label") {
+		t.Errorf("msg = %q, want the component label named under helm", msg)
 	}
+	// A deployer that does not read the label must not have it named, in
+	// the message or the reason.
+	outside := announce(false)
+	if msg, _ := outside["msg"].(string); strings.Contains(msg, "component label") {
+		t.Errorf("msg = %q, want no component label outside helm", msg)
+	}
+	outsideReason, _ := outside["reason"].(string)
+	if strings.Contains(outsideReason, "component label") {
+		t.Errorf("reason = %q, want no component label outside helm", outsideReason)
+	}
+	assertReasonNames(t, outsideReason, "direct upstream installs are also unstamped", "not verified ownership")
+	// Under helm the reason names the release label, says it can be absent,
+	// and keeps the not-verified-ownership caveat.
+	helmReason, _ := record["reason"].(string)
+	assertReasonNames(t, helmReason,
+		"release label", "may be absent on releases from older bundles or Helm versions", "not verified ownership")
 	components, _ := record["components"].([]any)
 	if len(components) != 1 || components[0] != "synthetic-foreign" {
 		t.Errorf("components = %v, want [synthetic-foreign]", record["components"])
@@ -913,6 +952,17 @@ func TestWarnUnattributedRemovalsEmitsStructuredWarning(t *testing.T) {
 	}
 }
 
+// assertReasonNames fails for each wanted fragment the reason lacks, so
+// dropping any one of them fails the test.
+func assertReasonNames(t *testing.T, reason string, want ...string) {
+	t.Helper()
+	for _, fragment := range want {
+		if !strings.Contains(reason, fragment) {
+			t.Errorf("reason = %q, want it to contain %q", reason, fragment)
+		}
+	}
+}
+
 // TestUpgradeCheckWarnsOnUnattributedRemovals runs the warning through
 // UpgradeCheck itself for every deployer in the table: helm, helmfile,
 // terraform, flux and fleet announce the unattributed component by name,
@@ -922,9 +972,11 @@ func TestWarnUnattributedRemovalsEmitsStructuredWarning(t *testing.T) {
 // package-level warning hook.
 func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 	var announced [][]string
+	var labelSourced []bool
 	restore := announceUnattributedRemovals
-	announceUnattributedRemovals = func(components []string) {
+	announceUnattributedRemovals = func(components []string, labels bool) {
 		announced = append(announced, components)
+		labelSourced = append(labelSourced, labels)
 	}
 	t.Cleanup(func() { announceUnattributedRemovals = restore })
 
@@ -933,6 +985,9 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 		deployer string
 		result   inventory.Result
 		want     []string
+		// wantRows pins rows that must still report, keyed by component,
+		// so a silent warning can never be achieved by dropping the row.
+		wantRows map[string]upgrade.ChangeKind
 	}{
 		{
 			name:     "helm names the unattributed component",
@@ -1018,6 +1073,35 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 			want: []string{"synthetic-foreign"},
 		},
 		{
+			// Only helm spends the label: under helmfile the stamp remains
+			// the only signal, so a label on the record does not silence
+			// the warning.
+			name:     "helmfile ignores the component label",
+			deployer: "helmfile",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+				},
+				Owned:  map[string]bool{"synthetic-foreign": true},
+				Source: distinctSourceInfo(),
+			},
+			want: []string{"synthetic-foreign"},
+		},
+		{
+			name:     "helm honors the component label",
+			deployer: "helm",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "2.0.0",
+				},
+				Owned:  map[string]bool{"synthetic-foreign": true},
+				Source: distinctSourceInfo(),
+			},
+			wantRows: map[string]upgrade.ChangeKind{"synthetic-foreign": upgrade.ChangeRemoved},
+		},
+		{
 			name:     "argocd-helm stays silent",
 			deployer: "argocd-helm",
 			result: inventory.Result{
@@ -1066,6 +1150,21 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 				Source: distinctSourceInfo(),
 			},
 		},
+		{
+			// An unversioned removal with no diagnostics and no ownership
+			// is still named. Failed-revision ownership itself is pinned
+			// in TestInstalledVersions, not here.
+			name:     "an unversioned unattributed removal is named",
+			deployer: "helm",
+			result: inventory.Result{
+				Versions: map[string]string{
+					"synthetic-beta":    "1.0.0",
+					"synthetic-foreign": "",
+				},
+				Source: distinctSourceInfo(),
+			},
+			want: []string{"synthetic-foreign"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -1088,12 +1187,23 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 				if len(announced) != before+1 || !reflect.DeepEqual(announced[before], tt.want) {
 					t.Fatalf("announced = %v, want %v for this run", announced[before:], tt.want)
 				}
+				// Only helm reads the component label, so only its
+				// announcement may explain the label.
+				if want := tt.deployer == "helm"; labelSourced[before] != want {
+					t.Errorf("labelSourced = %v for %s, want %v: only helm reads the component label",
+						labelSourced[before], tt.deployer, want)
+				}
 			} else if len(announced) != before {
 				t.Fatalf("announced = %v, want silent for this run", announced[before:])
 			}
+			rows := map[string]upgrade.ChangeKind{}
 			for _, c := range report.Components {
-				if c.Component == "synthetic-foreign" && c.Change != upgrade.ChangeRemoved {
-					t.Errorf("synthetic-foreign change = %s, want removed row reported", c.Change)
+				rows[c.Component] = c.Change
+			}
+			for component, want := range tt.wantRows {
+				if got := rows[component]; got != want {
+					t.Errorf("%s change = %q, want %q: a row the warning leaves alone must still report",
+						component, got, want)
 				}
 			}
 		})
@@ -1108,7 +1218,7 @@ func TestUpgradeCheckWarnsOnUnattributedRemovals(t *testing.T) {
 func TestUpgradeCheckArtifactComparisonDoesNotWarn(t *testing.T) {
 	var announced [][]string
 	restore := announceUnattributedRemovals
-	announceUnattributedRemovals = func(components []string) {
+	announceUnattributedRemovals = func(components []string, _ bool) {
 		announced = append(announced, components)
 	}
 	t.Cleanup(func() { announceUnattributedRemovals = restore })
