@@ -2996,8 +2996,8 @@ It gives every declared check one result word, every requested phase a state,
 and the run a verdict. It reads only what minimal redaction keeps: the test
 name, its status, and the `observationOnly`, `skipReason` and `failReason`
 extras. So every consumer computes the same outcome from the same report, and
-none keeps its own copy of the rules. It never changes a CTRF status or an exit
-code.
+none keeps its own copy of the rules. Classification never changes a CTRF status
+or an exit code; only [strict results](#strict-results) turns it into a failure.
 
 The classifier is called from:
 
@@ -3052,6 +3052,24 @@ The synthetic `validation-interrupted` entry is not a check. It sets the
 phase's `interrupted` field. The orchestrator records it only when no check
 result already blocks the interrupted phase, so an interrupted phase can read
 `indeterminate` without the field.
+
+### Strict results
+
+`outcome.StrictFindings` is the one copy of the ADR-034 strict rule. It reads
+only the `ctrf.Outcome`, never test statuses or the recipe, and returns a
+finding for each requested phase that fails. A phase passes when it is
+`demonstrated`, `observed`, or `skipped` with no check that applies (a result
+other than `unexpected` or `not-applicable`), and has no `unexpected` check.
+Every other state fails, including an empty or unknown one. A nil outcome
+returns `ok == false`, which callers must not read as a pass.
+
+`aicr.StrictResultsError` wraps it for the SDK. The CLI calls that function for
+both the `--strict-results` exit and the notice printed when the mode is unset,
+so the three cannot disagree. See
+[Exit modes](../user/validation.md#exit-modes) for the user-facing behavior.
+
+A list of requested phases is deduped by `validator.UniquePhases`, keeping the
+first occurrence, before it is run or classified.
 
 ### Orchestrator reason codes
 

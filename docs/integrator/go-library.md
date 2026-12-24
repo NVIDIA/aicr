@@ -432,7 +432,8 @@ the unexported internal recipe state is required for constraint
 evaluation.
 
 To restrict the run to specific phases, pass `WithValidationPhases` in
-the order you want them executed:
+the order you want them executed. A repeated phase runs once, at its first
+position:
 
 ```go
 results, err := client.ValidateState(ctx, result, snap,
@@ -626,8 +627,25 @@ with the Client's version.
 writes. It classifies the run against the checks `recipe` declares. `phases`
 are the phases the run requested, in order; empty means deployment, conformance
 and performance, so pass the ones you ran, or the others read as `not-run`. A
-nil or unresolved recipe fails with `ErrCodeInvalidRequest`. Not in v1.5.0 or
-earlier.
+nil or unresolved recipe fails with `ErrCodeInvalidRequest`. A repeated phase
+is listed once, at its first position. Not in v1.5.0 or earlier.
+
+`StrictResultsError(report)` applies
+[strict results](../user/validation.md#exit-modes) to a `CombinedReport`
+document. It returns nil when the run passes, `ErrCodeInternal` naming each
+failing phase when it does not, and `ErrCodeInvalidRequest` when the report is
+nil or carries no outcome, as `MergeReports` output does not. The SDK never
+applies it on its own. Not in v1.5.0 or earlier.
+
+```go
+report, err := client.CombinedReport(rec, phases, results)
+if err != nil {
+    return err
+}
+if err := aicr.StrictResultsError(report); err != nil {
+    return err
+}
+```
 
 ### CNCF AI Conformance evidence
 
@@ -1569,7 +1587,7 @@ derive step rather than the load step.
 | `BundleOptions()` | `spec.bundle.deployment` + `spec.bundle.scheduling` + `spec.bundle.runtimeMetrics` + `spec.bundle.attestation` |
 | `BundleInputOptions()` | `spec.bundle.input` + `.output` + `.registry` |
 | `ValidateSettings()` | `spec.validate.agent` + `.execution` |
-| `ValidateInputOptions()` | `spec.validate.input` + `.execution.failOnError` |
+| `ValidateInputOptions()` | `spec.validate.input` + `.execution.failOnError` + `.execution.strictResults` |
 | `EvidenceAttestationOptions()` | `spec.validate.evidence.attestation` |
 | `CNCFEvidenceOptions()` | `spec.validate.evidence.cncf` |
 | `SnapshotAgentConfig()` | `spec.snapshot.agent` + `.execution` (**not** `.output`) |
@@ -1852,7 +1870,7 @@ The rest of the section has other homes, and knowing which saves a search:
 | Field | Home |
 |---|---|
 | `spec.validate.agent.image`, `.jobName`, `.serviceAccountName`, `.requireGpu` | Still on `ValidateSettings()` (`Image`, `JobName`, `ServiceAccountName`, `RequireGPU`), but not passed to `ValidateState`: they configure the snapshot-capture agent, not the validator Jobs, so a `ValidateState` option here would have nothing to translate into. The CLI reads them directly to build the agent Job. `.validatorServiceAccountName` is not in this row; it reaches `ValidateState` through `WithValidatorServiceAccountName`. |
-| `spec.validate.input.recipe`, `.snapshot`, `spec.validate.execution.failOnError` | `ValidateInputOptions()`, which targets the CALLER rather than `ValidateState` — see below. |
+| `spec.validate.input.recipe`, `.snapshot`, `spec.validate.execution.failOnError`, `.strictResults` | `ValidateInputOptions()`, which targets the CALLER rather than `ValidateState` — see below. |
 | `spec.validate.evidence.attestation` | `EvidenceAttestationOptions()`, which targets `EmitRecipeEvidence` rather than `ValidateState` — see below. |
 | `spec.validate.evidence.cncf` | `CNCFEvidenceOptions()`, which the caller reads and carries into `RenderCNCFEvidenceWithResult` after `ValidateState`. See below. |
 
@@ -1863,9 +1881,10 @@ One inversion worth knowing: config says `noCleanup`, the field says
 ### What `ValidateInputOptions()` does and does not carry
 
 `ValidateState` takes an already-resolved recipe and snapshot and reports
-check results without acting on them, so the three `spec.validate` fields a
-CALLER needs — which recipe and snapshot to validate, and whether a failed
-check should fail the caller — have no home on `ValidateSettings()`.
+check results without acting on them, so the four `spec.validate` fields a
+CALLER needs — which recipe and snapshot to validate, whether a failed check
+should fail the caller, and whether strict results apply — have no home on
+`ValidateSettings()`.
 `ValidateInputOptions()` carries them instead, so a caller applying its own
 flag-over-config precedence does not need `Unwrap()` to read them:
 
@@ -1882,8 +1901,9 @@ rec, err := client.LoadRecipe(ctx, input.RecipePath, "")
 | `RecipePath` | `spec.validate.input.recipe` |
 | `SnapshotPath` | `spec.validate.input.snapshot` |
 | `FailOnError` | `spec.validate.execution.failOnError` — a pointer so "config said nothing" stays distinct from an explicit `false`, letting the caller's own default apply, the same pattern the CLI's `--fail-on-error` flag uses to win over a configured value |
+| `StrictResults` | `spec.validate.execution.strictResults` — a pointer, nil when config said nothing. A caller that wants the rule applies `StrictResultsError` to the `CombinedReport` result. Not in v1.5.0 or earlier |
 
-None of these three reach `ValidateState`; `ValidateSettings()` carries what
+None of these four reach `ValidateState`; `ValidateSettings()` carries what
 the validator itself accepts.
 
 ### What `EvidenceAttestationOptions()` does and does not carry
