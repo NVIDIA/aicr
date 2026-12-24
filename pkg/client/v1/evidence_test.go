@@ -375,6 +375,68 @@ func TestCombinedReportCarriesOutcome(t *testing.T) {
 	}
 }
 
+func TestCombinedReportRejectsRequestedPhases(t *testing.T) {
+	t.Parallel()
+
+	client, err := NewClient(WithRecipeSource(EmbeddedSource()), WithVersion("v-test"))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	rec, err := client.ResolveRecipe(t.Context(), RecipeRequest{
+		Service: "eks", Accelerator: "h100", OS: "ubuntu", Intent: "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipe: %v", err)
+	}
+	withReport := func(phase Phase) *PhaseResult { return &PhaseResult{Phase: phase, Report: &ctrf.Report{}} }
+
+	tests := []struct {
+		name    string
+		phases  []Phase
+		results []*PhaseResult
+		want    string
+	}{
+		{
+			name:    "unknown phase",
+			phases:  []Phase{PhaseDeployment, "bogus"},
+			results: []*PhaseResult{withReport(PhaseDeployment)},
+			want:    `requested phase "bogus"`,
+		},
+		{
+			name:    "repeated phase",
+			phases:  []Phase{PhaseDeployment, PhaseDeployment},
+			results: []*PhaseResult{withReport(PhaseDeployment)},
+			want:    `requested phase "deployment" is listed more than once`,
+		},
+		{
+			name:    "phase with a report left out",
+			phases:  []Phase{PhaseDeployment},
+			results: []*PhaseResult{withReport(PhaseDeployment), withReport(PhaseConformance)},
+			want:    `phase "conformance" has a report but is not a requested phase`,
+		},
+		{
+			name:    "phase with a report left out of the default",
+			results: []*PhaseResult{withReport(PhaseScale)},
+			want:    `phase "scale" has a report but is not a requested phase`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := client.CombinedReport(rec, tt.phases, tt.results)
+			errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, tt.want)
+		})
+	}
+
+	t.Run("scale requested alone", func(t *testing.T) {
+		t.Parallel()
+		if _, err := client.CombinedReport(rec, []Phase{PhaseScale}, []*PhaseResult{withReport(PhaseScale)}); err != nil {
+			t.Fatalf("CombinedReport: %v", err)
+		}
+	})
+}
+
 func TestEvidenceOptionsPhasesPassThrough(t *testing.T) {
 	t.Parallel()
 

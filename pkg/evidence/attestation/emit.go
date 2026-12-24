@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 
@@ -79,7 +80,9 @@ type EmitOptions struct {
 
 	// Phases are the phases the run requested, in order, for the outcome each
 	// bundled report carries. Empty means the phases that have a report, so a
-	// bundle of a partial run does not sign the rest as not-run.
+	// bundle of a partial run does not sign the rest as not-run. Emit rejects
+	// a list that names a phase outside AllPhases or twice, or leaves out a
+	// phase that has a report.
 	Phases []validator.Phase
 
 	// AllowMutableValidatorTags lets Emit proceed when a validator image
@@ -187,6 +190,9 @@ func Emit(ctx context.Context, opts EmitOptions) (*EmitResult, error) {
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("phase %q results cannot be emitted as recipe evidence", pr.Phase))
 		}
+	}
+	if err := checkRequestedPhases(opts.Phases, opts.PhaseResults); err != nil {
+		return nil, err
 	}
 
 	// Validate --push up front so a malformed ref doesn't waste a Fulcio
@@ -338,6 +344,33 @@ func applyRedaction(opts EmitOptions) (*snapshotter.Snapshot, []*validator.Phase
 		Version: redact.PolicyVersion,
 		Applied: applied,
 	}
+}
+
+// checkRequestedPhases rejects a non-empty requested phase list naming a phase
+// outside AllPhases or naming one twice, or leaving out a phase whose report
+// the bundle carries: the signed outcome would cover other phases than the
+// bundle does.
+func checkRequestedPhases(phases []validator.Phase, results []*validator.PhaseResult) error {
+	if len(phases) == 0 {
+		return nil
+	}
+	for i, p := range phases {
+		if !slices.Contains(AllPhases, Phase(p)) {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("requested phase %q is not a recipe evidence phase", p))
+		}
+		if slices.Contains(phases[:i], p) {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("requested phase %q is listed more than once", p))
+		}
+	}
+	for _, pr := range results {
+		if pr != nil && pr.Report != nil && !slices.Contains(phases, pr.Phase) {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("phase %q has a report but is not a requested phase", pr.Phase))
+		}
+	}
+	return nil
 }
 
 // stampOutcome returns results with the full run's classified outcome (ADR-034)
