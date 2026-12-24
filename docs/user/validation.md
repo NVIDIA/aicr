@@ -2046,9 +2046,10 @@ CTRF phase statuses. `--strict-results` (or
 | | Default | `--strict-results` |
 |---|---|---|
 | Phase status `failed` or `other` | Fails | Fails |
-| A check withheld with `--skip-check` | Passes | Fails: the phase is `incomplete` |
+| A check withheld with `--skip-check` | Passes | Fails: the phase is `incomplete`, or `failed` or `indeterminate` when another check puts it there |
 | A crash read as a skip (`skipReason: crashed`) | Passes | Fails: the phase is `indeterminate` |
 | Every check of a phase skipped itself (other than as not-applicable) | Passes | Fails |
+| An exit 2 with neither a termination message nor a stamp (`skipReason: unattributed`) | Passes | Counts as a skip: fails only when every applicable check of its phase skipped |
 | A passed phase with a `missing` check | Passes | Fails: the phase is `indeterminate` |
 | An `unexpected` check, one the phase does not declare | Passes | Fails |
 
@@ -2060,9 +2061,18 @@ Under strict results a requested phase fails the run when:
    a result other than `unexpected` or `not-applicable`; or
 3. any of its checks is `unexpected`.
 
-A phase that declares no checks, or whose checks are all `not-applicable`,
-never fails. A phase with a `withheld` check is `incomplete`, so `--skip-check`
-with `--strict-results` fails the run.
+A phase that declares no checks, or whose checks are all `not-applicable`, is
+never failed for being skipped. It still fails on an `unexpected` check, or when
+the run was interrupted during it (the phase is `indeterminate`).
+
+A `withheld` check makes its phase at least `incomplete`: a failed check makes
+it `failed` instead, and an indeterminate or missing check, or an interruption,
+makes it `indeterminate`. Either way `--skip-check` with `--strict-results`
+fails the run.
+
+An `unattributed` exit 2 counts as a skip, never as a crash. It does not fail a
+phase that demonstrated something, but a phase whose applicable checks all
+skipped fails strict results whatever the skip reason.
 
 Until you set the mode either way, a run that passes today but would fail
 strict results logs a warning, except under `--no-cluster` or
