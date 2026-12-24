@@ -122,7 +122,8 @@ func classifySkip(code string) (Result, string) {
 }
 
 // rank orders result words from worst to best, so a check with more than one
-// result keeps the worst.
+// result keeps the worst. Observed ranks ahead of Demonstrated: one observation
+// keeps a check from demonstrating.
 func rank(r Result) int {
 	switch r {
 	case Failed:
@@ -131,9 +132,9 @@ func rank(r Result) int {
 		return 1
 	case Unsupported, Withheld, NotRun:
 		return 2
-	case Demonstrated:
-		return 3
 	case Observed:
+		return 3
+	case Demonstrated:
 		return 4
 	case Skipped, NotApplicable, Unexpected:
 		return 5

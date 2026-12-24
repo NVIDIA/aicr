@@ -173,9 +173,23 @@ func TestClassifyVerdict(t *testing.T) {
 }
 
 func TestClassifyDuplicateResultKeepsWorst(t *testing.T) {
-	got := phaseState(t, []string{"a"}, report(test("a", ctrf.StatusPassed, nil), test("a", ctrf.StatusFailed, nil)))
-	if len(got.Checks) != 1 || got.Checks[0].Result != string(Failed) {
-		t.Errorf("checks = %+v, want one failed check", got.Checks)
+	marked := map[string]string{ctrf.ExtraKeyObservationOnly: ctrf.ExtraValueTrue}
+	tests := []struct {
+		name  string
+		tests []ctrf.TestResult
+		want  Result
+	}{
+		{"pass then fail", []ctrf.TestResult{test("a", ctrf.StatusPassed, nil), test("a", ctrf.StatusFailed, nil)}, Failed},
+		{"marked pass then unmarked pass", []ctrf.TestResult{test("a", ctrf.StatusPassed, marked), test("a", ctrf.StatusPassed, nil)}, Observed},
+		{"unmarked pass then marked pass", []ctrf.TestResult{test("a", ctrf.StatusPassed, nil), test("a", ctrf.StatusPassed, marked)}, Observed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := phaseState(t, []string{"a"}, report(tt.tests...))
+			if len(got.Checks) != 1 || got.Checks[0].Result != string(tt.want) {
+				t.Errorf("checks = %+v, want one %s check", got.Checks, tt.want)
+			}
+		})
 	}
 }
 

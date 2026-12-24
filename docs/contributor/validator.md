@@ -3031,7 +3031,10 @@ changing either bumps it.
 | `unexpected` | a result for a check the phase does not declare |
 
 A check entry carries the `reason` code that decided its word, when there is
-one. A check with more than one result keeps the worst.
+one. A check with more than one result keeps the first word in this order:
+`failed`; `indeterminate`; `unsupported`, `withheld` or `not-run`; `observed`;
+`demonstrated`; `skipped` or `not-applicable`. So one observation keeps a
+check from being `demonstrated`.
 
 A phase takes the first state that applies, and the verdict is the first of
 these among the requested phases:
