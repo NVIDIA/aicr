@@ -104,7 +104,18 @@ func listRunJobs(ctx context.Context, kube kubernetes.Interface) (*batchv1.JobLi
 // old enough to delete), which the Run:ai residue pass needs: objects inside
 // an accepted namespace are the namespace delete's business, not the object
 // pass's.
-func planCheckNamespaces(ctx context.Context, kube kubernetes.Interface, o Options) ([]Object, map[string]bool, error) {
+//
+// live is the set of run IDs that still have a validator Job. A namespace
+// carrying one is never deleted: the pod guard below it cannot stand in for a
+// run whose load is API objects rather than pods, which a scale scenario's
+// namespace typically holds.
+func planCheckNamespaces(
+	ctx context.Context,
+	kube kubernetes.Interface,
+	o Options,
+	live map[string]bool,
+) ([]Object, map[string]bool, error) {
+
 	callCtx, cancel := apiCallCtx(ctx)
 	defer cancel()
 	list, err := kube.CoreV1().Namespaces().List(callCtx, metav1.ListOptions{LabelSelector: testNamespaceSelector})
@@ -130,11 +141,29 @@ func planCheckNamespaces(ctx context.Context, kube kubernetes.Interface, o Optio
 			// it carries: fail closed before the name check can accept it.
 			obj.Status = StatusSkipped
 			obj.Reason = fmt.Sprintf("carries %s: a Run:ai Project namespace is never swept", labels.RunAIQueue)
-		case !acceptTestNamespace(ns.Name, ns.Labels[labels.GPUTestRun]):
+		case !acceptTestNamespace(ns.Name, ns.Labels):
 			obj.Status = StatusSkipped
 			obj.Reason = reasonForeignNamespace
 		default:
 			accepted[ns.Name] = true
+			// Carried so the settle observation can enroll this namespace
+			// under its run; a candidate with no RunID would wait under the
+			// empty key and never be kept by a Job that appears.
+			obj.RunID = ns.Labels[labels.RunID]
+			if waitsForQuiet(&obj) && live[obj.RunID] {
+				// Scale load namespaces only. Age says nothing while the run
+				// is still going, and the pod guard below is vacuous for a
+				// namespace holding no pods, so this is the only thing
+				// standing between a running scale scenario and the deletion
+				// of the load it is measuring. Every other check namespace
+				// keeps the age-and-pods guard alone: the deployment probe
+				// stamps a run ID on its namespace too, and a Job that has
+				// finished but not yet aged out of its TTL would otherwise
+				// pin leaked residue this sweep exists to reclaim.
+				obj.Status = StatusSkipped
+				obj.Reason = "run " + obj.RunID + " still has a validator Job"
+				break
+			}
 			if ageGate(&obj, ns.CreationTimestamp, o.OlderThan) {
 				break
 			}
@@ -147,13 +176,19 @@ func planCheckNamespaces(ctx context.Context, kube kubernetes.Interface, o Optio
 				// terminal, so the pod guard below would keep them forever.
 				obj.Status = StatusWouldDelete
 				obj.Reason = "older than the default floor: its non-terminal pods are leaked workload, deleted with it"
+				if waitsForQuiet(&obj) {
+					// A scale load namespace holds generated API objects, so
+					// a reason about its pods would describe something it
+					// never had.
+					obj.Reason = "older than the default floor: no run this old is still generating load into it"
+				}
 				break
 			}
-			live, err := namespaceHasLivePods(ctx, kube, ns.Name)
+			hasPods, err := namespaceHasLivePods(ctx, kube, ns.Name)
 			if err != nil {
 				return nil, nil, err
 			}
-			if live {
+			if hasPods {
 				obj.Status = StatusSkipped
 				obj.Reason = "namespace still has live pods"
 				break

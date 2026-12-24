@@ -130,7 +130,7 @@ func TestPrepareClusterPropagatesCustomKubeconfig(t *testing.T) {
 		return nil, wantErr
 	}
 
-	_, err := v.prepareCluster(t.Context(), nil, nil)
+	_, err := v.prepareCluster(t.Context(), nil, nil, true)
 	if !stderrors.Is(err, wantErr) {
 		t.Fatalf("prepareCluster() error = %v, want wrapped injected error", err)
 	}
@@ -158,7 +158,7 @@ func TestPrepareClusterEmptyKubeconfigUsesDefaultClient(t *testing.T) {
 		return nil, wantFactoryErr
 	}
 
-	_, err := v.prepareCluster(t.Context(), nil, nil)
+	_, err := v.prepareCluster(t.Context(), nil, nil, true)
 	if err == nil {
 		t.Fatal("prepareCluster() error = nil, want default discovery error")
 	}
@@ -179,7 +179,7 @@ func TestPrepareClusterRejectsMissingKubeconfig(t *testing.T) {
 	kubeconfig := filepath.Join(t.TempDir(), "missing-kubeconfig")
 	v := New(WithKubeconfig(kubeconfig))
 
-	_, err := v.prepareCluster(t.Context(), nil, nil)
+	_, err := v.prepareCluster(t.Context(), nil, nil, true)
 	if err == nil {
 		t.Fatal("prepareCluster() error = nil, want invalid request")
 	}
@@ -1246,7 +1246,7 @@ func TestPrepareClusterRollsBackRBACOnConfigMapFailure(t *testing.T) {
 	v := New(WithRunID("rollback-run"), WithKubeconfig("in-memory"))
 	v.kubeClientFactory = func(string) (kubernetes.Interface, error) { return cs, nil }
 
-	_, err := v.prepareCluster(context.Background(), nil, nil)
+	_, err := v.prepareCluster(context.Background(), nil, nil, true)
 	if err == nil {
 		t.Fatal("prepareCluster() error = nil, want ConfigMap failure")
 	}
@@ -1339,7 +1339,7 @@ func TestPrepareClusterSurfacesRollbackFailure(t *testing.T) {
 	v := New(WithRunID("rollback-fail"), WithKubeconfig("in-memory"))
 	v.kubeClientFactory = func(string) (kubernetes.Interface, error) { return cs, nil }
 
-	_, err := v.prepareCluster(context.Background(), nil, nil)
+	_, err := v.prepareCluster(context.Background(), nil, nil, true)
 	if err == nil {
 		t.Fatal("prepareCluster() error = nil, want prep + rollback failure")
 	}
@@ -1376,7 +1376,7 @@ func TestPrepareClusterNoRollbackWhenCleanupDisabled(t *testing.T) {
 	v := New(WithRunID("no-rollback"), WithKubeconfig("in-memory"), WithCleanup(false))
 	v.kubeClientFactory = func(string) (kubernetes.Interface, error) { return cs, nil }
 
-	_, err := v.prepareCluster(context.Background(), nil, nil)
+	_, err := v.prepareCluster(context.Background(), nil, nil, true)
 	if err == nil {
 		t.Fatal("prepareCluster() error = nil, want ConfigMap failure")
 	}
@@ -1539,7 +1539,7 @@ func TestPrepareClusterExistingServiceAccountNoRollback(t *testing.T) {
 	})
 	v.kubeClientFactory = func(string) (kubernetes.Interface, error) { return cs, nil }
 
-	if _, err := v.prepareCluster(context.Background(), nil, nil); err == nil {
+	if _, err := v.prepareCluster(context.Background(), nil, nil, true); err == nil {
 		t.Fatal("prepareCluster() error = nil, want ConfigMap failure")
 	}
 	if writes := rbacWrites(cs); len(writes) > 0 {
@@ -1733,7 +1733,7 @@ func TestEnsureDataConfigMapsWithholdsSkippedCRE(t *testing.T) {
 		},
 	}}}
 
-	if err := v.ensureDataConfigMaps(context.Background(), cs, &snapshotter.Snapshot{}, in); err != nil {
+	if err := v.ensureDataConfigMaps(context.Background(), cs, &snapshotter.Snapshot{}, in, true); err != nil {
 		t.Fatalf("ensureDataConfigMaps() error = %v", err)
 	}
 	cm, err := cs.CoreV1().ConfigMaps(v.Namespace).Get(context.Background(),

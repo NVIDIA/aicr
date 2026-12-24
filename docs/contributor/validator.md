@@ -213,15 +213,31 @@ per run. Per-phase containers are built from
 A fourth phase, `scale`, is explicit-only (ADR-033): `validator.PhaseOrder`
 and the default run never include it, `--phase scale` must be the only phase,
 and a recipe opts in with `validation.scale.checks`. A scale check resolves to
-a `scale:` entry in the catalog, not to a `validators:` entry, so it has no
-image or Job in this release. `Validator.PreflightScale` resolves the contract
-(opt-in, entry match, entry rules, enabled component references, and
+a `scale:` entry in the catalog, not to a `validators:` entry, and names its
+own runner image (`v1.ScaleRunner`); it runs as one validator Job per
+scenario, serially, through the same deploy, wait, capture and cleanup
+lifecycle every other phase uses. `Validator.PreflightScale` resolves the
+contract (opt-in, entry match, entry rules, enabled component references, a
+check name a Job can carry, a recorded environment on a live run, and
 `v1.ScaleCheckEnvelope` strictly below `ValidationOperationTimeout` and
 `ValidationSweepMinAge`) without evaluating readiness, catalog-derived inputs
-or any cluster call. A live run then returns `ErrCodeInvalidRequest`, not
+or any cluster call. A contract failure returns `ErrCodeInvalidRequest`, not
 `ErrCodeUnavailable`: the verdict does not depend on the cluster, so a caller
 that retries an unavailable cluster must not retry it. `--no-cluster` reports
 the selected scenarios as skipped.
+
+A live run needs `validator.WithScaleEnvironment`, which records verbatim
+what the run ran against (ADR-033 does not infer it). No CLI flag sets it
+yet, so `aicr validate --phase scale` without `--no-cluster` still fails the
+preflight. The Jobs mount no snapshot: a scale scenario declaring a
+`snapshot` prerequisite is rejected, so `prepareCluster` writes only the
+validation ConfigMap. Each Job carries its scenario in the validation input,
+and the runner re-derives the definition digest from what it was sent and
+fails closed on a mismatch, so the scenario a pod executes is the one the
+report's digest covers. Load the scenario created is reclaimed after that
+scenario, before the next one starts, unless cleanup is disabled; the outcome
+is recorded on each scale record as a cleanup state
+(`clean`, `residue`, `pending` or `unreadable`) and never changes a verdict.
 
 Performance runs **last** on purpose: its inference-perf benchmark saturates
 every GPU on the node and tears the DynamoGraphDeployment (and, in DRA
@@ -908,6 +924,11 @@ that carries its inputs:
   `inference-perf` on the `dynamo-router` path, which reads no gateway
   (`v1.InferencePerfReadsInferenceGateway`).
 
+Version 5 is not in that list: it carries `catalog.scaleScenarios`, which no
+`validators:` check reads. The scale runner reads it through
+`v1.RequireScaleScenario`, which rejects an input below version 5 rather
+than falling back to a scenario built into the image — there is none.
+
 The caller derives these in `pkg/validator/derive`, reading values and
 manifests through its own `DataProvider`, and `pkg/validator` writes them
 before any validator Job runs. What only `expected-resources` or
@@ -1485,7 +1506,7 @@ published SHA.
 first builds every validator architecture under one run-unique candidate tag,
 resolves one authoritative digest map, and scans both platforms and attests
 those exact digests. Only then may version aliases move; a stable release
-verifies all seven version aliases before it starts updating any `:latest`
+verifies all eight version aliases before it starts updating any `:latest`
 alias. A pre-release promotes its version alias but never `:latest`, so a
 validator change merged to `main` after the last stable release is absent from
 `:latest` until the next one. Running
@@ -1498,7 +1519,7 @@ the pin and runs its compiled default, which can surface as a misleading
 result (for `nccl-benchmark-profile`, a silent skip) rather than a clear
 version error.
 
-The seven GHCR alias updates cannot be atomic across repositories. Promotion
+The eight GHCR alias updates cannot be atomic across repositories. Promotion
 performs an all-images, read-only preflight before its first write and accepts
 each `:latest` only at that image's immediate-prior or current-candidate
 digest. It also rejects an out-of-order stable release when the same or a newer

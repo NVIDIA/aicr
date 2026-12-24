@@ -43,6 +43,16 @@ const (
 	PhaseScale Phase = "scale"
 )
 
+// ReportingPhases are the phases that can write a per-phase CTRF report, and
+// so the phases whose report ConfigMap a run must delete and `aicr sweep` must
+// recover. PhaseScale belongs here although it is never part of a default run:
+// a run that requested it writes its report under the same name, and a phase
+// left out is a ConfigMap nothing reclaims. The PhaseAll wildcard does not,
+// because the CLI collapses it before any report is written.
+//
+// Keep it in step with pkg/validator.PhaseOrder, which it is a superset of.
+var ReportingPhases = []Phase{PhaseDeployment, PhaseConformance, PhasePerformance, PhaseScale}
+
 // ValidatorCatalog is the top-level catalog document.
 // Supports both standalone file usage (with full metadata) and embedded usage in CRs (metadata omitted).
 //

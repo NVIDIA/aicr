@@ -39,6 +39,7 @@ var releaseImages = map[string]string{
 	"deployment":   "ghcr.io/nvidia/aicr-validators/deployment",
 	"gate":         "ghcr.io/nvidia/aicr-gate",
 	"performance":  "ghcr.io/nvidia/aicr-validators/performance",
+	"scale":        "ghcr.io/nvidia/aicr-validators/scale",
 }
 
 func TestReleaseCandidateBuildPolicy(t *testing.T) {
@@ -250,7 +251,7 @@ func TestReleaseChecksResolvedDigestsOnBothPlatforms(t *testing.T) {
 	images := sliceValue(t, matrix, "image")
 	platforms := sliceValue(t, matrix, "platform")
 	if len(images) != len(releaseImages) || len(platforms) != 2 {
-		t.Fatalf("check matrix is %dx%d, want 7x2", len(images), len(platforms))
+		t.Fatalf("check matrix is %dx%d, want %dx2", len(images), len(platforms), len(releaseImages))
 	}
 	gotImages := make(map[string]string, len(images))
 	for _, raw := range images {
@@ -1166,7 +1167,7 @@ func TestReleaseAttestationInputValidationEmitsCanonicalDigestMap(t *testing.T) 
 	validation := steps[0].(map[string]any)
 	script := stringValue(t, validation, "run")
 	digestMap := fmt.Sprintf(
-		`{"aicr":"sha256:%s","aicrd":"sha256:%s","aiperf-bench":"sha256:%s","conformance":"sha256:%s","deployment":"sha256:%s","gate":"sha256:%s","performance":"sha256:%s"}`,
+		`{"aicr":"sha256:%s","aicrd":"sha256:%s","aiperf-bench":"sha256:%s","conformance":"sha256:%s","deployment":"sha256:%s","gate":"sha256:%s","performance":"sha256:%s","scale":"sha256:%s"}`,
 		strings.Repeat("0", 64),
 		strings.Repeat("1", 64),
 		strings.Repeat("2", 64),
@@ -1174,6 +1175,7 @@ func TestReleaseAttestationInputValidationEmitsCanonicalDigestMap(t *testing.T) 
 		strings.Repeat("4", 64),
 		strings.Repeat("5", 64),
 		strings.Repeat("6", 64),
+		strings.Repeat("7", 64),
 	)
 	tests := []struct {
 		name    string

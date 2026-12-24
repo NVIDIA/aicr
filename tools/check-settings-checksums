@@ -102,6 +102,7 @@ SPECS=(
   "update-grype-checksums|grype"
   "update-helm-diff-checksums|helm_diff"
   "update-helmfile-checksums|helmfile"
+  "update-kube-burner-checksums|kube_burner"
   "update-oasdiff-checksums|oasdiff"
   "update-oras-checksums|oras"
   "update-setup-envtest-checksums|setup_envtest"

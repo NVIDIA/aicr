@@ -103,10 +103,13 @@ func TestValidateScaleNoClusterReportsSkipped(t *testing.T) {
 
 func TestValidateScaleLiveFailsClosedBeforeAnyCapture(t *testing.T) {
 	// No --no-cluster and a snapshot supplied, so a run that got past the
-	// preflight would try to reach the cluster; the no-runner verdict must
-	// come first, and must not be a retryable unavailable code.
+	// preflight would try to reach the cluster. The CLI cannot yet record the
+	// environment a live scale run must name, so the gate that stops it is
+	// that requirement, reached before any capture and not a retryable
+	// unavailable code.
 	_, err := runScaleValidate(t, scaleOptIn, "--phase", "scale")
-	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "scale phase runner is not available")
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest,
+		"a live scale run must record the environment it ran against")
 	if got := errors.ExitCodeFromError(err); got != errors.ExitInvalidInput {
 		t.Errorf("exit code = %d, want %d", got, errors.ExitInvalidInput)
 	}
@@ -147,7 +150,8 @@ users:
 		code       errors.ErrorCode
 		want       string
 	}{
-		{"opt-in without a runner", scaleOptIn, errors.ErrCodeInvalidRequest, "scale phase runner is not available"},
+		{"opt-in without a recorded environment", scaleOptIn, errors.ErrCodeInvalidRequest,
+			"a live scale run must record the environment it ran against"},
 		{"contract error is invalid request", "validation:\n  scale:\n    checks: [typo]\n", errors.ErrCodeInvalidRequest, "matches no scale entry"},
 	}
 	for _, tt := range tests {
