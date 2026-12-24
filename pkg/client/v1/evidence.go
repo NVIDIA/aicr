@@ -76,6 +76,13 @@ type EvidenceOptions struct {
 	// payloads instead of the redacted defaults).
 	Full bool
 
+	// Phases are the phases the run requested, in order, for the outcome each
+	// bundled report carries; it is a pointer so EvidenceOptions stays
+	// comparable. Nil or empty means the phases that have a report, in
+	// PhaseOrder, so a caller that validated only some phases does not sign a
+	// bundle reporting the rest as not-run.
+	Phases *[]Phase
+
 	// AllowMutableValidatorTags permits emission when a validator image
 	// lacks a recorded digest or platform and has a moving tag (`:edge`,
 	// `:latest`, anything not a release, `:sha-<commit>` or `:uat-<run_id>`
@@ -248,6 +255,13 @@ func (c *Client) EmitRecipeEvidenceWithResult(
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to load validator catalog for evidence")
 	}
 
+	var phases []validator.Phase
+	if opts.Phases != nil {
+		for _, p := range *opts.Phases {
+			phases = append(phases, validator.Phase(p))
+		}
+	}
+
 	res, err := evattest.Emit(ctx, evattest.EmitOptions{
 		OutDir:      opts.OutDir,
 		BOMPath:     opts.BOMPath,
@@ -262,6 +276,7 @@ func (c *Client) EmitRecipeEvidenceWithResult(
 
 		Snapshot:     toInternalSnapshot(snap),
 		PhaseResults: toInternalPhaseResults(results),
+		Phases:       phases,
 		Catalog:      cat,
 		AICRVersion:  clientVersion,
 		AICRCommit:   opts.Commit,

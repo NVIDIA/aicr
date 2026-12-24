@@ -16,6 +16,7 @@ package aicr
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"maps"
 	"os"
@@ -370,6 +371,66 @@ func TestCombinedReportCarriesOutcome(t *testing.T) {
 			t.Parallel()
 			_, err := client.CombinedReport(bad, nil, nil)
 			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+		})
+	}
+}
+
+func TestEvidenceOptionsPhasesPassThrough(t *testing.T) {
+	t.Parallel()
+
+	client, err := NewClient(WithRecipeSource(EmbeddedSource()), WithVersion("v-test"))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	rec, err := client.ResolveRecipe(t.Context(), RecipeRequest{
+		Service: "eks", Accelerator: "h100", OS: "ubuntu", Intent: "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipe: %v", err)
+	}
+
+	tests := []struct {
+		name   string
+		phases *[]Phase
+		want   []string
+	}{
+		{name: "nil lists the phases with results", want: []string{"deployment"}},
+		{name: "empty lists the phases with results", phases: &[]Phase{}, want: []string{"deployment"}},
+		{
+			name:   "requested phases",
+			phases: &[]Phase{PhaseDeployment, PhaseConformance},
+			want:   []string{"deployment", "conformance"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			results := []*PhaseResult{{Phase: PhaseDeployment, Report: &ctrf.Report{}}}
+			if err := client.EmitRecipeEvidence(t.Context(), rec, &Snapshot{}, results,
+				EvidenceOptions{OutDir: dir, Phases: tt.phases}); err != nil {
+				t.Fatalf("EmitRecipeEvidence: %v", err)
+			}
+			body, err := os.ReadFile(filepath.Join(dir, "summary-bundle", "ctrf", "deployment.json"))
+			if err != nil {
+				t.Fatalf("read bundled report: %v", err)
+			}
+			var report ctrf.Report
+			if err := json.Unmarshal(body, &report); err != nil {
+				t.Fatalf("parse bundled report: %v", err)
+			}
+			env := report.Results.Environment
+			if env == nil || env.Extra == nil || env.Extra.Outcome == nil {
+				t.Fatalf("environment = %+v, want an outcome", env)
+			}
+			got := make([]string, 0, len(env.Extra.Outcome.Phases))
+			for _, p := range env.Extra.Outcome.Phases {
+				got = append(got, p.Phase)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("outcome phases = %v, want %v", got, tt.want)
+			}
 		})
 	}
 }

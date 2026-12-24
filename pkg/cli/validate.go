@@ -1012,7 +1012,7 @@ func finishValidation(
 	// source), and attestation.Emit; the CLI shim only adds the interactive
 	// signing-disclosure prompt.
 	if cfg.evidence != nil {
-		emission, err := emitRecipeEvidence(ctx, client, rec, snap, results, cfg.evidence)
+		emission, err := emitRecipeEvidence(ctx, client, rec, snap, results, requestedPhases(cfg), cfg.evidence)
 		if err != nil {
 			return err
 		}
