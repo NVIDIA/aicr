@@ -489,11 +489,9 @@ func deployAgentForValidation(ctx context.Context, client *aicr.Client, cfg *val
 }
 
 // requestedPhases returns the phases the run requested, in the facade's Phase
-// type. No --phase selection means validator.PhaseOrder.
+// type. It is empty when --phase is unset, and the facade resolves the
+// default.
 func requestedPhases(cfg validationConfig) []aicr.Phase {
-	if len(cfg.phases) == 0 {
-		return facadePhases(validator.PhaseOrder)
-	}
 	return facadePhases(cfg.phases)
 }
 

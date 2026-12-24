@@ -875,8 +875,8 @@ func TestValidateRequestedPhases(t *testing.T) {
 		phases []validator.Phase
 		want   []aicr.Phase
 	}{
-		{"unset means PhaseOrder", nil, []aicr.Phase{aicr.PhaseDeployment, aicr.PhaseConformance, aicr.PhasePerformance}},
-		{"empty means PhaseOrder", []validator.Phase{}, []aicr.Phase{aicr.PhaseDeployment, aicr.PhaseConformance, aicr.PhasePerformance}},
+		{"unset leaves the default to the facade", nil, nil},
+		{"empty leaves the default to the facade", []validator.Phase{}, nil},
 		{"explicit phases kept in order", []validator.Phase{validator.PhasePerformance, validator.PhaseDeployment}, []aicr.Phase{aicr.PhasePerformance, aicr.PhaseDeployment}},
 	}
 	for _, tt := range tests {
