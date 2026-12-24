@@ -41,13 +41,13 @@ func stampLine(t *testing.T, schema, nonce string) string {
 	return ctrf.ExtraLinePrefix + string(data)
 }
 
-// TestExtractResultExit2Reasons covers ADR-034's crash classification: an exit
+// TestExit2Reasons covers ADR-034's crash classification: an exit
 // 2 with no termination message is a crash when the result carries the
 // runner's stamp, and unattributed when it does not; a deliberate skip, which
 // always writes a termination message, keeps the check's own reason. Only a
 // stamp of a schema that TrustsReportedImages accepts, carrying the Job's own
-// nonce, is the runner's.
-func TestExtractResultExit2Reasons(t *testing.T) {
+// nonce, is the runner's. ExtractResult and HandleTimeout classify alike.
+func TestExit2Reasons(t *testing.T) {
 	const checkReason = ctrf.ExtraLinePrefix + `{"skipReason":"no-gpu-nodes"}`
 	current := func(t *testing.T, nonce string) string { return stampLine(t, ctrf.ResultSchemaVersion, nonce) }
 	tests := []struct {
@@ -72,28 +72,39 @@ func TestExtractResultExit2Reasons(t *testing.T) {
 		},
 		{"deliberate skip", current, "no GPU nodes", "no-gpu-nodes"},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ns := createUniqueNamespace(t)
-			logs := scriptedLogs()
-			d := deployTestJobWithLogs(t, ns, testEntry(), logs)
-			out := checkReason
-			if tt.stamp != nil {
-				out = tt.stamp(t, d.resultNonce) + "\n" + checkReason
-			}
-			logs.responses = []logResponse{{logs: out}}
-			createPodForJob(t, ns, d.JobName(), corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
-				Name:  ValidatorContainerName,
-				State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 2, Message: tt.termination}},
-			}}})
+	extract := []struct {
+		name string
+		run  func(*Deployer) *ctrf.ValidatorResult
+	}{
+		{"ExtractResult", func(d *Deployer) *ctrf.ValidatorResult { return d.ExtractResult(context.Background()) }},
+		{"HandleTimeout", func(d *Deployer) *ctrf.ValidatorResult {
+			return d.HandleTimeout(context.Background(), context.DeadlineExceeded)
+		}},
+	}
+	for _, path := range extract {
+		for _, tt := range tests {
+			t.Run(path.name+"/"+tt.name, func(t *testing.T) {
+				ns := createUniqueNamespace(t)
+				logs := scriptedLogs()
+				d := deployTestJobWithLogs(t, ns, testEntry(), logs)
+				out := checkReason
+				if tt.stamp != nil {
+					out = tt.stamp(t, d.resultNonce) + "\n" + checkReason
+				}
+				logs.responses = []logResponse{{logs: out}}
+				createPodForJob(t, ns, d.JobName(), corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+					Name:  ValidatorContainerName,
+					State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 2, Message: tt.termination}},
+				}}})
 
-			result := d.ExtractResult(context.Background())
-			if result.CTRFStatus() != ctrf.StatusSkipped {
-				t.Errorf("CTRFStatus = %q, want %q", result.CTRFStatus(), ctrf.StatusSkipped)
-			}
-			if got := result.Extra[ctrf.ExtraKeySkipReason]; got != tt.want {
-				t.Errorf("skipReason = %q, want %q", got, tt.want)
-			}
-		})
+				result := path.run(d)
+				if result.CTRFStatus() != ctrf.StatusSkipped {
+					t.Errorf("CTRFStatus = %q, want %q", result.CTRFStatus(), ctrf.StatusSkipped)
+				}
+				if got := result.Extra[ctrf.ExtraKeySkipReason]; got != tt.want {
+					t.Errorf("skipReason = %q, want %q", got, tt.want)
+				}
+			})
+		}
 	}
 }

@@ -665,7 +665,8 @@ func (d *Deployer) HandleTimeout(ctx context.Context, waitCause error) *ctrf.Val
 	// hitting the timeout still yields structured evidence, and a container
 	// that did finish with exit 0 while the wait failed is credited only from
 	// output that was read, as on the normal path.
-	d.captureValidatorOutput(ctx, jobPod.Name, result)
+	stamped := d.captureValidatorOutput(ctx, jobPod.Name, result)
+	recordUnexplainedSkip(result, stamped)
 
 	return result
 }
