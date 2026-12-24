@@ -82,6 +82,29 @@ known_negatives:
       closing is the likely signal); then bump nvsentinel, move the two scan
       matrix tags in vuln-scan-images.yaml with it, and re-check
 
+  - id: transformers-fix-blocked-by-aiperf-hf-hub-cap
+    checked: 2026-12-24
+    result: >-
+      No bump clears GHSA-p9cj-vqc4-6qf6 on aiperf-bench, so it carries a VEX
+      statement instead. The fix is transformers 5.25.0, and every release
+      from 5.25.0 on requires huggingface-hub>=2.4.0 and adds a hard
+      dependency on kernels. aiperf 0.15.0, the newest release, and aiperf
+      main (0.16.0) both pin huggingface-hub>=0.34.0,<2.0, so pip resolves
+      transformers 5.24.1. An override is not a clean way out either: it would
+      move huggingface-hub across a major version, against aiperf's explicit
+      cap, when aiperf imports it in 7 modules, and it would add kernels, a
+      package outside the closure, which requirements-overrides.txt forbids.
+      Raised upstream as ai-dynamo/aiperf#1919, with an import-level check
+      that all 20 huggingface_hub names aiperf 0.15.0 imports resolve on
+      huggingface-hub 2.8.0.
+    invalidated_by: >-
+      an aiperf release that admits huggingface-hub>=2.4.0 (aiperf#1919
+      closing is the likely signal). At that point bump aiperf, confirm the
+      image resolves transformers>=5.25.0, and delete the
+      GHSA-p9cj-vqc4-6qf6 statement. A transformers 5.24.x patch that
+      backports the fix also invalidates this entry. Either way the statement's
+      versioned subcomponent (transformers@5.24.1) stops applying on its own.
+
 deliberate_exclusions:
   - id: arm64-aiperf-bench-is-never-scanned
     decided: 2026-09-17
