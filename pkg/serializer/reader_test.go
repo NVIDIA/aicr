@@ -1683,6 +1683,7 @@ func TestReader_Strict(t *testing.T) {
 			input:   `{"name":"test","value":1} {"name":"other","value":2}`,
 			strict:  true,
 			wantErr: true,
+			wantMsg: "strict JSON input contains a trailing document",
 		},
 		{
 			name:    "strict JSON rejects malformed trailing data",
@@ -1719,6 +1720,7 @@ func TestReader_Strict(t *testing.T) {
 			input:   "name: test\nvalue: 1\n---\nname: other\nvalue: 2\n",
 			strict:  true,
 			wantErr: true,
+			wantMsg: "strict YAML input contains a trailing document",
 		},
 		{
 			name:    "strict YAML rejects a malformed trailing document",
