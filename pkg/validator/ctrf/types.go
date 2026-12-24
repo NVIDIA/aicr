@@ -276,8 +276,11 @@ type EnvironmentExtra struct {
 }
 
 // WithOutcome returns a copy of r whose results.environment.extra.outcome is
-// o. r, its Environment and its Extra are not modified.
+// o. r, its Environment and its Extra are not modified. A nil r returns nil.
 func WithOutcome(r *Report, o *Outcome) *Report {
+	if r == nil {
+		return nil
+	}
 	report := *r
 	var env Environment
 	if report.Results.Environment != nil {

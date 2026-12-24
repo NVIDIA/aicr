@@ -50,6 +50,9 @@ func TestRedactKeepsEveryOrchestratorReasonCode(t *testing.T) {
 					if !strings.HasPrefix(name.Name, prefix) {
 						continue
 					}
+					if i >= len(vs.Values) {
+						t.Fatalf("%s has no value of its own", name.Name)
+					}
 					lit, ok := vs.Values[i].(*ast.BasicLit)
 					if !ok {
 						t.Fatalf("%s is not a string literal", name.Name)

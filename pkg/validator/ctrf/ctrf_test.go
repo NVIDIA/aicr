@@ -799,6 +799,12 @@ func TestEnvironmentExtraWireForm(t *testing.T) {
 }
 
 func TestWithOutcome(t *testing.T) {
+	t.Run("nil report", func(t *testing.T) {
+		if got := WithOutcome(nil, &Outcome{}); got != nil {
+			t.Errorf("WithOutcome(nil) = %+v, want nil", got)
+		}
+	})
+
 	outcome := &Outcome{Verdict: "new"}
 	catalog := &CatalogIdentity{Mode: "embedded", Digest: "sha256:fake"}
 	tests := []struct {
