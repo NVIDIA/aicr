@@ -70,7 +70,7 @@ const skipCheckReason = "skipped: named in skipChecks, so the caller declared th
 // (validators/deployment/nvidia_smi.go) precisely so an auditor can tell a
 // caller-declared skip from a check that found its own capability
 // inapplicable.
-const SkipCheckReasonCode = "named-in-skip-checks"
+const SkipCheckReasonCode = ctrf.SkipReasonWithheld
 
 // creNCCLCheckNames are the CRE-driven NCCL checks that stand in for a TrainJob
 // NCCL variant. The validator for the TrainJob variant treats a declared,

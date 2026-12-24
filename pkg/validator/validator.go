@@ -42,6 +42,7 @@ import (
 	"aicr.run/pkg/validator/ctrf"
 	"aicr.run/pkg/validator/job"
 	"aicr.run/pkg/validator/labels"
+	"aicr.run/pkg/validator/outcome"
 	v1 "aicr.run/pkg/validator/v1"
 )
 
@@ -1176,8 +1177,8 @@ const notRunCanceledReason = "not run: validation canceled"
 
 // interruptedTestName names the synthetic CTRF entry, with status other, that
 // records an interrupted phase when no check entry already blocks it. It is
-// not a catalog validator.
-const interruptedTestName = "validation-interrupted"
+// not a catalog validator, and the classifier reads it as a phase mark.
+const interruptedTestName = outcome.InterruptedTestName
 
 // resultSummaryPrefix marks check stdout lines that should be surfaced to the
 // CLI's own output (not only the CTRF stdout array). Any check may emit one
