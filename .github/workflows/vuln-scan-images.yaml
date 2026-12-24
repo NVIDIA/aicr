@@ -38,7 +38,7 @@ concurrency:
 
 env:
   VALIDATOR_IMAGE_PREFIX: ghcr.io/nvidia/aicr-validators
-  VALIDATOR_PHASES: "deployment performance conformance aiperf-bench"
+  VALIDATOR_PHASES: "deployment performance conformance scale aiperf-bench"
   GATE_IMAGE: ghcr.io/nvidia/aicr-gate
   SCAN_TAG: scan-${{ github.sha }}
 
@@ -120,7 +120,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [deployment, performance, conformance, aiperf-bench]
+        phase: [deployment, performance, conformance, scale, aiperf-bench]
         arch: [amd64, arm64]
         include:
           - arch: amd64
@@ -338,6 +338,7 @@ jobs:
           - ghcr.io/nvidia/aicr-validators/deployment
           - ghcr.io/nvidia/aicr-validators/performance
           - ghcr.io/nvidia/aicr-validators/conformance
+          - ghcr.io/nvidia/aicr-validators/scale
           - ghcr.io/nvidia/aicr-validators/aiperf-bench
           - ghcr.io/nvidia/aicr-gate
           # AICR does not build the images below. They ship only with the
@@ -795,6 +796,7 @@ jobs:
             "aicr-validators/deployment"
             "aicr-validators/performance"
             "aicr-validators/conformance"
+            "aicr-validators/scale"
             "aicr-validators/aiperf-bench"
             "aicr-gate"
           )

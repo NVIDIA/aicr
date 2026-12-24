@@ -187,7 +187,7 @@ openvex=$(cosign verify-attestation --type openvex \
   && printf '%s\n' "${openvex}" > "aicr-openvex-${PLATFORM}.json"
 ```
 
-Each of the seven released images (`aicr`, `aicrd`, `aicr-gate`, and the four
+Each of the eight released images (`aicr`, `aicrd`, `aicr-gate`, and the five
 `aicr-validators/*` images) carries the same three kinds, and the release
 check results described under [Release check results](#release-check-results);
 substitute the image
@@ -223,7 +223,8 @@ component reaches the image.
 
 | Image | Third-party components | Where the source is |
 |-------|------------------------|---------------------|
-| `aicr`, `aicrd`, `aicr-gate`, `aicr-validators/{conformance,deployment,performance}` | Go modules compiled into the binary | The public Go module proxy, at the exact versions pinned in the `go.mod`/`go.sum` of the GitHub release source archive for the matching tag. Modules are immutable and `sum.golang.org` is append-only, so those coordinates stay fetchable and each one's content is verifiable against the `go.sum` entry. |
+| `aicr`, `aicrd`, `aicr-gate`, `aicr-validators/{conformance,deployment,performance,scale}` | Go modules compiled into the binary | The public Go module proxy, at the exact versions pinned in the `go.mod`/`go.sum` of the GitHub release source archive for the matching tag. Modules are immutable and `sum.golang.org` is append-only, so those coordinates stay fetchable and each one's content is verifiable against the `go.sum` entry. |
+| `aicr-validators/scale`, additionally | The `kube-burner` release binary (Apache-2.0), unpacked at `/usr/local/bin/kube-burner` | The upstream release it was downloaded from: tag `v<version>` of [kube-burner/kube-burner](https://github.com/kube-burner/kube-burner), where `<version>` is the `kube_burner` pin in `.settings.yaml` for the matching tag. The release archive's SHA256 is pinned beside it and verified at build time, so the published binary is the one that tag's release serves. It is redistributed unmodified; its attribution is in `THIRD_PARTY_NOTICES.md`. |
 | `aicr-validators/aiperf-bench` | Python packages installed from wheels | An OCI referrer on the image, retrieved with the commands below. |
 | all | base image contents | Provided by NVIDIA with `nvcr.io/nvidia/distroless/*` under that image's own approval. |
 
@@ -280,9 +281,12 @@ distribution to PyPI. It is an
 NVIDIA package and its source is at [ai-dynamo/aiperf](https://github.com/ai-dynamo/aiperf); the
 archive's `README.txt` records this too.
 
-Only `aiperf-bench` carries this referrer. The other six images need none: their
-dependencies are Go modules, named exactly by the `go.sum` in the release source
-archive and fetchable from the public module proxy at those coordinates.
+Only `aiperf-bench` carries this referrer. The other seven images need none:
+their Go dependencies are named exactly by the `go.sum` in the release source
+archive and fetchable from the public module proxy at those coordinates, and
+the one non-Go component among them — `scale`'s `kube-burner` binary — is an
+unmodified upstream release artifact whose own tag is recorded in the table
+above.
 
 **Scope of the correspondence.** The archive is resolved from the same
 `requirements.txt` and `requirements-overrides.txt` the image installs, so both

@@ -196,7 +196,8 @@ func handleTerminated(checkErr error) int {
 // publishStamps stamps ExtraKeyResultSchema on the result, with the
 // ValidationInput version this image reads as ctrf.ExtraKeyInputVersion and
 // the v1.ResultNonceEnv value as ctrf.ExtraKeyResultNonce when it is set, and
-// writes the binary's platform as one ctrf.PlatformLinePrefix line. The
+// writes the binary's platform as one ctrf.PlatformLinePrefix line. It also
+// hands the nonce to EmitScaleResult, which stamps it on each scale line. The
 // validator Dockerfiles copy the binary built for the image's architecture,
 // so the binary's platform is the image's. It unsets v1.ResultNonceEnv, so
 // processes the check starts do not inherit the nonce.
@@ -209,6 +210,7 @@ func publishStamps() error {
 	stamp[ctrf.ExtraKeyInputVersion] = strconv.Itoa(v1.ValidationInputVersion)
 	if nonce := os.Getenv(v1.ResultNonceEnv); nonce != "" {
 		stamp[ctrf.ExtraKeyResultNonce] = nonce
+		setScaleNonce(nonce)
 	}
 	if err := os.Unsetenv(v1.ResultNonceEnv); err != nil {
 		return aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to unset the result nonce", err)

@@ -213,15 +213,61 @@ per run. Per-phase containers are built from
 A fourth phase, `scale`, is explicit-only (ADR-033): `validator.PhaseOrder`
 and the default run never include it, `--phase scale` must be the only phase,
 and a recipe opts in with `validation.scale.checks`. A scale check resolves to
-a `scale:` entry in the catalog, not to a `validators:` entry, so it has no
-image or Job in this release. `Validator.PreflightScale` resolves the contract
-(opt-in, entry match, entry rules, enabled component references, and
-`v1.ScaleCheckEnvelope` strictly below `ValidationOperationTimeout` and
-`ValidationSweepMinAge`) without evaluating readiness, catalog-derived inputs
-or any cluster call. A live run then returns `ErrCodeInvalidRequest`, not
+a `scale:` entry in the catalog, not to a `validators:` entry, and names its
+own runner image (`v1.ScaleRunner`); it runs as one validator Job per
+scenario, serially, through the same deploy, wait, capture and cleanup
+lifecycle every other phase uses. `Validator.PreflightScale` resolves the
+contract (opt-in, entry match, entry rules, enabled component references, a
+check name a Job can carry, a recorded environment on a live run, a runner
+node selector Kubernetes would accept, the absence of the validator node
+selector, and `v1.ScaleCheckEnvelope` strictly below
+`ValidationOperationTimeout` and `ValidationSweepMinAge`) without evaluating readiness, catalog-derived inputs
+or any cluster call. A contract failure returns `ErrCodeInvalidRequest`, not
 `ErrCodeUnavailable`: the verdict does not depend on the cluster, so a caller
 that retries an unavailable cluster must not retry it. `--no-cluster` reports
 the selected scenarios as skipped.
+
+A live run needs `validator.WithScaleEnvironment`, which records verbatim
+what the run ran against (ADR-033 does not infer it). The CLI sets it from
+`aicr validate --environment` (or `spec.validate.scale.environment`), and the
+SDK from `aicr.WithValidationScaleEnvironment` on `Client.ValidateScale`, the
+snapshot-free entry point a scale run should go through; without one the preflight
+still fails. The Jobs mount no snapshot: a scale scenario declaring a
+`snapshot` prerequisite is rejected, so `prepareCluster` writes only the
+validation ConfigMap. Each Job carries its scenario in the validation input,
+and the runner re-derives the definition digest from what it was sent and
+fails closed on a mismatch, so the scenario a pod executes is the one the
+report's digest covers. Load the scenario created is reclaimed after that
+scenario, before the next one starts, unless cleanup is disabled; the outcome
+is recorded on each scale record as a cleanup state
+(`clean`, `residue`, `pending` or `unreadable`) and never changes a verdict.
+
+Each disruptive action the pod issues is recorded with what the run observed
+of its effect. Before it patches a workload the pod lists that workload's
+pods by the controller's own selector, then watches from that list's
+resourceVersion, so the baseline is a set the apiserver reported at one
+instant and nothing created afterwards is confused with it. When the
+scenario's `observationWindow` closes, the action's `replacement` records how
+many pods with unseen UIDs appeared that a controller owns, a bounded sample
+of those UIDs (`defaults.ScaleMaxReplacementPodUIDs`), when the first
+arrived, whether the watch kept continuity, and a `detail` naming what broke
+it. An ownerless pod is not counted, because the disrupted controller did
+not put it there; neither is a pod seen only going away, which is the
+disruption rather than the recovery. The count is
+bounded by the window as well as by continuity: a controller still rolling
+when the window closes is recorded at the number seen by then. The record is absent,
+not zero, for an action whose pods could not be watched at all — the
+apiserver refused the patch, it refused the read, or the controller declares
+no pod selector, an empty one matching the whole namespace being refused
+rather than widened. A patch that failed *without* an answer from the
+apiserver — a deadline, a dropped connection, a 5xx — keeps its observation
+and marks it incomplete instead, because this process cannot say the change
+did not land, and the observation is the only thing that could. A record whose `complete`
+is false lost watch history, or had its window cut short by an interrupted
+run, so its count is a lower bound. The replacement record is informational:
+no pass condition reads it, and `evaluateConditions` sees only the
+observers' readings, so a `complete` of false here does not by itself fail
+the scenario.
 
 Performance runs **last** on purpose: its inference-perf benchmark saturates
 every GPU on the node and tears the DynamoGraphDeployment (and, in DRA
@@ -784,7 +830,7 @@ For structured CTRF metadata, these markers supersede the log-parsing
 restriction in ADR-002's
 [Result Protocol](https://github.com/NVIDIA/aicr/blob/main/docs/design/002-validatorv2-adr.md#result-protocol).
 
-Five sentinels exist today, with deliberately different lifecycles:
+Six sentinels exist today, with deliberately different lifecycles:
 
 | Prefix | Emitted by | Parsed by | Payload | Kept in CTRF `stdout`? | Survives minimal redaction? |
 |--------|-----------|-----------|---------|------------------------|-----------------------------|
@@ -793,6 +839,7 @@ Five sentinels exist today, with deliberately different lifecycles:
 | `##AICR-PROVENANCE##` + one space | `validators.EmitRuntimeProvenance` | `parseSentinels` (same pass) | one JSON object, decoded into `TestResult.RuntimeProvenance` (template digests and key paths) | **no**, stripped as transport | **yes**, bounded by `redact.boundRuntimeProvenance` (see [NCCL benchmark runtime provenance](#nccl-benchmark-runtime-provenance)) |
 | `##AICR-IMAGE##` + one space | `validators.EmitImage` | `parseSentinels` (same pass) | one `ctrf.PodImage` (image, digest and platform), appended to `TestResult.Images` | **no**, stripped as transport | **yes**, unaliased, up to `defaults.ValidatorMaxImageRecords` valid records |
 | `##AICR-PLATFORM##` + one space | `validators.Run`, `aiperf_entrypoint.py` | `parseSentinels` (same pass), `ctrf.ReportedPlatform` | one JSON string, the image's `os/arch`, set on that image's record | **no**, stripped as transport | **yes**, in that record |
+| `##AICR-SCALE##` + one space | `validators.EmitScaleResult` | `parseSentinels` → `parseScaleSentinel` (`pkg/validator/job/scale_result.go`) | the Job's result nonce, one space, then one JSON `ctrf.ScaleResult`, set on `TestResult.Scale` | **no**, stripped as transport | **no** — `redact` drops the whole record (PolicyVersion `v18`) |
 
 The orchestrator lists the validator container's own image first in
 `TestResult.Images`. Its digest comes from the container status `imageID` when
@@ -842,6 +889,34 @@ first lines, where a relayed `##AICR-EXTRA##` line might otherwise come first.
 The orchestrator strips `resultNonce` from every `##AICR-EXTRA##` line, so it
 is never published.
 
+`##AICR-SCALE##` carries the nonce on the line itself rather than relying on
+that stamp. A scale check relays the output of the load generator it starts,
+so a stamp written once before the check began cannot speak for a line that
+appears after it. The nonce is matched **as each line is read**, so a line
+without it cannot displace one that has it — otherwise any relayed process
+could delete the record by printing a well-formed line of its own, a denial
+channel needing no knowledge of the nonce. The last line whose nonce is the
+Job's wins. Drops are logged once, with the total counted at the end, because
+the number of these lines is the pod's to choose.
+
+What survives parsing is bounded, and what a pod may claim is narrower than
+what it may print. `parseScaleSentinel` drops a payload over
+`defaults.ScaleResultMaxBytes` (16 KiB), without a nonce field, or that does
+not decode as JSON, and
+`sanitizeScaleResult` then clears the four fields the orchestrator owns — the
+definition digest, the runner identity, the interpretation version and the
+execution state — before setting them itself: a pod that could set them could
+vouch for its own run. The rest is the pod's own observation, kept but capped
+at `ScaleMaxResultEntries` (64) per repeated list, `ScaleMaxResidueEntries`
+(32) for `residue`, `ScaleMaxReplacementPodUIDs` (8) per action's observed
+replacement, and `ScaleMaxResultFieldBytes` (512) per string, with every rune
+a terminal would act on replaced. `cleanup` is read as a closed set, and a
+value outside it reads as `unreadable`. The record does not survive minimal
+redaction at all: `redact` sets `TestResult.Scale` to nil, which is what
+`PolicyVersion` `v18` records — no minimal-evidence policy decides yet what of
+a pod's account of a disruptive run may be published, and nothing reaches that
+path today because `Emit` still rejects the phase.
+
 All are parsed with `strings.CutPrefix` and the parsers are pure, unit-tested
 functions. They are separate channels on purpose: `RESULT:` surfaces live
 metrics to a human watching a run, so it carries unbounded free-form text and is
@@ -855,6 +930,8 @@ allowlist. Do not route structured outcome data through
 `##AICR-EXTRA##` (it would be dropped by the allowlist or leak identifiers).
 `##AICR-IMAGE##` carries image records and `##AICR-PLATFORM##` the platform
 set on one, both bounded by `PodImage.Valid` and a record cap.
+`##AICR-SCALE##` carries the one record a check may make about a disruptive
+run it performed, which is why it alone authenticates per line.
 
 ### Validation input version
 
@@ -907,6 +984,11 @@ that carries its inputs:
   Gateway renamed through the typed field. Neither cutoff applies to
   `inference-perf` on the `dynamo-router` path, which reads no gateway
   (`v1.InferencePerfReadsInferenceGateway`).
+
+Version 5 is not in that list: it carries `catalog.scaleScenarios`, which no
+`validators:` check reads. The scale runner reads it through
+`v1.RequireScaleScenario`, which rejects an input below version 5 rather
+than falling back to a scenario built into the image — there is none.
 
 The caller derives these in `pkg/validator/derive`, reading values and
 manifests through its own `DataProvider`, and `pkg/validator` writes them
@@ -1485,7 +1567,7 @@ published SHA.
 first builds every validator architecture under one run-unique candidate tag,
 resolves one authoritative digest map, and scans both platforms and attests
 those exact digests. Only then may version aliases move; a stable release
-verifies all seven version aliases before it starts updating any `:latest`
+verifies all eight version aliases before it starts updating any `:latest`
 alias. A pre-release promotes its version alias but never `:latest`, so a
 validator change merged to `main` after the last stable release is absent from
 `:latest` until the next one. Running
@@ -1498,7 +1580,7 @@ the pin and runs its compiled default, which can surface as a misleading
 result (for `nccl-benchmark-profile`, a silent skip) rather than a clear
 version error.
 
-The seven GHCR alias updates cannot be atomic across repositories. Promotion
+The eight GHCR alias updates cannot be atomic across repositories. Promotion
 performs an all-images, read-only preflight before its first write and accepts
 each `:latest` only at that image's immediate-prior or current-candidate
 digest. It also rejects an out-of-order stable release when the same or a newer
@@ -1620,6 +1702,26 @@ before cleanup returns or the termination message is written. Their bounds are
 not changed here. SIGKILL, OOM and crashes cannot run defers; the orphaned
 per-run resources those paths leave are reclaimed by `aicr sweep` (see
 [Sweeping orphaned per-run resources](#sweeping-orphaned-per-run-resources-aicr-sweep)).
+
+A scale scenario adds one step to this path, because it is the one phase that
+creates load outside the Job. `Validator.reclaimScaleLoad` runs from the
+`afterTermination` hook of the shared per-entry Job loop. That hook is gated
+on cleanup being enabled and the context still being live, so on an interrupt
+it does not run at all: the `onInterrupt` hook performs the same reclaim
+instead when cleanup is enabled. The reclaim takes a **fresh detached
+budget** of its own rather than the one the hook was handed, because the wait
+for the runner to leave its termination grace may consume that budget
+entirely, and a reclaim given a dead context deletes nothing — the one
+outcome an interrupted destructive run must not have.
+An interrupted destructive run still owes the operator a reading of what it
+left. The reading is recorded on the scenario's
+`scale.cleanup`, in the states listed earlier on this page, with a bounded
+`residue` list. A read that failed is `unreadable`, never `clean`. Scenarios after the interrupt are reported as not
+run, and the partial report is persisted on its own context so it survives the
+cancellation. The check inside the pod deletes its own load too, bounded by
+`defaults.ScaleInPodCleanupTimeout` within the termination grace, but the
+orchestrator's inventory is the authoritative one and a SIGKILLed check
+deleted nothing.
 
 The Job's `activeDeadlineSeconds` is the catalog timeout plus
 `ValidatorJobDeadlineHeadroom` (3m = `ValidatorStartupGrace` 2m +
@@ -1795,12 +1897,15 @@ reclaimed by `aicr sweep`, the label-based sweeper in `pkg/validator/sweep`
 selects, per family, by label AND shape: the `aicr.run/gpu-test-run` test
 namespaces (name must reconstruct from the label value's hex token), the
 gang-scheduling pods and PodGroups in Run:ai Project namespaces (objects only;
-the Project namespace is never touched), and the validation namespace's
+the Project namespace is never touched), the scale load namespaces a scale
+scenario's generated load lives in, and the validation namespace's
 run-scoped RBAC and ConfigMaps, including the per-run cluster-admin
 ClusterRoleBinding. For the run-scoped families the shape half is the exact
 name the producer writes for the label's run ID: the data ConfigMaps
 (`defaults.SnapshotConfigMapPrefix` / `defaults.ValidationConfigMapPrefix` +
-run ID) and the three per-phase CTRF reports (`ctrf.ConfigMapName`), the
+run ID) and the four per-phase CTRF reports (`ctrf.ConfigMapName` over
+`v1.ReportingPhases`, which includes `scale` although it is never part of a
+default run — a phase left out is a ConfigMap nothing reclaims), the
 snapshot agent's namespaced objects (the bare run ID or a name ending in
 `-<run-id>` — its prefix is caller-configurable), and its ClusterRole and
 ClusterRoleBinding (exactly `defaults.AgentClusterRoleName` + `-` + run ID).
@@ -1820,7 +1925,31 @@ belong to a live check, and the workloads a killed run leaks never go
 terminal (a RestartPolicyAlways Deployment's pods keep Running, gang members
 the scheduler holds Pending), so the namespace is deleted with its pods. Run:ai
 gang residue follows the same rule: below the floor a residue pod or PodGroup
-is kept while any gang pod of its run token is non-terminal. The floor bounds a
+is kept while any gang pod of its run token is non-terminal.
+
+A scale load namespace (`v1.ScaleLoadNamespacePrefix`) is selected more
+strictly than the families above and guarded differently. It is a candidate
+only when it carries the **complete** scale ownership label set
+(`labels.Name=aicr`, `labels.ManagedBy=aicr-validator`,
+`labels.Component=scale-load`, `labels.RunID`, a well-shaped
+`labels.GPUTestRun` token and `labels.ScaleCheck`) **and** its name
+reconstructs from the run ID and the check hash those labels carry
+(`v1.IsScaleLoadNamespaceForCheckHash`). A namespace that merely copied the
+labels onto a name of another shape, or kept the name while dropping a label,
+is kept. The pod guard cannot stand in for the settle observation here,
+because a scale load namespace may legitimately hold no pods at all, so it is
+also guarded the way a run-scoped object is: kept, alone among namespaces,
+while a validator Job carrying its run ID exists — and held through the
+settle observation below. Every other check namespace keeps the
+age-and-pods guard alone; the deployment probe stamps a run ID on its
+namespace too, and a finished Job still inside its TTL would otherwise pin
+the residue the sweep exists to reclaim.
+With `--older-than` below `defaults.ValidationSweepMinAge` the pod guard
+applies to it like any other candidate, so a namespace whose load is live
+pods is kept. That load may be generated API objects the guard cannot see,
+which is why the settle observation, not the pod guard, is what protects it.
+
+The floor bounds a
 test namespace's life, not a whole `aicr validate` — the CLI uncaps the
 facade timeout, so an all-phase run can outlive 2h. And Job existence is a
 point-in-time signal: with cleanup on, the validator deletes each Job right

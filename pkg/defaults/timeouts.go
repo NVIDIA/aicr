@@ -1202,6 +1202,96 @@ const (
 // it before validator Jobs launch.
 const ConfigMapMaxBytes = 1 << 20
 
+// Scale scenario bounds (ADR-033). A scale scenario deliberately disrupts
+// running workloads, so its destructive surface is capped in the catalog
+// rather than left to the runner: the cap is the offline gate every caller
+// shares, and a scenario rejected here can never reach a cluster.
+const (
+	// ScaleMaxDisruptiveActions is the most disruptive actions one scale
+	// scenario may declare. The ConfigMap limit alone would admit roughly
+	// twenty thousand, which is a workload roll with no rate limit and a
+	// preflight block no operator can read.
+	ScaleMaxDisruptiveActions = 64
+
+	// ScaleMaxNameLength bounds a componentRef or object name in a scale
+	// entry at the RFC 1123 subdomain limit the API server enforces, so an
+	// unusable name is rejected offline rather than at the first call.
+	ScaleMaxNameLength = 253
+
+	// ScaleEnvironmentMaxBytes bounds the environment a scale run records
+	// verbatim. It is one line naming the cluster a claim was measured on,
+	// read beside the result, and it reaches a CTRF report and in time a
+	// signed predicate — so it is a label, not a description.
+	ScaleEnvironmentMaxBytes = 256
+)
+
+// Scale runner bounds, read inside the scale validator image (ADR-033). They
+// bound what the pinned load generator is allowed to do and how long the
+// check spends on work that is not the load itself.
+const (
+	// ScaleRunnerQPS is the client-side request rate the load runner uses
+	// when a scenario's load block names none. It matches the runner's own
+	// documented default, so an unset value behaves the same whether the
+	// rate is rendered or left out.
+	ScaleRunnerQPS = 20
+
+	// ScaleRunnerBurst is the burst that pairs with ScaleRunnerQPS, on the
+	// same reasoning.
+	ScaleRunnerBurst = 20
+
+	// ScaleRunnerMaxJobs is the most load jobs one scenario's runner
+	// configuration may declare. A scenario is one measured thing; a
+	// configuration with dozens of jobs is a program, and nothing in the
+	// result model could attribute an observation to one of them.
+	ScaleRunnerMaxJobs = 8
+
+	// ScaleRunnerMaxObjects is the most object templates one load job may
+	// declare, on the same reasoning as ScaleRunnerMaxJobs.
+	ScaleRunnerMaxObjects = 8
+
+	// ScaleRunnerMaxIterations bounds a load job's iteration count. It is
+	// the one number that decides how much the run creates, so it is capped
+	// in the runner as well as described in the catalog.
+	ScaleRunnerMaxIterations = 100000
+
+	// ScaleRunnerMaxReplicas bounds one object template's replica count
+	// within a single iteration, on the same reasoning.
+	ScaleRunnerMaxReplicas = 1000
+
+	// ScaleRunnerMaxTotalObjects bounds what one scenario creates in all,
+	// across every job, iteration, object template and replica. The
+	// per-field caps multiply: at their individual limits a scenario could
+	// ask for billions of objects, which no cluster survives and no
+	// scenario means. This is a backstop against that arithmetic, not a
+	// sizing policy — a scenario anywhere near it is misdeclared.
+	ScaleRunnerMaxTotalObjects = 1000000
+
+	// ScaleRelayMaxLineBytes bounds one relayed line of the load
+	// generator's output. It is a memory bound on this process, unrelated
+	// to what a scale result may carry: the generator's log is diagnostic
+	// and is never parsed.
+	ScaleRelayMaxLineBytes = 64 * 1024
+
+	// ScaleLoadSampleTimeout bounds the single measurement window's reads.
+	// The window is one instant, so this is a transport bound, not a
+	// settling period: a read that needs longer than this did not observe
+	// the instant it was asked about.
+	ScaleLoadSampleTimeout = 2 * time.Minute
+
+	// ScaleActionTimeout bounds issuing one disruptive action. Issuing is a
+	// single patch; waiting for its effect is the observers' job.
+	ScaleActionTimeout = 30 * time.Second
+
+	// ScalePrerequisiteTimeout bounds evaluating one scenario prerequisite.
+	ScalePrerequisiteTimeout = time.Minute
+
+	// ScaleInPodCleanupTimeout bounds the check's own best-effort deletion
+	// of the load it created. It is deliberately short: the container has
+	// only its termination grace period, and the orchestrator's inventory,
+	// not this deletion, is what the result's cleanup state reports.
+	ScaleInPodCleanupTimeout = 20 * time.Second
+)
+
 // HTTP response limits for conformance checks.
 const (
 	// HTTPResponseBodyLimit is the maximum size in bytes for HTTP response bodies
@@ -1694,6 +1784,39 @@ const (
 	// upstream, but the result flows into ConfigMaps and rendered reports, so
 	// this bounds it defensively at the source regardless of upstream behavior.
 	ValidatorMaxTerminationMsgBytes = 4096
+
+	// ScaleResultMaxBytes bounds the JSON payload of one scale sentinel line
+	// (ctrf.ScaleLinePrefix) the orchestrator will parse. The record is
+	// pod-supplied and flows into ConfigMaps and rendered reports, so an
+	// oversized line is dropped rather than decoded.
+	ScaleResultMaxBytes = 16384
+
+	// ScaleMaxResultEntries bounds each repeated list of a parsed scale
+	// result — observed quantities, condition results and action results.
+	// Entries past it are dropped.
+	ScaleMaxResultEntries = 64
+
+	// ScaleMaxResidueEntries bounds the residue list of a parsed scale
+	// result. It is smaller than ScaleMaxResultEntries because residue is a
+	// diagnostic sample, not an inventory: the cleanup state already says
+	// that residue remains.
+	ScaleMaxResidueEntries = 32
+
+	// ScaleMaxReplacementPodUIDs bounds the replacement pod UIDs one
+	// disruptive action's record carries. Like residue it is a sample, not
+	// an inventory: the observed count is the quantity, and the UIDs are
+	// there to make the count checkable against the cluster. It is small
+	// because every action in a scenario carries its own list, and at
+	// ScaleMaxResultEntries actions even this sample does not fit under
+	// ScaleResultMaxBytes -- which is why EmitScaleResult sheds the samples
+	// rather than let the orchestrator drop the whole record.
+	ScaleMaxReplacementPodUIDs = 8
+
+	// ScaleMaxResultFieldBytes bounds one string field of a parsed scale
+	// result, and the pending-execution reason and message appended to a
+	// termination message. A truncated field carries a note saying so, so
+	// the rendered field runs about truncationNoteReserve bytes past this.
+	ScaleMaxResultFieldBytes = 512
 
 	// ValidatorLogReadAttempts is how many times the orchestrator reads a
 	// finished validator pod's logs before reporting the result output

@@ -650,6 +650,25 @@ For the deployer matrix (Argo CD and Flux, OCI and Git source lanes), see [Deplo
 
 See [kwok/README.md](kwok/README.md) for adding recipes, profiles, and troubleshooting.
 
+The scale phase has its own KWOK lane, separate from the recipe lanes above
+and driven by a script rather than a Make target; what it covers is the
+Scale lane row of [Test Surfaces](docs/contributor/tests.md#test-surfaces).
+Run `bash tests/fixtures/scale/lane.sh setup` once against a prepared
+cluster, then one case at a time with
+`bash tests/fixtures/scale/lane.sh <case>`.
+
+Two things the table cannot carry. **Run the cases in the order the workflow
+does** — `case7`, `case1`, `case3`, `case6`, `case2`, `case4`, `case5` — not
+the order the script defines them: case 7 asserts cluster-wide that no scale
+Job exists, so it is only honest before any other case has left one, and
+cases 3 and 6 read what case 1 left in the cluster and in its log. And both
+commands need `AICR_BIN` and `KIND_CLUSTER_NAME` set, `jq`, `yq` and
+`kubectl` on PATH with the current context on that kind cluster, and
+optionally `WORK` for the scratch directory (default `/tmp/aicr-scale-lane`,
+which `setup` removes and recreates).
+`.github/workflows/scale-validation-kwok.yaml` runs them on matching paths,
+advisory like the other KWOK lanes rather than in the required merge gate.
+
 ## Make Targets Reference
 
 ### Quality & Testing

@@ -113,6 +113,7 @@ Reference for the terms used across the docs site.
 | **ComponentRef** | A reference to a component inside a recipe — version, source, values file, dependencies. |
 | **Constraint** | A declarative validation rule on a recipe (e.g., `K8s.server.version >= 1.32.4`). |
 | **Validation Phase** | A stage of `aicr validate`, run in order: readiness (implicit before every phase except `scale`), deployment, conformance, performance. The `scale` phase is explicit-only, never part of the default run, and skips readiness. |
+| **Scale scenario** | A named, deliberately disruptive run declared in the validator catalog's `scale:` list and opted into with `validation.scale.checks` (ADR-033). One scenario is one validator Job: it generates load into run-owned namespaces, issues the disruptive actions it declared, and reports one CTRF test. Preview. See [Scale checks](user/validation.md#scale-checks-preview). |
 | **Measurement** | A snapshot data point keyed by type (K8s, OS, GPU, SystemD, NodeTopology, NetworkTopology), subtype, and reading. |
 | **Specificity** | A score counting non-`any` criteria fields. More-specific overlays merge later. |
 | **Asymmetric matching** | Criteria-matching rule: recipe `any` is a wildcard; query `any` does not match a specific recipe. |
