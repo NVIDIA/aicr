@@ -14,6 +14,8 @@
 
 package v1
 
+import "aicr.run/pkg/validator/outcome"
+
 // ClusterAutoscalingCheckName is the catalog name of the conformance check
 // that records the cluster's autoscaler arrangement. Exported so the catalog
 // package can assert that an embedded entry with this exact name exists, as it
@@ -30,31 +32,17 @@ const ClusterAutoscalingCheckName = "cluster-autoscaling"
 // nonce from the processes it starts.
 const ResultNonceEnv = "AICR_RESULT_NONCE"
 
-// observationOnlyChecks are the checks whose every passing result is an
-// observation (validators.ObservationOnlyExtra), never a demonstration. It is
-// the one list both ends of the result contract consult: the conformance
-// image's tests assert each name is a registered check that emits the marker,
-// and pkg/evidence/cncf reads every unmarked pass from one of them as an
-// observation regardless of the ctrf.ExtraKeyResultSchema stamp; the stamp
-// only decides whether the reason says the stamp is absent, because the
-// image predates the contract or the kubelet rotated the log past it, or the
-// marker went missing.
-var observationOnlyChecks = map[string]bool{
-	ClusterAutoscalingCheckName: true,
-}
-
 // IsObservationOnlyCheck reports whether every pass of the named check is an
-// observation rather than a demonstration.
+// observation rather than a demonstration. The list belongs to the shared
+// result classifier (pkg/validator/outcome), whose vocabulary version covers
+// it; the conformance image's tests assert each name is a registered check
+// that emits the marker.
 func IsObservationOnlyCheck(name string) bool {
-	return observationOnlyChecks[name]
+	return outcome.IsObservationOnly(name)
 }
 
-// ObservationOnlyChecks returns the names of the observation-only checks, in
-// no particular order, for tests that pin the set to the registered checks.
+// ObservationOnlyChecks returns the names of the observation-only checks, for
+// tests that pin the set to the registered checks.
 func ObservationOnlyChecks() []string {
-	out := make([]string, 0, len(observationOnlyChecks))
-	for name := range observationOnlyChecks {
-		out = append(out, name)
-	}
-	return out
+	return outcome.ObservationOnlyChecks()
 }

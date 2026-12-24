@@ -204,7 +204,7 @@ func TestPhasesSkipped(t *testing.T) {
 	v := New(WithVersion("1.0.0"))
 	cat := loadEmbeddedCatalog(t)
 
-	results := v.phasesSkipped(cat, PhaseOrder, "test reason")
+	results := v.phasesSkipped(cat, PhaseOrder, nil, "test reason", ctrf.SkipReasonNoCluster)
 	if len(results) != len(PhaseOrder) {
 		t.Fatalf("expected %d results, got %d", len(PhaseOrder), len(results))
 	}
@@ -227,7 +227,7 @@ func TestPhasesSkippedSubset(t *testing.T) {
 	cat := loadEmbeddedCatalog(t)
 
 	subset := []Phase{PhaseDeployment}
-	results := v.phasesSkipped(cat, subset, "test reason")
+	results := v.phasesSkipped(cat, subset, nil, "test reason", ctrf.SkipReasonNoCluster)
 	if len(results) != 1 {
 		t.Fatalf("expected 1 result, got %d", len(results))
 	}
@@ -240,7 +240,7 @@ func TestPhaseSkipped(t *testing.T) {
 	v := New(WithVersion("1.0.0"))
 	cat := loadEmbeddedCatalog(t)
 
-	pr := v.phaseSkipped(cat, PhaseDeployment, "no cluster")
+	pr := v.phaseSkipped(cat, PhaseDeployment, nil, "no cluster", ctrf.SkipReasonNoCluster)
 	if pr.Phase != PhaseDeployment {
 		t.Errorf("Phase = %q, want %q", pr.Phase, PhaseDeployment)
 	}
@@ -1091,7 +1091,7 @@ func TestRunPhases_Default_AllPhasesRun(t *testing.T) {
 	cat := loadEmbeddedCatalog(t)
 
 	calls := 0
-	results, err := v.runPhases(context.Background(), newFakeRunner(ctrf.StatusFailed, &calls), cat, PhaseOrder)
+	results, err := v.runPhases(context.Background(), newFakeRunner(ctrf.StatusFailed, &calls), cat, PhaseOrder, nil)
 	if err != nil {
 		t.Fatalf("runPhases() error = %v", err)
 	}
@@ -1113,7 +1113,7 @@ func TestRunPhases_FailFast_StopsAfterFirstFailure(t *testing.T) {
 	cat := loadEmbeddedCatalog(t)
 
 	calls := 0
-	results, err := v.runPhases(context.Background(), newFakeRunner(ctrf.StatusFailed, &calls), cat, PhaseOrder)
+	results, err := v.runPhases(context.Background(), newFakeRunner(ctrf.StatusFailed, &calls), cat, PhaseOrder, nil)
 	if err != nil {
 		t.Fatalf("runPhases() error = %v", err)
 	}
@@ -1142,7 +1142,7 @@ func TestRunPhases_FailFast_OtherPhaseGates(t *testing.T) {
 	cat := loadEmbeddedCatalog(t)
 
 	calls := 0
-	results, err := v.runPhases(context.Background(), newFakeRunner(ctrf.StatusOther, &calls), cat, PhaseOrder)
+	results, err := v.runPhases(context.Background(), newFakeRunner(ctrf.StatusOther, &calls), cat, PhaseOrder, nil)
 	if err != nil {
 		t.Fatalf("runPhases() error = %v", err)
 	}
@@ -1176,7 +1176,7 @@ func TestRunPhases_FailFast_PassedPhaseDoesNotGate(t *testing.T) {
 		}, nil
 	}
 
-	results, err := v.runPhases(context.Background(), runner, cat, PhaseOrder)
+	results, err := v.runPhases(context.Background(), runner, cat, PhaseOrder, nil)
 	if err != nil {
 		t.Fatalf("runPhases() error = %v", err)
 	}

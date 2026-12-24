@@ -157,9 +157,10 @@ func (c *ValidatorCatalog) ForPhase(phase Phase) []ValidatorEntry {
 	return result
 }
 
-// checksForPhase returns the check names declared for phase in the validation
-// input, or nil when the validation has no configuration for that phase.
-func checksForPhase(phase Phase, validationInput *ValidationInput) []string {
+// DeclaredChecks returns the check names declared for phase in the validation
+// input, or nil when the validation has no configuration for that phase. The
+// names are not filtered by any catalog, and the slice is the input's own.
+func DeclaredChecks(phase Phase, validationInput *ValidationInput) []string {
 	if validationInput == nil {
 		return nil
 	}
@@ -182,6 +183,10 @@ func checksForPhase(phase Phase, validationInput *ValidationInput) []string {
 		}
 	}
 	return nil
+}
+
+func checksForPhase(phase Phase, validationInput *ValidationInput) []string {
+	return DeclaredChecks(phase, validationInput)
 }
 
 // FilterEntriesByValidation filters catalog entries based on the validation's declared checks for the given phase.

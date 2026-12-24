@@ -99,7 +99,8 @@ const (
 	//     digests (boundEnvironment).
 	//   - v17 widened the per-test images carrier (boundImages) to keep an
 	//     image record with a sha512 digest.
-	PolicyVersion = "v17"
+	//   - v18 added the orchestrator's skipReason codes and the failReason key.
+	PolicyVersion = "v18"
 )
 
 // headerMetadataAllowlist is the fail-closed set of snapshot header metadata
@@ -252,16 +253,17 @@ func closedSet(codes ...string) ctrfExtraValidator {
 	return func(v string) bool { _, ok := set[v]; return ok }
 }
 
-// ctrfSkipReasons is the closed set of publishable skipReason codes, the
-// validators.SkipReason* constants plus SkipCheckReasonCode. Any other value
-// is dropped, including a well-formed one, since a kebab-case regex would
-// still pass an identifier like "customer-prod-cluster". A new code must be
-// added here when it is minted.
+// ctrfSkipReasons is the closed set of publishable skipReason codes: the
+// validators.SkipReason* constants and the ctrf.SkipReason* codes the
+// orchestrator records itself. Any other value is dropped, including a
+// well-formed one, since a kebab-case regex would still pass an identifier
+// like "customer-prod-cluster". A new code must be added here when it is
+// minted.
 var ctrfSkipReasons = []string{
 	"no-gpu-nodes",             // cluster has no GPU nodes at all
 	"no-schedulable-gpu-nodes", // GPU nodes exist but all cordoned/unschedulable
 	"nodes-busy",               // schedulable GPU nodes exist but are busy with workloads
-	"named-in-skip-checks",     // the CALLER withheld the check (--skip-check / spec.validate.execution.skipChecks)
+	ctrf.SkipReasonWithheld,    // the CALLER withheld the check (--skip-check / spec.validate.execution.skipChecks)
 	"no-constraint",            // the recipe declares no constraint this check evaluates
 	"component-not-in-recipe",  // the component the check verifies is absent from or disabled in the recipe
 	"no-validation-input",      // the check ran with no recipe validation input
@@ -276,6 +278,16 @@ var ctrfSkipReasons = []string{
 	"simulated-nodes",          // the workload runs on KWOK simulated nodes
 	"no-metrics-backend",       // telemetry goes to a backend the check has no query URL for
 	"superseded-by-cre",        // the recipe's qualified CRE NCCL check measures this bandwidth instead
+
+	// Recorded by the orchestrator, not by a validator image.
+	ctrf.SkipReasonFailFast,
+	ctrf.SkipReasonCanceled,
+	ctrf.SkipReasonTimedOut,
+	ctrf.SkipReasonNoCluster,
+	ctrf.SkipReasonCrashed,
+	ctrf.SkipReasonUnattributed,
+	ctrf.SkipReasonNotApplicable,
+	ctrf.SkipReasonUnsupported,
 }
 
 // ctrfGPUAllocationPolicies holds the pkg/validator/v1 GPUAllocationPolicy*
@@ -308,6 +320,8 @@ var ctrfExtraAllowlist = map[string]ctrfExtraValidator{
 	"nodesFailed":    ctrfCountValue.MatchString, // count of nodes a coverage check verified and found failing
 	"nodesSkipped":   ctrfCountValue.MatchString, // count of nodes a coverage check skipped (busy, busy-probe error, cordoned)
 	"skipReason":     closedSet(ctrfSkipReasons...),
+	// Why the orchestrator failed a check that reached no verdict of its own.
+	ctrf.ExtraKeyFailReason: closedSet(ctrf.FailReasonDeadlineExceeded),
 	// NCCL benchmark runtime provenance, which artifact the bandwidth number
 	// describes. The template digests and path diff backing the claim are
 	// stdout (--full) evidence, not Extra.

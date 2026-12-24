@@ -488,6 +488,13 @@ func deployAgentForValidation(ctx context.Context, client *aicr.Client, cfg *val
 	return snap, nil
 }
 
+// requestedPhases returns the phases the run requested, in the facade's Phase
+// type. It is empty when --phase is unset, and the facade resolves the
+// default.
+func requestedPhases(cfg validationConfig) []aicr.Phase {
+	return facadePhases(cfg.phases)
+}
+
 // facadePhases converts resolved validator phases into the facade's Phase
 // type. Shared by the skip-list preflight and the validation run so the two
 // cannot disagree about which phases they are talking about.
@@ -718,7 +725,7 @@ func (c *validationCancellation) outputContext(ctx context.Context) (context.Con
 //
 // The validator run is driven through the aicr.Client facade (ValidateState),
 // which owns the per-command DataProvider. Report merging and recipe-evidence
-// emission also go through the facade (Client.MergeReports /
+// emission also go through the facade (Client.CombinedReport /
 // Client.EmitRecipeEvidence), so the catalog resolves against the Client's
 // source and no internal validator types are reconstructed CLI-side.
 func runValidation(
@@ -837,6 +844,30 @@ func logCleanupDisabled(cfg validationConfig) {
 	slog.Info("to cleanup manually: kubectl delete jobs -l app.kubernetes.io/name=aicr -n " + cfg.validationNamespace)
 }
 
+// logPhaseResults logs one summary line per phase and reports whether any phase
+// has a failing status. The skipped count is printed alongside the status
+// because a phase can report passed while several of its checks never ran:
+// --skip-check withholds them deliberately, and an operator reading only
+// "status=passed" would have no way to see that from here.
+func logPhaseResults(results []*aicr.PhaseResult) bool {
+	anyFailed := false
+	for _, pr := range results {
+		skipped := 0
+		if pr.Report != nil {
+			skipped = pr.Report.Results.Summary.Skipped
+		}
+		slog.Info("phase result",
+			"phase", pr.Phase,
+			"status", pr.Status,
+			"skipped", skipped,
+			"duration", pr.Duration)
+		if ctrf.IsFailingStatus(pr.Status) {
+			anyFailed = true
+		}
+	}
+	return anyFailed
+}
+
 func finishValidation(
 	ctx context.Context,
 	cancellation *validationCancellation,
@@ -873,7 +904,14 @@ func finishValidation(
 	// Merge the per-phase CTRF reports into a single combined report via the
 	// facade, so a library/server caller of ValidateState produces the same
 	// combined document without reimplementing the merge.
-	combined := client.MergeReports(results)
+	combined, combineErr := client.CombinedReport(rec, requestedPhases(cfg), results)
+	if combineErr != nil {
+		if validationErr != nil {
+			slog.Warn("failed to build partial CTRF report", "error", combineErr)
+			return validationErr
+		}
+		return errors.Wrap(errors.ErrCodeInternal, "failed to build combined CTRF report", combineErr)
+	}
 
 	// Serialize combined report; thread kubeconfig so ConfigMap writes
 	// target the same cluster used for snapshot/recipe reads.
@@ -901,25 +939,7 @@ func finishValidation(
 		return errors.Wrap(errors.ErrCodeInternal, "failed to serialize CTRF report", writeErr)
 	}
 
-	// Log per-phase summary. The skipped count is printed alongside the status
-	// because a phase can report passed while several of its checks never ran:
-	// --skip-check withholds them deliberately, and an operator reading only
-	// "status=passed" would have no way to see that from here.
-	anyFailed := false
-	for _, pr := range results {
-		skipped := 0
-		if pr.Report != nil {
-			skipped = pr.Report.Results.Summary.Skipped
-		}
-		slog.Info("phase result",
-			"phase", pr.Phase,
-			"status", pr.Status,
-			"skipped", skipped,
-			"duration", pr.Duration)
-		if ctrf.IsFailingStatus(pr.Status) {
-			anyFailed = true
-		}
-	}
+	anyFailed := logPhaseResults(results)
 
 	if !cfg.cleanup {
 		logCleanupDisabled(cfg)
@@ -990,7 +1010,7 @@ func finishValidation(
 	// source), and attestation.Emit; the CLI shim only adds the interactive
 	// signing-disclosure prompt.
 	if cfg.evidence != nil {
-		emission, err := emitRecipeEvidence(ctx, client, rec, snap, results, cfg.evidence)
+		emission, err := emitRecipeEvidence(ctx, client, rec, snap, results, requestedPhases(cfg), cfg.evidence)
 		if err != nil {
 			return err
 		}
