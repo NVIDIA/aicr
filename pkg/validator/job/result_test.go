@@ -619,6 +619,9 @@ func TestExtractResultPodNotFoundDeadlineExceeded(t *testing.T) {
 			if result.FromContainer {
 				t.Error("FromContainer = true for an outcome derived from the Job's deadline")
 			}
+			if got := result.Extra[ctrf.ExtraKeyFailReason]; got != ctrf.FailReasonDeadlineExceeded {
+				t.Errorf("failReason = %q, want %q", got, ctrf.FailReasonDeadlineExceeded)
+			}
 			// The message must name BOTH clocks: the deadline Kubernetes
 			// enforced (now the Job deadline) and the check's own budget from
 			// the catalog. Naming only one leaves an operator comparing an 11m30s

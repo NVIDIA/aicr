@@ -416,7 +416,7 @@ func (v *Validator) ValidatePhases(
 
 	// --no-cluster: report all as skipped, no K8s calls
 	if v.NoCluster {
-		return v.phasesSkipped(cat, phases, "skipped - no-cluster mode"), nil
+		return v.phasesSkipped(cat, phases, validationInput, "skipped - no-cluster mode", ctrf.SkipReasonNoCluster), nil
 	}
 
 	selected := v.selectedCatalog()
@@ -437,7 +437,7 @@ func (v *Validator) ValidatePhases(
 
 	results, err = v.runPhases(ctx, func(phase Phase) (*PhaseResult, error) {
 		return v.runPhase(ctx, cs.clientset, cs.factory, cat, selected, phase, validationInput)
-	}, cat, phases)
+	}, cat, phases, validationInput)
 	if err != nil {
 		return results, err
 	}
@@ -455,6 +455,7 @@ func (v *Validator) runPhases(
 	runner func(Phase) (*PhaseResult, error),
 	cat *catalog.ValidatorCatalog,
 	phases []Phase,
+	validationInput *v1.ValidationInput,
 ) ([]*PhaseResult, error) {
 
 	results := make([]*PhaseResult, 0, len(phases))
@@ -478,7 +479,7 @@ func (v *Validator) runPhases(
 		}
 
 		if anyFailed && v.FailFast {
-			pr := v.phaseSkipped(cat, phase, "skipped due to previous phase failure")
+			pr := v.phaseSkipped(cat, phase, validationInput, "skipped due to previous phase failure", ctrf.SkipReasonFailFast)
 			results = append(results, pr)
 			slog.Info("skipping phase due to fail-fast", "phase", phase)
 			continue
@@ -558,7 +559,7 @@ func (v *Validator) ValidatePhase(
 	}
 
 	if v.NoCluster {
-		return v.phaseSkipped(cat, phase, "skipped - no-cluster mode"), nil
+		return v.phaseSkipped(cat, phase, validationInput, "skipped - no-cluster mode", ctrf.SkipReasonNoCluster), nil
 	}
 
 	selected := v.selectedCatalog()
@@ -1133,12 +1134,12 @@ func (v *Validator) interruptedPhase(
 	start time.Time,
 ) (*PhaseResult, error) {
 
-	reason := notRunCanceledReason
+	reason, code := notRunCanceledReason, ctrf.SkipReasonCanceled
 	if stderrors.Is(ctx.Err(), context.DeadlineExceeded) {
-		reason = "not run: validation timed out"
+		reason, code = "not run: validation timed out", ctrf.SkipReasonTimedOut
 	}
 	for _, entry := range notRun {
-		builder.AddSkipped(entry.Name, entry.Phase, reason)
+		builder.AddSkippedWithExtra(entry.Name, entry.Phase, reason, map[string]string{ctrf.ExtraKeySkipReason: code})
 	}
 	report := builder.Build()
 	if !ctrf.IsFailingStatus(phaseStatus(report)) {
@@ -1202,18 +1203,21 @@ func extractResultSummaries(stdout []string) []string {
 	return summaries
 }
 
-func (v *Validator) phasesSkipped(cat *catalog.ValidatorCatalog, phases []Phase, reason string) []*PhaseResult {
+func (v *Validator) phasesSkipped(cat *catalog.ValidatorCatalog, phases []Phase, validationInput *v1.ValidationInput, reason, code string) []*PhaseResult {
 	results := make([]*PhaseResult, 0, len(phases))
 	for _, phase := range phases {
-		results = append(results, v.phaseSkipped(cat, phase, reason))
+		results = append(results, v.phaseSkipped(cat, phase, validationInput, reason, code))
 	}
 	return results
 }
 
-func (v *Validator) phaseSkipped(cat *catalog.ValidatorCatalog, phase Phase, reason string) *PhaseResult {
+// phaseSkipped records a phase the run did not start: each check the recipe
+// declares for it, skipped with code for why (#4623). A check the caller
+// withheld with --skip-check stays withheld.
+func (v *Validator) phaseSkipped(cat *catalog.ValidatorCatalog, phase Phase, validationInput *v1.ValidationInput, reason, code string) *PhaseResult {
 	builder := ctrf.NewBuilder("aicr", v.Version, string(phase))
-	for _, entry := range cat.ForPhase(phase) {
-		builder.AddSkipped(entry.Name, entry.Phase, reason)
+	for _, entry := range v.selectEntries(builder, phase, cat.ForPhase(phase), validationInput) {
+		builder.AddSkippedWithExtra(entry.Name, entry.Phase, reason, map[string]string{ctrf.ExtraKeySkipReason: code})
 	}
 	report := builder.Build()
 
