@@ -26,9 +26,11 @@ import (
 	evattest "aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/evidence/cncf"
 	"aicr.run/pkg/oci"
+	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/catalog"
 	"aicr.run/pkg/validator/ctrf"
 	"aicr.run/pkg/validator/outcome"
+	validatorv1 "aicr.run/pkg/validator/v1"
 )
 
 // OIDCResolveOptions selects how a pushed evidence bundle is signed: with the
@@ -111,6 +113,49 @@ func (c *Client) MergeReports(results []*PhaseResult) *ctrf.Report {
 		version = c.version
 	}
 	return ctrf.MergeReports("aicr", version, reports)
+}
+
+// CombinedReport is MergeReports with the run's classified outcome (ADR-034)
+// set at results.environment.extra.outcome. phases are the phases the run
+// requested, in order; nil means validator.PhaseOrder. A requested phase with
+// no report in results never started. It returns ErrCodeInvalidRequest when rec
+// is nil or unresolved, and leaves the reports in results unmodified.
+func (c *Client) CombinedReport(rec *RecipeResult, phases []Phase, results []*PhaseResult) (*ctrf.Report, error) {
+	if rec == nil || rec.internal == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			"nil or unresolved RecipeResult — call Client.ResolveRecipe to obtain one")
+	}
+	if phases == nil {
+		for _, p := range validator.PhaseOrder {
+			phases = append(phases, fromInternalPhase(p))
+		}
+	}
+
+	requested := make([]validatorv1.Phase, len(phases))
+	for i, p := range phases {
+		requested[i] = validatorv1.Phase(p)
+	}
+	reports := make(map[validatorv1.Phase]*ctrf.Report, len(results))
+	for _, pr := range results {
+		if pr != nil && pr.Report != nil {
+			reports[validatorv1.Phase(pr.Phase)] = pr.Report
+		}
+	}
+
+	// MergeReports can return a phase's own report, or share its environment.
+	combined := *c.MergeReports(results)
+	var env ctrf.Environment
+	if combined.Results.Environment != nil {
+		env = *combined.Results.Environment
+	}
+	var extra ctrf.EnvironmentExtra
+	if env.Extra != nil {
+		extra = *env.Extra
+	}
+	extra.Outcome = validatorv1.ClassifyRun(validatorv1.ToValidationInput(rec.Resolved()), requested, reports)
+	env.Extra = &extra
+	combined.Results.Environment = &env
+	return &combined, nil
 }
 
 // EvidenceEmission reports what Client.EmitRecipeEvidenceWithResult pushed.

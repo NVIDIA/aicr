@@ -491,6 +491,7 @@ func TestStability_HealthAndEvidence(t *testing.T) {
 
 	requireSignature[func(*aicr.Client, context.Context, *aicr.Criteria) (*health.Report, error)]((*aicr.Client).ComputeHealth)
 	requireSignature[func(*aicr.Client, []*aicr.PhaseResult) *ctrf.Report]((*aicr.Client).MergeReports)
+	requireSignature[func(*aicr.Client, *aicr.RecipeResult, []aicr.Phase, []*aicr.PhaseResult) (*ctrf.Report, error)]((*aicr.Client).CombinedReport)
 	requireSignature[func(*aicr.Client, context.Context, *aicr.RecipeResult, *aicr.Snapshot, []*aicr.PhaseResult, aicr.EvidenceOptions) error]((*aicr.Client).EmitRecipeEvidence)
 	requireSignature[func(*aicr.Client, context.Context, *aicr.RecipeResult, *aicr.Snapshot, []*aicr.PhaseResult, aicr.EvidenceOptions) (*aicr.EvidenceEmission, error)]((*aicr.Client).EmitRecipeEvidenceWithResult)
 	requireSignature[func(*aicr.Client, context.Context, *ctrf.Report, string) error]((*aicr.Client).RenderCNCFEvidence)

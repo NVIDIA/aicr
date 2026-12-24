@@ -249,6 +249,7 @@ func TestFinishValidationExpiredOutputBudget(t *testing.T) {
 // budget is checked only before the writer exists. Creating a file output
 // truncates it, so a check after creation would abandon an empty file.
 func TestFinishValidationWritesAfterWriterCreation(t *testing.T) {
+	client, rec := phaseLogRecipe(t) // Outside the bubble: the client is not part of the timing.
 	synctest.Test(t, func(t *testing.T) {
 		output := filepath.Join(t.TempDir(), "partial.json")
 		if err := os.WriteFile(output, []byte("previous report"), 0o600); err != nil {
@@ -272,7 +273,7 @@ func TestFinishValidationWritesAfterWriterCreation(t *testing.T) {
 			return ser, err
 		}
 		cause := errors.WrapCtxErr(context.Canceled, errors.ErrCodeTimeout, "validation interrupted")
-		err := finishValidation(ctx, cancellation, nil, nil, nil, validationConfig{output: output, outFormat: serializer.FormatJSON}, results, cause)
+		err := finishValidation(ctx, cancellation, client, rec, nil, validationConfig{output: output, outFormat: serializer.FormatJSON}, results, cause)
 		errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 		data, readErr := os.ReadFile(filepath.Clean(output))
 		if readErr != nil {
@@ -308,6 +309,7 @@ func TestFinishValidationPartialOutputOnlyOnInterruption(t *testing.T) {
 		{"deadline", errors.WrapCtxErr(context.DeadlineExceeded, errors.ErrCodeTimeout, "validation interrupted"), errors.ErrCodeTimeout, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			client, rec := phaseLogRecipe(t)
 			builder := ctrf.NewBuilder("aicr", "test", "deployment")
 			builder.AddResult(&ctrf.ValidatorResult{Name: "completed", Phase: "deployment", ExitCode: 0})
 			results := []*aicr.PhaseResult{{Phase: aicr.PhaseDeployment, Status: ctrf.StatusPassed, Report: builder.Build()}}
@@ -319,7 +321,7 @@ func TestFinishValidationPartialOutputOnlyOnInterruption(t *testing.T) {
 				cancel()
 			}
 			output := filepath.Join(t.TempDir(), "partial.json")
-			err := finishValidation(ctx, cancellation, nil, nil, nil, validationConfig{output: output, outFormat: serializer.FormatJSON}, results, tt.cause)
+			err := finishValidation(ctx, cancellation, client, rec, nil, validationConfig{output: output, outFormat: serializer.FormatJSON}, results, tt.cause)
 			errorstest.WantReportedCode(t, err, tt.code)
 			if !stderrors.Is(err, tt.cause) {
 				t.Errorf("cause replaced: %v", err)
