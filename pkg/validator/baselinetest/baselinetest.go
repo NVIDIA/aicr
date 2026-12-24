@@ -48,8 +48,8 @@ const (
 	recipeFile = "recipe.yaml"
 
 	regenerateHint = "regenerate with " + updateEnv + "=1, in order: " +
-		"go test ./pkg/validator/ ./pkg/validator/v1/ -run Baseline, then " +
-		"go test ./pkg/cli/ ./pkg/evidence/... -run Baseline"
+		"go test -count=1 ./pkg/validator/ ./pkg/validator/v1/ -run Baseline, then " +
+		"go test -count=1 ./pkg/cli/ ./pkg/evidence/... -run Baseline"
 )
 
 var fixedMillis = func() int64 {

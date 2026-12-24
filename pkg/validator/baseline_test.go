@@ -131,6 +131,9 @@ func baselineSnapshot() *snapshotter.Snapshot {
 // normalized outcome.
 func runBaselineScenario(t *testing.T, sc baselineScenario) baselinetest.Run {
 	t.Helper()
+	// The catalog applies these overrides to every image the reports record.
+	t.Setenv("AICR_VALIDATOR_IMAGE_REGISTRY", "")
+	t.Setenv("AICR_VALIDATOR_IMAGE_TAG", "")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
@@ -247,5 +250,23 @@ func TestBaselineScenarioValidation(t *testing.T) {
 				t.Errorf("validateBaselineScenario() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// TestBaselineScenariosIgnoreImageOverrides keeps the goldens independent of a
+// developer's validator image overrides, which the catalog applies to every
+// image the reports record.
+func TestBaselineScenariosIgnoreImageOverrides(t *testing.T) {
+	t.Setenv("AICR_VALIDATOR_IMAGE_REGISTRY", "registry.example.com/mirror")
+	t.Setenv("AICR_VALIDATOR_IMAGE_TAG", "v9.9.9")
+	for _, sc := range loadBaselineScenarios(t) {
+		if sc.Name != "all-pass" {
+			continue
+		}
+		got := baselinetest.MarshalGolden(t, runBaselineScenario(t, sc))
+		want := baselinetest.MarshalGolden(t, baselinetest.Load(t, sc.Name))
+		if !bytes.Equal(got, want) {
+			t.Errorf("image overrides changed the %s golden", sc.Name)
+		}
 	}
 }

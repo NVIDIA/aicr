@@ -3016,11 +3016,11 @@ The scenarios, defined in `pkg/validator/testdata/baseline/scenarios.yaml`, run 
 **Regenerating.** A golden that differs fails its test. When the change is intended, regenerate in this order, read the diff, and add a line under [Deltas](#deltas):
 
 ```shell
-AICR_UPDATE_GOLDEN=1 go test ./pkg/validator/ ./pkg/validator/v1/ -run Baseline
-AICR_UPDATE_GOLDEN=1 go test ./pkg/cli/ ./pkg/evidence/... -run Baseline
+AICR_UPDATE_GOLDEN=1 go test -count=1 ./pkg/validator/ ./pkg/validator/v1/ -run Baseline
+AICR_UPDATE_GOLDEN=1 go test -count=1 ./pkg/cli/ ./pkg/evidence/... -run Baseline
 ```
 
-Downstream goldens are built from the committed `phases.json`, so the first command must run before the second. To refresh the frozen recipe after its declared checks change, run `AICR_REFREEZE_BASELINE_RECIPE=1 go test ./pkg/validator/v1/ -run TestBaselineFrozenRecipeMatchesLiveLeaf`, then regenerate.
+Downstream goldens are built from the committed `phases.json`, so the first command must run before the second. To refresh the frozen recipe after its declared checks change, run `AICR_REFREEZE_BASELINE_RECIPE=1 go test -count=1 ./pkg/validator/v1/ -run TestBaselineFrozenRecipeMatchesLiveLeaf`, then regenerate.
 
 ### Deltas
 
