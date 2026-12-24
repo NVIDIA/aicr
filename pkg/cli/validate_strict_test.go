@@ -15,6 +15,7 @@
 package cli
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/logging/loggingtest"
@@ -234,12 +236,58 @@ func TestLogOutcomeSummary(t *testing.T) {
 
 // A submission run's aggregate can be clean (nil) while strict results fail;
 // strict must still decide the exit.
-func TestFinishValidationStrictCNCFDecided(t *testing.T) {
+func TestStrictExitOverridesCleanCNCFAggregate(t *testing.T) {
 	cfg := validationConfig{strictResults: true, strictResultsExplicit: true, failOnError: true, cncfSubmission: true}
 
 	err := strictExit(cfg, failingStrictReport(), validationExit(true, nil, false, nil))
 
 	errorstest.WantError(t, err, errors.ErrCodeInternal, strictFailureText)
+}
+
+func TestResolveStrictResults(t *testing.T) {
+	yes, no := true, false
+	tests := []struct {
+		name         string
+		args         []string
+		config       *bool
+		wantStrict   bool
+		wantExplicit bool
+	}{
+		{name: "flag unset and config nil"},
+		{name: "config false", config: &no, wantExplicit: true},
+		{name: "config true", config: &yes, wantStrict: true, wantExplicit: true},
+		{name: "flag false", args: []string{"--strict-results=false"}, wantExplicit: true},
+		{name: "flag true over config false", args: []string{"--strict-results"}, config: &no, wantStrict: true, wantExplicit: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var strict, explicit bool
+			app := &cli.Command{
+				Name:  "validate",
+				Flags: validateCmdFlags(),
+				Action: func(_ context.Context, cmd *cli.Command) error {
+					strict, explicit = resolveStrictResults(cmd, aicr.ValidateInputOptions{StrictResults: tt.config})
+					return nil
+				},
+			}
+			if err := app.Run(t.Context(), append([]string{"validate"}, tt.args...)); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if strict != tt.wantStrict || explicit != tt.wantExplicit {
+				t.Errorf("resolveStrictResults() = (%v, %v), want (%v, %v)", strict, explicit, tt.wantStrict, tt.wantExplicit)
+			}
+		})
+	}
+}
+
+// The flag form is rejected before the recipe is read.
+func TestValidateCmd_StrictResultsFlagRejected(t *testing.T) {
+	app := &cli.Command{Name: "aicr", Commands: []*cli.Command{validateCmd()}}
+
+	err := app.Run(t.Context(), []string{"aicr", "validate", "--strict-results", "--no-cluster",
+		"--recipe", filepath.Join(t.TempDir(), "missing-recipe.yaml")})
+
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "--no-cluster")
 }
 
 // The config forms are rejected like the flags, before the recipe is read.

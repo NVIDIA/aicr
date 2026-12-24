@@ -15,6 +15,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -151,6 +152,14 @@ func TestBaselineValidateExit(t *testing.T) {
 			cfg.output = filepath.Join(dir, "report-strict.json")
 			err = finishValidation(ctx, cancellation, client, rec, aicr.WrapSnapshot(snap), cfg, baselinePhaseResults(t, run), validationErr)
 			compareBaselineExit(t, filepath.Join(golden, "exit-strict.json"), err)
+			// Strict results decide the exit only; no CTRF status changes.
+			strictData, readErr := os.ReadFile(filepath.Clean(cfg.output))
+			if readErr != nil {
+				t.Fatalf("read the strict run's report: %v", readErr)
+			}
+			if !bytes.Equal(strictData, data) {
+				t.Errorf("strict run's report differs:\n%s\nwant:\n%s", strictData, data)
+			}
 		})
 	}
 	baselinetest.CheckScenarioSet(t, filepath.Join("testdata", "baseline"))

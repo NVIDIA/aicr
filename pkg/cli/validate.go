@@ -1080,6 +1080,14 @@ func strictExit(cfg validationConfig, combined *ctrf.Report, exitErr error) erro
 	return nil
 }
 
+// resolveStrictResults returns the strict-results choice (flag over config) and
+// whether either one made it.
+func resolveStrictResults(cmd *cli.Command, input aicr.ValidateInputOptions) (strict, explicit bool) {
+	strict = boolFlagOrConfig(cmd, "strict-results", derefBoolOr(input.StrictResults, false))
+	explicit = cmd.IsSet("strict-results") || input.StrictResults != nil
+	return strict, explicit
+}
+
 // validateStrictResults rejects the combinations under which strict results
 // cannot decide the exit.
 func validateStrictResults(strict, noCluster, failOnError bool) error {
@@ -1088,10 +1096,12 @@ func validateStrictResults(strict, noCluster, failOnError bool) error {
 		return nil
 	case noCluster:
 		return errors.New(errors.ErrCodeInvalidRequest,
-			"--strict-results cannot be used with --no-cluster: no check runs")
+			"--strict-results (spec.validate.execution.strictResults) cannot be used with "+
+				"--no-cluster (spec.validate.execution.noCluster): no check runs")
 	case !failOnError:
 		return errors.New(errors.ErrCodeInvalidRequest,
-			"--strict-results cannot be used with --fail-on-error=false")
+			"--strict-results (spec.validate.execution.strictResults) cannot be used with "+
+				"--fail-on-error=false (spec.validate.execution.failOnError: false)")
 	}
 	return nil
 }
@@ -1681,8 +1691,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			}
 
 			failOnError := boolFlagOrConfig(cmd, "fail-on-error", derefBoolOr(input.FailOnError, true))
-			strictResults := boolFlagOrConfig(cmd, "strict-results", derefBoolOr(input.StrictResults, false))
-			strictResultsExplicit := cmd.IsSet("strict-results") || input.StrictResults != nil
+			strictResults, strictResultsExplicit := resolveStrictResults(cmd, input)
 			if err = validateStrictResults(strictResults, noCluster, failOnError); err != nil {
 				return err
 			}
