@@ -189,7 +189,7 @@ matches; skip none on the grounds that CI will catch it.
 | The batch touches | Run |
 |---|---|
 | `go.mod` | `go mod tidy` (expect no further change), `go build ./...` |
-| `.settings.yaml` | `make check-settings-checksums`. For a `security_tools` bump, read its release notes: cosign, syft and grype run only in release workflows, so PR CI does not exercise them; say so in the PR. |
+| `.settings.yaml` | `make check-settings-checksums`. For a `security_tools` bump, read its release notes and say in the PR where the new version runs. PR CI runs cosign in the CLI E2E job and grype in the E2E job's `tools/setup-tools` install and the non-blocking Security Scan; only the checksum-pinned grype install in the release image checks is release-only. The `syft` pin reaches only `tools/setup-tools`: release SBOMs use the syft bundled with the pinned `anchore/sbom-action`, so a `syft` bump does not change them. |
 | An image digest or tag in `recipes/components/**` | `AICR_UPDATE_GOLDEN=1 go test ./pkg/bundler -run '^TestStockRenderParityGolden$'`, `AICR_UPDATE_GOLDEN=1 go test ./pkg/recipe -run '^TestCatalogParityGolden$'`, `make bom-docs` |
 | `recipes/components/*/values.yaml` | `make bom-docs`, and `make crd-inventory` |
 
@@ -217,8 +217,8 @@ the merge will not wait for. Fill the body from
    `Fixes: N/A`, then one `Related: #<n>` line per included PR. The bot
    exemption in `CONTRIBUTING.md` covers a PR that carries only bot changes.
 3. **Implementation Notes:** what was regenerated and why; each provenance
-   and first-seen result; release-only exposure from step 3; then every
-   **excluded** PR with its triage reason.
+   and first-seen result; where each `security_tools` bump runs, from step 3;
+   then every **excluded** PR with its triage reason.
 4. **Testing:** the commands from step 3 and their results.
 5. **Risk:** Low when every included update is `patch` or `digest`; Medium
    when one is `minor` or the batch moves `.go-version`.

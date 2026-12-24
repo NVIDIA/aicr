@@ -314,21 +314,26 @@ func TestRepoTableAcceptance(t *testing.T) {
 			t.Errorf("a new pin selected groups=%v, want every group", res.Groups)
 		}
 	})
-	t.Run("argo cd chart alone", func(t *testing.T) {
-		// The Redis pin also selects kwok-argocd. Isolate the chart to
-		// verify the KWOK and readiness routes independently of Redis.
-		head := strings.Replace(string(base), "argocd_chart: '9.7.1'", "argocd_chart: '10.20.6'", 1)
-		if head == string(base) {
-			t.Fatal("fixture no longer pins argocd_chart '9.7.1'")
-		}
-		res, err := Classify(tbl, base, []byte(head))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := []string{"argocd-readiness", "kwok-argocd"}; res.All || !slices.Equal(res.Groups, want) {
-			t.Errorf("got all=%v groups=%v, want groups=%v", res.All, res.Groups, want)
-		}
-	})
+	// The chart and its Redis pin select the same groups, so each moves alone
+	// to verify its own route.
+	for _, pin := range []struct{ name, old, new string }{
+		{"argo cd chart alone", "argocd_chart: '9.7.1'", "argocd_chart: '10.20.6'"},
+		{"argo cd redis alone", "redis:8.2.3-alpine'", "redis:8.6.4-alpine'"},
+	} {
+		t.Run(pin.name, func(t *testing.T) {
+			head := strings.Replace(string(base), pin.old, pin.new, 1)
+			if head == string(base) {
+				t.Fatalf("fixture no longer has %q", pin.old)
+			}
+			res, err := Classify(tbl, base, []byte(head))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{"argocd-readiness", "kwok-argocd"}; res.All || !slices.Equal(res.Groups, want) {
+				t.Errorf("got all=%v groups=%v, want groups=%v", res.All, res.Groups, want)
+			}
+		})
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			head, err := os.ReadFile(filepath.Join("testdata", tt.head))

@@ -88,7 +88,7 @@ routes:
   - keys: [testing_tools.argocd_chart]
     groups: [kwok-argocd, argocd-readiness]
   - keys: [testing_tools.argocd_redis_image]
-    groups: [kwok-argocd]
+    groups: [kwok-argocd, argocd-readiness]
   - keys: [testing.kind_node_image]
     groups: [kwok, signing, argocd-readiness]
 
