@@ -679,6 +679,9 @@ func TestStability_Config(t *testing.T) {
 	_ = vi.SnapshotPath
 	_ = vi.FailOnError
 	requireType[*bool](aicr.ValidateInputOptions{}.FailOnError)
+	_ = vi.StrictResults
+	requireType[*bool](aicr.ValidateInputOptions{}.StrictResults)
+	requireType[func(*ctrf.Report) error](aicr.StrictResultsError)
 
 	// CNCFEvidenceOptions pinned the same way as its SnapshotOutputOptions
 	// sibling (TestStability_Bundle's aicr.BundleInputOptions block): field

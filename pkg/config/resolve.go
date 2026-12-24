@@ -474,6 +474,10 @@ type ValidateResolved struct {
 	// the CLI flag's default.
 	FailOnError *bool
 
+	// StrictResults is spec.validate.execution.strictResults. Nil means "not
+	// set in config; fall back to CLI flag default (false)".
+	StrictResults *bool
+
 	// FailFast is spec.validate.execution.failFast. Nil means "not set in
 	// config; fall back to CLI flag default (false)".
 	FailFast *bool
@@ -612,6 +616,10 @@ func (v *ValidateSpec) Resolve() (*ValidateResolved, error) {
 		if v.Execution.FailOnError != nil {
 			b := *v.Execution.FailOnError
 			out.FailOnError = &b
+		}
+		if v.Execution.StrictResults != nil {
+			b := *v.Execution.StrictResults
+			out.StrictResults = &b
 		}
 		if v.Execution.FailFast != nil {
 			b := *v.Execution.FailFast
