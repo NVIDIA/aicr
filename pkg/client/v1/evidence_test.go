@@ -249,6 +249,17 @@ func TestCombinedReportCarriesOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveRecipe: %v", err)
 	}
+	other, err := NewClient(WithRecipeSource(EmbeddedSource()), WithVersion("v-test"))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+	foreign, err := other.ResolveRecipe(t.Context(), RecipeRequest{
+		Service: "eks", Accelerator: "h100", OS: "ubuntu", Intent: "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipe: %v", err)
+	}
 	input := validatorv1.ToValidationInput(rec.Resolved())
 
 	passing := func(phase Phase) *PhaseResult {
@@ -366,17 +377,6 @@ func TestCombinedReportCarriesOutcome(t *testing.T) {
 		}
 	})
 
-	other, err := NewClient(WithRecipeSource(EmbeddedSource()), WithVersion("v-test"))
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
-	t.Cleanup(func() { _ = other.Close() })
-	foreign, err := other.ResolveRecipe(t.Context(), RecipeRequest{
-		Service: "eks", Accelerator: "h100", OS: "ubuntu", Intent: "training",
-	})
-	if err != nil {
-		t.Fatalf("ResolveRecipe: %v", err)
-	}
 	for name, bad := range map[string]*RecipeResult{
 		"nil recipe":                 nil,
 		"unresolved recipe":          {},
