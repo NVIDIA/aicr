@@ -135,10 +135,10 @@
             "version": "0.0.0-baseline"
           },
           "summary": {
-            "tests": 17,
+            "tests": 11,
             "passed": 0,
             "failed": 0,
-            "skipped": 17,
+            "skipped": 11,
             "pending": 0,
             "other": 0,
             "start": 1767225600000,
@@ -152,7 +152,10 @@
               "suite": [
                 "conformance"
               ],
-              "message": "skipped due to previous phase failure"
+              "message": "skipped due to previous phase failure",
+              "extra": {
+                "skipReason": "fail-fast"
+              }
             },
             {
               "name": "gang-scheduling",
@@ -161,7 +164,10 @@
               "suite": [
                 "conformance"
               ],
-              "message": "skipped due to previous phase failure"
+              "message": "skipped due to previous phase failure",
+              "extra": {
+                "skipReason": "fail-fast"
+              }
             },
             {
               "name": "accelerator-metrics",
@@ -170,7 +176,10 @@
               "suite": [
                 "conformance"
               ],
-              "message": "skipped due to previous phase failure"
+              "message": "skipped due to previous phase failure",
+              "extra": {
+                "skipReason": "fail-fast"
+              }
             },
             {
               "name": "ai-service-metrics",
@@ -179,16 +188,10 @@
               "suite": [
                 "conformance"
               ],
-              "message": "skipped due to previous phase failure"
-            },
-            {
-              "name": "inference-gateway",
-              "status": "skipped",
-              "duration": 0,
-              "suite": [
-                "conformance"
-              ],
-              "message": "skipped due to previous phase failure"
+              "message": "skipped due to previous phase failure",
+              "extra": {
+                "skipReason": "fail-fast"
+              }
             },
             {
               "name": "pod-autoscaling",
@@ -197,7 +200,10 @@
               "suite": [
                 "conformance"
               ],
-              "message": "skipped due to previous phase failure"
+              "message": "skipped due to previous phase failure",
+              "extra": {
+                "skipReason": "fail-fast"
+              }
             },
             {
               "name": "cluster-autoscaling",
@@ -206,7 +212,10 @@
               "suite": [
                 "conformance"
               ],
-              "message": "skipped due to previous phase failure"
+              "message": "skipped due to previous phase failure",
+              "extra": {
+                "skipReason": "fail-fast"
+              }
             },
             {
               "name": "robust-controller",
@@ -215,7 +224,10 @@
               "suite": [
                 "conformance"
               ],
-              "message": "skipped due to previous phase failure"
+              "message": "skipped due to previous phase failure",
+              "extra": {
+                "skipReason": "fail-fast"
+              }
             },
             {
               "name": "secure-accelerator-access",
@@ -224,7 +236,10 @@
               "suite": [
                 "conformance"
               ],
-              "message": "skipped due to previous phase failure"
+              "message": "skipped due to previous phase failure",
+              "extra": {
+                "skipReason": "fail-fast"
+              }
             },
             {
               "name": "driver-runtime-management",
@@ -233,43 +248,10 @@
               "suite": [
                 "conformance"
               ],
-              "message": "skipped due to previous phase failure"
-            },
-            {
-              "name": "slinky-slurm-health",
-              "status": "skipped",
-              "duration": 0,
-              "suite": [
-                "conformance"
-              ],
-              "message": "skipped due to previous phase failure"
-            },
-            {
-              "name": "slinky-slurm-imex-channel",
-              "status": "skipped",
-              "duration": 0,
-              "suite": [
-                "conformance"
-              ],
-              "message": "skipped due to previous phase failure"
-            },
-            {
-              "name": "slinky-slurm-gpu-access",
-              "status": "skipped",
-              "duration": 0,
-              "suite": [
-                "conformance"
-              ],
-              "message": "skipped due to previous phase failure"
-            },
-            {
-              "name": "workload-sandboxing",
-              "status": "skipped",
-              "duration": 0,
-              "suite": [
-                "conformance"
-              ],
-              "message": "skipped due to previous phase failure"
+              "message": "skipped due to previous phase failure",
+              "extra": {
+                "skipReason": "fail-fast"
+              }
             },
             {
               "name": "gpu-operator-health",
@@ -278,7 +260,10 @@
               "suite": [
                 "conformance"
               ],
-              "message": "skipped due to previous phase failure"
+              "message": "skipped due to previous phase failure",
+              "extra": {
+                "skipReason": "fail-fast"
+              }
             },
             {
               "name": "platform-health",
@@ -287,16 +272,10 @@
               "suite": [
                 "conformance"
               ],
-              "message": "skipped due to previous phase failure"
-            },
-            {
-              "name": "dynamo-snapshot-restore",
-              "status": "skipped",
-              "duration": 0,
-              "suite": [
-                "conformance"
-              ],
-              "message": "skipped due to previous phase failure"
+              "message": "skipped due to previous phase failure",
+              "extra": {
+                "skipReason": "fail-fast"
+              }
             }
           ]
         }
@@ -316,10 +295,10 @@
             "version": "0.0.0-baseline"
           },
           "summary": {
-            "tests": 7,
+            "tests": 3,
             "passed": 0,
             "failed": 0,
-            "skipped": 7,
+            "skipped": 3,
             "pending": 0,
             "other": 0,
             "start": 1767225600000,
@@ -333,34 +312,10 @@
               "suite": [
                 "performance"
               ],
-              "message": "skipped due to previous phase failure"
-            },
-            {
-              "name": "inference-perf",
-              "status": "skipped",
-              "duration": 0,
-              "suite": [
-                "performance"
-              ],
-              "message": "skipped due to previous phase failure"
-            },
-            {
-              "name": "nccl-all-reduce-bw-net",
-              "status": "skipped",
-              "duration": 0,
-              "suite": [
-                "performance"
-              ],
-              "message": "skipped due to previous phase failure"
-            },
-            {
-              "name": "nccl-all-reduce-bw-nvls",
-              "status": "skipped",
-              "duration": 0,
-              "suite": [
-                "performance"
-              ],
-              "message": "skipped due to previous phase failure"
+              "message": "skipped due to previous phase failure",
+              "extra": {
+                "skipReason": "fail-fast"
+              }
             },
             {
               "name": "nccl-cre-all-reduce-bw",
@@ -369,16 +324,10 @@
               "suite": [
                 "performance"
               ],
-              "message": "skipped due to previous phase failure"
-            },
-            {
-              "name": "nccl-cre-all-reduce-bw-net",
-              "status": "skipped",
-              "duration": 0,
-              "suite": [
-                "performance"
-              ],
-              "message": "skipped due to previous phase failure"
+              "message": "skipped due to previous phase failure",
+              "extra": {
+                "skipReason": "fail-fast"
+              }
             },
             {
               "name": "cre-training-goodput",
@@ -387,7 +336,10 @@
               "suite": [
                 "performance"
               ],
-              "message": "skipped due to previous phase failure"
+              "message": "skipped due to previous phase failure",
+              "extra": {
+                "skipReason": "fail-fast"
+              }
             }
           ]
         }

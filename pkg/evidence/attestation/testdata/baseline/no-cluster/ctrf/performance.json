@@ -9,10 +9,10 @@
       "version": "0.0.0-baseline"
     },
     "summary": {
-      "tests": 7,
+      "tests": 3,
       "passed": 0,
       "failed": 0,
-      "skipped": 7,
+      "skipped": 3,
       "pending": 0,
       "other": 0,
       "start": 1767225600000,
@@ -25,31 +25,10 @@
         "duration": 0,
         "suite": [
           "performance"
-        ]
-      },
-      {
-        "name": "inference-perf",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "performance"
-        ]
-      },
-      {
-        "name": "nccl-all-reduce-bw-net",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "performance"
-        ]
-      },
-      {
-        "name": "nccl-all-reduce-bw-nvls",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "performance"
-        ]
+        ],
+        "extra": {
+          "skipReason": "no-cluster"
+        }
       },
       {
         "name": "nccl-cre-all-reduce-bw",
@@ -57,15 +36,10 @@
         "duration": 0,
         "suite": [
           "performance"
-        ]
-      },
-      {
-        "name": "nccl-cre-all-reduce-bw-net",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "performance"
-        ]
+        ],
+        "extra": {
+          "skipReason": "no-cluster"
+        }
       },
       {
         "name": "cre-training-goodput",
@@ -73,8 +47,129 @@
         "duration": 0,
         "suite": [
           "performance"
-        ]
+        ],
+        "extra": {
+          "skipReason": "no-cluster"
+        }
       }
-    ]
+    ],
+    "environment": {
+      "extra": {
+        "outcome": {
+          "resultVocabulary": 1,
+          "verdict": "incomplete",
+          "phases": [
+            {
+              "phase": "deployment",
+              "state": "incomplete",
+              "checks": [
+                {
+                  "name": "operator-health",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "expected-resources",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "gpu-operator-version",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "check-nvidia-smi",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                }
+              ]
+            },
+            {
+              "phase": "conformance",
+              "state": "incomplete",
+              "checks": [
+                {
+                  "name": "platform-health",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "gpu-operator-health",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "dra-support",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "accelerator-metrics",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "ai-service-metrics",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "gang-scheduling",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "pod-autoscaling",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "cluster-autoscaling",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "secure-accelerator-access",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "driver-runtime-management",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "robust-controller",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                }
+              ]
+            },
+            {
+              "phase": "performance",
+              "state": "incomplete",
+              "checks": [
+                {
+                  "name": "nccl-all-reduce-bw",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "nccl-cre-all-reduce-bw",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "cre-training-goodput",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
   }
 }

@@ -235,6 +235,9 @@
               "suite": [
                 "conformance"
               ],
+              "extra": {
+                "skipReason": "unattributed"
+              },
               "images": [
                 {
                   "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",

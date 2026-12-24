@@ -178,7 +178,8 @@
                 "goroutine 42 [running]:"
               ],
               "extra": {
-                "resultSchema": "2"
+                "resultSchema": "2",
+                "skipReason": "crashed"
               },
               "images": [
                 {

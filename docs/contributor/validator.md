@@ -658,7 +658,7 @@ validators.Run(map[string]validators.CheckFunc{
 | `1` | failed | `failed` |
 | `2` | skipped | `skipped` — return `validators.Skip(reason)` |
 | `3` | interrupted by SIGTERM | `other` — written by `validators.Run` whenever SIGTERM arrived before the check returned, whatever it returned (see [Cancellation and cleanup lifecycle](#cancellation-and-cleanup-lifecycle)) |
-| `4` | panicked | `other`. `validators.Run` recovers a panic in the check function and writes `check panicked: <value>`, even when SIGTERM arrived first. At the Job deadline the Job controller deletes the pod, so the result stays `failed` and `check panicked` appears only in its message (see [Cancellation and cleanup lifecycle](#cancellation-and-cleanup-lifecycle)). A panic in a goroutine the check starts is not recovered and exits `2`, which reads as `skipped`. |
+| `4` | panicked | `other`. `validators.Run` recovers a panic in the check function and writes `check panicked: <value>`, even when SIGTERM arrived first. At the Job deadline the Job controller deletes the pod, so the result stays `failed` and `check panicked` appears only in its message (see [Cancellation and cleanup lifecycle](#cancellation-and-cleanup-lifecycle)). A panic in a goroutine the check starts is not recovered and exits `2`, which reads as `skipped`; the orchestrator records it as [`crashed` or `unattributed`](#orchestrator-reason-codes). |
 
 Any other exit code also maps to CTRF `other`.
 
@@ -1202,14 +1202,8 @@ codes are:
 `named-in-skip-checks` is the one code minted by a *caller* (`--skip-check`)
 rather than a check.
 
-The orchestrator records these `skipReason` codes itself, for a check it did
-not run or got no verdict from:
-
-`fail-fast`, `canceled`, `timed-out`, `no-cluster`, `crashed`,
-`unattributed`, `not-applicable`, `unsupported`
-
-It also records `failReason: deadline-exceeded` on a failed check whose Job
-outlived its deadline.
+The orchestrator records its own `skipReason` codes, and `failReason`; see
+[Orchestrator reason codes](#orchestrator-reason-codes).
 
 A new key (with its value validator) or `skipReason` code goes into the
 allowlist, with a `redact.PolicyVersion` bump, in the same change that emits
@@ -2994,6 +2988,89 @@ Tolerance and range semantics (e.g. NCCL's 10% slack) live in the
 **check** that produces the measurement, not in the operator. The
 operator vocabulary stays minimal on purpose.
 
+## Result classification
+
+`pkg/validator/outcome` is the one classifier of
+[ADR-034](https://github.com/NVIDIA/aicr/blob/main/docs/design/034-validation-results-and-evidence-trust.md).
+It gives every declared check one result word, every requested phase a state,
+and the run a verdict. It reads only what minimal redaction keeps: the test
+name, its status, and the `observationOnly`, `skipReason` and `failReason`
+extras. So every consumer computes the same outcome from the same report, and
+none keeps its own copy of the rules. It never changes a CTRF status or an exit
+code.
+
+The classifier runs in three places:
+
+- `Client.CombinedReport`, which writes the `--output` report;
+- the evidence emitter, after redaction, which stamps the full run outcome on
+  each bundled `ctrf/<phase>.json` before it is digested;
+- CNCF aggregation and the corroboration dashboard, which read "observed" from
+  it.
+
+The outcome is the `ctrf.Outcome` type at
+`results.environment.extra.outcome`. `outcome.ResultVocabulary` (`1`) versions
+the observation-only list and the mapping from reason codes to result words;
+changing either bumps it.
+
+### Result words
+
+| Result | CTRF result it comes from |
+|--------|---------------------------|
+| `demonstrated` | `passed` |
+| `observed` | `passed` with `observationOnly: "true"`, or any pass of a listed observation-only check (today `cluster-autoscaling`) |
+| `failed` | `failed` |
+| `indeterminate` | `other`, `pending` or an unknown status; `failed` with `failReason: deadline-exceeded`; `skipped` with `crashed` |
+| `withheld` | `skipped` with `named-in-skip-checks` |
+| `not-run` | `skipped` with `fail-fast`, `canceled`, `timed-out` or `no-cluster`; or the phase has no report |
+| `not-applicable` | `skipped` with `not-applicable` |
+| `unsupported` | `skipped` with `unsupported` |
+| `skipped` | `skipped` with any other code, including `unattributed`, or none |
+| `missing` | a declared check with no result in its phase's report |
+| `unexpected` | a result for a check the phase does not declare |
+
+A check entry carries the `reason` code that decided its word, when there is
+one. A check with more than one result keeps the worst.
+
+A phase takes the first state that applies, and the verdict is the first of
+these among the requested phases:
+
+| State | Applies when |
+|-------|--------------|
+| `failed` | a check is `failed` |
+| `indeterminate` | a check is `indeterminate` or `missing`, or the phase was interrupted |
+| `incomplete` | a check is `unsupported`, `withheld` or `not-run` |
+| `demonstrated` | a check is `demonstrated` |
+| `observed` | a check is `observed` |
+| `skipped` | none of the above, including a phase that declares no checks |
+
+The synthetic `validation-interrupted` entry is not a check. It sets the
+phase's `interrupted` field. The orchestrator records it only when no check
+result already blocks the interrupted phase, so an interrupted phase can read
+`indeterminate` without the field.
+
+### Orchestrator reason codes
+
+The orchestrator records why a check has no verdict of its own as a code, never
+as free text. The codes are constants in `pkg/validator/ctrf/extra_keys.go`.
+
+| Key and code | Recorded when |
+|--------------|---------------|
+| `skipReason: named-in-skip-checks` | The caller withheld the check with `--skip-check`. It keeps this code under `--fail-fast` and `--no-cluster`. |
+| `skipReason: fail-fast` | An earlier phase failed under `--fail-fast`. |
+| `skipReason: canceled` | The run was canceled before the check started. |
+| `skipReason: timed-out` | The run's deadline passed before the check started. |
+| `skipReason: no-cluster` | The run used `--no-cluster`. |
+| `skipReason: crashed` | Exit `2` with an empty termination message, from a result carrying the trusted `resultSchema` stamp and the Job's nonce. `validators.Run` writes a message on every deliberate skip, so this is a crash. |
+| `skipReason: unattributed` | Exit `2` with an empty termination message and no such stamp: a crash and a skip look the same. |
+| `failReason: deadline-exceeded` | The check's Job outlived its deadline. The status stays `failed`. |
+
+`crashed` and `unattributed` replace any `skipReason` the check printed, and
+leave the status `skipped`. `not-applicable` and `unsupported` are defined and
+publishable, but nothing records them yet.
+
+A phase the run never started under `--fail-fast` or `--no-cluster` lists only
+the checks the recipe declares for it.
+
 ## Validation baseline
 
 The validation baseline pins what today's code reports for a fixed set of runs, so that every change to validation results or evidence shows up as a reviewed diff in committed golden files. It is step 2 of the [ADR-034](https://github.com/NVIDIA/aicr/blob/main/docs/design/034-validation-results-and-evidence-trust.md) adoption plan ([#3923](https://github.com/NVIDIA/aicr/issues/3923)). Nothing in it touches a cluster, the network or a GPU, and `make test` runs all of it.
@@ -3035,6 +3112,8 @@ Downstream goldens are built from the committed `phases.json`, so the first comm
 ### Deltas
 
 Each pull request that changes a baseline golden on purpose adds one line here: the pull request, the scenarios it changes, and why.
+
+- PR TBD, ADR-034 step 3: reason codes and the outcome field. `fail-fast` and `no-cluster` list only declared checks, with those codes; `goroutine-panic-stamped` records `crashed` (outcome `indeterminate`), `exit-2-unstamped` `unattributed` (`skipped`), `interrupted` `canceled`, and `timeout` `failReason: deadline-exceeded` (`indeterminate`); `all-skipped-live-phase` performance reads `skipped`. Every `report.json` and bundled CTRF report carries the outcome, predicates record redaction `v18` with new CTRF digests, and CNCF requirement reasons change with the codes. No exit code changes.
 
 ## Testing checklist
 

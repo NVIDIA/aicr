@@ -1759,6 +1759,74 @@ The report also names the recipe catalog selected for the run, in `results.envir
 }
 ```
 
+#### Run outcome
+
+`results.environment.extra.outcome` classifies the run against the checks the
+recipe declares: one result per check, a state per requested phase, and a
+`verdict` for the run. A test's status alone does not say why a check was not
+run, or that a `passed` check only observed. The outcome is reporting only: it
+does not change exit codes or test statuses.
+
+```json
+"outcome": {
+  "resultVocabulary": 1,
+  "verdict": "incomplete",
+  "phases": [
+    {
+      "phase": "conformance",
+      "state": "incomplete",
+      "checks": [
+        { "name": "dra-support", "result": "demonstrated" },
+        { "name": "cluster-autoscaling", "result": "observed" },
+        { "name": "robust-controller", "result": "withheld", "reason": "named-in-skip-checks" }
+      ]
+    }
+  ]
+}
+```
+
+| Result | Meaning |
+|--------|---------|
+| `demonstrated` | The check passed |
+| `observed` | The check passed by observation only, which demonstrates nothing |
+| `failed` | The check failed |
+| `indeterminate` | No usable verdict: an error, a crash, or an expired Job deadline |
+| `skipped` | The check skipped itself, or exited as skipped without saying why |
+| `withheld` | Excluded with `--skip-check` |
+| `not-run` | Never started: fail-fast, cancellation, run timeout or `--no-cluster` |
+| `not-applicable` | Built for another accelerator (no check reports this yet) |
+| `unsupported` | Applies, but the accelerator definition lacks what it needs (no check reports this yet) |
+| `missing` | Declared by the recipe, with no result in the report |
+| `unexpected` | Reported, but not declared by the recipe |
+
+A phase `state` is the first of `failed`, `indeterminate` (also a `missing`
+check or an interrupted phase), `incomplete` (`withheld`, `not-run` or
+`unsupported`), `demonstrated`, `observed` and `skipped` that applies, and
+`verdict` is the first of them among the requested phases. Phases are listed in
+the order the run requested them. A phase the run never reached lists its
+checks as `not-run`. `interrupted: true` marks a phase the orchestrator recorded
+a `validation-interrupted` entry for.
+
+`reason` is the code behind the result, from the test's `extra.skipReason` or
+`extra.failReason`. Besides the codes checks report themselves, the
+orchestrator records:
+
+| `skipReason` | Meaning |
+|--------------|---------|
+| `named-in-skip-checks` | Excluded with `--skip-check` |
+| `fail-fast` | An earlier phase failed under `--fail-fast` |
+| `canceled` | The run was canceled before the check started |
+| `timed-out` | The run timed out before the check started |
+| `no-cluster` | The run used `--no-cluster` |
+| `crashed` | The validator exited `2` without a termination message: a crash, not a skip |
+| `unattributed` | As `crashed`, but from a result without the runner's stamp, so a crash and a skip cannot be told apart |
+
+A check whose Job outlived its deadline stays `failed`, with
+`extra.failReason: deadline-exceeded`, and is classified `indeterminate`.
+
+With `--emit-attestation`, each bundled `ctrf/<phase>.json` carries the same
+outcome, computed after redaction.
+
 **Test Statuses:**
 | Status | Description |
 |--------|-------------|
