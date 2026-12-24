@@ -1,0 +1,233 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package attestation
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"testing"
+
+	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/validator"
+	"aicr.run/pkg/validator/ctrf"
+)
+
+func outcomeRecipe() *recipe.RecipeResult {
+	rec := emitRecipe()
+	rec.Validation = &recipe.ValidationConfig{
+		Deployment:  &recipe.ValidationPhase{Checks: []string{"dep-check"}},
+		Conformance: &recipe.ValidationPhase{Checks: []string{"conf-check"}},
+		Performance: &recipe.ValidationPhase{Checks: []string{"perf-check"}},
+	}
+	return rec
+}
+
+func outcomeResult(phase validator.Phase, check, status string) *validator.PhaseResult {
+	report := &ctrf.Report{}
+	report.Results.Environment = &ctrf.Environment{
+		AppName: "kept",
+		Extra:   &ctrf.EnvironmentExtra{},
+	}
+	report.Results.Tests = []ctrf.TestResult{{Name: check, Status: status}}
+	return &validator.PhaseResult{Phase: phase, Status: status, Report: report}
+}
+
+func outcomePhaseNames(o *ctrf.Outcome) []string {
+	names := make([]string, 0, len(o.Phases))
+	for _, p := range o.Phases {
+		names = append(names, p.Phase)
+	}
+	return names
+}
+
+// assertUnstamped fails when any caller-owned report carries an outcome.
+func assertUnstamped(t *testing.T, results []*validator.PhaseResult) {
+	t.Helper()
+	for _, pr := range results {
+		if pr == nil || pr.Report == nil || pr.Report.Results.Environment == nil {
+			continue
+		}
+		if extra := pr.Report.Results.Environment.Extra; extra != nil && extra.Outcome != nil {
+			t.Errorf("caller's %s report was mutated", pr.Phase)
+		}
+	}
+}
+
+func TestStampOutcome(t *testing.T) {
+	bare := &validator.PhaseResult{Phase: validator.PhaseDeployment, Report: &ctrf.Report{}}
+	reportless := &validator.PhaseResult{Phase: validator.PhasePerformance}
+
+	tests := []struct {
+		name        string
+		phases      []validator.Phase
+		results     []*validator.PhaseResult
+		wantPhases  []string
+		wantResults []string
+	}{
+		{
+			name: "empty phases are those with reports in PhaseOrder",
+			results: []*validator.PhaseResult{
+				outcomeResult(validator.PhaseConformance, "conf-check", ctrf.StatusPassed),
+				nil,
+				reportless,
+				outcomeResult(validator.PhaseDeployment, "dep-check", ctrf.StatusPassed),
+			},
+			wantPhases:  []string{"deployment", "conformance"},
+			wantResults: []string{"demonstrated", "demonstrated"},
+		},
+		{
+			name:        "requested phase without a report is not run",
+			phases:      []validator.Phase{validator.PhaseDeployment, validator.PhasePerformance},
+			results:     []*validator.PhaseResult{outcomeResult(validator.PhaseDeployment, "dep-check", ctrf.StatusPassed)},
+			wantPhases:  []string{"deployment", "performance"},
+			wantResults: []string{"demonstrated", "not-run"},
+		},
+		{
+			name: "last result per phase wins",
+			results: []*validator.PhaseResult{
+				outcomeResult(validator.PhaseDeployment, "dep-check", ctrf.StatusPassed),
+				outcomeResult(validator.PhaseDeployment, "dep-check", ctrf.StatusFailed),
+			},
+			wantPhases:  []string{"deployment"},
+			wantResults: []string{"failed"},
+		},
+		{
+			name:        "report without an environment",
+			results:     []*validator.PhaseResult{bare},
+			wantPhases:  []string{"deployment"},
+			wantResults: []string{"missing"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := stampOutcome(outcomeRecipe(), tt.phases, tt.results)
+			if len(got) != len(tt.results) {
+				t.Fatalf("len = %d, want %d", len(got), len(tt.results))
+			}
+			var first *ctrf.Outcome
+			for i, pr := range got {
+				in := tt.results[i]
+				if in == nil || in.Report == nil {
+					if pr != in {
+						t.Errorf("slot %d = %v, want it unchanged", i, pr)
+					}
+					continue
+				}
+				env := pr.Report.Results.Environment
+				if env == nil || env.Extra == nil || env.Extra.Outcome == nil {
+					t.Fatalf("slot %d environment = %+v, want an outcome", i, env)
+				}
+				if first == nil {
+					first = env.Extra.Outcome
+				}
+				if !reflect.DeepEqual(env.Extra.Outcome, first) {
+					t.Errorf("slot %d carries a different outcome", i)
+				}
+				if in.Report.Results.Environment != nil && env.AppName != "kept" {
+					t.Errorf("slot %d appName = %q, want the environment kept", i, env.AppName)
+				}
+			}
+			var results []string
+			for _, p := range first.Phases {
+				for _, c := range p.Checks {
+					results = append(results, c.Result)
+				}
+			}
+			if phases := outcomePhaseNames(first); !slices.Equal(phases, tt.wantPhases) || !slices.Equal(results, tt.wantResults) {
+				t.Errorf("outcome = %v %v, want %v %v", phases, results, tt.wantPhases, tt.wantResults)
+			}
+			assertUnstamped(t, tt.results)
+		})
+	}
+}
+
+func TestStampOutcomeKeepsCallerPhases(t *testing.T) {
+	backing := make([]validator.Phase, 0, len(validator.PhaseOrder))
+	results := []*validator.PhaseResult{outcomeResult(validator.PhaseDeployment, "dep-check", ctrf.StatusPassed)}
+	stampOutcome(outcomeRecipe(), backing, results)
+	if full := backing[:cap(backing)]; slices.ContainsFunc(full, func(p validator.Phase) bool { return p != "" }) {
+		t.Errorf("caller's backing array = %v, want it untouched", full)
+	}
+}
+
+func TestEmitStampsOutcomeBeforeDigest(t *testing.T) {
+	tests := []struct {
+		name       string
+		full       bool
+		phases     []validator.Phase
+		wantPhases []string
+	}{
+		{name: "minimal, empty phases", wantPhases: []string{"deployment", "conformance"}},
+		{name: "full, empty phases", full: true, wantPhases: []string{"deployment", "conformance"}},
+		{
+			name:       "requested phases",
+			phases:     validator.PhaseOrder,
+			wantPhases: []string{"deployment", "conformance", "performance"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			results := []*validator.PhaseResult{
+				outcomeResult(validator.PhaseDeployment, "dep-check", ctrf.StatusPassed),
+				outcomeResult(validator.PhaseConformance, "conf-check", ctrf.StatusPassed),
+			}
+			res, err := Emit(context.Background(), EmitOptions{
+				OutDir:       t.TempDir(),
+				Full:         tt.full,
+				Recipe:       outcomeRecipe(),
+				Snapshot:     snapshotWithSensitiveData(),
+				Phases:       tt.phases,
+				PhaseResults: results,
+				AICRVersion:  "v0.0.0-test",
+			})
+			if err != nil {
+				t.Fatalf("Emit: %v", err)
+			}
+			entries, err := os.ReadDir(filepath.Join(res.Bundle.SummaryDir, "ctrf"))
+			if err != nil {
+				t.Fatalf("read ctrf dir: %v", err)
+			}
+			if len(entries) != len(results) {
+				t.Fatalf("bundled %d reports, want %d", len(entries), len(results))
+			}
+			for _, e := range entries {
+				body, err := os.ReadFile(filepath.Join(res.Bundle.SummaryDir, "ctrf", e.Name()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				phase := Phase(e.Name()[:len(e.Name())-len(".json")])
+				if got, want := res.Bundle.Predicate.Phases[phase].CTRFDigest, HashBytesSHA256(body); got != want {
+					t.Errorf("%s ctrfDigest = %s, want %s", phase, got, want)
+				}
+				var report ctrf.Report
+				if err := json.Unmarshal(body, &report); err != nil {
+					t.Fatalf("parse %s: %v", e.Name(), err)
+				}
+				env := report.Results.Environment
+				if env == nil || env.Extra == nil || env.Extra.Outcome == nil {
+					t.Fatalf("%s environment = %+v, want an outcome", e.Name(), env)
+				}
+				if got := outcomePhaseNames(env.Extra.Outcome); !slices.Equal(got, tt.wantPhases) {
+					t.Errorf("%s outcome phases = %v, want %v", e.Name(), got, tt.wantPhases)
+				}
+			}
+			assertUnstamped(t, results)
+		})
+	}
+}

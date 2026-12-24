@@ -133,6 +133,7 @@ func emitRecipeEvidence(
 	rec *aicr.RecipeResult,
 	snap *aicr.Snapshot,
 	results []*aicr.PhaseResult,
+	phases []aicr.Phase,
 	cfg *recipeEvidenceConfig,
 ) (*aicr.EvidenceEmission, error) {
 
@@ -156,6 +157,7 @@ func emitRecipeEvidence(
 		InsecureTLS: cfg.InsecureTLS,
 		NoSign:      cfg.NoSign,
 		Full:        cfg.Full,
+		Phases:      &phases,
 		Commit:      commit,
 
 		AllowMutableValidatorTags: cfg.AllowMutableValidatorTags,

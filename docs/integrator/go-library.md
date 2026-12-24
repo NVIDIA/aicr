@@ -618,7 +618,16 @@ returns nil without contacting the cluster when no name is set or
 
 `MergeReports(results)` merges the per-phase CTRF reports from a
 `ValidateState` run into one `*ctrf.Report` (`pkg/validator/ctrf`) stamped
-with the Client's version, the same combined document `aicr validate` writes.
+with the Client's version.
+
+`CombinedReport(recipe, phases, results)` is `MergeReports` with the run's
+[outcome](../user/cli-reference.md#run-outcome) set at
+`results.environment.extra.outcome`, the combined document `aicr validate`
+writes. It classifies the run against the checks `recipe` declares. `phases`
+are the phases the run requested, in order; empty means deployment, conformance
+and performance, so pass the ones you ran, or the others read as `not-run`. A
+nil or unresolved recipe fails with `ErrCodeInvalidRequest`. Not in v1.5.0 or
+earlier.
 
 ### CNCF AI Conformance evidence
 
@@ -2297,8 +2306,17 @@ The producing half of the supply chain is on the facade too.
 `EvidenceEmission` carrying the pushed reference and digest (the `bundle.oci`
 and `bundle.digest` values in `pointer.yaml`; both empty without `Push`), so a
 caller can hand on what was published without reading `pointer.yaml` back. It
-is not in v1.0.0 or earlier. `PublishEvidence` signs and pushes a bundle that
-already exists on disk:
+is not in v1.0.0 or earlier.
+
+Each CTRF report in the bundle carries the run's
+[outcome](../user/cli-reference.md#run-outcome). `EvidenceOptions.Phases`
+(`*[]Phase`) names the phases the run requested, in order. Nil or empty means
+the phases that have results, so validating only conformance does not sign a
+bundle reporting the other phases as `not-run`. Set it when a requested phase
+produced no results and the outcome should still list it. Not in v1.5.0 or
+earlier.
+
+`PublishEvidence` signs and pushes a bundle that already exists on disk:
 
 ```go
 err := client.PublishEvidence(ctx, aicr.EvidencePublishOptions{

@@ -1,0 +1,139 @@
+{
+  "predicateType": "https://aicr.run/recipe-evidence/v4",
+  "predicate": {
+    "schemaVersion": "1.1.0",
+    "attestedAt": "2026-01-01T00:00:00Z",
+    "aicrVersion": "0.0.0-baseline",
+    "validatorCatalogVersion": "1.0.0",
+    "validatorImages": [
+      {
+        "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+        "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "platform": "linux/amd64"
+      },
+      {
+        "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
+        "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "platform": "linux/amd64"
+      },
+      {
+        "image": "ghcr.io/nvidia/aicr-validators/performance:v0.0.0-baseline",
+        "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "platform": "linux/amd64"
+      }
+    ],
+    "recipe": {
+      "name": "h100-eks-ubuntu-training-kubeflow",
+      "digest": "<recipe-digest>"
+    },
+    "fingerprint": {
+      "service": {
+        "value": ""
+      },
+      "accelerator": {
+        "value": ""
+      },
+      "gpuModel": {
+        "value": ""
+      },
+      "os": {
+        "value": "ubuntu",
+        "version": "24.04",
+        "source": "os.release"
+      },
+      "k8sVersion": {
+        "value": "1.37.0",
+        "source": "k8s.server.version"
+      },
+      "region": {
+        "value": ""
+      },
+      "nodeCount": {
+        "value": 0
+      },
+      "gpuNodeCount": {
+        "value": 0
+      }
+    },
+    "criteriaMatch": {
+      "matched": true,
+      "perDimension": [
+        {
+          "dimension": "service",
+          "recipeRequires": "eks",
+          "match": "unknown"
+        },
+        {
+          "dimension": "accelerator",
+          "recipeRequires": "h100",
+          "match": "unknown"
+        },
+        {
+          "dimension": "os",
+          "recipeRequires": "ubuntu",
+          "fingerprintProvides": "ubuntu",
+          "match": "matched"
+        },
+        {
+          "dimension": "intent",
+          "recipeRequires": "training",
+          "match": "unknown"
+        },
+        {
+          "dimension": "platform",
+          "recipeRequires": "kubeflow",
+          "match": "unknown"
+        },
+        {
+          "dimension": "nodes",
+          "match": "matched"
+        }
+      ]
+    },
+    "phases": {
+      "conformance": {
+        "passed": 11,
+        "failed": 0,
+        "skipped": 0,
+        "ctrfDigest": "sha256:6769a7bd126cf5161041e712bb9f98ef82673b2d95f1401ccbbb74b0aae1e9cb"
+      },
+      "deployment": {
+        "passed": 4,
+        "failed": 0,
+        "skipped": 0,
+        "ctrfDigest": "sha256:7def96d2dea665f09f2e2a4cdffc31dc3250ad1ed18a7011e685cb331f8c929d"
+      },
+      "performance": {
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0,
+        "ctrfDigest": "sha256:7f126ea45dad7b593263ed57ea629aa978dca4b8503e5ec8265961ff0e99ad41"
+      }
+    },
+    "bom": {
+      "format": "CycloneDX",
+      "version": "1.6",
+      "digest": "sha256:02f6a105355f47d032e4a79def266aabfb1c12f6611cb7d176bd596525e0b0fb",
+      "imageCount": 0
+    },
+    "manifest": {
+      "digest": "<manifest-digest>",
+      "fileCount": 6
+    },
+    "redaction": {
+      "policy": "minimal",
+      "version": "v18",
+      "applied": [
+        "ctrf.environment.extra.artifacts.bound",
+        "ctrf.environment.extra.bound",
+        "ctrf.tests.extra.allowlist",
+        "ctrf.tests.images.bound",
+        "ctrf.tests.omit:message",
+        "ctrf.tests.omit:stdout",
+        "ctrf.tests.runtimeProvenance.bound",
+        "snapshot.header.allowlist",
+        "snapshot.measurements.allowlist"
+      ]
+    }
+  }
+}

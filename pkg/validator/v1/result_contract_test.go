@@ -52,3 +52,11 @@ func TestObservationOnlyChecks(t *testing.T) {
 		}
 	}
 }
+
+// TestObservationOnlyListNamesTheCheck keeps the classifier's literal name in
+// step with the catalog's constant.
+func TestObservationOnlyListNamesTheCheck(t *testing.T) {
+	if !IsObservationOnlyCheck(ClusterAutoscalingCheckName) {
+		t.Errorf("the classifier's observation-only list does not name %s", ClusterAutoscalingCheckName)
+	}
+}

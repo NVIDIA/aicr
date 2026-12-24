@@ -768,6 +768,9 @@ func (c *Config) ValidateInputOptions() (ValidateInputOptions, error) {
 //     file, and the signing mode it selects (a KMS SigningKey, private
 //     Sigstore endpoints) is set per invocation. The caller resolves it at
 //     sign time.
+//   - Phases is the phases the run requested, which the evidence section
+//     does not carry: spec.validate.execution.phases (ValidateSettings.Phases)
+//     or the caller's own selection decides them. Set it after deriving.
 //   - NoSign and Full are command-line-only, for the same reason FailOnError
 //     and IgnoreTLog are. Both weaken the ARTIFACT: NoSign pushes an unsigned
 //     bundle, Full ships unredacted payloads. A checked-in file that can

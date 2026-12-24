@@ -16,6 +16,7 @@ package aicr
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"maps"
 	"os"
@@ -32,6 +33,8 @@ import (
 	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/ctrf"
+	"aicr.run/pkg/validator/outcome"
+	validatorv1 "aicr.run/pkg/validator/v1"
 )
 
 // TestCNCFEvidenceFeatures_Empty pins the removed --feature interface: the
@@ -229,6 +232,284 @@ func TestMergeReports_NilReceiver(t *testing.T) {
 	}
 	if merged.Results.Tool.Version != "" {
 		t.Errorf("version = %q, want empty for nil client", merged.Results.Tool.Version)
+	}
+}
+
+func TestCombinedReportCarriesOutcome(t *testing.T) {
+	t.Parallel()
+
+	client, err := NewClient(WithRecipeSource(EmbeddedSource()), WithVersion("v-test"))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	rec, err := client.ResolveRecipe(t.Context(), RecipeRequest{
+		Service: "eks", Accelerator: "h100", OS: "ubuntu", Intent: "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipe: %v", err)
+	}
+	other, err := NewClient(WithRecipeSource(EmbeddedSource()), WithVersion("v-test"))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+	foreign, err := other.ResolveRecipe(t.Context(), RecipeRequest{
+		Service: "eks", Accelerator: "h100", OS: "ubuntu", Intent: "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipe: %v", err)
+	}
+	input := validatorv1.ToValidationInput(rec.Resolved())
+
+	passing := func(phase Phase) *PhaseResult {
+		report := &ctrf.Report{}
+		report.Results.Environment = &ctrf.Environment{AppName: "kept", Extra: &ctrf.EnvironmentExtra{}}
+		declared := validatorv1.DeclaredChecks(validatorv1.Phase(phase), input)
+		if len(declared) == 0 {
+			t.Fatalf("recipe declares no %s checks", phase)
+		}
+		for _, name := range declared {
+			report.Results.Tests = append(report.Results.Tests, ctrf.TestResult{Name: name, Status: ctrf.StatusPassed})
+		}
+		return &PhaseResult{Phase: phase, Report: report}
+	}
+
+	tests := []struct {
+		name        string
+		phases      []Phase
+		results     []*PhaseResult
+		wantPhases  []string
+		wantStates  []string
+		wantVerdict outcome.State
+	}{
+		{
+			name:        "two requested phases with results",
+			phases:      []Phase{PhaseDeployment, PhaseConformance},
+			results:     []*PhaseResult{passing(PhaseDeployment), nil, passing(PhaseConformance)},
+			wantPhases:  []string{"deployment", "conformance"},
+			wantStates:  []string{"demonstrated", "demonstrated"},
+			wantVerdict: outcome.StateDemonstrated,
+		},
+		{
+			name:        "nil phases default to PhaseOrder",
+			results:     []*PhaseResult{passing(PhaseDeployment), passing(PhaseConformance)},
+			wantPhases:  []string{"deployment", "conformance", "performance"},
+			wantStates:  []string{"demonstrated", "demonstrated", "incomplete"},
+			wantVerdict: outcome.StateIncomplete,
+		},
+		{
+			name:        "empty phases default to PhaseOrder",
+			phases:      []Phase{},
+			results:     []*PhaseResult{passing(PhaseDeployment), passing(PhaseConformance)},
+			wantPhases:  []string{"deployment", "conformance", "performance"},
+			wantStates:  []string{"demonstrated", "demonstrated", "incomplete"},
+			wantVerdict: outcome.StateIncomplete,
+		},
+		{
+			name:        "single report is not mutated",
+			phases:      []Phase{PhaseDeployment},
+			results:     []*PhaseResult{passing(PhaseDeployment), {Phase: PhaseConformance}},
+			wantPhases:  []string{"deployment"},
+			wantStates:  []string{"demonstrated"},
+			wantVerdict: outcome.StateDemonstrated,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			report, err := client.CombinedReport(rec, tt.phases, tt.results)
+			if err != nil {
+				t.Fatalf("CombinedReport: %v", err)
+			}
+			env := report.Results.Environment
+			if env == nil || env.Extra == nil || env.Extra.Outcome == nil {
+				t.Fatalf("environment = %+v, want an outcome", env)
+			}
+			if env.AppName != "kept" {
+				t.Errorf("appName = %q, want the merged environment kept", env.AppName)
+			}
+			got := env.Extra.Outcome
+			if got.ResultVocabulary != 1 {
+				t.Errorf("vocabulary = %d, want 1", got.ResultVocabulary)
+			}
+			if got.Verdict != string(tt.wantVerdict) {
+				t.Errorf("verdict = %q, want %q", got.Verdict, tt.wantVerdict)
+			}
+			var phases, states []string
+			for _, p := range got.Phases {
+				phases = append(phases, p.Phase)
+				states = append(states, p.State)
+				if slices.ContainsFunc(tt.results, func(pr *PhaseResult) bool { return pr != nil && string(pr.Phase) == p.Phase }) {
+					continue
+				}
+				var checks []string
+				for _, c := range p.Checks {
+					checks = append(checks, c.Name)
+					if c.Result != string(outcome.NotRun) {
+						t.Errorf("%s/%s = %q, want not-run", p.Phase, c.Name, c.Result)
+					}
+				}
+				if want := validatorv1.DeclaredChecks(validatorv1.Phase(p.Phase), input); len(want) == 0 || !slices.Equal(checks, want) {
+					t.Errorf("%s checks = %v, want the declared %v", p.Phase, checks, want)
+				}
+			}
+			if !slices.Equal(phases, tt.wantPhases) || !slices.Equal(states, tt.wantStates) {
+				t.Errorf("phases = %v %v, want %v %v", phases, states, tt.wantPhases, tt.wantStates)
+			}
+			for _, pr := range tt.results {
+				if pr != nil && pr.Report != nil && pr.Report.Results.Environment.Extra.Outcome != nil {
+					t.Errorf("%s input report was mutated", pr.Phase)
+				}
+			}
+		})
+	}
+
+	t.Run("report without an environment gets one", func(t *testing.T) {
+		t.Parallel()
+		report, err := client.CombinedReport(rec, nil, nil)
+		if err != nil {
+			t.Fatalf("CombinedReport: %v", err)
+		}
+		env := report.Results.Environment
+		if env == nil || env.Extra == nil || env.Extra.Outcome == nil {
+			t.Fatalf("environment = %+v, want an outcome", env)
+		}
+	})
+
+	for name, bad := range map[string]*RecipeResult{
+		"nil recipe":                 nil,
+		"unresolved recipe":          {},
+		"recipe from another Client": foreign,
+		"recipe from no Client":      WrapResolved(rec.Resolved()),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := client.CombinedReport(bad, nil, nil)
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+		})
+	}
+}
+
+func TestCombinedReportRejectsRequestedPhases(t *testing.T) {
+	t.Parallel()
+
+	client, err := NewClient(WithRecipeSource(EmbeddedSource()), WithVersion("v-test"))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	rec, err := client.ResolveRecipe(t.Context(), RecipeRequest{
+		Service: "eks", Accelerator: "h100", OS: "ubuntu", Intent: "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipe: %v", err)
+	}
+	withReport := func(phase Phase) *PhaseResult { return &PhaseResult{Phase: phase, Report: &ctrf.Report{}} }
+
+	tests := []struct {
+		name    string
+		phases  []Phase
+		results []*PhaseResult
+		want    string
+	}{
+		{
+			name:    "unknown phase",
+			phases:  []Phase{PhaseDeployment, "bogus"},
+			results: []*PhaseResult{withReport(PhaseDeployment)},
+			want:    `requested phase "bogus"`,
+		},
+		{
+			name:    "repeated phase",
+			phases:  []Phase{PhaseDeployment, PhaseDeployment},
+			results: []*PhaseResult{withReport(PhaseDeployment)},
+			want:    `requested phase "deployment" is listed more than once`,
+		},
+		{
+			name:    "phase with a report left out",
+			phases:  []Phase{PhaseDeployment},
+			results: []*PhaseResult{withReport(PhaseDeployment), withReport(PhaseConformance)},
+			want:    `phase "conformance" has a report but is not a requested phase`,
+		},
+		{
+			name:    "phase with a report left out of the default",
+			results: []*PhaseResult{withReport(PhaseScale)},
+			want:    `phase "scale" has a report but is not a requested phase`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := client.CombinedReport(rec, tt.phases, tt.results)
+			errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, tt.want)
+		})
+	}
+
+	t.Run("scale requested alone", func(t *testing.T) {
+		t.Parallel()
+		if _, err := client.CombinedReport(rec, []Phase{PhaseScale}, []*PhaseResult{withReport(PhaseScale)}); err != nil {
+			t.Fatalf("CombinedReport: %v", err)
+		}
+	})
+}
+
+func TestEvidenceOptionsPhasesPassThrough(t *testing.T) {
+	t.Parallel()
+
+	client, err := NewClient(WithRecipeSource(EmbeddedSource()), WithVersion("v-test"))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	rec, err := client.ResolveRecipe(t.Context(), RecipeRequest{
+		Service: "eks", Accelerator: "h100", OS: "ubuntu", Intent: "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipe: %v", err)
+	}
+
+	tests := []struct {
+		name   string
+		phases *[]Phase
+		want   []string
+	}{
+		{name: "nil lists the phases with results", want: []string{"deployment"}},
+		{name: "empty lists the phases with results", phases: &[]Phase{}, want: []string{"deployment"}},
+		{
+			name:   "requested phases",
+			phases: &[]Phase{PhaseDeployment, PhaseConformance},
+			want:   []string{"deployment", "conformance"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			results := []*PhaseResult{{Phase: PhaseDeployment, Report: &ctrf.Report{}}}
+			if err := client.EmitRecipeEvidence(t.Context(), rec, &Snapshot{}, results,
+				EvidenceOptions{OutDir: dir, Phases: tt.phases}); err != nil {
+				t.Fatalf("EmitRecipeEvidence: %v", err)
+			}
+			body, err := os.ReadFile(filepath.Join(dir, "summary-bundle", "ctrf", "deployment.json"))
+			if err != nil {
+				t.Fatalf("read bundled report: %v", err)
+			}
+			var report ctrf.Report
+			if err := json.Unmarshal(body, &report); err != nil {
+				t.Fatalf("parse bundled report: %v", err)
+			}
+			env := report.Results.Environment
+			if env == nil || env.Extra == nil || env.Extra.Outcome == nil {
+				t.Fatalf("environment = %+v, want an outcome", env)
+			}
+			got := make([]string, 0, len(env.Extra.Outcome.Phases))
+			for _, p := range env.Extra.Outcome.Phases {
+				got = append(got, p.Phase)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("outcome phases = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
