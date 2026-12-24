@@ -270,6 +270,8 @@ func TestFetchRefusesAReportPath(t *testing.T) {
 		{name: "report inside a relative out", out: "catalog", report: func(dir string) string {
 			return filepath.Join(dir, "catalog", "report.json")
 		}, wantMsg: func(out string) string { return " is inside -out " + out }},
+		{name: "relative report inside a relative out", out: "catalog", report: func(string) string { return "catalog/report.json" },
+			wantMsg: func(out string) string { return " is inside -out " + out }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
