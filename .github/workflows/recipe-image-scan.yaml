@@ -12,27 +12,34 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Recipe Image Scan pilot (#1473). Scans every image the pilot recipes deploy,
-# as `aicr assess` resolves them, and matches the results back to each recipe.
+# Recipe Image Scan (#1473). Scans every image each leaf recipe deploys, as
+# `aicr assess` resolves them, and matches the results back to each recipe. It
+# is the inventory signal: what each recipe ships, how complete the coverage is,
+# and the Medium and higher findings in it. The Weekly Image Vulnerability Scan
+# is the review queue, and it is unchanged.
 #
-# 1. inventory: resolve each pilot recipe and run `aicr assess` without scans,
-#    which lists every image with its digest, the platforms the recipe needs and
-#    the platforms each digest publishes. tools/recipe-image-scan plans one scan
-#    per distinct platform manifest across the recipes.
+# 1. inventory: list the leaf recipes with `aicr recipe list`, resolve each at
+#    its default profile and run `aicr assess` without scans, which lists every
+#    image with its digest, the platforms the recipe needs and the platforms
+#    each digest publishes. tools/recipe-image-scan plans one scan per distinct
+#    platform manifest across the recipes. A leaf that fails is recorded and
+#    the rest go on.
 # 2. scan: a fixed number of shards run grype over the plan. A matrix of one
 #    job per image would pass the 256-job limit; a failed scan is recorded and
-#    the image platform counts as unscanned.
-# 3. assess: run `aicr assess --scan-results` per recipe and summarize coverage
-#    and Critical and High finding counts. --digests-from reuses the inventory's
-#    digests, so a tag that moves or fails to resolve again between the jobs
-#    keeps the digest that was planned and scanned (#4650).
+#    the image platform counts as unscanned. No VEX is applied: .openvex.json
+#    covers AICR's own images, and grype matches a bare pkg:oci/<name> product
+#    to any repository with that name.
+# 3. assess: run `aicr assess --scan-results --min-severity medium` per recipe
+#    and summarize coverage and Critical, High and Medium finding counts.
+#    --digests-from reuses the inventory's digests, so a tag that moves or fails
+#    to resolve again between the jobs keeps the digest that was planned and
+#    scanned (#4650). The job fails, after the reports upload, when a leaf was
+#    not inventoried or not assessed.
 #
-# Manual dispatch only, with no Slack and no VEX output, until the pilot's
-# numbers (manifests, run time, registry traffic, finding volume) set the
-# cadence and notification thresholds. Registries are read anonymously: an
-# image in a private registry, such as the EKS EFA plugin in ECR, is reported
-# unresolved. The Weekly Image Vulnerability Scan is unchanged.
-name: Recipe Image Scan (pilot)
+# Manual dispatch only, with no Slack and no VEX output. Registries are read
+# anonymously: an image in a private registry, such as the EKS EFA plugin in
+# ECR, is reported unresolved.
+name: Recipe Image Scan
 
 on:
   workflow_dispatch: {}
@@ -48,7 +55,7 @@ jobs:
   inventory:
     name: Inventory
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -64,29 +71,51 @@ jobs:
           cache: false
       - name: Build aicr
         run: bash .github/actions/aicr-build/build-cli.sh
-      - name: Resolve the pilot recipes and list their images
+      - name: Resolve the leaf recipes and list their images
         run: |
           set -euo pipefail
           # Generated recipes stay out of the checked-in recipes/ tree.
-          mkdir -p pilot-recipes inventory
-          # name|criteria flags. Keep each name a leaf overlay's file name.
-          while IFS='|' read -r name criteria; do
-            # shellcheck disable=SC2086 # criteria is a fixed list of flags
-            ./dist/aicr recipe ${criteria} --output "pilot-recipes/${name}.yaml"
+          mkdir -p recipes-generated inventory
+          # recipe list writes to stdout; it does not honor --output.
+          ./dist/aicr recipe list --format json >leaves.json
+          bash tools/recipe-image-scan leaves leaves.json >leaves.txt
+          total=0
+          while IFS='|' read -r -u 3 name flags; do
+            total=$((total + 1))
+            recipe="recipes-generated/${name}.json"
+            # shellcheck disable=SC2086 # flags are plain words, checked by leaves
+            if ! ./dist/aicr recipe ${flags} --format json --output "${recipe}"; then
+              echo "${name}: recipe generation failed" >>inventory/failures.txt
+              rm -f "${recipe}"
+              continue
+            fi
+            if ! jq -e --arg leaf "${name}" '.metadata.appliedOverlays | index($leaf) != null' "${recipe}" >/dev/null; then
+              echo "${name}: its criteria resolve to a recipe without it ($(jq -c '.metadata.appliedOverlays' "${recipe}"))" \
+                >>inventory/failures.txt
+              rm -f "${recipe}"
+              continue
+            fi
             status=0
-            ./dist/aicr assess --recipe "pilot-recipes/${name}.yaml" --format json \
+            ./dist/aicr assess --recipe "${recipe}" --format json \
               --output "inventory/${name}.json" || status=$?
             # 6 is an incomplete assessment, which an inventory without scans
             # always is; the report says what is missing.
             if (( status != 0 && status != 6 )); then
-              echo "::error::aicr assess failed for ${name} (exit ${status})"
-              exit "${status}"
+              echo "${name}: aicr assess exited ${status}" >>inventory/failures.txt
+              rm -f "${recipe}" "inventory/${name}.json"
             fi
-          done <<'EOF'
-          h100-eks-ubuntu-training|--service eks --accelerator h100 --intent training --os ubuntu
-          gb300-eks-ubuntu-training-kubeflow|--service eks --accelerator gb300 --intent training --os ubuntu --platform kubeflow
-          h100-gke-cos-inference-dynamo|--service gke --accelerator h100 --intent inference --os cos --platform dynamo
-          EOF
+          done 3<leaves.txt
+          inventoried=$(find inventory -name '*.json' | wc -l)
+          echo "Inventoried ${inventoried} of ${total} leaf recipes"
+          if [[ -s inventory/failures.txt ]]; then
+            while IFS= read -r failure; do
+              echo "::warning::${failure}"
+            done <inventory/failures.txt
+          fi
+          if (( inventoried == 0 )); then
+            echo "::error::no leaf recipe was inventoried"
+            exit 1
+          fi
           bash tools/recipe-image-scan plan inventory plan.jsonl
           echo "Planned $(wc -l <plan.jsonl) platform manifests"
       - name: Upload the inventory
@@ -94,7 +123,7 @@ jobs:
         with:
           name: recipe-image-inventory
           path: |
-            pilot-recipes/
+            recipes-generated/
             inventory/
             plan.jsonl
           retention-days: 30
@@ -177,32 +206,47 @@ jobs:
           # One recipe that cannot be assessed, such as one whose scan result
           # aicr assess refuses, must not stop the others or the upload.
           failed=()
-          for recipe in pilot-recipes/*.yaml; do
-            name=$(basename "${recipe}" .yaml)
+          for recipe in recipes-generated/*.json; do
+            name=$(basename "${recipe}" .json)
             bash tools/recipe-image-scan select plan.jsonl "${name}" scans "scans-${name}"
             status=0
             ./dist/aicr assess --recipe "${recipe}" --digests-from "inventory/${name}.json" \
-              --scan-results "scans-${name}" --format json --output "reports/${name}.json" || status=$?
+              --scan-results "scans-${name}" --min-severity medium --format json \
+              --output "reports/${name}.json" || status=$?
+            # Each recipe's copy of its scans can pass 200 MB; keeping all of
+            # them would fill the runner's disk.
+            rm -rf "scans-${name}"
             if (( status != 0 && status != 6 )); then
               echo "::error::aicr assess failed for ${name} (exit ${status})"
               rm -f "reports/${name}.json"
               failed+=("${name}")
             fi
           done
+          not_inventoried=0
+          if [[ -s inventory/failures.txt ]]; then
+            not_inventoried=$(wc -l <inventory/failures.txt)
+          fi
           {
-            echo "## Recipe image scan (pilot)"
+            echo "## Recipe image scan"
             echo
-            echo "Planned $(wc -l <plan.jsonl) platform manifests across $(find pilot-recipes -name "*.yaml" | wc -l) recipes."
-            echo "Finding counts are unsuppressed Critical and High findings, summed over the matched scans."
+            echo "Planned $(wc -l <plan.jsonl) platform manifests across $(find recipes-generated -name "*.json" | wc -l) leaf recipes."
+            echo "Finding counts are unsuppressed Critical, High and Medium findings, summed over the matched scans."
             echo
             mapfile -t failures < <(find shards -name failures.txt)
             bash tools/recipe-image-scan summary reports "${failures[@]}"
+            if (( not_inventoried > 0 )); then
+              echo
+              echo "Not inventoried:"
+              echo
+              sed 's/^/- /' inventory/failures.txt
+            fi
             if (( ${#failed[@]} > 0 )); then
               echo
               echo "Not assessed: ${failed[*]} (see the job log)."
             fi
           } >>"${GITHUB_STEP_SUMMARY}"
-          if (( ${#failed[@]} > 0 )); then
+          if (( not_inventoried > 0 || ${#failed[@]} > 0 )); then
+            echo "::error::${not_inventoried} leaf recipes were not inventoried and ${#failed[@]} were not assessed"
             exit 1
           fi
       - name: Upload the reports

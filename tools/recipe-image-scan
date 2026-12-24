@@ -15,10 +15,19 @@
 
 # Plans, shards and summarizes the Recipe Image Scan workflow (#1473).
 #
+#   recipe-image-scan leaves <list-file>
 #   recipe-image-scan plan <inventory-dir> <plan-file>
 #   recipe-image-scan scan <plan-file> <shard> <shards> <out-dir>
 #   recipe-image-scan select <plan-file> <recipe> <scans-dir> <out-dir>
 #   recipe-image-scan summary <reports-dir> [failures-file...]
+#
+# leaves reads `aicr recipe list --format json` and prints, sorted by name, one
+# <name>|<flags> line per leaf overlay, for `aicr recipe <flags>`. Each criterion
+# becomes --<key> <value>; a value of any is left out. A leaf whose criteria are
+# all any is skipped, and named on stderr: no query selects it alone, and every
+# query applies it.
+# A name, key or value other than [A-Za-z0-9._-] fails the command, because the
+# flags are word-split.
 #
 # plan reads every <recipe>.json ImageAssessment in inventory-dir, as
 # `aicr assess --format json` writes it, and writes one JSON line per manifest
@@ -36,13 +45,47 @@
 # list every other recipe's scans as unmatched.
 #
 # summary prints a Markdown table of the reports' coverage and their
-# unsuppressed Critical and High finding counts, then the failed scans. Lower
-# severities are left out of the table as noise; the reports keep them.
+# unsuppressed Critical, High and Medium finding counts, then a catalog line,
+# then the failed scans. Lower severities are left out as noise; the reports
+# keep their counts. The catalog line counts each manifest once across the
+# reports, and each unsuppressed advisory once at the highest severity any
+# report lists it with, so an advisory two distros grade differently is not
+# counted twice. An advisory is keyed by its CVE when its ID or an alias is one,
+# so GHSA-x in one scan and its CVE in another count once.
 set -euo pipefail
 
 die() {
     echo "recipe-image-scan: $*" >&2
     exit 2
+}
+
+# h100-gke-cos-training-kubeflow ships torch-distributed-tcpxo, so recipe
+# generation fails closed without the eth1..eth8 to network mapping (#2296).
+# The mapping changes no image; the value is the one the recipe-overlays chainsaw
+# test uses.
+readonly TCPXO_LEAF="h100-gke-cos-training-kubeflow"
+readonly TCPXO_FLAGS="--gke-tcpxo-interfaces eth1=gpu-nic-0,eth2=gpu-nic-1,eth3=gpu-nic-2,eth4=gpu-nic-3,eth5=gpu-nic-4,eth6=gpu-nic-5,eth7=gpu-nic-6,eth8=gpu-nic-7"
+
+leaves() {
+    local list_file=$1
+    local selectable unsafe skipped
+    selectable=$(jq -c '
+        [.[] | select(.is_leaf == true)
+         | {name, criteria: [(.criteria // {}) | to_entries | sort_by(.key)[]
+                             | {key, value: (.value | tostring)} | select(.value != "any")]}]
+        | sort_by(.name)' "${list_file}") || die "cannot read recipe list ${list_file}"
+    unsafe=$(jq -r '
+        def safe: test("^[A-Za-z0-9._-]+$");
+        [.[] | select((.name | safe | not) or any(.criteria[]; (.key | safe | not) or (.value | safe | not)))
+         | .name] | join(", ")' <<<"${selectable}")
+    [[ -z "${unsafe}" ]] || die "leaf criteria are not plain words: ${unsafe}"
+    skipped=$(jq -r '[.[] | select(.criteria | length == 0) | .name] | join(", ")' <<<"${selectable}")
+    if [[ -n "${skipped}" ]]; then
+        echo "recipe-image-scan: skipping leaves whose criteria are all any: ${skipped}" >&2
+    fi
+    jq -r --arg leaf "${TCPXO_LEAF}" --arg extra "${TCPXO_FLAGS}" '
+        .[] | select(.criteria | length > 0) | "\(.name)|\([.criteria[] | "--\(.key) \(.value)"] | join(" "))"
+              + (if .name == $leaf then " " + $extra else "" end)' <<<"${selectable}"
 }
 
 plan() {
@@ -114,9 +157,9 @@ select_recipe() {
 summary() {
     local reports_dir=$1
     shift
-    echo "| Recipe | Images | Node-provided | Digests | Unresolved | Missing platforms | Unchecked platforms | Unscanned platforms | Scans | Complete | Critical | High |"
-    echo "|---|---|---|---|---|---|---|---|---|---|---|---|"
-    local f
+    echo "| Recipe | Images | Node-provided | Digests | Unresolved | Missing platforms | Unchecked platforms | Unscanned platforms | Scans | Complete | Critical | High | Medium |"
+    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+    local f reports=()
     for f in "${reports_dir}"/*.json; do
         [[ -e "${f}" ]] || continue
         jq -r --arg recipe "$(basename "${f}" .json)" '
@@ -124,8 +167,23 @@ summary() {
             | def total($s): [$counts[][$s] // 0] | add // 0;
             (.coverage | .unresolved == 0 and .missingPlatforms == 0 and (.uncheckedPlatforms // 0) == 0
                 and .unscannedPlatforms == 0 and ((.incompleteComponents // []) | length) == 0) as $complete
-            | "| \($recipe) | \(.coverage.images) | \(.coverage.nodeProvided // 0) | \(.coverage.digests) | \(.coverage.unresolved) | \(.coverage.missingPlatforms) | \(.coverage.uncheckedPlatforms // 0) | \(.coverage.unscannedPlatforms) | \(.coverage.scans) | \(if $complete then "yes" else "no" end) | \(total("Critical")) | \(total("High")) |"' "${f}"
+            | "| \($recipe) | \(.coverage.images) | \(.coverage.nodeProvided // 0) | \(.coverage.digests) | \(.coverage.unresolved) | \(.coverage.missingPlatforms) | \(.coverage.uncheckedPlatforms // 0) | \(.coverage.unscannedPlatforms) | \(.coverage.scans) | \(if $complete then "yes" else "no" end) | \(total("Critical")) | \(total("High")) | \(total("Medium")) |"' "${f}"
+        reports+=("${f}")
     done
+    if [[ ${#reports[@]} -gt 0 ]]; then
+        echo
+        jq -r -s '
+            def rank: {"Critical": 3, "High": 2, "Medium": 1}[.] // 0;
+            length as $recipes
+            | ([.[].images[]?.scans[]? | .manifestDigest // "\(.reference) \(.platform)"] | unique | length) as $manifests
+            | [.[].images[]?.scans[]?.findings[]? | select(.suppressed != true)
+               | {id: ((([.id] + (.aliases // [])) | map(select(startswith("CVE-"))) | sort | first) // .id),
+                  rank: (.severity | rank)}]
+            | group_by(.id) | map(max_by(.rank).rank) as $ranks
+            | def distinct($r): [$ranks[] | select(. == $r)] | length;
+            "Catalog: \($recipes) recipes, \($manifests) distinct manifests scanned, distinct advisories: \(distinct(3)) Critical, \(distinct(2)) High, \(distinct(1)) Medium."' \
+            "${reports[@]}"
+    fi
     local failures=""
     if [[ $# -gt 0 ]]; then
         failures=$(cat "$@" 2>/dev/null || true)
@@ -140,9 +198,10 @@ summary() {
 
 command -v jq >/dev/null 2>&1 || die "jq is required"
 case "${1:-}" in
+    leaves) [[ $# -eq 2 ]] || die "usage: leaves <list-file>"; leaves "$2" ;;
     plan) [[ $# -eq 3 ]] || die "usage: plan <inventory-dir> <plan-file>"; plan "$2" "$3" ;;
     scan) [[ $# -eq 5 ]] || die "usage: scan <plan-file> <shard> <shards> <out-dir>"; scan "$2" "$3" "$4" "$5" ;;
     select) [[ $# -eq 5 ]] || die "usage: select <plan-file> <recipe> <scans-dir> <out-dir>"; select_recipe "$2" "$3" "$4" "$5" ;;
     summary) [[ $# -ge 2 ]] || die "usage: summary <reports-dir> [failures-file...]"; shift; summary "$@" ;;
-    *) die "usage: recipe-image-scan plan|scan|select|summary ..." ;;
+    *) die "usage: recipe-image-scan leaves|plan|scan|select|summary ..." ;;
 esac

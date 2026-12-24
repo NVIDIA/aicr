@@ -959,7 +959,13 @@ charts:
   `aicr mirror list` does not read `manifests` entries yet and fails on a
   file that has them, so `TestDeclaredImagesAnchored` reports such a file
   too. Reading them there follows in
-  [#3659](https://github.com/NVIDIA/aicr/issues/3659).
+  [#3659](https://github.com/NVIDIA/aicr/issues/3659). Under the `flux`
+  deployer, `aicr bundle` rejects `--dynamic` on a component whose file has
+  `manifests` entries, because Flux fills the value in on the cluster, where
+  it could change the operator image that chooses the entries. To decide, it
+  reads the file of every manifest-only component with a `--dynamic` path,
+  so an invalid file fails that bundle with `ErrCodeInvalidRequest`, and an
+  unreadable one with the read error.
 - The file is parsed fail-closed. An unknown key, a second YAML document,
   a `component` other than the directory name, both `charts` and
   `manifests` entries, a duplicate entry or image,
@@ -987,7 +993,8 @@ charts:
   `launched` images, so an entry of one that lists only `rendered` images
   makes the file invalid. The parser enforces this, so every reader fails
   on it: `make bom-docs`, `make lint` (through `bom-pinning-check`),
-  `TestDeclaredImagesAnchored` and `aicr mirror list`. Add a component
+  `TestDeclaredImagesAnchored`, `aicr mirror list`, and `aicr bundle` under
+  `flux` with a `--dynamic` path on a manifest-only component. Add a component
   there only if every entry must list launched images.
 
 **Lookup.** The BOM lists each entry's `launched` images under the chart

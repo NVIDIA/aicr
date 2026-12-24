@@ -491,7 +491,16 @@ by the next release, not by republishing. `crane tag` is idempotent, so a
 failed `promote` is safe to re-run.
 
 **Verifying a published catalog.** Fetch it by digest; the tool refuses to
-extract it unless a signature from the release identity verifies:
+extract it unless a signature from the release identity verifies. The steps
+below work as described only when `catalog` is on a case-sensitive filesystem.
+On a case-insensitive filesystem, such as the macOS default, this catalog
+cannot be captured. There `fetch` verifies and extracts it, then fails,
+removes `catalog` and writes no report, so `aicr recipe` does not run.
+`aicr recipe` checks no signature on a `--data` directory, so a catalog is
+verified only when `fetch` produced it. Given such a catalog another way,
+`aicr recipe --external-only` resolves a recipe from it without verifying it,
+logs a warning, and the recipe records no `metadata.catalog`. See
+[Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ```shell
 go run ./tools/catalog-release fetch \
@@ -562,19 +571,25 @@ component, gathering values-path, lockstep-family, BOM, CRD/upgrade-record,
 and Kubernetes-compatibility evidence. The skill only recommends — the
 registry edit, `make bom-docs`, and the PR are separate, human-initiated work.
 
-## Recipe Image Scan (pilot)
+## Recipe Image Scan
 
-`Recipe Image Scan (pilot)` (`.github/workflows/recipe-image-scan.yaml`) scans every image three pilot recipes deploy and matches the results back to each recipe with [`aicr assess`](../user/cli-reference.md#aicr-assess). The recipes are `h100-eks-ubuntu-training`, `gb300-eks-ubuntu-training-kubeflow` and `h100-gke-cos-inference-dynamo` ([#1473](https://github.com/NVIDIA/aicr/issues/1473)). It runs only on manual dispatch and posts nothing to Slack. The pilot exists to measure the manifests scanned, run time, registry traffic and finding volume before anyone chooses a cadence or a notification threshold. The `Weekly Image Vulnerability Scan` is unchanged.
+`Recipe Image Scan` (`.github/workflows/recipe-image-scan.yaml`) scans every image each leaf recipe deploys and matches the results back to each recipe with [`aicr assess`](../user/cli-reference.md#aicr-assess) ([#1473](https://github.com/NVIDIA/aicr/issues/1473)). It is the inventory signal: what each recipe ships, how complete the coverage is, and the Medium and higher findings in it. The `Weekly Image Vulnerability Scan` is the review queue, the findings we triage and fix, and it is unchanged. This workflow runs only on manual dispatch, posts nothing to Slack and keeps no history between runs.
 
 The workflow has three jobs:
 
-1. **Inventory.** It resolves each recipe and runs `aicr assess` without scans. `tools/recipe-image-scan plan` then plans one scan for each distinct platform manifest the recipes need, so an image that several recipes deploy is scanned once.
+1. **Inventory.** `aicr recipe list` lists the leaf recipes, and `tools/recipe-image-scan leaves` turns each one's criteria into `aicr recipe` flags, leaving out any value of `any`. Each recipe resolves at its default profile.
+   - Two leaves get special handling. A leaf whose criteria are all `any`, today only `monitoring-hpa`, is skipped and named in the job log: no query selects it alone, and every recipe already applies it. `h100-gke-cos-training-kubeflow` gets a placeholder `--gke-tcpxo-interfaces` mapping, the one the recipe-overlays chainsaw test uses, because its recipe fails closed without one and the mapping changes no image.
+   - A leaf whose criteria resolve to a recipe that does not apply it, or that fails to resolve or to assess, is listed in `inventory/failures.txt`, and the job goes on with the rest.
+   - `aicr assess` without scans lists each recipe's images. `tools/recipe-image-scan plan` then plans one scan for each distinct platform manifest the recipes need, so an image that several recipes deploy is scanned once.
 2. **Scan.** Twelve shards run grype, at the version `.settings.yaml` pins, over the plan. A matrix of one job per image would pass the 256-job limit. A scan that fails is listed in the summary, and its image platform counts as unscanned.
-3. **Assess.** It runs `aicr assess --scan-results` for each recipe, against that recipe's own scans, with `--digests-from` pointing at the recipe's inventory report, so a tag that moves or fails to resolve again between the jobs keeps the digest that was planned and scanned. It then writes a summary table of coverage and unsuppressed Critical and High finding counts. Lower severities are left out as noise. The reports use `aicr assess`'s `--min-severity` default of `high`, so they list only Critical and High findings, while each scan's `counts` still count the unsuppressed findings at every severity.
+3. **Assess.** It runs `aicr assess --scan-results --min-severity medium` for each recipe, against that recipe's own scans. `--digests-from` points at the recipe's inventory report, so a tag that moves or fails to resolve again between the jobs keeps the digest that was planned and scanned.
+   - The summary has one row per recipe, with coverage and unsuppressed Critical, High and Medium finding counts summed over the matched scans. Lower severities are left out as noise, though each scan's `counts` still cover every severity.
+   - A catalog line follows the rows. It counts each manifest once across recipes, and each unsuppressed advisory once at the highest severity any report gives it. An advisory is keyed by its CVE when its ID or one of its aliases is a CVE, so a `GHSA-` or `GO-` ID in one scan and its CVE in another count once.
+   - The summary then lists failed scans, leaves that were not inventoried and recipes that were not assessed. Either of the last two fails the job, after the reports upload.
 
-The `recipe-image-assessments` artifact holds the `ImageAssessment` reports.
+The `recipe-image-inventory` artifact holds the generated recipes, the inventory reports, `inventory/failures.txt` and the plan. The `recipe-image-assessments` artifact holds the `ImageAssessment` reports.
 
-Registries are read anonymously, so an image in a private registry, such as the EKS EFA plugin in ECR, is reported unresolved. The pilot writes no VEX and caches no scans: every run scans every planned manifest.
+Registries are read anonymously, so an image in a private registry, such as the EKS EFA plugin in ECR, is reported unresolved. The workflow applies no VEX and writes none. `.openvex.json` covers AICR's own images, and grype matches a bare `pkg:oci/<name>` product to any repository with that name, so applying it to upstream images could hide a finding in an unrelated image. It caches no scans: every run scans every planned manifest.
 
 ## PR Approval Reminder
 

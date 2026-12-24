@@ -27,6 +27,8 @@ on:
       - '.go-version'
       - 'go.mod'
       - 'go.sum'
+      - 'kwok/scripts/lib/image-cache.sh'
+      - 'kwok/scripts/lib/preload-image.sh'
       - 'cmd/aicr/**'
       - 'pkg/bundler/**'
       - 'pkg/cli/**'
@@ -97,16 +99,45 @@ jobs:
           helm_version: ${{ steps.versions.outputs.helm }}
           install_yq: 'true'
           yq_version: ${{ steps.versions.outputs.yq }}
+      # Anonymous ECR Public pulls of Argo CD's Redis are throttled per runner
+      # IP, so restore the tarball the kwok-recipes prime-images job caches. A
+      # cache miss falls back to pulling.
+      - name: Resolve image pins and cache keys
+        id: images
+        run: |
+          set -euo pipefail
+          bash kwok/scripts/lib/image-cache.sh settings .settings.yaml | tee -a "$GITHUB_OUTPUT"
+      - name: Restore Argo CD Redis image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: /tmp/kwok-image-cache/argocd_redis
+          key: ${{ steps.images.outputs.argocd_redis_key }}
+      - name: Load cached Argo CD Redis image
+        env:
+          ARGOCD_REDIS_IMAGE: ${{ steps.images.outputs.argocd_redis_image }}
+        run: |
+          if ! bash kwok/scripts/lib/image-cache.sh load /tmp/kwok-image-cache/argocd_redis "${ARGOCD_REDIS_IMAGE}"; then
+            echo "::warning::Image cache miss for ${ARGOCD_REDIS_IMAGE}. The preload will pull it from the registry."
+          fi
       - name: Run the readiness upgrade regression
         env:
           KIND_NODE_IMAGE: ${{ steps.versions.outputs.kind_node_image }}
           ARGOCD_CHART: ${{ steps.versions.outputs.argocd_chart }}
+          ARGOCD_REDIS_IMAGE: ${{ steps.images.outputs.argocd_redis_image }}
         run: |
           export KUBECONFIG="${RUNNER_TEMP}/argocd-readiness-kubeconfig"
-          trap 'kind delete cluster --name aicr-readiness-upgrade --kubeconfig "$KUBECONFIG"' EXIT
-          kind create cluster --name aicr-readiness-upgrade --image "$KIND_NODE_IMAGE" --wait 3m
-          helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
+          cluster=aicr-readiness-upgrade
+          trap 'kind delete cluster --name "$cluster" --kubeconfig "$KUBECONFIG"' EXIT
+          kind create cluster --name "$cluster" --image "$KIND_NODE_IMAGE" --wait 3m
+          source kwok/scripts/lib/image-cache.sh
+          log_debug() { echo "[DEBUG] $*"; }
+          KWOK_CLUSTER="$cluster" preload_image "$ARGOCD_REDIS_IMAGE"
+          if ! helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
             --version "$ARGOCD_CHART" --namespace argocd --create-namespace --wait --timeout 5m \
-            --set dex.enabled=false --set notifications.enabled=false --set applicationSet.enabled=false
+            --set dex.enabled=false --set notifications.enabled=false --set applicationSet.enabled=false; then
+            kubectl -n argocd get pods -o wide
+            kubectl -n argocd get events --sort-by=.lastTimestamp
+            exit 1
+          fi
           go build -mod=readonly -o "$RUNNER_TEMP/aicr" ./cmd/aicr
           tests/e2e/argocd-readiness-upgrade/run.sh "$RUNNER_TEMP/aicr" "$KUBECONFIG"
