@@ -725,7 +725,7 @@ func (c *validationCancellation) outputContext(ctx context.Context) (context.Con
 //
 // The validator run is driven through the aicr.Client facade (ValidateState),
 // which owns the per-command DataProvider. Report merging and recipe-evidence
-// emission also go through the facade (Client.MergeReports /
+// emission also go through the facade (Client.CombinedReport /
 // Client.EmitRecipeEvidence), so the catalog resolves against the Client's
 // source and no internal validator types are reconstructed CLI-side.
 func runValidation(

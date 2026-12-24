@@ -60,6 +60,7 @@ const (
 	// on a failed result it did not get a verdict for: today only
 	// FailReasonDeadlineExceeded.
 	ExtraKeyFailReason = "failReason"
+
 	// ExtraValueTrue is the published form of a true boolean extra.
 	ExtraValueTrue = "true"
 

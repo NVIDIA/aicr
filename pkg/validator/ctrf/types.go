@@ -286,7 +286,8 @@ type Outcome struct {
 
 // PhaseOutcome is one requested phase's state and its checks' result words,
 // declared checks first in declared order, then unexpected results in report
-// order. Interrupted is set when the run was interrupted during the phase.
+// order. Interrupted is set when the phase's report carries the orchestrator's
+// synthetic interrupted entry (outcome.InterruptedTestName).
 type PhaseOutcome struct {
 	Phase       string         `json:"phase"`
 	State       string         `json:"state"`
