@@ -157,7 +157,7 @@ func (c *ValidatorCatalog) ScaleChecks(validationInput *ValidationInput) []Scale
 	}
 	var selected []ScaleEntry
 	seen := make(map[string]bool)
-	for _, name := range checksForPhase(PhaseScale, validationInput) {
+	for _, name := range DeclaredChecks(PhaseScale, validationInput) {
 		if e, ok := byName[name]; ok && !seen[name] {
 			seen[name] = true
 			selected = append(selected, e)
@@ -173,7 +173,7 @@ func (c *ValidatorCatalog) UnmatchedScaleChecks(validationInput *ValidationInput
 	if c == nil {
 		return nil
 	}
-	declared := checksForPhase(PhaseScale, validationInput)
+	declared := DeclaredChecks(PhaseScale, validationInput)
 	if len(declared) == 0 {
 		return nil
 	}

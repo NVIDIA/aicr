@@ -776,12 +776,13 @@ func (c *Config) ValidateInputOptions() (ValidateInputOptions, error) {
 //   - Phases is the phases the run requested, which the evidence section
 //     does not carry: spec.validate.execution.phases (ValidateSettings.Phases)
 //     or the caller's own selection decides them. Set it after deriving.
-//   - NoSign and Full are command-line-only, for the same reason FailOnError
-//     and IgnoreTLog are. Both weaken the ARTIFACT: NoSign pushes an unsigned
-//     bundle, Full ships unredacted payloads. A checked-in file that can
-//     quietly turn off signing is a supply-chain downgrade no reviewer would
-//     see in a diff, so adding spec fields for them would close a "gap" that
-//     is actually a control.
+//   - NoSign, Full and AllowMutableValidatorTags are command-line-only, for
+//     the same reason FailOnError and IgnoreTLog are. All weaken the ARTIFACT:
+//     NoSign pushes an unsigned bundle, Full ships unredacted payloads, and
+//     AllowMutableValidatorTags attests a validator image by a tag that can
+//     move. A checked-in file that can quietly turn off signing is a
+//     supply-chain downgrade no reviewer would see in a diff, so adding spec
+//     fields for them would close a "gap" that is actually a control.
 //
 // # Why plainHTTP and insecureTLS project anyway
 //

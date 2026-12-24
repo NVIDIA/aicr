@@ -797,3 +797,65 @@ func TestEnvironmentExtraWireForm(t *testing.T) {
 		})
 	}
 }
+
+func TestWithOutcome(t *testing.T) {
+	outcome := &Outcome{Verdict: "new"}
+	catalog := &CatalogIdentity{Mode: "embedded", Digest: "sha256:fake"}
+	tests := []struct {
+		name string
+		env  *Environment
+		want Environment
+	}{
+		{
+			name: "nil environment",
+			want: Environment{Extra: &EnvironmentExtra{Outcome: outcome}},
+		},
+		{
+			name: "nil extra",
+			env:  &Environment{AppName: "aicr"},
+			want: Environment{AppName: "aicr", Extra: &EnvironmentExtra{Outcome: outcome}},
+		},
+		{
+			name: "populated extra",
+			env: &Environment{AppName: "aicr", Extra: &EnvironmentExtra{
+				Catalog: catalog, Outcome: &Outcome{Verdict: "old"},
+			}},
+			want: Environment{AppName: "aicr", Extra: &EnvironmentExtra{Catalog: catalog, Outcome: outcome}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := &Report{ReportFormat: ReportFormatCTRF, Results: Results{Environment: tt.env}}
+			var envBefore Environment
+			var extraPtr *EnvironmentExtra
+			var extraBefore EnvironmentExtra
+			if tt.env != nil {
+				envBefore = *tt.env
+				if extraPtr = tt.env.Extra; extraPtr != nil {
+					extraBefore = *extraPtr
+				}
+			}
+
+			got := WithOutcome(in, outcome)
+
+			if got == in || got.ReportFormat != ReportFormatCTRF {
+				t.Fatalf("WithOutcome() = %+v, want a copy of the report", got)
+			}
+			if !reflect.DeepEqual(*got.Results.Environment, tt.want) {
+				t.Errorf("environment = %+v, want %+v", *got.Results.Environment, tt.want)
+			}
+			if in.Results.Environment != tt.env {
+				t.Fatal("original Environment pointer changed")
+			}
+			if tt.env == nil {
+				return
+			}
+			if !reflect.DeepEqual(*tt.env, envBefore) || tt.env.Extra != extraPtr {
+				t.Errorf("original Environment changed: %+v", *tt.env)
+			}
+			if extraPtr != nil && !reflect.DeepEqual(*extraPtr, extraBefore) {
+				t.Errorf("original Extra changed: %+v", *extraPtr)
+			}
+		})
+	}
+}

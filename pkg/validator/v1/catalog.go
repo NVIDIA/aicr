@@ -185,10 +185,6 @@ func DeclaredChecks(phase Phase, validationInput *ValidationInput) []string {
 	return nil
 }
 
-func checksForPhase(phase Phase, validationInput *ValidationInput) []string {
-	return DeclaredChecks(phase, validationInput)
-}
-
 // FilterEntriesByValidation filters catalog entries based on the validation's declared checks for the given phase.
 // Returns nil if the validation has no phase configuration or no checks declared.
 //
@@ -197,7 +193,7 @@ func checksForPhase(phase Phase, validationInput *ValidationInput) []string {
 // misplaced check name does not silently produce an empty (spuriously passing)
 // phase.
 func FilterEntriesByValidation(entries []ValidatorEntry, phase Phase, validationInput *ValidationInput) []ValidatorEntry {
-	phaseChecks := checksForPhase(phase, validationInput)
+	phaseChecks := DeclaredChecks(phase, validationInput)
 
 	// No checks declared for this phase → skip it.
 	if len(phaseChecks) == 0 {
@@ -258,7 +254,7 @@ func (c *ValidatorCatalog) UnmatchedChecks(phase Phase, validationInput *Validat
 		return nil
 	}
 
-	phaseChecks := checksForPhase(phase, validationInput)
+	phaseChecks := DeclaredChecks(phase, validationInput)
 	if len(phaseChecks) == 0 {
 		return nil
 	}
@@ -311,7 +307,7 @@ func (c *ValidatorCatalog) UnmatchedChecks(phase Phase, validationInput *Validat
 // coverage). Pure function — no catalog is consulted. Returns nil when every
 // declared name for the phase is unique.
 func DuplicateChecks(phase Phase, validationInput *ValidationInput) []string {
-	phaseChecks := checksForPhase(phase, validationInput)
+	phaseChecks := DeclaredChecks(phase, validationInput)
 	if len(phaseChecks) == 0 {
 		return nil
 	}

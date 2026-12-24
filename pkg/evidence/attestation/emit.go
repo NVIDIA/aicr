@@ -396,20 +396,8 @@ func stampOutcome(rec *recipe.RecipeResult, phases []validator.Phase, results []
 			stamped[i] = pr
 			continue
 		}
-		report := *pr.Report
-		var env ctrf.Environment
-		if report.Results.Environment != nil {
-			env = *report.Results.Environment
-		}
-		var extra ctrf.EnvironmentExtra
-		if env.Extra != nil {
-			extra = *env.Extra
-		}
-		extra.Outcome = runOutcome
-		env.Extra = &extra
-		report.Results.Environment = &env
 		clone := *pr
-		clone.Report = &report
+		clone.Report = ctrf.WithOutcome(pr.Report, runOutcome)
 		stamped[i] = &clone
 	}
 	return stamped

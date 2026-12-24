@@ -165,19 +165,8 @@ func (c *Client) CombinedReport(rec *RecipeResult, phases []Phase, results []*Ph
 	}
 
 	// MergeReports can return a phase's own report, or share its environment.
-	combined := *c.MergeReports(results)
-	var env ctrf.Environment
-	if combined.Results.Environment != nil {
-		env = *combined.Results.Environment
-	}
-	var extra ctrf.EnvironmentExtra
-	if env.Extra != nil {
-		extra = *env.Extra
-	}
-	extra.Outcome = validatorv1.ClassifyRun(validatorv1.ToValidationInput(rec.Resolved()), requested, reports)
-	env.Extra = &extra
-	combined.Results.Environment = &env
-	return &combined, nil
+	return ctrf.WithOutcome(c.MergeReports(results),
+		validatorv1.ClassifyRun(validatorv1.ToValidationInput(rec.Resolved()), requested, reports)), nil
 }
 
 // checkRequestedPhases rejects a requested phase list naming a phase that is
