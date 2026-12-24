@@ -15,6 +15,7 @@
 package aicr_test
 
 import (
+	stderrors "errors"
 	"testing"
 
 	aicr "aicr.run/pkg/client/v1"
@@ -79,6 +80,22 @@ func TestStrictResultsError(t *testing.T) {
 				errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
 			}
 		})
+	}
+}
+
+func TestStrictResultsErrorContext(t *testing.T) {
+	t.Parallel()
+	err := aicr.StrictResultsError(strictReport(
+		strictPhase("deployment", outcome.StateSkipped, outcome.Skipped),
+		strictPhase("conformance", outcome.StateIncomplete, outcome.Withheld)))
+
+	var se *errors.StructuredError
+	if !stderrors.As(err, &se) {
+		t.Fatalf("error = %v, want a *errors.StructuredError", err)
+	}
+	want := "deployment: skipped; conformance: incomplete"
+	if got := se.Context["findings"]; got != want {
+		t.Errorf("Context[findings] = %v, want %q", got, want)
 	}
 }
 

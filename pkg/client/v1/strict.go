@@ -27,6 +27,9 @@ import (
 // not, and ErrCodeInvalidRequest when report is nil or carries no outcome at
 // results.environment.extra.outcome. Client.CombinedReport sets the outcome;
 // Client.MergeReports does not.
+//
+// The ErrCodeInternal error's Context carries "findings", a string holding the
+// failing phases joined with "; ".
 func StrictResultsError(report *ctrf.Report) error {
 	var o *ctrf.Outcome
 	if report != nil && report.Results.Environment != nil && report.Results.Environment.Extra != nil {
@@ -44,6 +47,8 @@ func StrictResultsError(report *ctrf.Report) error {
 	for i, f := range findings {
 		failures[i] = f.String()
 	}
-	return errors.New(errors.ErrCodeInternal,
-		"validation failed under strict results: "+strings.Join(failures, "; "))
+	joined := strings.Join(failures, "; ")
+	return errors.NewWithContext(errors.ErrCodeInternal,
+		"validation failed under strict results: "+joined,
+		map[string]any{"findings": joined})
 }

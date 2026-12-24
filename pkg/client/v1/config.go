@@ -727,8 +727,9 @@ type ValidateInputOptions struct {
 
 // ValidateInputOptions derives spec.validate.input,
 // spec.validate.execution.failOnError and .strictResults — the four
-// spec.validate fields a caller (not the validator) consumes, so a caller applying its own
-// flag-over-config precedence does not need Unwrap() to read them.
+// spec.validate fields a caller (not the validator) consumes, so a caller
+// applying its own flag-over-config precedence does not need Unwrap() to read
+// them.
 //
 // Returns the zero value for a nil Config or an absent spec.validate, and an
 // error when the section is present but malformed.
