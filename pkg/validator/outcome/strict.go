@@ -15,7 +15,6 @@
 package outcome
 
 import (
-	"slices"
 	"strings"
 
 	"aicr.run/pkg/validator/ctrf"
@@ -41,8 +40,9 @@ func (f StrictFinding) String() string {
 // StrictFindings returns the requested phases of o that fail strict results,
 // in o's phase order. ok is false when o is nil: there is nothing to judge.
 //
-// A phase fails when it is failed, indeterminate or incomplete, when it is
-// skipped although a declared check applies, or when it has an unexpected check.
+// A phase passes when it is demonstrated, observed, or skipped with no
+// declared check that applies. Any other state fails, including an empty or
+// unknown one, and so does a phase with an unexpected check.
 func StrictFindings(o *ctrf.Outcome) (findings []StrictFinding, ok bool) {
 	if o == nil {
 		return nil, false
@@ -58,8 +58,9 @@ func StrictFindings(o *ctrf.Outcome) (findings []StrictFinding, ok bool) {
 				applicable = true
 			}
 		}
-		blocking := slices.Contains([]State{StateFailed, StateIndeterminate, StateIncomplete}, f.State)
-		if blocking || (f.State == StateSkipped && applicable) || len(f.Unexpected) > 0 {
+		passing := f.State == StateDemonstrated || f.State == StateObserved ||
+			(f.State == StateSkipped && !applicable)
+		if !passing || len(f.Unexpected) > 0 {
 			findings = append(findings, f)
 		}
 	}

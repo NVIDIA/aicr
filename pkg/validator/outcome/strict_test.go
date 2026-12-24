@@ -75,6 +75,16 @@ func TestStrictFindings(t *testing.T) {
 			phaseOutcome("performance", StateDemonstrated, checkOutcome("b", Demonstrated)),
 			phaseOutcome("conformance", StateIncomplete, checkOutcome("c", NotRun))),
 			[]string{"deployment: failed", "conformance: incomplete"}, true},
+		{"unknown state", outcomeOf(
+			phaseOutcome("deployment", State("bogus"), checkOutcome("a", Demonstrated))),
+			[]string{"deployment: bogus"}, true},
+		{"empty state", outcomeOf(
+			phaseOutcome("deployment", State(""))),
+			[]string{"deployment: "}, true},
+		{"two unexpected checks in one phase, in report order", outcomeOf(
+			phaseOutcome("deployment", StateDemonstrated,
+				checkOutcome("zeta", Unexpected), checkOutcome("a", Demonstrated), checkOutcome("alpha", Unexpected))),
+			[]string{"deployment: demonstrated (unexpected: zeta, alpha)"}, true},
 		{"nil outcome", nil, nil, false},
 		{"empty phases", outcomeOf(), nil, true},
 	}
