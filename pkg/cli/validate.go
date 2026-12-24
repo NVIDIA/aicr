@@ -646,6 +646,11 @@ type validationConfig struct {
 	// Behavior
 	failOnError bool
 	failFast    bool
+	// strictResults applies the ADR-034 rule to the exit.
+	// strictResultsExplicit is set when the flag or the config chose a value,
+	// which silences the notice.
+	strictResults         bool
+	strictResultsExplicit bool
 
 	// Evidence
 	evidenceDir string
@@ -940,6 +945,7 @@ func finishValidation(
 	}
 
 	anyFailed := logPhaseResults(results)
+	logOutcomeSummary(combined)
 
 	if !cfg.cleanup {
 		logCleanupDisabled(cfg)
@@ -1019,7 +1025,75 @@ func finishValidation(
 		}
 	}
 
-	return validationExit(decided, outcome, cfg.failOnError && anyFailed, renderErr)
+	return strictExit(cfg, combined, validationExit(decided, outcome, cfg.failOnError && anyFailed, renderErr))
+}
+
+// reportOutcome returns the outcome a combined report carries, or nil.
+func reportOutcome(report *ctrf.Report) *ctrf.Outcome {
+	if report == nil || report.Results.Environment == nil || report.Results.Environment.Extra == nil {
+		return nil
+	}
+	return report.Results.Environment.Extra.Outcome
+}
+
+// logOutcomeSummary logs the report's verdict and each requested phase's state.
+func logOutcomeSummary(report *ctrf.Report) {
+	o := reportOutcome(report)
+	if o == nil {
+		return
+	}
+	attrs := []any{"verdict", o.Verdict}
+	for _, p := range o.Phases {
+		attrs = append(attrs, p.Phase, p.State)
+	}
+	slog.Info("validation outcome", attrs...)
+}
+
+// strictExit applies strict results to the exit the run would otherwise have.
+// An existing exit error always stands. With strict results unset, a clean run
+// the rule would fail is only warned about.
+func strictExit(cfg validationConfig, combined *ctrf.Report, exitErr error) error {
+	strictErr := aicr.StrictResultsError(combined)
+	if strictErr == nil {
+		return exitErr
+	}
+	findings := strictErr.Error()
+	if se, ok := stderrors.AsType[*errors.StructuredError](strictErr); ok {
+		findings = se.Message
+	}
+
+	if cfg.strictResults {
+		if exitErr == nil {
+			return strictErr
+		}
+		slog.Warn("strict results also failed; the run's own exit error stands", "findings", findings)
+		return exitErr
+	}
+
+	o := reportOutcome(combined)
+	if o == nil || cfg.strictResultsExplicit || exitErr != nil || cfg.noCluster || !cfg.failOnError {
+		return exitErr
+	}
+	slog.Warn("this run would fail under --strict-results, which becomes the default in v2.0.0; "+
+		"pass --strict-results=false to keep today's rule",
+		"verdict", o.Verdict, "findings", findings)
+	return nil
+}
+
+// validateStrictResults rejects the combinations under which strict results
+// cannot decide the exit.
+func validateStrictResults(strict, noCluster, failOnError bool) error {
+	switch {
+	case !strict:
+		return nil
+	case noCluster:
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--strict-results cannot be used with --no-cluster: no check runs")
+	case !failOnError:
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--strict-results cannot be used with --fail-on-error=false")
+	}
+	return nil
 }
 
 // validationExit picks the run's exit error. A submission run whose
@@ -1153,6 +1227,15 @@ func validateCmdFlags() []cli.Flag {
 				"(crash/OOM/timeout). Does not affect the readiness pre-flight, which always " +
 				"fails closed with exit 2 when a prerequisite constraint (e.g. K8s version) is not met, " +
 				"nor the --cncf-submission verdict, which fails the run on an unestablished MUST regardless of this flag",
+			Category: catValidationControl,
+		},
+		&cli.BoolFlag{
+			Name:  "strict-results",
+			Value: false,
+			Usage: "Also exit non-zero when a requested phase is failed, indeterminate or incomplete, " +
+				"is skipped although a check applies, or has an unexpected check. " +
+				"Becomes the default in v2.0.0; pass --strict-results=false to keep today's rule. " +
+				"Cannot be combined with --no-cluster or --fail-on-error=false",
 			Category: catValidationControl,
 		},
 		&cli.BoolFlag{
@@ -1458,6 +1541,42 @@ func classifyIgnoredProjection(args []string, envValue, poolsPath, snapshotFileP
 	return true, true
 }
 
+// loadValidateSnapshot reads the snapshot file, or deploys the capture agent
+// under runID when there is none.
+func loadValidateSnapshot(
+	ctx context.Context,
+	cmd *cli.Command,
+	client *aicr.Client,
+	opts aicr.ValidateSettings,
+	shared validateSharedResolved,
+	snapshotFilePath, kubeconfig, runID string,
+	noCluster bool,
+) (*aicr.Snapshot, error) {
+
+	// --no-cluster means "do not touch the cluster". The agent-deploy branch
+	// below contradicts that (it creates a Job and captures a snapshot from
+	// the live API), so a snapshot file is the only valid data source in that
+	// mode. Called after recipe.LoadFromFile so recipe kind-check and
+	// auto-hydration still run for CLI coverage.
+	if snapshotFilePath == "" && noCluster {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			"--no-cluster requires --snapshot (or set spec.validate.input.snapshot in --config); cannot deploy the snapshot-capture agent without cluster access")
+	}
+
+	if snapshotFilePath != "" {
+		slog.Info("loading snapshot", "uri", snapshotFilePath)
+		return client.LoadSnapshot(ctx, snapshotFilePath, kubeconfig)
+	}
+
+	slog.Info("deploying agent to capture snapshot")
+	snap, err := deployAgentForValidation(ctx, client, parseValidateAgentConfig(cmd, opts, shared, runID))
+	if err != nil {
+		return nil, err
+	}
+	warnGPUNodeLabelsMissing(snap)
+	return snap, nil
+}
+
 func validateCmd() *cli.Command {
 	return &cli.Command{
 		Name:     "validate",
@@ -1562,6 +1681,11 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			}
 
 			failOnError := boolFlagOrConfig(cmd, "fail-on-error", derefBoolOr(input.FailOnError, true))
+			strictResults := boolFlagOrConfig(cmd, "strict-results", derefBoolOr(input.StrictResults, false))
+			strictResultsExplicit := cmd.IsSet("strict-results") || input.StrictResults != nil
+			if err = validateStrictResults(strictResults, noCluster, failOnError); err != nil {
+				return err
+			}
 			failFast := boolFlagOrConfig(cmd, "fail-fast", derefBoolOr(opts.FailFast, false))
 
 			logValidationModeBanner(noCluster)
@@ -1629,7 +1753,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			// runValidation means a single `aicr validate` no longer risks
 			// splitting its correlation ID across two independent
 			// v1.GenerateRunID() calls. The same runID is also threaded into
-			// parseValidateAgentConfig below, so the live-capture branch's
+			// loadValidateSnapshot below, so the live-capture branch's
 			// snapshot agent shares this run's id with the validator Jobs
 			// rather than defaulting its own inside DeployAndCollect —
 			// ADR-020 requires one RunID per `aicr validate` invocation.
@@ -1637,12 +1761,12 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			// WARNING, not enforced by an automated test: this line must
 			// stay the ONLY v1.GenerateRunID() call in this Action. Adding a
 			// second call — e.g. generating a fresh id inline for the
-			// parseValidateAgentConfig call below, or for the
+			// loadValidateSnapshot call below, or for the
 			// validationConfig{runID: ...} literal further down — silently
 			// splits a single `aicr validate` invocation back into two
 			// uncorrelated runs. The two consumer sites are NOT mutually
 			// exclusive: with neither --snapshot nor --no-cluster, the
-			// live-capture branch below and runValidation both consume this
+			// live-capture branch and runValidation both consume this
 			// id in the same invocation — which is exactly the case the
 			// invariant protects. What blocks a unit test is that reaching
 			// both requires live-cluster I/O (deployAgentForValidation
@@ -1654,35 +1778,9 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			// function boundary only) and what is not.
 			runID := v1.GenerateRunID()
 
-			var snap *aicr.Snapshot
-
-			// --no-cluster means "do not touch the cluster". The agent-deploy
-			// branch below contradicts that (it creates a Job and captures a
-			// snapshot from the live API), so a snapshot file is the only valid
-			// data source in that mode. Placed after recipe.LoadFromFile so
-			// recipe kind-check and auto-hydration still run for CLI coverage.
-			if snapshotFilePath == "" && noCluster {
-				return errors.New(errors.ErrCodeInvalidRequest,
-					"--no-cluster requires --snapshot (or set spec.validate.input.snapshot in --config); cannot deploy the snapshot-capture agent without cluster access")
-			}
-
-			if snapshotFilePath != "" {
-				slog.Info("loading snapshot", "uri", snapshotFilePath)
-				snap, err = client.LoadSnapshot(ctx, snapshotFilePath, kubeconfig)
-				if err != nil {
-					return err
-				}
-			} else {
-				slog.Info("deploying agent to capture snapshot")
-
-				agentCfg := parseValidateAgentConfig(cmd, opts, shared, runID)
-
-				var deployErr error
-				snap, deployErr = deployAgentForValidation(ctx, client, agentCfg)
-				if deployErr != nil {
-					return deployErr
-				}
-				warnGPUNodeLabelsMissing(snap)
+			snap, err := loadValidateSnapshot(ctx, cmd, client, opts, shared, snapshotFilePath, kubeconfig, runID, noCluster)
+			if err != nil {
+				return err
 			}
 
 			// Advisory: warn when the running binary, the recipe-producing
@@ -1712,6 +1810,8 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 				outFormat:                   serializer.FormatJSON,
 				failOnError:                 failOnError,
 				failFast:                    failFast,
+				strictResults:               strictResults,
+				strictResultsExplicit:       strictResultsExplicit,
 				validationNamespace:         shared.namespace,
 				validatorServiceAccountName: validatorSA,
 				cleanup:                     !shared.noCleanup,

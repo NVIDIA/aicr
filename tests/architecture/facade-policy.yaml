@@ -495,10 +495,14 @@ constrained:
     reason: >-
       IsFailingStatus classifies a CTRF (ctrf.io) test-report status string
       for the CLI's --output ctrf report writer -- output-format-specific
-      rendering, not validation logic.
+      rendering, not validation logic. Report and Outcome are the combined
+      report the facade returns, read for the outcome summary log line and
+      the strict-results notice; the rule itself is aicr.StrictResultsError.
     permanent: true
     symbols:
       IsFailingStatus: behavioral
+      Outcome: type
+      Report: type
   pkg/validator/labels:
     reason: >-
       RunID is a Kubernetes label key used only to compose a
