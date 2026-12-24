@@ -60,6 +60,7 @@ func buildBaselineBundle(t *testing.T, scenario string) (string, *Bundle) {
 	}
 
 	snapshotForBundle, phaseResults, redaction := applyRedaction(EmitOptions{Recipe: rec, Snapshot: snap, PhaseResults: results})
+	phaseResults = stampOutcome(rec, nil, phaseResults)
 	recipeYAML, err := serializer.MarshalYAMLDeterministic(rec)
 	if err != nil {
 		t.Fatal(err)

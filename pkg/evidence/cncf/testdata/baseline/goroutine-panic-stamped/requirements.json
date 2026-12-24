@@ -94,14 +94,14 @@
         "ID": "gang_scheduling",
         "Level": "MUST",
         "Status": "not tested",
-        "Reason": "gang-scheduling skipped",
+        "Reason": "gang-scheduling skipped: crashed",
         "Proof": null,
         "Checks": [
           {
             "Name": "gang-scheduling",
             "Present": true,
             "Status": "skipped",
-            "Reason": "",
+            "Reason": "crashed",
             "ObservationOnly": false
           }
         ],
@@ -277,6 +277,6 @@
   },
   "outcome": {
     "code": "INTERNAL",
-    "message": "[INTERNAL] CNCF submission not established: 3 applicable MUST requirement(s) of the v1.37 checklist are not established: ai_inference not tested (not run); gang_scheduling not tested (gang-scheduling skipped); cluster_autoscaling observed (cluster-autoscaling observed, not demonstrated)"
+    "message": "[INTERNAL] CNCF submission not established: 3 applicable MUST requirement(s) of the v1.37 checklist are not established: ai_inference not tested (not run); gang_scheduling not tested (gang-scheduling skipped: crashed); cluster_autoscaling observed (cluster-autoscaling observed, not demonstrated)"
   }
 }

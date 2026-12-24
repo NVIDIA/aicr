@@ -619,6 +619,9 @@ func TestExtractResultPodNotFoundDeadlineExceeded(t *testing.T) {
 			if result.FromContainer {
 				t.Error("FromContainer = true for an outcome derived from the Job's deadline")
 			}
+			if got := result.Extra[ctrf.ExtraKeyFailReason]; got != ctrf.FailReasonDeadlineExceeded {
+				t.Errorf("failReason = %q, want %q", got, ctrf.FailReasonDeadlineExceeded)
+			}
 			// The message must name BOTH clocks: the deadline Kubernetes
 			// enforced (now the Job deadline) and the check's own budget from
 			// the catalog. Naming only one leaves an operator comparing an 11m30s
@@ -1240,6 +1243,19 @@ func TestParseExtraSentinels(t *testing.T) {
 		{
 			name:        "empty-object sentinel yields nil extra",
 			logs:        "work\n" + p + `{}`,
+			wantCleaned: "work",
+			wantExtra:   nil,
+		},
+		{
+			// Only the orchestrator records failReason.
+			name:        "printed failReason is dropped",
+			logs:        p + `{"failReason":"deadline-exceeded","nodesTotal":"2"}` + "\nwork",
+			wantCleaned: "work",
+			wantExtra:   map[string]string{"nodesTotal": "2"},
+		},
+		{
+			name:        "printed failReason alone yields nil extra",
+			logs:        "work\n" + p + `{"failReason":"deadline-exceeded"}`,
 			wantCleaned: "work",
 			wantExtra:   nil,
 		},

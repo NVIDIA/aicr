@@ -680,3 +680,74 @@ func TestEmit_RejectsScaleResults(t *testing.T) {
 		t.Errorf("a rejected emit wrote %d entries (%v), want none", len(entries), readErr)
 	}
 }
+
+func TestEmit_RejectsRequestedPhases(t *testing.T) {
+	deployment := &validator.PhaseResult{Phase: validator.PhaseDeployment, Report: &ctrf.Report{}}
+	conformance := &validator.PhaseResult{Phase: validator.PhaseConformance, Report: &ctrf.Report{}}
+	tests := []struct {
+		name    string
+		phases  []validator.Phase
+		results []*validator.PhaseResult
+		want    string
+	}{
+		{
+			name:    "unknown phase",
+			phases:  []validator.Phase{validator.PhaseDeployment, "bogus"},
+			results: []*validator.PhaseResult{deployment},
+			want:    `requested phase "bogus"`,
+		},
+		{
+			name:    "scale phase",
+			phases:  []validator.Phase{validator.PhaseScale},
+			results: []*validator.PhaseResult{deployment},
+			want:    `requested phase "scale"`,
+		},
+		{
+			name:    "repeated phase",
+			phases:  []validator.Phase{validator.PhaseDeployment, validator.PhaseDeployment},
+			results: []*validator.PhaseResult{deployment},
+			want:    `requested phase "deployment" is listed more than once`,
+		},
+		{
+			name:    "bundled phase left out",
+			phases:  []validator.Phase{validator.PhaseDeployment},
+			results: []*validator.PhaseResult{deployment, conformance},
+			want:    `phase "conformance" has a report but is not a requested phase`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			_, err := Emit(context.Background(), EmitOptions{
+				OutDir:       dir,
+				Recipe:       emitRecipe(),
+				Snapshot:     snapshotWithSensitiveData(),
+				AICRVersion:  "v0.0.0-test",
+				Phases:       tt.phases,
+				PhaseResults: tt.results,
+			})
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+			if entries, readErr := os.ReadDir(dir); readErr != nil || len(entries) != 0 {
+				t.Errorf("a rejected emit wrote %d entries (%v), want none", len(entries), readErr)
+			}
+		})
+	}
+}
+
+func TestEmit_AcceptsRequestedPhaseWithoutReport(t *testing.T) {
+	_, err := Emit(context.Background(), EmitOptions{
+		OutDir:      t.TempDir(),
+		Recipe:      emitRecipe(),
+		Snapshot:    snapshotWithSensitiveData(),
+		AICRVersion: "v0.0.0-test",
+		Phases:      []validator.Phase{validator.PhaseDeployment, validator.PhaseConformance},
+		PhaseResults: []*validator.PhaseResult{
+			{Phase: validator.PhaseDeployment, Report: &ctrf.Report{}},
+			{Phase: validator.PhasePerformance},
+			nil,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Emit: %v", err)
+	}
+}

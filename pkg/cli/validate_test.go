@@ -27,6 +27,7 @@ import (
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/validator"
 )
 
 // cncfVendorYAML is a well-formed spec.validate.evidence.cncf.vendor block,
@@ -863,6 +864,25 @@ func TestClassifyIgnoredAKSGPUPools(t *testing.T) {
 			if shouldLog != tt.wantShouldLog || atWarn != tt.wantAtWarn {
 				t.Fatalf("classify = (log=%v, warn=%v), want (log=%v, warn=%v)",
 					shouldLog, atWarn, tt.wantShouldLog, tt.wantAtWarn)
+			}
+		})
+	}
+}
+
+func TestValidateRequestedPhases(t *testing.T) {
+	tests := []struct {
+		name   string
+		phases []validator.Phase
+		want   []aicr.Phase
+	}{
+		{"unset leaves the default to the facade", nil, nil},
+		{"empty leaves the default to the facade", []validator.Phase{}, nil},
+		{"explicit phases kept in order", []validator.Phase{validator.PhasePerformance, validator.PhaseDeployment}, []aicr.Phase{aicr.PhasePerformance, aicr.PhaseDeployment}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := requestedPhases(validationConfig{phases: tt.phases}); !slices.Equal(got, tt.want) {
+				t.Errorf("requestedPhases() = %v, want %v", got, tt.want)
 			}
 		})
 	}

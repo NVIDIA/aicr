@@ -132,14 +132,14 @@
         "ID": "pod_autoscaling",
         "Level": "MUST",
         "Status": "not tested",
-        "Reason": "pod-autoscaling skipped",
+        "Reason": "pod-autoscaling skipped: unattributed",
         "Proof": null,
         "Checks": [
           {
             "Name": "pod-autoscaling",
             "Present": true,
             "Status": "skipped",
-            "Reason": "",
+            "Reason": "unattributed",
             "ObservationOnly": false
           }
         ],
@@ -277,6 +277,6 @@
   },
   "outcome": {
     "code": "INTERNAL",
-    "message": "[INTERNAL] CNCF submission not established: 3 applicable MUST requirement(s) of the v1.37 checklist are not established: ai_inference not tested (not run); cluster_autoscaling observed (cluster-autoscaling observed, not demonstrated); pod_autoscaling not tested (pod-autoscaling skipped)"
+    "message": "[INTERNAL] CNCF submission not established: 3 applicable MUST requirement(s) of the v1.37 checklist are not established: ai_inference not tested (not run); cluster_autoscaling observed (cluster-autoscaling observed, not demonstrated); pod_autoscaling not tested (pod-autoscaling skipped: unattributed)"
   }
 }

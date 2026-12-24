@@ -314,7 +314,10 @@
               "suite": [
                 "conformance"
               ],
-              "message": "not run: validation canceled"
+              "message": "not run: validation canceled",
+              "extra": {
+                "skipReason": "canceled"
+              }
             },
             {
               "name": "gpu-operator-health",
@@ -323,7 +326,10 @@
               "suite": [
                 "conformance"
               ],
-              "message": "not run: validation canceled"
+              "message": "not run: validation canceled",
+              "extra": {
+                "skipReason": "canceled"
+              }
             },
             {
               "name": "platform-health",
@@ -332,7 +338,10 @@
               "suite": [
                 "conformance"
               ],
-              "message": "not run: validation canceled"
+              "message": "not run: validation canceled",
+              "extra": {
+                "skipReason": "canceled"
+              }
             }
           ],
           "environment": {

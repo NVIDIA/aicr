@@ -84,20 +84,20 @@
       "conformance": {
         "passed": 0,
         "failed": 0,
-        "skipped": 17,
-        "ctrfDigest": "sha256:f527a71b70ca1fd5f8aaf7757d04c4a7ea1018f2c3202b6d58aafe493e41a168"
+        "skipped": 11,
+        "ctrfDigest": "sha256:296144f253a9add69d92231c5d7dc3d1fd4f0e01c4a0d64138b564629dcd3abf"
       },
       "deployment": {
         "passed": 3,
         "failed": 1,
         "skipped": 0,
-        "ctrfDigest": "sha256:bf074e84d97308d337b027b193e7259c4d84123eb1908c6372129fb05c366949"
+        "ctrfDigest": "sha256:b12ad9bef8e00b98af0b282b211d572b396911eff7dd6710575ad3558f52bed3"
       },
       "performance": {
         "passed": 0,
         "failed": 0,
-        "skipped": 7,
-        "ctrfDigest": "sha256:81580547ca975c689dd4b691d71af7d601a796d43cf3a32e04fcf13e799f8f73"
+        "skipped": 3,
+        "ctrfDigest": "sha256:f476ccba18fbe865b4f794fb1bed75b650b454d57a735744064862ee71983f35"
       }
     },
     "bom": {
@@ -112,7 +112,7 @@
     },
     "redaction": {
       "policy": "minimal",
-      "version": "v17",
+      "version": "v18",
       "applied": [
         "ctrf.environment.extra.artifacts.bound",
         "ctrf.environment.extra.bound",

@@ -273,7 +273,10 @@
         "suite": [
           "conformance"
         ],
-        "message": "not run: validation canceled"
+        "message": "not run: validation canceled",
+        "extra": {
+          "skipReason": "canceled"
+        }
       },
       {
         "name": "gpu-operator-health",
@@ -282,7 +285,10 @@
         "suite": [
           "conformance"
         ],
-        "message": "not run: validation canceled"
+        "message": "not run: validation canceled",
+        "extra": {
+          "skipReason": "canceled"
+        }
       },
       {
         "name": "platform-health",
@@ -291,7 +297,10 @@
         "suite": [
           "conformance"
         ],
-        "message": "not run: validation canceled"
+        "message": "not run: validation canceled",
+        "extra": {
+          "skipReason": "canceled"
+        }
       }
     ],
     "environment": {
@@ -299,6 +308,105 @@
         "catalog": {
           "mode": "embedded",
           "digest": "<catalog-digest>"
+        },
+        "outcome": {
+          "resultVocabulary": 1,
+          "verdict": "indeterminate",
+          "phases": [
+            {
+              "phase": "deployment",
+              "state": "demonstrated",
+              "checks": [
+                {
+                  "name": "operator-health",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "expected-resources",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "gpu-operator-version",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "check-nvidia-smi",
+                  "result": "demonstrated"
+                }
+              ]
+            },
+            {
+              "phase": "conformance",
+              "state": "indeterminate",
+              "checks": [
+                {
+                  "name": "platform-health",
+                  "result": "not-run",
+                  "reason": "canceled"
+                },
+                {
+                  "name": "gpu-operator-health",
+                  "result": "not-run",
+                  "reason": "canceled"
+                },
+                {
+                  "name": "dra-support",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "accelerator-metrics",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "ai-service-metrics",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "gang-scheduling",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "pod-autoscaling",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "cluster-autoscaling",
+                  "result": "observed"
+                },
+                {
+                  "name": "secure-accelerator-access",
+                  "result": "indeterminate"
+                },
+                {
+                  "name": "driver-runtime-management",
+                  "result": "not-run",
+                  "reason": "canceled"
+                },
+                {
+                  "name": "robust-controller",
+                  "result": "demonstrated"
+                }
+              ]
+            },
+            {
+              "phase": "performance",
+              "state": "incomplete",
+              "checks": [
+                {
+                  "name": "nccl-all-reduce-bw",
+                  "result": "not-run"
+                },
+                {
+                  "name": "nccl-cre-all-reduce-bw",
+                  "result": "not-run"
+                },
+                {
+                  "name": "cre-training-goodput",
+                  "result": "not-run"
+                }
+              ]
+            }
+          ]
         }
       }
     }

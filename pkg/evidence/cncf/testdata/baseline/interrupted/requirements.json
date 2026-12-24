@@ -6,14 +6,14 @@
         "ID": "driver_runtime_management",
         "Level": "SHOULD",
         "Status": "not tested",
-        "Reason": "driver-runtime-management skipped",
+        "Reason": "driver-runtime-management skipped: canceled",
         "Proof": null,
         "Checks": [
           {
             "Name": "driver-runtime-management",
             "Present": true,
             "Status": "skipped",
-            "Reason": "",
+            "Reason": "canceled",
             "ObservationOnly": false
           }
         ],

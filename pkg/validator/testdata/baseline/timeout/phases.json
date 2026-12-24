@@ -279,6 +279,9 @@
                 "conformance"
               ],
               "message": "validator Job did not complete within its 11m0s Job deadline (check budget 8m0s); no pod remains for it, so its logs are unavailable (Job condition Failed/DeadlineExceeded: Job was active longer than specified deadline)",
+              "extra": {
+                "failReason": "deadline-exceeded"
+              },
               "images": [
                 {
                   "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",

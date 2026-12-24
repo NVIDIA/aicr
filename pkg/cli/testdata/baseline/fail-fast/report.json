@@ -9,10 +9,10 @@
       "version": "0.0.0-baseline"
     },
     "summary": {
-      "tests": 28,
+      "tests": 18,
       "passed": 3,
       "failed": 1,
-      "skipped": 24,
+      "skipped": 14,
       "pending": 0,
       "other": 0,
       "start": 1767225600000,
@@ -111,7 +111,10 @@
         "suite": [
           "conformance"
         ],
-        "message": "skipped due to previous phase failure"
+        "message": "skipped due to previous phase failure",
+        "extra": {
+          "skipReason": "fail-fast"
+        }
       },
       {
         "name": "gang-scheduling",
@@ -120,7 +123,10 @@
         "suite": [
           "conformance"
         ],
-        "message": "skipped due to previous phase failure"
+        "message": "skipped due to previous phase failure",
+        "extra": {
+          "skipReason": "fail-fast"
+        }
       },
       {
         "name": "accelerator-metrics",
@@ -129,7 +135,10 @@
         "suite": [
           "conformance"
         ],
-        "message": "skipped due to previous phase failure"
+        "message": "skipped due to previous phase failure",
+        "extra": {
+          "skipReason": "fail-fast"
+        }
       },
       {
         "name": "ai-service-metrics",
@@ -138,16 +147,10 @@
         "suite": [
           "conformance"
         ],
-        "message": "skipped due to previous phase failure"
-      },
-      {
-        "name": "inference-gateway",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "conformance"
-        ],
-        "message": "skipped due to previous phase failure"
+        "message": "skipped due to previous phase failure",
+        "extra": {
+          "skipReason": "fail-fast"
+        }
       },
       {
         "name": "pod-autoscaling",
@@ -156,7 +159,10 @@
         "suite": [
           "conformance"
         ],
-        "message": "skipped due to previous phase failure"
+        "message": "skipped due to previous phase failure",
+        "extra": {
+          "skipReason": "fail-fast"
+        }
       },
       {
         "name": "cluster-autoscaling",
@@ -165,7 +171,10 @@
         "suite": [
           "conformance"
         ],
-        "message": "skipped due to previous phase failure"
+        "message": "skipped due to previous phase failure",
+        "extra": {
+          "skipReason": "fail-fast"
+        }
       },
       {
         "name": "robust-controller",
@@ -174,7 +183,10 @@
         "suite": [
           "conformance"
         ],
-        "message": "skipped due to previous phase failure"
+        "message": "skipped due to previous phase failure",
+        "extra": {
+          "skipReason": "fail-fast"
+        }
       },
       {
         "name": "secure-accelerator-access",
@@ -183,7 +195,10 @@
         "suite": [
           "conformance"
         ],
-        "message": "skipped due to previous phase failure"
+        "message": "skipped due to previous phase failure",
+        "extra": {
+          "skipReason": "fail-fast"
+        }
       },
       {
         "name": "driver-runtime-management",
@@ -192,43 +207,10 @@
         "suite": [
           "conformance"
         ],
-        "message": "skipped due to previous phase failure"
-      },
-      {
-        "name": "slinky-slurm-health",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "conformance"
-        ],
-        "message": "skipped due to previous phase failure"
-      },
-      {
-        "name": "slinky-slurm-imex-channel",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "conformance"
-        ],
-        "message": "skipped due to previous phase failure"
-      },
-      {
-        "name": "slinky-slurm-gpu-access",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "conformance"
-        ],
-        "message": "skipped due to previous phase failure"
-      },
-      {
-        "name": "workload-sandboxing",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "conformance"
-        ],
-        "message": "skipped due to previous phase failure"
+        "message": "skipped due to previous phase failure",
+        "extra": {
+          "skipReason": "fail-fast"
+        }
       },
       {
         "name": "gpu-operator-health",
@@ -237,7 +219,10 @@
         "suite": [
           "conformance"
         ],
-        "message": "skipped due to previous phase failure"
+        "message": "skipped due to previous phase failure",
+        "extra": {
+          "skipReason": "fail-fast"
+        }
       },
       {
         "name": "platform-health",
@@ -246,16 +231,10 @@
         "suite": [
           "conformance"
         ],
-        "message": "skipped due to previous phase failure"
-      },
-      {
-        "name": "dynamo-snapshot-restore",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "conformance"
-        ],
-        "message": "skipped due to previous phase failure"
+        "message": "skipped due to previous phase failure",
+        "extra": {
+          "skipReason": "fail-fast"
+        }
       },
       {
         "name": "nccl-all-reduce-bw",
@@ -264,34 +243,10 @@
         "suite": [
           "performance"
         ],
-        "message": "skipped due to previous phase failure"
-      },
-      {
-        "name": "inference-perf",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "performance"
-        ],
-        "message": "skipped due to previous phase failure"
-      },
-      {
-        "name": "nccl-all-reduce-bw-net",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "performance"
-        ],
-        "message": "skipped due to previous phase failure"
-      },
-      {
-        "name": "nccl-all-reduce-bw-nvls",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "performance"
-        ],
-        "message": "skipped due to previous phase failure"
+        "message": "skipped due to previous phase failure",
+        "extra": {
+          "skipReason": "fail-fast"
+        }
       },
       {
         "name": "nccl-cre-all-reduce-bw",
@@ -300,16 +255,10 @@
         "suite": [
           "performance"
         ],
-        "message": "skipped due to previous phase failure"
-      },
-      {
-        "name": "nccl-cre-all-reduce-bw-net",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "performance"
-        ],
-        "message": "skipped due to previous phase failure"
+        "message": "skipped due to previous phase failure",
+        "extra": {
+          "skipReason": "fail-fast"
+        }
       },
       {
         "name": "cre-training-goodput",
@@ -318,7 +267,10 @@
         "suite": [
           "performance"
         ],
-        "message": "skipped due to previous phase failure"
+        "message": "skipped due to previous phase failure",
+        "extra": {
+          "skipReason": "fail-fast"
+        }
       }
     ],
     "environment": {
@@ -326,6 +278,116 @@
         "catalog": {
           "mode": "embedded",
           "digest": "<catalog-digest>"
+        },
+        "outcome": {
+          "resultVocabulary": 1,
+          "verdict": "failed",
+          "phases": [
+            {
+              "phase": "deployment",
+              "state": "failed",
+              "checks": [
+                {
+                  "name": "operator-health",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "expected-resources",
+                  "result": "failed"
+                },
+                {
+                  "name": "gpu-operator-version",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "check-nvidia-smi",
+                  "result": "demonstrated"
+                }
+              ]
+            },
+            {
+              "phase": "conformance",
+              "state": "incomplete",
+              "checks": [
+                {
+                  "name": "platform-health",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "gpu-operator-health",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "dra-support",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "accelerator-metrics",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "ai-service-metrics",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "gang-scheduling",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "pod-autoscaling",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "cluster-autoscaling",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "secure-accelerator-access",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "driver-runtime-management",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "robust-controller",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                }
+              ]
+            },
+            {
+              "phase": "performance",
+              "state": "incomplete",
+              "checks": [
+                {
+                  "name": "nccl-all-reduce-bw",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "nccl-cre-all-reduce-bw",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "cre-training-goodput",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                }
+              ]
+            }
+          ]
         }
       }
     }

@@ -9,10 +9,10 @@
       "version": "0.0.0-baseline"
     },
     "summary": {
-      "tests": 8,
+      "tests": 4,
       "passed": 0,
       "failed": 0,
-      "skipped": 8,
+      "skipped": 4,
       "pending": 0,
       "other": 0,
       "start": 1767225600000,
@@ -25,7 +25,10 @@
         "duration": 0,
         "suite": [
           "deployment"
-        ]
+        ],
+        "extra": {
+          "skipReason": "no-cluster"
+        }
       },
       {
         "name": "expected-resources",
@@ -33,15 +36,10 @@
         "duration": 0,
         "suite": [
           "deployment"
-        ]
-      },
-      {
-        "name": "secondary-network-attachment",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "deployment"
-        ]
+        ],
+        "extra": {
+          "skipReason": "no-cluster"
+        }
       },
       {
         "name": "gpu-operator-version",
@@ -49,7 +47,10 @@
         "duration": 0,
         "suite": [
           "deployment"
-        ]
+        ],
+        "extra": {
+          "skipReason": "no-cluster"
+        }
       },
       {
         "name": "check-nvidia-smi",
@@ -57,32 +58,129 @@
         "duration": 0,
         "suite": [
           "deployment"
-        ]
-      },
-      {
-        "name": "gke-gpu-nic-networks",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "deployment"
-        ]
-      },
-      {
-        "name": "gke-gpu-nic-topology",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "deployment"
-        ]
-      },
-      {
-        "name": "snapshot-requirements",
-        "status": "skipped",
-        "duration": 0,
-        "suite": [
-          "deployment"
-        ]
+        ],
+        "extra": {
+          "skipReason": "no-cluster"
+        }
       }
-    ]
+    ],
+    "environment": {
+      "extra": {
+        "outcome": {
+          "resultVocabulary": 1,
+          "verdict": "incomplete",
+          "phases": [
+            {
+              "phase": "deployment",
+              "state": "incomplete",
+              "checks": [
+                {
+                  "name": "operator-health",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "expected-resources",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "gpu-operator-version",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "check-nvidia-smi",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                }
+              ]
+            },
+            {
+              "phase": "conformance",
+              "state": "incomplete",
+              "checks": [
+                {
+                  "name": "platform-health",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "gpu-operator-health",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "dra-support",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "accelerator-metrics",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "ai-service-metrics",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "gang-scheduling",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "pod-autoscaling",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "cluster-autoscaling",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "secure-accelerator-access",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "driver-runtime-management",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "robust-controller",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                }
+              ]
+            },
+            {
+              "phase": "performance",
+              "state": "incomplete",
+              "checks": [
+                {
+                  "name": "nccl-all-reduce-bw",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "nccl-cre-all-reduce-bw",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                },
+                {
+                  "name": "cre-training-goodput",
+                  "result": "not-run",
+                  "reason": "no-cluster"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
   }
 }

@@ -73,7 +73,8 @@ func (v *Validator) validateScale(ctx context.Context, validationInput *v1.Valid
 	builder := ctrf.NewBuilder("aicr", v.Version, string(PhaseScale))
 	for _, entry := range cat.ScaleChecks(validationInput) {
 		slog.Info("scale scenario selected", "check", entry.Name, "disruptiveActions", entry.DisruptiveActions)
-		builder.AddSkipped(entry.Name, string(PhaseScale), "skipped - no-cluster mode")
+		builder.AddSkippedWithExtra(entry.Name, string(PhaseScale), "skipped - no-cluster mode",
+			map[string]string{ctrf.ExtraKeySkipReason: ctrf.SkipReasonNoCluster})
 	}
 	return []*PhaseResult{{Phase: PhaseScale, Status: ctrf.StatusSkipped, Report: builder.Build()}}, nil
 }
