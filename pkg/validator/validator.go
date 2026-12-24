@@ -359,6 +359,12 @@ func (v *Validator) ValidatePhases(
 	snap *snapshotter.Snapshot,
 ) (results []*PhaseResult, err error) {
 
+	if validationInput != nil {
+		if poolErr := v1.CheckPoolValidationSupported(ctx, validationInput.ComponentRefs, &recipe.RecipeConfiguration{Pools: validationInput.PoolConfiguration}); poolErr != nil {
+			return nil, poolErr
+		}
+	}
+
 	if len(phases) == 0 {
 		phases = PhaseOrder
 	}
@@ -513,6 +519,11 @@ func (v *Validator) ValidatePhase(
 	snap *snapshotter.Snapshot,
 ) (result *PhaseResult, err error) {
 
+	if validationInput != nil {
+		if poolErr := v1.CheckPoolValidationSupported(ctx, validationInput.ComponentRefs, &recipe.RecipeConfiguration{Pools: validationInput.PoolConfiguration}); poolErr != nil {
+			return nil, poolErr
+		}
+	}
 	if phase == PhaseScale {
 		results, scaleErr := v.validateScale(ctx, validationInput)
 		if scaleErr != nil {

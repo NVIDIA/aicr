@@ -1323,3 +1323,11 @@ func TestPrepareMirrorCandidateAnnouncesEarlierTunedAccelerator(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoverRejectsUnsupportedPoolImageInventory(t *testing.T) {
+	result, err := (&Lister{}).Discover(t.Context(), &recipe.RecipeResult{Configuration: &recipe.RecipeConfiguration{Pools: &recipe.PoolConfiguration{}}})
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "pool-aware image mirroring is not yet supported")
+	if result != nil {
+		t.Fatal("unsupported pool inventory produced a completeness claim")
+	}
+}

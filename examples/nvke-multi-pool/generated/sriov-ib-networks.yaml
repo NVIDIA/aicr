@@ -1,0 +1,235 @@
+# Generated from ../aicr-config.yaml; do not edit.
+# Regenerate: AICR_UPDATE_GOLDEN=1 go test ./pkg/recipe -run '^TestPoolGenerationGolden$'
+# Generation fixture only; deployment and runtime sharing are unqualified.
+---
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: IPPool
+metadata:
+    annotations:
+        aicr/disable-wait: "true"
+        aicr/skip-hook-validation: "true"
+    name: aicr-gb200-rail-0
+    namespace: nvidia-network-operator
+spec:
+    gateway: 10.255.0.1
+    nodeSelector:
+        nodeSelectorTerms:
+            - matchExpressions:
+                - key: example.com/gpu-pool
+                  operator: In
+                  values:
+                    - gb200
+    perNodeBlockSize: 10
+    subnet: 10.255.0.0/22
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovNetworkNodePolicy
+metadata:
+    annotations:
+        aicr/disable-wait: "true"
+        aicr/skip-hook-validation: "true"
+    name: aicr-gb200-rail-0
+    namespace: nvidia-network-operator
+spec:
+    deviceType: netdevice
+    isRdma: true
+    linkType: IB
+    mtu: 4000
+    nicSelector:
+        rootDevices:
+            - "0000:03:00.0"
+        vendor: 15b3
+    nodeSelector:
+        example.com/gpu-pool: gb200
+    numVfs: 16
+    priority: 90
+    resourceName: aicr_gb200_rail_0
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovIBNetwork
+metadata:
+    annotations:
+        aicr/disable-wait: "true"
+        aicr/skip-hook-validation: "true"
+    name: aicr-gb200-rail-0
+    namespace: nvidia-network-operator
+spec:
+    ipam: |
+        {"type":"nv-ipam","poolName":"aicr-gb200-rail-0"}
+    linkState: enable
+    networkNamespace: default
+    resourceName: aicr_gb200_rail_0
+---
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: IPPool
+metadata:
+    annotations:
+        aicr/disable-wait: "true"
+        aicr/skip-hook-validation: "true"
+    name: aicr-gb200-rail-1
+    namespace: nvidia-network-operator
+spec:
+    gateway: 10.255.4.1
+    nodeSelector:
+        nodeSelectorTerms:
+            - matchExpressions:
+                - key: example.com/gpu-pool
+                  operator: In
+                  values:
+                    - gb200
+    perNodeBlockSize: 10
+    subnet: 10.255.4.0/22
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovNetworkNodePolicy
+metadata:
+    annotations:
+        aicr/disable-wait: "true"
+        aicr/skip-hook-validation: "true"
+    name: aicr-gb200-rail-1
+    namespace: nvidia-network-operator
+spec:
+    deviceType: netdevice
+    isRdma: true
+    linkType: IB
+    mtu: 4000
+    nicSelector:
+        rootDevices:
+            - "0002:03:00.0"
+        vendor: 15b3
+    nodeSelector:
+        example.com/gpu-pool: gb200
+    numVfs: 16
+    priority: 90
+    resourceName: aicr_gb200_rail_1
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovIBNetwork
+metadata:
+    annotations:
+        aicr/disable-wait: "true"
+        aicr/skip-hook-validation: "true"
+    name: aicr-gb200-rail-1
+    namespace: nvidia-network-operator
+spec:
+    ipam: |
+        {"type":"nv-ipam","poolName":"aicr-gb200-rail-1"}
+    linkState: enable
+    networkNamespace: default
+    resourceName: aicr_gb200_rail_1
+---
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: IPPool
+metadata:
+    annotations:
+        aicr/disable-wait: "true"
+        aicr/skip-hook-validation: "true"
+    name: aicr-gb200-rail-2
+    namespace: nvidia-network-operator
+spec:
+    gateway: 10.255.8.1
+    nodeSelector:
+        nodeSelectorTerms:
+            - matchExpressions:
+                - key: example.com/gpu-pool
+                  operator: In
+                  values:
+                    - gb200
+    perNodeBlockSize: 10
+    subnet: 10.255.8.0/22
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovNetworkNodePolicy
+metadata:
+    annotations:
+        aicr/disable-wait: "true"
+        aicr/skip-hook-validation: "true"
+    name: aicr-gb200-rail-2
+    namespace: nvidia-network-operator
+spec:
+    deviceType: netdevice
+    isRdma: true
+    linkType: IB
+    mtu: 4000
+    nicSelector:
+        rootDevices:
+            - "0010:03:00.0"
+        vendor: 15b3
+    nodeSelector:
+        example.com/gpu-pool: gb200
+    numVfs: 16
+    priority: 90
+    resourceName: aicr_gb200_rail_2
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovIBNetwork
+metadata:
+    annotations:
+        aicr/disable-wait: "true"
+        aicr/skip-hook-validation: "true"
+    name: aicr-gb200-rail-2
+    namespace: nvidia-network-operator
+spec:
+    ipam: |
+        {"type":"nv-ipam","poolName":"aicr-gb200-rail-2"}
+    linkState: enable
+    networkNamespace: default
+    resourceName: aicr_gb200_rail_2
+---
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: IPPool
+metadata:
+    annotations:
+        aicr/disable-wait: "true"
+        aicr/skip-hook-validation: "true"
+    name: aicr-gb200-rail-3
+    namespace: nvidia-network-operator
+spec:
+    gateway: 10.255.12.1
+    nodeSelector:
+        nodeSelectorTerms:
+            - matchExpressions:
+                - key: example.com/gpu-pool
+                  operator: In
+                  values:
+                    - gb200
+    perNodeBlockSize: 10
+    subnet: 10.255.12.0/22
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovNetworkNodePolicy
+metadata:
+    annotations:
+        aicr/disable-wait: "true"
+        aicr/skip-hook-validation: "true"
+    name: aicr-gb200-rail-3
+    namespace: nvidia-network-operator
+spec:
+    deviceType: netdevice
+    isRdma: true
+    linkType: IB
+    mtu: 4000
+    nicSelector:
+        rootDevices:
+            - "0012:03:00.0"
+        vendor: 15b3
+    nodeSelector:
+        example.com/gpu-pool: gb200
+    numVfs: 16
+    priority: 90
+    resourceName: aicr_gb200_rail_3
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovIBNetwork
+metadata:
+    annotations:
+        aicr/disable-wait: "true"
+        aicr/skip-hook-validation: "true"
+    name: aicr-gb200-rail-3
+    namespace: nvidia-network-operator
+spec:
+    ipam: |
+        {"type":"nv-ipam","poolName":"aicr-gb200-rail-3"}
+    linkState: enable
+    networkNamespace: default
+    resourceName: aicr_gb200_rail_3

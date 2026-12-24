@@ -1,0 +1,136 @@
+# Generated from ../aicr-config.yaml; do not edit.
+# Regenerate: AICR_UPDATE_GOLDEN=1 go test ./pkg/recipe -run '^TestPoolGenerationGolden$'
+# Generation fixture only; deployment and runtime sharing are unqualified.
+---
+apiVersion: v1
+data:
+    nvidia.conf: options nvidia NVreg_GrdmaPciTopoCheckOverride=1
+kind: ConfigMap
+metadata:
+    labels:
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: gpu-operator-26.7.3
+    name: aicr-gb200-nvidia-kernel-module-params
+    namespace: gpu-operator
+---
+apiVersion: nvidia.com/v1alpha1
+kind: NVIDIADriver
+metadata:
+    annotations:
+        aicr/skip-hook-validation: "true"
+    name: aicr-gb200
+spec:
+    default: false
+    driverType: gpu
+    gdrcopy:
+        enabled: true
+        image: gdrdrv
+        imagePullPolicy: IfNotPresent
+        repository: nvcr.io/nvidia/cloud-native
+        version: v2.6
+    image: driver
+    kernelModuleConfig:
+        name: aicr-gb200-nvidia-kernel-module-params
+    kernelModuleType: auto
+    manager:
+        env: []
+        image: k8s-driver-manager
+        imagePullPolicy: IfNotPresent
+        repository: nvcr.io/nvidia/cloud-native
+        version: v0.12.1
+    nodeSelector:
+        example.com/gpu-pool: gb200
+    rdma:
+        enabled: false
+        useHostMofed: false
+    repository: nvcr.io/nvidia
+    startupProbe:
+        failureThreshold: 120
+        initialDelaySeconds: 60
+        periodSeconds: 10
+        timeoutSeconds: 60
+    tolerations:
+        - effect: NoSchedule
+          key: nvsentinel.dgxc.nvidia.com/external-remediation
+          operator: Exists
+        - effect: NoSchedule
+          key: nvidia.com/gpu
+          operator: Exists
+        - operator: Exists
+    upgradePolicy:
+        autoUpgrade: true
+        drain:
+            deleteEmptyDir: false
+            enable: false
+            force: false
+            timeoutSeconds: 300
+        maxParallelUpgrades: 1
+        maxUnavailable: 25%
+        podDeletion:
+            deleteEmptyDir: false
+            force: false
+            timeoutSeconds: 300
+        waitForCompletion:
+            timeoutSeconds: 0
+    usePrecompiled: false
+    version: 580.173.02
+---
+apiVersion: nvidia.com/v1alpha1
+kind: NVIDIADriver
+metadata:
+    annotations:
+        aicr/skip-hook-validation: "true"
+    name: aicr-gb300
+spec:
+    default: false
+    driverType: gpu
+    gdrcopy:
+        enabled: true
+        image: gdrdrv
+        imagePullPolicy: IfNotPresent
+        repository: nvcr.io/nvidia/cloud-native
+        version: v2.6
+    image: driver
+    kernelModuleType: auto
+    manager:
+        env: []
+        image: k8s-driver-manager
+        imagePullPolicy: IfNotPresent
+        repository: nvcr.io/nvidia/cloud-native
+        version: v0.12.1
+    nodeSelector:
+        example.com/gpu-pool: gb300
+    rdma:
+        enabled: false
+        useHostMofed: false
+    repository: nvcr.io/nvidia
+    startupProbe:
+        failureThreshold: 120
+        initialDelaySeconds: 60
+        periodSeconds: 10
+        timeoutSeconds: 60
+    tolerations:
+        - effect: NoSchedule
+          key: nvsentinel.dgxc.nvidia.com/external-remediation
+          operator: Exists
+        - effect: NoSchedule
+          key: nvidia.com/gpu
+          operator: Exists
+        - operator: Exists
+    upgradePolicy:
+        autoUpgrade: true
+        drain:
+            deleteEmptyDir: false
+            enable: false
+            force: false
+            timeoutSeconds: 300
+        maxParallelUpgrades: 1
+        maxUnavailable: 25%
+        podDeletion:
+            deleteEmptyDir: false
+            force: false
+            timeoutSeconds: 300
+        waitForCompletion:
+            timeoutSeconds: 0
+    usePrecompiled: false
+    version: 595.91.07

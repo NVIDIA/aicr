@@ -417,6 +417,7 @@ type RecipeRequest struct {
 type RecipeResolveOption func(*recipeResolveConfig)
 
 type recipeResolveConfig struct {
+	pools                *recipe.PoolConfiguration
 	profile              string
 	inheritFrom          string
 	inheritMode          *recipe.InheritMode

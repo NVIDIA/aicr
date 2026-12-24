@@ -1,0 +1,61 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Internal composition rules for the opt-in NVKE pool generator.
+# Fields not extracted or explicitly additive must agree across pools.
+components:
+  gpu-operator:
+    supportedVersions: [v26.7.3]
+    # enabled is enforced. maxParallelUpgrades is not consumed by this chart;
+    # the CR upgrade policy comes from its pinned defaults instead.
+    ignoredValues: [driver.enabled, driver.maxParallelUpgrades]
+    driverDefaultsFile: components/gpu-operator/values-nvke-pools.yaml
+    driverValues:
+      driver.version: version
+      driver.kernelModuleType: kernelModuleType
+      driver.kernelModuleConfig: kernelModuleConfig
+      driver.rdma: rdma
+      driver.startupProbe: startupProbe
+      gdrcopy: gdrcopy
+    removeValues: [driver, gdrcopy]
+    sharedValues:
+      driver:
+        enabled: true
+        nvidiaDriverCRD:
+          enabled: true
+          deployDefaultCR: false
+    replaceManifests: true
+    manifestFiles: [components/gpu-operator/manifests/nvke-pool-drivers.yaml]
+    poolConfiguration: true
+  nfd:
+    additiveValues: [worker.config.sources]
+  network-operator:
+    sourceManifests: [components/network-operator/manifests/nic-cluster-policy-nvke-gb200.yaml]
+    replaceManifests: true
+    manifestFiles: [components/network-operator/manifests/nic-cluster-policy-nvke-pools.yaml]
+    poolConfiguration: true
+    requiresRDMA: true
+  rdma-modules:
+    sourceManifests: [components/rdma-modules/manifests/rdma-ulp.yaml]
+    replaceManifests: true
+    manifestFiles: [components/rdma-modules/manifests/nvke-pools.yaml]
+    poolConfiguration: true
+    requiresRDMA: true
+    healthCheckSkip: true
+  sriov-ib-networks:
+    sourceManifests: [components/sriov-ib-networks/manifests/nvke-gb200.yaml]
+    replaceManifests: true
+    manifestFiles: [components/sriov-ib-networks/manifests/nvke-pools.yaml]
+    poolConfiguration: true
+    requiresRDMA: true

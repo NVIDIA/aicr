@@ -1,0 +1,100 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+{{- $configuration := (index .Values "sriov-ib-networks").poolConfiguration }}
+{{- if not $configuration.pools }}{{ fail "sriov-ib-networks requires poolConfiguration" }}{{ end }}
+{{- range $poolIndex, $pool := $configuration.pools }}
+{{- if $pool.rdma }}
+{{- if not $pool.nodeSelector }}{{ fail "RDMA pool requires nodeSelector" }}{{ end }}
+{{- if not $pool.rdma.rails }}{{ fail "RDMA pool requires at least one rail" }}{{ end }}
+{{- range $i, $rail := $pool.rdma.rails }}
+{{- if or (not $rail.name) (not $rail.rootDevices) (not $rail.subnet) (not $rail.gateway) }}{{ fail "rail requires name, rootDevices, subnet and gateway" }}{{ end }}
+{{- range $j, $other := $pool.rdma.rails }}
+{{- if and (lt $j $i) (eq $rail.name $other.name) }}{{ fail "duplicate rail name in pool" }}{{ end }}
+{{- end }}
+{{- $name := printf "%s-%s" $pool.name $rail.name }}
+{{- $resource := replace "-" "_" $name }}
+{{- range $otherPoolIndex, $otherPool := $configuration.pools }}
+{{- if $otherPool.rdma }}
+{{- range $otherRailIndex, $otherRail := $otherPool.rdma.rails }}
+{{- if or (lt $otherPoolIndex $poolIndex) (and (eq $otherPoolIndex $poolIndex) (lt $otherRailIndex $i)) }}
+{{- $otherName := printf "%s-%s" $otherPool.name $otherRail.name }}
+{{- if or (eq $name $otherName) (eq $resource (replace "-" "_" $otherName)) }}{{ fail "duplicate generated rail identity across pools" }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+---
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: IPPool
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+spec:
+  subnet: {{ $rail.subnet | quote }}
+  gateway: {{ $rail.gateway | quote }}
+  perNodeBlockSize: {{ default 10 $rail.perNodeBlockSize }}
+  nodeSelector:
+    nodeSelectorTerms:
+      - matchExpressions:
+          {{- range $key, $value := $pool.nodeSelector }}
+          - key: {{ $key | quote }}
+            operator: In
+            values:
+              - {{ $value | quote }}
+          {{- end }}
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovNetworkNodePolicy
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+spec:
+  deviceType: netdevice
+  mtu: {{ default 4000 $rail.mtu }}
+  nodeSelector:
+    {{- toYaml $pool.nodeSelector | nindent 4 }}
+  nicSelector:
+    vendor: "15b3"
+    rootDevices:
+      {{- toYaml $rail.rootDevices | nindent 6 }}
+  linkType: IB
+  isRdma: true
+  numVfs: {{ default 16 $rail.numVfs }}
+  priority: 90
+  resourceName: {{ $resource | quote }}
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovIBNetwork
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+spec:
+  ipam: |
+    {"type":"nv-ipam","poolName":{{ $name | quote }}}
+  resourceName: {{ $resource | quote }}
+  linkState: enable
+  networkNamespace: {{ default "default" $pool.rdma.networkNamespace | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
