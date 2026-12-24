@@ -26,11 +26,12 @@ import (
 	v1 "aicr.run/pkg/validator/v1"
 )
 
-// stampLine is the result-contract stamp validators.Run prints, carrying nonce.
-func stampLine(t *testing.T, nonce string) string {
+// stampLine is the result-contract stamp validators.Run prints, carrying schema
+// and nonce.
+func stampLine(t *testing.T, schema, nonce string) string {
 	t.Helper()
 	data, err := json.Marshal(map[string]string{
-		ctrf.ExtraKeyResultSchema: ctrf.ResultSchemaVersion,
+		ctrf.ExtraKeyResultSchema: schema,
 		ctrf.ExtraKeyInputVersion: strconv.Itoa(v1.ValidationInputVersion),
 		ctrf.ExtraKeyResultNonce:  nonce,
 	})
@@ -43,18 +44,33 @@ func stampLine(t *testing.T, nonce string) string {
 // TestExtractResultExit2Reasons covers ADR-034's crash classification: an exit
 // 2 with no termination message is a crash when the result carries the
 // runner's stamp, and unattributed when it does not; a deliberate skip, which
-// always writes a termination message, keeps the check's own reason.
+// always writes a termination message, keeps the check's own reason. Only a
+// stamp of a schema that TrustsReportedImages accepts, carrying the Job's own
+// nonce, is the runner's.
 func TestExtractResultExit2Reasons(t *testing.T) {
 	const checkReason = ctrf.ExtraLinePrefix + `{"skipReason":"no-gpu-nodes"}`
+	current := func(t *testing.T, nonce string) string { return stampLine(t, ctrf.ResultSchemaVersion, nonce) }
 	tests := []struct {
-		name        string
-		stamped     bool
+		name string
+		// stamp prints the line ahead of the check's output, given the Job's
+		// nonce; nil prints none.
+		stamp       func(t *testing.T, nonce string) string
 		termination string
 		want        string
 	}{
-		{"stamped, no termination message", true, "", ctrf.SkipReasonCrashed},
-		{"unstamped, no termination message", false, "", ctrf.SkipReasonUnattributed},
-		{"deliberate skip", true, "no GPU nodes", "no-gpu-nodes"},
+		{"stamped, no termination message", current, "", ctrf.SkipReasonCrashed},
+		{"unstamped, no termination message", nil, "", ctrf.SkipReasonUnattributed},
+		{
+			"stamp with a foreign nonce",
+			func(t *testing.T, _ string) string { return stampLine(t, ctrf.ResultSchemaVersion, "foreign-nonce") },
+			"", ctrf.SkipReasonUnattributed,
+		},
+		{
+			"schema-1 stamp",
+			func(t *testing.T, nonce string) string { return stampLine(t, "1", nonce) },
+			"", ctrf.SkipReasonUnattributed,
+		},
+		{"deliberate skip", current, "no GPU nodes", "no-gpu-nodes"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -62,8 +78,8 @@ func TestExtractResultExit2Reasons(t *testing.T) {
 			logs := scriptedLogs()
 			d := deployTestJobWithLogs(t, ns, testEntry(), logs)
 			out := checkReason
-			if tt.stamped {
-				out = stampLine(t, d.resultNonce) + "\n" + checkReason
+			if tt.stamp != nil {
+				out = tt.stamp(t, d.resultNonce) + "\n" + checkReason
 			}
 			logs.responses = []logResponse{{logs: out}}
 			createPodForJob(t, ns, d.JobName(), corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
