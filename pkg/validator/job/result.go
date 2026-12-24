@@ -165,31 +165,77 @@ func (d *Deployer) captureValidatorOutput(ctx context.Context, podName string, r
 	case logErr != nil:
 		slog.Warn("failed to capture pod logs", "pod", podName, "error", logErr)
 	case logs != "":
-		var s sentinels
-		s, result.Stdout = processValidatorLogs(logs)
-		result.Extra, result.RuntimeProvenance = s.extra, s.prov
-		if !ctrf.TrustsReportedImages(s.schema) || d.resultNonce == "" || s.nonce != d.resultNonce {
-			if len(s.images) > 0 || s.platform != "" {
-				// Quoted and capped, since an unstamped log can take the
-				// stamp from relayed text.
-				slog.Warn("ignoring image and platform lines without the runner's result stamp",
-					"pod", podName, "resultSchema", strconv.Quote(s.schema[:min(len(s.schema), defaults.ValidatorMaxStdoutLineLength)]),
-					"nonceMatches", d.resultNonce != "" && s.nonce == d.resultNonce)
-			}
-			s.images, s.platform, s.inputVersion = nil, "", ""
-		}
-		result.InputVersion = parseInputVersion(s.inputVersion)
-		if len(result.Images) == 1 {
-			result.Images[0].Platform = s.platform
-		}
-		reported := s.images
-		if room := max(defaults.ValidatorMaxImageRecords-len(result.Images), 0); len(reported) > room {
-			slog.Warn("dropping validator image records over the cap",
-				"pod", podName, "dropped", len(reported)-room, "cap", defaults.ValidatorMaxImageRecords)
-			reported = reported[:room]
-		}
-		result.Images = append(result.Images, reported...)
+		d.applyLogSentinels(result, logs, podName)
 	}
+}
+
+// applyLogSentinels folds the sentinel payloads of logs into result and
+// records on d whether the logs carried the Job's result stamp. Split from
+// captureValidatorOutput so the trust rules below can be exercised against a
+// log the orchestrator never had to fetch.
+func (d *Deployer) applyLogSentinels(result *ctrf.ValidatorResult, logs, podName string) {
+	var s sentinels
+	s, result.Stdout = processValidatorLogs(logs, d.resultNonce)
+	result.Extra, result.RuntimeProvenance = s.extra, s.prov
+	// The nonce alone, deliberately: it is the half of the stamp that
+	// reaches the validator container and nothing outside it, while the
+	// resultSchema value is just text any relayed output could carry.
+	// It is not a secret from the container's own children (see
+	// ClassifyExecution), only from everything beyond the pod. Image and
+	// platform lines want both, because the schema also says the runner's
+	// contract is new enough to have meant them; execution means only
+	// "this container wrote this".
+	d.sawResultStamp = d.resultNonce != "" && s.nonce == d.resultNonce
+	// The scale record is nonce-gated on its OWN line, not on the stamp:
+	// the stamp is written once before the check runs, while a scale
+	// line can be relayed from any process the check starts, and the
+	// last one wins. parseSentinels has already dropped every line whose
+	// nonce is not the Job's, so what survives here the container wrote.
+	result.Scale = s.scale
+	if !ctrf.TrustsReportedImages(s.schema) || d.resultNonce == "" || s.nonce != d.resultNonce {
+		if len(s.images) > 0 || s.platform != "" {
+			// Quoted and capped, since an unstamped log can take the
+			// stamp from relayed text.
+			slog.Warn("ignoring image and platform lines without the runner's result stamp",
+				"pod", podName, "resultSchema", strconv.Quote(s.schema[:min(len(s.schema), defaults.ValidatorMaxStdoutLineLength)]),
+				"nonceMatches", d.resultNonce != "" && s.nonce == d.resultNonce)
+		}
+		s.images, s.platform, s.inputVersion = nil, "", ""
+	}
+	result.InputVersion = parseInputVersion(s.inputVersion)
+	if len(result.Images) == 1 {
+		result.Images[0].Platform = s.platform
+	}
+	reported := s.images
+	if room := max(defaults.ValidatorMaxImageRecords-len(result.Images), 0); len(reported) > room {
+		slog.Warn("dropping validator image records over the cap",
+			"pod", podName, "dropped", len(reported)-room, "cap", defaults.ValidatorMaxImageRecords)
+		reported = reported[:room]
+	}
+	result.Images = append(result.Images, reported...)
+}
+
+// observationFor returns the execution observation as the given wait cause
+// leaves it standing.
+//
+// An interrupted run is reported as discontinuous however whole the
+// observation looked: the operator ended it, so the window it covers is not
+// the Job's lifetime but however much of it had elapsed, and a pod that had
+// not started yet may simply have been seconds away. Continuity is what
+// licenses the never-started claim, so without this a Ctrl-C two seconds in
+// renders "canceled: validation run was interrupted ... (execution
+// never-started)" — the orchestrator blaming the cluster for a run it
+// stopped itself.
+//
+// A deadline expiry is NOT interrupted in this sense: the orchestrator
+// waited exactly as long as it promised to, so a pod that never started in
+// that window never started.
+func (d *Deployer) observationFor(waitCause error) pod.JobExecution {
+	obs := d.execution
+	if isCanceledCause(waitCause) {
+		obs.Continuous = false
+	}
+	return obs
 }
 
 // parseInputVersion returns the ValidationInput version a stamp reports, and
@@ -431,6 +477,7 @@ func (d *Deployer) jobFailedCondition(ctx context.Context) (*batchv1.Job, batchv
 
 var sentinelPrefixes = []string{
 	ctrf.ExtraLinePrefix, ctrf.ProvenanceLinePrefix, ctrf.ImageLinePrefix, ctrf.PlatformLinePrefix,
+	ctrf.ScaleLinePrefix,
 }
 
 // sentinels holds the payloads parseSentinels reads from a validator's
@@ -454,6 +501,12 @@ type sentinels struct {
 	inputVersion string
 	// prov is the last provenance record carrying both digests, or nil.
 	prov *ctrf.RuntimeProvenance
+	// scale is the last scale record that parsed, sanitized, or nil. It is
+	// credited only when scaleNonce is the Job's own nonce.
+	scale *ctrf.ScaleResult
+	// scaleNonce is the nonce that same line claimed. Empty when no scale
+	// line parsed.
+	scaleNonce string
 	// images holds, in order, every record that passes ctrf.PodImage.Valid.
 	images []ctrf.PodImage
 	// platform is the platform the validator's platform lines agree on (see
@@ -465,8 +518,8 @@ type sentinels struct {
 // and the remaining lines as stdout, tail-truncated and length-capped for
 // display. Sentinels are parsed from the full logs before truncation, so one
 // emitted after more than ValidatorMaxStdoutLines of output survives.
-func processValidatorLogs(logs string) (s sentinels, stdout []string) {
-	cleaned, s := parseSentinels(logs)
+func processValidatorLogs(logs, wantNonce string) (s sentinels, stdout []string) {
+	cleaned, s := parseSentinels(logs, wantNonce)
 	stdout = filterStdoutLines(
 		truncateLogLines(cleaned, defaults.ValidatorMaxStdoutLines),
 		defaults.ValidatorMaxStdoutLineLength,
@@ -481,7 +534,8 @@ func processValidatorLogs(logs string) (s sentinels, stdout []string) {
 // ctrf.ExtraKeyResultNonce and ctrf.ExtraKeyInputVersion are read only from
 // the first Extra line that parses, and the last two are dropped from every
 // line.
-func parseSentinels(logs string) (cleaned string, s sentinels) {
+func parseSentinels(logs, wantNonce string) (cleaned string, s sentinels) {
+	scaleDropped := 0
 	if !slices.ContainsFunc(sentinelPrefixes, func(p string) bool { return strings.Contains(logs, p) }) {
 		return logs, sentinels{}
 	}
@@ -540,7 +594,46 @@ func parseSentinels(logs string) (cleaned string, s sentinels) {
 			platforms.Add(payload)
 			continue
 		}
+		if payload, ok := strings.CutPrefix(line, ctrf.ScaleLinePrefix); ok {
+			// Selected by nonce HERE, not after the loop: a line that does
+			// not carry the Job's nonce must not displace one that does.
+			// Checking only the last line's nonce would let any process
+			// whose output a check relays delete the record by printing a
+			// well-formed line of its own — a denial channel needing no
+			// knowledge of the nonce at all.
+			// Warn on the first drop only, and count the rest for one
+			// summary below: the number of these lines is the pod's to
+			// choose, and a check that relays thousands must not put
+			// thousands of lines through the operator's log.
+			parsed, nonce, ok := parseScaleSentinel(payload, scaleDropped == 0)
+			switch {
+			case ok && wantNonce != "" && nonce == wantNonce:
+				// Credited here, sanitized after the loop. The pod knows its
+				// own nonce, so it chooses how many lines reach this arm;
+				// sanitizing each one would put the clamp's warnings through
+				// the operator's log once per line, which is the volume the
+				// drop path below is careful not to allow.
+				s.scale, s.scaleNonce = parsed, nonce
+			case ok:
+				if scaleDropped == 0 {
+					slog.Warn("ignoring scale record without the Job's result nonce")
+				}
+				scaleDropped++
+			default:
+				scaleDropped++
+			}
+			continue
+		}
 		kept = append(kept, line)
+	}
+	if scaleDropped > 1 {
+		slog.Warn("dropped further uncreditable scale sentinels", "total", scaleDropped)
+	}
+	// Sanitized once, over the last line the Job credited: what the clamp
+	// drops it reports, and it reports it for one record however many the
+	// pod printed.
+	if s.scale != nil {
+		s.scale = sanitizeScaleResult(s.scale)
 	}
 	s.platform = platforms.Platform()
 	if s.schema != "" {
@@ -567,7 +660,22 @@ func parseSentinels(logs string) (cleaned string, s sentinels) {
 // treated as a timeout for backward compatibility. When no pod can be read,
 // the message says the pod never reached running state only if the lookup
 // confirmed none exists; a failed lookup is reported as such.
+// When Config.ObserveExecution is set, a bounded " (execution ...)" suffix is
+// appended naming what the orchestrator established about whether the
+// container ever ran. The wording the paragraphs above pin is unchanged — the
+// suffix only follows it — and nothing is appended for a run that did not ask
+// for the observation.
 func (d *Deployer) HandleTimeout(ctx context.Context, waitCause error) *ctrf.ValidatorResult {
+	result := d.handleTimeout(ctx, waitCause)
+	if d.config.ObserveExecution {
+		obs := d.observationFor(waitCause)
+		result.TerminationMsg = appendExecution(result.TerminationMsg,
+			ClassifyExecution(d.sawResultStamp, obs), obs)
+	}
+	return result
+}
+
+func (d *Deployer) handleTimeout(ctx context.Context, waitCause error) *ctrf.ValidatorResult {
 	result := d.newResult()
 
 	// Try to find the pod

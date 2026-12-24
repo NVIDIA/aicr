@@ -280,8 +280,8 @@ func parseOCIPURLName(identifier string) (string, bool) {
 // normalizeProductName folds the `aicr-` repository-name prefix so the two
 // aliases for one image compare equal. It is applied to both sides, so the
 // released image set stays unambiguous: aicr, aicrd, aiperf-bench,
-// conformance, deployment, performance, and aicr-gate (folding to `gate`) all
-// normalize to distinct names.
+// conformance, deployment, performance, scale, and aicr-gate (folding to
+// `gate`) all normalize to distinct names.
 func normalizeProductName(name string) string {
 	return strings.TrimPrefix(name, aicrPURLPrefix)
 }

@@ -16,6 +16,8 @@ package validator
 
 import (
 	"bytes"
+	"context"
+	stderrors "errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -26,6 +28,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
@@ -44,6 +47,48 @@ const scaleCatalogYAML = `validators:
     timeout: 1m
 scale:
   - name: ok
+    timeout: 30m
+    runner: {type: kube-burner}
+    workload:
+      components: [alpha]
+    disruptiveActions: []
+  - name: observes-ghost
+    timeout: 30m
+    runner: {type: kube-burner}
+    workload:
+      components: [alpha]
+    disruptiveActions: []
+    observations:
+      - name: ghost-pods
+        kind: podLifecycle
+        componentRef: ghost
+  - name: observes-nons
+    timeout: 30m
+    runner: {type: kube-burner}
+    workload:
+      components: [alpha]
+    disruptiveActions: []
+    observations:
+      - name: nons-pods
+        kind: podLifecycle
+        componentRef: nons
+  - name: observes-alpha
+    timeout: 30m
+    runner: {type: kube-burner}
+    workload:
+      components: [alpha]
+    disruptiveActions: []
+    observations:
+      - name: alpha-pods
+        kind: podLifecycle
+        componentRef: alpha
+  - name: c-174
+    timeout: 30m
+    runner: {type: kube-burner}
+    workload:
+      components: [alpha]
+    disruptiveActions: []
+  - name: c-326
     timeout: 30m
     runner: {type: kube-burner}
     workload:
@@ -77,11 +122,110 @@ scale:
     timeout: 5m
     runner: {type: kube-burner}
     disruptiveActions: []
+  - name: unknown-runner
+    timeout: 30m
+    runner: {type: locust}
+    disruptiveActions: []
+  - name: needs-snapshot
+    timeout: 30m
+    runner: {type: kube-burner}
+    disruptiveActions: []
+    prerequisites:
+      - kind: snapshot
+  - name: needs-alpha-ready
+    timeout: 30m
+    runner: {type: kube-burner}
+    disruptiveActions: []
+    prerequisites:
+      - kind: componentReady
+        componentRef: alpha
+  - name: needs-absent-ready
+    timeout: 30m
+    runner: {type: kube-burner}
+    disruptiveActions: []
+    prerequisites:
+      - kind: componentReady
+        componentRef: absent
+  - name: needs-nons-ready
+    timeout: 30m
+    runner: {type: kube-burner}
+    disruptiveActions: []
+    prerequisites:
+      - kind: componentReady
+        componentRef: nons
+  - name: restarts-alpha
+    timeout: 30m
+    runner: {type: kube-burner}
+    observationWindow: 2m
+    disruptiveActions:
+      - operation: restart
+        target: component:alpha/Deployment/alpha-controller
+  - name: restarts-absent
+    timeout: 30m
+    runner: {type: kube-burner}
+    observationWindow: 2m
+    disruptiveActions:
+      - operation: restart
+        target: component:absent/Deployment/x
+  - name: restarts-disabled
+    timeout: 30m
+    runner: {type: kube-burner}
+    observationWindow: 2m
+    disruptiveActions:
+      - operation: restart
+        target: component:off/Deployment/x
+  - name: restarts-unresolved-namespace
+    timeout: 30m
+    runner: {type: kube-burner}
+    observationWindow: 2m
+    disruptiveActions:
+      - operation: restart
+        target: component:nons/Deployment/x
+  - name: config-ref
+    timeout: 30m
+    runner: {type: kube-burner, configRef: scale/runner.yaml}
+    disruptiveActions: []
+  - name: config-ref-absent
+    timeout: 30m
+    runner: {type: kube-burner, configRef: scale/missing.yaml}
+    disruptiveActions: []
+  - name: config-ref-oversized
+    timeout: 30m
+    runner: {type: kube-burner, configRef: scale/huge.yaml}
+    disruptiveActions: []
 `
+
+// scaleRunnerConfig is the content scale/runner.yaml serves; the digest binds
+// it, not the path.
+const scaleRunnerConfig = "qps: 20\nburst: 20\n"
+
+// scaleOversizedLoadEntryYAML is a scale entry made oversized by its own
+// inline load rather than by a referenced file. It is the only way into the
+// per-scenario definition-size bound in resolveScaleScenario: a configRef
+// large enough trips readRunnerConfig's own bound first, and several
+// individually-fitting scenarios trip the aggregate bound instead. The blob is
+// generated here because a megabyte of literal YAML does not belong in the
+// fixture above.
+func scaleOversizedLoadEntryYAML() string {
+	return "  - name: load-oversized\n" +
+		"    timeout: 30m\n" +
+		"    runner: {type: kube-burner}\n" +
+		"    disruptiveActions: []\n" +
+		"    load:\n" +
+		"      blob: " + strings.Repeat("x", defaults.ConfigMapMaxBytes+1) + "\n"
+}
+
+func scaleDataFiles() map[string][]byte {
+	return map[string][]byte{
+		"validators/catalog.yaml": []byte(scaleCatalogYAML),
+		"scale/runner.yaml":       []byte(scaleRunnerConfig),
+		"scale/huge.yaml":         bytes.Repeat([]byte("y"), defaults.ConfigMapMaxBytes+1),
+	}
+}
 
 func scaleValidator(t *testing.T, opts ...Option) *Validator {
 	t.Helper()
-	dp := providertest.NewMap(map[string][]byte{"validators/catalog.yaml": []byte(scaleCatalogYAML)})
+	dp := providertest.NewMap(scaleDataFiles())
 	return New(append([]Option{WithDataProvider(dp), WithVersion("test")}, opts...)...)
 }
 
@@ -89,8 +233,9 @@ func scaleRecipeInput(checks ...string) *v1.ValidationInput {
 	in := v1.NewValidationInput()
 	in.Config.Scale = &recipe.ScalePhase{Checks: checks}
 	in.ComponentRefs = []recipe.ComponentRef{
-		{Name: "alpha"},
-		{Name: "off", Overrides: map[string]any{"enabled": false}},
+		{Name: "alpha", Namespace: "alpha-ns"},
+		{Name: "off", Namespace: "off-ns", Overrides: map[string]any{"enabled": false}},
+		{Name: "nons"},
 	}
 	return in
 }
@@ -111,11 +256,42 @@ func TestPreflightScale(t *testing.T) {
 		{"unknown check", scaleRecipeInput("typo"), nil, `"typo" matches no scale entry`},
 		{"check of another phase", scaleRecipeInput("dep-check"), nil, "found under phase: deployment"},
 		{"duplicate check", scaleRecipeInput("ok", "ok"), nil, "declared more than once"},
+		{"observation on a component the recipe lacks", scaleRecipeInput("observes-ghost"), nil,
+			`observations[0] observes component "ghost" which is not in the recipe's componentRefs`},
+		{"observation on a component with no namespace", scaleRecipeInput("observes-nons"), nil,
+			`observations[0] observes component "nons" which has no resolved namespace`},
+		{"observation on a resolved component", scaleRecipeInput("observes-alpha"), nil, ""},
+		// c-174 and c-326 are a real sha256 4-hex collision: selected
+		// together they derive one load namespace, so one scenario's load
+		// would be created into the other's and deleted under it mid-run.
+		{"checks whose load namespaces collide", scaleRecipeInput("c-174", "c-326"), nil,
+			"derive the same load namespace"},
+		{"either colliding check alone", scaleRecipeInput("c-174"), nil, ""},
 		{"component missing from the recipe", scaleRecipeInput("needs-missing"), nil, `component "absent" which is not in the recipe`},
 		{"component disabled", scaleRecipeInput("needs-disabled"), nil, `component "off" which is disabled`},
 		{"envelope reaches the operation budget", scaleRecipeInput("over-65m55s"), nil, "strictly below the operation budget"},
 		{"timeout that overflows the envelope sum", scaleRecipeInput("overflow-2562047h40m"), nil, "strictly below the operation budget"},
 		{"skip list", scaleRecipeInput("ok"), []Option{WithSkipChecks("ok")}, "skipChecks is not supported"},
+		{"runner this build does not ship", scaleRecipeInput("unknown-runner"), nil,
+			`no runner for type "locust" in this build`},
+		{"snapshot prerequisite", scaleRecipeInput("needs-snapshot"), nil, "issues/3253"},
+		{"satisfiable prerequisite", scaleRecipeInput("needs-alpha-ready"), nil, ""},
+		{"prerequisite on a component the recipe lacks", scaleRecipeInput("needs-absent-ready"), nil,
+			`componentReady prerequisite on component "absent" which is not in the recipe`},
+		{"prerequisite on a component with no resolved namespace", scaleRecipeInput("needs-nons-ready"), nil,
+			`componentReady prerequisite on component "nons" which has no resolved namespace`},
+		{"resolvable disruptive target", scaleRecipeInput("restarts-alpha"), nil, ""},
+		{"target component missing from the recipe", scaleRecipeInput("restarts-absent"), nil,
+			`disruptiveActions[0] targets component "absent" which is not in the recipe`},
+		{"target component disabled", scaleRecipeInput("restarts-disabled"), nil,
+			`disruptiveActions[0] targets component "off" which is disabled`},
+		{"target component without a namespace", scaleRecipeInput("restarts-unresolved-namespace"), nil,
+			"has no resolved namespace"},
+		{"runner config read from the data directory", scaleRecipeInput("config-ref"), nil, ""},
+		{"runner config that is not in the data directory", scaleRecipeInput("config-ref-absent"), nil,
+			`runner.configRef "scale/missing.yaml" could not be read`},
+		{"oversized runner config", scaleRecipeInput("config-ref-oversized"), nil,
+			"above the 1048576-byte ConfigMap limit"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -148,7 +324,7 @@ func TestPreflightScale(t *testing.T) {
 
 	t.Run("a programmatic catalog is held to the entry rules", func(t *testing.T) {
 		cat := &v1.ValidatorCatalog{Scale: []v1.ScaleEntry{{Name: "bad", Timeout: time.Minute, Runner: v1.ScaleRunner{Type: "x"}}}}
-		err := scaleValidator(t).preflightScale(cat, scaleRecipeInput("bad"))
+		_, err := scaleValidator(t).resolveScaleScenarios(t.Context(), cat, scaleRecipeInput("bad"))
 		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "disruptiveActions is required")
 	})
 }
@@ -352,4 +528,305 @@ func TestWarnPhasesAgainstRecipeCountsScale(t *testing.T) {
 			}
 		})
 	}
+}
+
+// captureInfoLogs runs fn with the default logger replaced by an Info-level
+// text handler and returns everything it wrote.
+func captureInfoLogs(t *testing.T, fn func()) string {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	fn()
+	return buf.String()
+}
+
+// TestPreflightScalePrintsResolvedActionsAndDigest pins the ADR-033 rule that
+// an operator sees what a scenario will write before any Job exists: the
+// namespace, kind and name an action resolves to, not the raw target string.
+func TestScaleRunPrintsResolvedActionsAndDigest(t *testing.T) {
+	logs := captureInfoLogs(t, func() {
+		_, err := scaleValidator(t).ValidatePhases(t.Context(), []Phase{PhaseScale}, scaleRecipeInput("restarts-alpha"), nil)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "scale phase runner is not available")
+	})
+	for _, want := range []string{
+		"scale scenario selected",
+		"check=restarts-alpha",
+		"definitionDigest=sha256:",
+		"runner=kube-burner",
+		"interpretationVersion=1",
+		"scale scenario disruptive action",
+		"operation=restart",
+		"namespace=alpha-ns",
+		"kind=Deployment",
+		"name=alpha-controller",
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("run log lacks %q; log:\n%s", want, logs)
+		}
+	}
+}
+
+// TestScaleRunReportsTheAbsenceOfActions keeps "declares none" from being
+// reported as silence, which is indistinguishable from a scenario whose
+// actions were never printed.
+func TestScaleRunReportsTheAbsenceOfActions(t *testing.T) {
+	logs := captureInfoLogs(t, func() {
+		v := scaleValidator(t, WithNoCluster(true))
+		if _, err := v.ValidatePhases(t.Context(), []Phase{PhaseScale}, scaleRecipeInput("ok"), nil); err != nil {
+			t.Fatalf("ValidatePhases() = %v", err)
+		}
+	})
+	if !strings.Contains(logs, "scale scenario declares no disruptive actions") {
+		t.Errorf("run log lacks the no-actions line; log:\n%s", logs)
+	}
+	if strings.Contains(logs, "scale scenario disruptive action") {
+		t.Errorf("run logged an action for a scenario that declares none; log:\n%s", logs)
+	}
+}
+
+// TestScaleRunPrintsNothingForARejectedScenario keeps a scenario that failed
+// the contract from being announced as selected: a printed block is a
+// statement that the run intends to perform those writes.
+func TestScaleRunPrintsNothingForARejectedScenario(t *testing.T) {
+	logs := captureInfoLogs(t, func() {
+		_, err := scaleValidator(t).ValidatePhases(
+			t.Context(), []Phase{PhaseScale}, scaleRecipeInput("restarts-alpha", "restarts-absent"), nil)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "restarts-absent")
+	})
+	if strings.Contains(logs, "scale scenario selected") {
+		t.Errorf("the run announced a scenario although it was rejected; log:\n%s", logs)
+	}
+}
+
+// TestScaleDigestBindsTheReferencedRunnerConfigContent pins ADR-033's rule
+// that provider-supplied content is bound by its bytes, not by its path: the
+// same configRef over different content is a different definition.
+func TestScaleDigestBindsTheReferencedRunnerConfigContent(t *testing.T) {
+	digestFor := func(t *testing.T, config []byte) string {
+		t.Helper()
+		files := scaleDataFiles()
+		files["scale/runner.yaml"] = config
+		v := New(WithDataProvider(providertest.NewMap(files)), WithVersion("test"), WithNoCluster(true))
+		results, err := v.ValidatePhase(t.Context(), PhaseScale, scaleRecipeInput("config-ref"), nil)
+		if err != nil {
+			t.Fatalf("ValidatePhase() = %v", err)
+		}
+		tests := results.Report.Results.Tests
+		if len(tests) != 1 {
+			t.Fatalf("report lists %d tests, want 1", len(tests))
+		}
+		_, digest, found := strings.Cut(tests[0].Message, "definition digest ")
+		if !found {
+			t.Fatalf("skip message %q carries no definition digest", tests[0].Message)
+		}
+		return strings.TrimSuffix(digest, ")")
+	}
+	first := digestFor(t, []byte(scaleRunnerConfig))
+	if !strings.HasPrefix(first, "sha256:") {
+		t.Fatalf("digest %q is not a sha256 digest", first)
+	}
+	if same := digestFor(t, []byte(scaleRunnerConfig)); same != first {
+		t.Errorf("identical runner config gave %s then %s", first, same)
+	}
+	if changed := digestFor(t, []byte("qps: 21\n")); changed == first {
+		t.Errorf("editing the referenced runner config left the digest at %s", first)
+	}
+}
+
+// TestPreflightScaleRejectsOversizedScenariosBeforeAnyClusterCall is the
+// step-2 ordering rule: an oversized --data entry is rejected before any Job
+// exists, so no cluster call may have been made.
+func TestPreflightScaleRejectsOversizedScenariosBeforeAnyClusterCall(t *testing.T) {
+	cs := fake.NewSimpleClientset()
+	v := scaleValidator(t)
+	v.kubeClientFactory = func(string) (kubernetes.Interface, error) {
+		t.Error("an oversized scale scenario reached cluster client construction")
+		return cs, nil
+	}
+	_, err := v.ValidatePhases(t.Context(), []Phase{PhaseScale}, scaleRecipeInput("config-ref-oversized"), nil)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "ConfigMap limit")
+	if actions := cs.Actions(); len(actions) != 0 {
+		t.Errorf("cluster actions = %v, want none", actions)
+	}
+}
+
+// TestPreflightScaleRejectsScenariosTooLargeInAggregate covers the bound that
+// no single scenario trips: each fits the ConfigMap, together they do not.
+func TestPreflightScaleRejectsScenariosTooLargeInAggregate(t *testing.T) {
+	const half = defaults.ConfigMapMaxBytes/2 + 1
+	files := scaleDataFiles()
+	files["scale/runner.yaml"] = bytes.Repeat([]byte("y"), half)
+	files["scale/runner-b.yaml"] = bytes.Repeat([]byte("z"), half)
+	files["validators/catalog.yaml"] = []byte(scaleCatalogYAML + `  - name: config-ref-b
+    timeout: 30m
+    runner: {type: kube-burner, configRef: scale/runner-b.yaml}
+    disruptiveActions: []
+`)
+	v := New(WithDataProvider(providertest.NewMap(files)), WithVersion("test"), WithNoCluster(true))
+
+	if err := v.PreflightScale(t.Context(), scaleRecipeInput("config-ref")); err != nil {
+		t.Fatalf("one half-sized scenario must be accepted: %v", err)
+	}
+	err := v.PreflightScale(t.Context(), scaleRecipeInput("config-ref", "config-ref-b"))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "ConfigMap limit")
+}
+
+// TestPreflightScaleWarnsThatALiveRunExecutesNothing pins the banner that
+// precedes the plan on the live path. Without it the resolved namespaces and
+// workloads below read as writes about to happen, when the run fails closed
+// on ScaleRunnerAbsent instead.
+func TestScaleRunWarnsThatALiveRunExecutesNothing(t *testing.T) {
+	logs := captureInfoLogs(t, func() {
+		_, err := scaleValidator(t).ValidatePhases(t.Context(), []Phase{PhaseScale}, scaleRecipeInput("restarts-alpha"), nil)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "scale phase runner is not available")
+	})
+	if !strings.Contains(logs, "no scale runner ships in this build") {
+		t.Errorf("live run lacks the runner-absent banner; log:\n%s", logs)
+	}
+	if banner, plan := strings.Index(logs, "no scale runner ships in this build"),
+		strings.Index(logs, "scale scenario selected"); banner > plan {
+		t.Errorf("banner printed after the plan (banner at %d, plan at %d); log:\n%s", banner, plan, logs)
+	}
+}
+
+// TestScaleRunNoClusterOmitsTheRunnerBanner keeps the banner off the path it
+// does not describe: --no-cluster already reports every scenario skipped, so
+// warning that nothing executes would be noise.
+func TestScaleRunNoClusterOmitsTheRunnerBanner(t *testing.T) {
+	logs := captureInfoLogs(t, func() {
+		v := scaleValidator(t, WithNoCluster(true))
+		if _, err := v.ValidatePhases(t.Context(), []Phase{PhaseScale}, scaleRecipeInput("restarts-alpha"), nil); err != nil {
+			t.Fatalf("ValidatePhases() = %v", err)
+		}
+	})
+	if strings.Contains(logs, "no scale runner ships in this build") {
+		t.Errorf("--no-cluster run printed the runner-absent banner; log:\n%s", logs)
+	}
+	if !strings.Contains(logs, "scale scenario selected") {
+		t.Errorf("--no-cluster run did not print the plan; log:\n%s", logs)
+	}
+}
+
+// scaleConfigRefEntry is a well-formed entry whose runner configuration comes
+// from the data directory, for exercising readRunnerConfig on its own.
+func scaleConfigRefEntry() v1.ScaleEntry {
+	return v1.ScaleEntry{
+		Name:              "config-ref",
+		Timeout:           30 * time.Minute,
+		Runner:            v1.ScaleRunner{Type: "kube-burner", ConfigRef: "scale/runner.yaml"},
+		DisruptiveActions: []v1.DisruptiveAction{},
+	}
+}
+
+// TestReadRunnerConfigSeparatesInfrastructureFromAuthoring pins what the two
+// non-contract paths in readRunnerConfig decide: a dead context and an
+// unreadable mount both produce an error rather than a problem string, so an
+// aborted or broken read is never reported to the operator as a recipe defect
+// to edit, and the codes differ so a caller that retries one does not retry
+// the other. Ctrl-C and an expired deadline reach the same message by the same
+// branch but part on code, because only one of them is worth retrying.
+//
+// The sibling ErrCodeTimeout path — readCtx reaching defaults.FileReadTimeout
+// while the parent is still live — is not covered here: it needs the parent to
+// outlive a 30-second inner deadline, which no test can reach without actually
+// waiting it out.
+func TestReadRunnerConfigSeparatesInfrastructureFromAuthoring(t *testing.T) {
+	tests := []struct {
+		name     string
+		readErr  error
+		deadCtx  func(context.Context) context.Context
+		wantCode errors.ErrorCode
+		wantSub  string
+	}{
+		{
+			name:    "caller aborted the run",
+			readErr: stderrors.New("read aborted"),
+			deadCtx: func(ctx context.Context) context.Context {
+				canceled, cancel := context.WithCancel(ctx)
+				cancel()
+				return canceled
+			},
+			wantCode: errors.ErrCodeCanceled,
+			wantSub:  `interrupted while reading runner config "scale/runner.yaml"`,
+		},
+		{
+			name:    "the caller's own deadline had already passed",
+			readErr: stderrors.New("read aborted"),
+			deadCtx: func(ctx context.Context) context.Context {
+				expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+				t.Cleanup(cancel)
+				return expired
+			},
+			wantCode: errors.ErrCodeTimeout,
+			wantSub:  `interrupted while reading runner config "scale/runner.yaml"`,
+		},
+		{
+			name:     "the data directory is unreadable",
+			readErr:  stderrors.New("input/output error"),
+			wantCode: errors.ErrCodeInternal,
+			wantSub:  `failed to read runner config "scale/runner.yaml"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := New(WithDataProvider(&fakeDataProvider{readErr: tt.readErr}), WithVersion("test"))
+			ctx := t.Context()
+			if tt.deadCtx != nil {
+				ctx = tt.deadCtx(ctx)
+			}
+			content, problems, err := v.readRunnerConfig(ctx, scaleConfigRefEntry())
+			errorstest.WantError(t, err, tt.wantCode, tt.wantSub)
+			if content != "" {
+				t.Errorf("content = %q, want none", content)
+			}
+			if len(problems) != 0 {
+				t.Errorf("problems = %v, want none: this is not a contract defect", problems)
+			}
+		})
+	}
+}
+
+// TestResolveScaleScenarioPropagatesADeadContext keeps the classification from
+// being flattened by the caller: resolveScaleScenario aggregates contract
+// defects, and an expired read must leave that aggregation entirely rather
+// than join it as one more problem string the operator would try to edit away.
+func TestResolveScaleScenarioPropagatesADeadContext(t *testing.T) {
+	v := New(WithDataProvider(&fakeDataProvider{readErr: stderrors.New("read aborted")}), WithVersion("test"))
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	_, problems, err := v.resolveScaleScenario(ctx, scaleConfigRefEntry(), map[string]recipe.ComponentRef{})
+	errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
+	if len(problems) != 0 {
+		t.Errorf("problems = %v, want none alongside a propagated error", problems)
+	}
+}
+
+// TestScaleRunOmitsTheBannerForARejectedScenario keeps the banner with the
+// plan it introduces: a rejected contract prints neither.
+func TestScaleRunOmitsTheBannerForARejectedScenario(t *testing.T) {
+	logs := captureInfoLogs(t, func() {
+		_, err := scaleValidator(t).ValidatePhases(
+			t.Context(), []Phase{PhaseScale}, scaleRecipeInput("restarts-alpha", "restarts-absent"), nil)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "restarts-absent")
+	})
+	if strings.Contains(logs, "no scale runner ships in this build") {
+		t.Errorf("a rejected run announced a plan banner; log:\n%s", logs)
+	}
+}
+
+// TestPreflightScaleRejectsAScenarioOversizedByItsInlineLoad reaches the
+// per-scenario definition-size bound, which nothing else can: a configRef
+// large enough trips readRunnerConfig's own bound first, and several
+// individually-fitting scenarios trip the aggregate bound instead. It builds
+// its own catalog so the other subtests do not re-parse a megabyte of YAML.
+func TestPreflightScaleRejectsAScenarioOversizedByItsInlineLoad(t *testing.T) {
+	files := scaleDataFiles()
+	files["validators/catalog.yaml"] = []byte(scaleCatalogYAML + scaleOversizedLoadEntryYAML())
+	v := New(WithDataProvider(providertest.NewMap(files)), WithVersion("test"))
+
+	err := v.PreflightScale(t.Context(), scaleRecipeInput("load-oversized"))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "effective definition is")
 }
