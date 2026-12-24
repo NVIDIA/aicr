@@ -522,7 +522,7 @@ func processValidatorLogs(logs string) (s sentinels, stdout []string) {
 // and skipped without discarding earlier payloads. ctrf.ExtraKeyResultSchema,
 // ctrf.ExtraKeyResultNonce and ctrf.ExtraKeyInputVersion are read only from
 // the first Extra line that parses, and the last two are dropped from every
-// line.
+// line, as is ctrf.ExtraKeyFailReason, which only the orchestrator records.
 func parseSentinels(logs string) (cleaned string, s sentinels) {
 	if !slices.ContainsFunc(sentinelPrefixes, func(p string) bool { return strings.Contains(logs, p) }) {
 		return logs, sentinels{}
@@ -546,6 +546,7 @@ func parseSentinels(logs string) (cleaned string, s sentinels) {
 			delete(parsed, ctrf.ExtraKeyResultSchema)
 			delete(parsed, ctrf.ExtraKeyResultNonce)
 			delete(parsed, ctrf.ExtraKeyInputVersion)
+			delete(parsed, ctrf.ExtraKeyFailReason)
 			if len(parsed) > 0 {
 				if s.extra == nil {
 					s.extra = make(map[string]string, len(parsed))

@@ -17,10 +17,14 @@ package ctrf
 import "strconv"
 
 // TestResult.Extra keys that both ends of the result contract read: the
-// validator images publish them (validators.EmitExtra) and the evidence
-// readers consume them (pkg/evidence/cncf, pkg/evidence/redact). They live
-// here, the one package every side already imports, so the publisher and the
-// readers cannot drift apart; validators re-exports them as ExtraKey*.
+// validator images publish ExtraKeySkipReason, ExtraKeyObservationOnly and
+// ExtraKeyResultSchema (validators.EmitExtra and the runner's stamp), and the
+// evidence readers consume them (pkg/evidence/cncf, pkg/evidence/redact).
+// ExtraKeyFailReason is written only by the orchestrator, which drops it, like
+// ExtraKeyResultNonce and ExtraKeyInputVersion, from what a check prints. They
+// live here, the one package every side already imports, so the publisher and
+// the readers cannot drift apart; validators re-exports the published keys as
+// ExtraKey*.
 const (
 	// ExtraKeySkipReason carries the closed-set code of a skipped result.
 	ExtraKeySkipReason = "skipReason"

@@ -1247,6 +1247,19 @@ func TestParseExtraSentinels(t *testing.T) {
 			wantExtra:   nil,
 		},
 		{
+			// Only the orchestrator records failReason.
+			name:        "printed failReason is dropped",
+			logs:        p + `{"failReason":"deadline-exceeded","nodesTotal":"2"}` + "\nwork",
+			wantCleaned: "work",
+			wantExtra:   map[string]string{"nodesTotal": "2"},
+		},
+		{
+			name:        "printed failReason alone yields nil extra",
+			logs:        "work\n" + p + `{"failReason":"deadline-exceeded"}`,
+			wantCleaned: "work",
+			wantExtra:   nil,
+		},
+		{
 			// Prefix mid-line (not line-initial) is human stdout, never parsed.
 			name:        "prefix mid-line is kept, not stripped",
 			logs:        "note: " + p + "appears mid-line\nreal",
