@@ -907,10 +907,10 @@ func (c *Client) criteriaRegistry(
 // manifests with no error.
 //
 // A nil owner means the RecipeResult did not come from a Client (e.g.,
-// WrapResolved or a struct literal). The bundle, validate, preflight, and
-// evidence methods reject such a result, so the check rejects nil owner as
-// well; MirrorInventory does not call this and accepts an unowned result
-// by design.
+// WrapResolved or a struct literal). The bundle, validate, preflight,
+// CombinedReport and evidence methods reject such a result, so the check
+// rejects nil owner as well; MirrorInventory does not call this and accepts an
+// unowned result by design.
 //
 // The error embeds %p of both pointers; in controller logs that lets an
 // operator distinguish "wrong Client" from "no Client at all" without

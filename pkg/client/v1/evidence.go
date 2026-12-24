@@ -129,13 +129,16 @@ func (c *Client) MergeReports(results []*PhaseResult) *ctrf.Report {
 // set at results.environment.extra.outcome. phases are the phases the run
 // requested, in order; empty means validator.PhaseOrder. A requested phase with
 // no report in results never started. It returns ErrCodeInvalidRequest when rec
-// is nil or unresolved, or when phases names an unknown phase or one twice, or
-// leaves out a phase with a report in results. It leaves the reports in results
-// unmodified.
+// is nil, unresolved or not produced by this Client, or when phases names an
+// unknown phase or one twice, or leaves out a phase with a report in results.
+// It leaves the reports in results unmodified.
 func (c *Client) CombinedReport(rec *RecipeResult, phases []Phase, results []*PhaseResult) (*ctrf.Report, error) {
 	if rec == nil || rec.internal == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"nil or unresolved RecipeResult — call Client.ResolveRecipe to obtain one")
+	}
+	if err := c.assertOwns(rec); err != nil {
+		return nil, err
 	}
 	if len(phases) == 0 {
 		phases = nil // never append into the caller's backing array

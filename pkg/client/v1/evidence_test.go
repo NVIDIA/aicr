@@ -366,7 +366,23 @@ func TestCombinedReportCarriesOutcome(t *testing.T) {
 		}
 	})
 
-	for name, bad := range map[string]*RecipeResult{"nil recipe": nil, "unresolved recipe": {}} {
+	other, err := NewClient(WithRecipeSource(EmbeddedSource()), WithVersion("v-test"))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+	foreign, err := other.ResolveRecipe(t.Context(), RecipeRequest{
+		Service: "eks", Accelerator: "h100", OS: "ubuntu", Intent: "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipe: %v", err)
+	}
+	for name, bad := range map[string]*RecipeResult{
+		"nil recipe":                 nil,
+		"unresolved recipe":          {},
+		"recipe from another Client": foreign,
+		"recipe from no Client":      WrapResolved(rec.Resolved()),
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, err := client.CombinedReport(bad, nil, nil)
