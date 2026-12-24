@@ -624,9 +624,11 @@ and `--system-node-toleration`. See
 **Deprecated in:** v1.6 · **Removed in:** v2.0.0
 
 By default `aicr validate` exits `0` when every phase reports `passed` or
-`skipped`, even if checks were withheld, never ran, or all skipped themselves.
-From v2.0.0, [strict results](validation.md#exit-modes) are the default, and
-such a run exits `8`.
+`skipped`, even if checks were withheld, never ran, all skipped themselves, or
+crashed and were recorded as a skip, or if a result was unexpected or a
+declared check had none. From v2.0.0,
+[strict results](validation.md#exit-modes) are the default, and such a run
+exits `8`.
 
 Through v1.x, a run that exits `0` but would fail strict results logs a warning
 on stderr naming the run verdict and each failing phase. Runs under

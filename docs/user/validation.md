@@ -1939,38 +1939,6 @@ aicr validate \
   --output ctrf.json
 ```
 
-### Exit modes
-
-`aicr validate` decides its exit code in one of two modes. The default reads
-CTRF phase statuses. `--strict-results` (or
-`spec.validate.execution.strictResults: true`) also reads the
-[run outcome](cli-reference.md#run-outcome), and becomes the default in v2.0.0.
-
-| | Default | `--strict-results` |
-|---|---|---|
-| Phase status `failed` or `other` | Fails | Fails |
-| A check withheld with `--skip-check` | Passes | Fails: the phase is `incomplete` |
-| A crash read as a skip (`skipReason: crashed`) | Passes | Fails: the phase is `indeterminate` |
-| Every check of a phase skipped | Passes | Fails |
-| A passed phase with a `missing` check | Passes | Fails: the phase is `indeterminate` |
-
-Under strict results a requested phase fails the run when:
-
-1. its state is `failed`, `indeterminate` or `incomplete` (or is not one the
-   rule knows); or
-2. its state is `skipped` and it has at least one check that applies, meaning
-   a result other than `unexpected` or `not-applicable`; or
-3. any of its checks is `unexpected`.
-
-A phase that declares no checks, or whose checks are all `not-applicable`,
-never fails. A phase with a `withheld` check is `incomplete`, so `--skip-check`
-with `--strict-results` fails the run.
-
-Until you set the mode either way, a run that passes today but would fail
-strict results logs a warning. See
-[Strict results](cli-reference.md#strict-results) for the warning, the rejected
-flag combinations and the exit message.
-
 Exit codes follow Unix conventions and are derived from the CLI's structured
 error codes (see [`pkg/errors/exitcode.go`](https://github.com/NVIDIA/aicr/blob/main/pkg/errors/exitcode.go)):
 
@@ -2067,6 +2035,40 @@ before any phase executes. In `--no-cluster` mode this is the dominant path,
 since all phase checks report `skipped` and readiness is the only inline
 constraint evaluation. `--phase scale` is the exception: it evaluates no
 readiness constraints (see [Scale checks](#scale-checks-preview)).
+
+### Exit modes
+
+`aicr validate` decides its exit code in one of two modes. The default reads
+CTRF phase statuses. `--strict-results` (or
+`spec.validate.execution.strictResults: true`) also reads the
+[run outcome](cli-reference.md#run-outcome), and becomes the default in v2.0.0.
+
+| | Default | `--strict-results` |
+|---|---|---|
+| Phase status `failed` or `other` | Fails | Fails |
+| A check withheld with `--skip-check` | Passes | Fails: the phase is `incomplete` |
+| A crash read as a skip (`skipReason: crashed`) | Passes | Fails: the phase is `indeterminate` |
+| Every check of a phase skipped itself (other than as not-applicable) | Passes | Fails |
+| A passed phase with a `missing` check | Passes | Fails: the phase is `indeterminate` |
+| An `unexpected` check, one the phase does not declare | Passes | Fails |
+
+Under strict results a requested phase fails the run when:
+
+1. its state is `failed`, `indeterminate` or `incomplete` (or is not one the
+   rule knows); or
+2. its state is `skipped` and it has at least one check that applies, meaning
+   a result other than `unexpected` or `not-applicable`; or
+3. any of its checks is `unexpected`.
+
+A phase that declares no checks, or whose checks are all `not-applicable`,
+never fails. A phase with a `withheld` check is `incomplete`, so `--skip-check`
+with `--strict-results` fails the run.
+
+Until you set the mode either way, a run that passes today but would fail
+strict results logs a warning, except under `--no-cluster` or
+`--fail-on-error=false`. See
+[Strict results](cli-reference.md#strict-results) for the warning, the rejected
+flag combinations and the exit message.
 
 ## Troubleshooting
 

@@ -2999,6 +2999,9 @@ extras. So every consumer computes the same outcome from the same report, and
 none keeps its own copy of the rules. Classification never changes a CTRF status
 or an exit code; only [strict results](#strict-results) turns it into a failure.
 
+A list of requested phases is deduped by `validator.UniquePhases`, keeping the
+first occurrence, before it is run or classified.
+
 The classifier is called from:
 
 - `Client.CombinedReport`, which writes the `--output` report;
@@ -3067,9 +3070,6 @@ returns `ok == false`, which callers must not read as a pass.
 both the `--strict-results` exit and the notice printed when the mode is unset,
 so the three cannot disagree. See
 [Exit modes](../user/validation.md#exit-modes) for the user-facing behavior.
-
-A list of requested phases is deduped by `validator.UniquePhases`, keeping the
-first occurrence, before it is run or classified.
 
 ### Orchestrator reason codes
 
