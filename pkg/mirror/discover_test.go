@@ -15,10 +15,16 @@
 package mirror
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1139,9 +1145,10 @@ func TestDiscover_ReadsPastYAMLAliasLimitWithNotice(t *testing.T) {
 		name     string
 		rendered []byte
 		manifest []byte
+		wantPath any
 	}{
 		{name: "in the chart render", rendered: doc},
-		{name: "in a manifest", manifest: doc},
+		{name: "in a manifest", manifest: doc, wantPath: manifestPath},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1149,6 +1156,7 @@ func TestDiscover_ReadsPastYAMLAliasLimitWithNotice(t *testing.T) {
 			previous := warnDeprecated
 			warnDeprecated = func(n deprecation.Notice) { notices = append(notices, n) }
 			t.Cleanup(func() { warnDeprecated = previous })
+			warnings := captureWarnings(t)
 
 			rec, renderer := aliasDiscoveryRecipe(manifestPath, tt.rendered, tt.manifest)
 			list, err := NewLister(WithHelmRenderer(renderer)).Discover(context.Background(), rec)
@@ -1161,7 +1169,64 @@ func TestDiscover_ReadsPastYAMLAliasLimitWithNotice(t *testing.T) {
 			if len(notices) != 1 || notices[0].Subject != aliasLimitNotice.Subject || notices[0].RemovedIn != "v2.0.0" {
 				t.Errorf("notices = %+v, want aliasLimitNotice once", notices)
 			}
+			got := warnings("YAML aliases pass the image walk's limit, reading them in full")
+			if len(got) != 1 || got[0][logKeyComponent] != "app" || got[0]["path"] != tt.wantPath {
+				t.Errorf("warnings = %v, want one naming component app and path %v", got, tt.wantPath)
+			}
 		})
+	}
+}
+
+// captureWarnings sends slog's warnings to a buffer until t ends. The
+// function it returns decodes the warnings logged with message msg.
+func captureWarnings(t *testing.T) func(msg string) []map[string]any {
+	t.Helper()
+	var buf bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return func(msg string) []map[string]any {
+		var records []map[string]any
+		for line := range bytes.Lines(buf.Bytes()) {
+			var record map[string]any
+			if err := json.Unmarshal(line, &record); err != nil {
+				t.Fatalf("decode log line %q: %v", line, err)
+			}
+			if record[slog.MessageKey] == msg {
+				records = append(records, record)
+			}
+		}
+		return records
+	}
+}
+
+// The anchor and release are written by hand, so this checks them against
+// the deprecations.md entry they link to.
+func TestAliasLimitNoticeAnchor(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "deprecations.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	drop := regexp.MustCompile(`[^a-z0-9 _-]`)
+	removal := regexp.MustCompile(`\*\*Removed in:\*\* (\S+)`)
+	removedIn := map[string]string{}
+	slug := ""
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if heading, ok := strings.CutPrefix(line, "### "); ok {
+			slug = strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")
+			removedIn[slug] = ""
+			continue
+		}
+		if m := removal.FindStringSubmatch(line); m != nil && slug != "" && removedIn[slug] == "" {
+			removedIn[slug] = m[1]
+		}
+	}
+	release, ok := removedIn[aliasLimitNotice.Anchor]
+	if !ok {
+		t.Fatalf("no deprecations.md heading has anchor %q", aliasLimitNotice.Anchor)
+	}
+	if aliasLimitNotice.RemovedIn != release {
+		t.Errorf("aliasLimitNotice is removed in %q, but its deprecations.md entry says %q", aliasLimitNotice.RemovedIn, release)
 	}
 }
 
@@ -1184,12 +1249,18 @@ func TestDiscover_StopsReadingPastYAMLAliasLimitWithContext(t *testing.T) {
 			previous := warnDeprecated
 			warnDeprecated = func(deprecation.Notice) { cancel() }
 			t.Cleanup(func() { warnDeprecated = previous })
+			warnings := captureWarnings(t)
 
 			rec, renderer := aliasDiscoveryRecipe(manifestPath, tt.rendered, tt.manifest)
 			_, err := NewLister(WithHelmRenderer(renderer)).Discover(ctx, rec)
 			errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 			if !stderrors.Is(err, context.Canceled) {
 				t.Errorf("Discover() error = %v, want context.Canceled", err)
+			}
+			for _, msg := range []string{"image extraction failed", "manifest image extraction failed"} {
+				if got := warnings(msg); len(got) != 0 {
+					t.Errorf("warned %q on cancellation: %v", msg, got)
+				}
 			}
 		})
 	}

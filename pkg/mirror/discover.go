@@ -353,6 +353,9 @@ func (l *Lister) DiscoverComponent(
 			set, extractErr := bom.ExtractImageSetFromYAML(rendered,
 				warnPastAliasLimit(gctx, logKeyComponent, compRef.Name))
 			if extractErr != nil {
+				if gctx.Err() != nil {
+					return nil, gctx.Err()
+				}
 				if refusal := extractionRefusal(extractErr); refusal != "" {
 					return nil, errors.WrapWithContext(
 						errors.ErrCodeInvalidRequest,
@@ -470,6 +473,9 @@ func extractManifestImages(
 	set, extractErr := bom.ExtractImageSetFromYAML(content,
 		warnPastAliasLimit(ctx, logKeyComponent, compName, "path", mPath))
 	if extractErr != nil {
+		if ctx.Err() != nil {
+			return acc, ctx.Err()
+		}
 		if refusal := extractionRefusal(extractErr); refusal != "" {
 			return acc, errors.WrapWithContext(
 				errors.ErrCodeInvalidRequest,
