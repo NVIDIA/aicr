@@ -1243,13 +1243,41 @@ from `--data`), that each entry declares its disruptive actions, that every
 component it references is present and enabled in the recipe, and that its
 timeout envelope (the timeout plus 9m05s of Job, termination and cleanup
 overhead) stays strictly below the 75-minute operation budget, so the timeout
-must be below 65m55s. A failure is reported as `INVALID_REQUEST`. A recipe that
-passes then stops: a live run
+must be below 65m55s. It also checks, still offline, that the entry names a
+runner this build ships, that every disruptive action resolves to a namespace,
+kind and name through the recipe's `componentRefs`, that any
+`runner.configRef` is a clean relative path whose content can be read — from
+`--data` when one is given, else from the embedded data — and that the
+scenarios together fit the 1 MiB ConfigMap a run transports them in. A
+scenario declaring a `snapshot` prerequisite is rejected:
+capture at scale is blocked on
+[#3253](https://github.com/NVIDIA/aicr/issues/3253), so scale scenarios are
+snapshot-free. A failure is reported as `INVALID_REQUEST`. `--skip-check` is
+rejected outright with `--phase scale`; remove the scenario from
+`validation.scale.checks` instead.
+
+When every selected scenario passes, the run logs one block per scenario
+before any Job could exist; if any scenario is rejected, none is printed, because
+the preflight aggregates every problem and returns before it logs. On a live run
+the blocks are preceded by a warning that no runner ships in
+this build, because the run prints its plan and then fails closed without
+performing any of it. The block itself holds the scenario name, its
+effective-definition digest, the runner and interpretation version, and each
+operation with the namespace, kind and name it would act on (a scenario that
+declares none says so). The declaration describes intended writes without
+restricting them, so read it before running a scenario on a cluster you care
+about. The digest is `sha256:<hex>` over a versioned serialization of the entry, the
+content of any referenced runner config and the resolved targets; editing a
+threshold, operation or target changes it, and so does a later change to what a
+definition contains.
+
+A recipe that passes then stops: a live run
 also exits with `INVALID_REQUEST` (exit code 2), with a message saying the scale
 runner is not available in this build. Retrying does not help, because the
 result does not depend on the cluster. `--no-cluster` reports each selected
 scenario as skipped and exits 0, which is how to check a scale contract in this
-release. The phase never reports a scenario as passed. It does not evaluate
+release, and each skipped scenario carries its definition digest. The phase
+never reports a scenario as passed. It does not evaluate
 readiness constraints either, so a `--no-cluster` exit 0 says nothing about
 readiness; run another phase to check them.
 
@@ -1280,6 +1308,12 @@ It is for a caller that cannot satisfy a check the recipe declares, typically a
 CI lane that deploys only part of the recipe or runs against simulated devices.
 It narrows the **run**, not the recipe: every other consumer of that recipe
 still gets the check, which is why this is not expressed as a recipe edit.
+
+The scale phase does not accept it. `--skip-check` with `--phase scale` is
+rejected with `INVALID_REQUEST` before any cluster contact, because a scale scenario
+is opted into by name and withholding one leaves the phase nothing to narrow;
+remove it from `validation.scale.checks` instead (see
+[Scale checks](#scale-checks-preview)).
 
 Three properties make it a scoping tool rather than a way to hide a failure:
 
