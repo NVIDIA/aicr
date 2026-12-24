@@ -28,6 +28,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/header"
 )
 
 // Helm's storage contract, shared by the drivers that keep release records in
@@ -66,14 +67,17 @@ type releaseID struct {
 // copies every superseded record that keepNewest is about to discard. Exactly
 // one of the two fields is set.
 type storedRecord struct {
-	release      string
-	namespace    string
-	driver       string
-	revision     int
-	object       string
-	confidence   confidence
-	payloadBytes []byte
-	payloadText  string
+	release    string
+	namespace  string
+	driver     string
+	revision   int
+	object     string
+	confidence confidence
+	// componentLabel is the storage object's header.LabelComponent value,
+	// read from its metadata before any payload is decoded.
+	componentLabel string
+	payloadBytes   []byte
+	payloadText    string
 }
 
 // payload returns the record in the form decodeRelease reads, converting a
@@ -385,10 +389,11 @@ func storedRecordFrom(release, object, namespace string, labels map[string]strin
 	}
 
 	return storedRecord{
-		release:   release,
-		namespace: namespace,
-		revision:  revision,
-		object:    object,
+		release:        release,
+		namespace:      namespace,
+		revision:       revision,
+		object:         object,
+		componentLabel: labels[header.LabelComponent],
 	}, nil
 }
 
@@ -472,6 +477,7 @@ func decodeNewest(ctx context.Context, walk *helmWalk) ([]installedRelease, erro
 			ChartVersion:    release.Chart.Metadata.Version,
 			AppVersion:      release.Chart.Metadata.AppVersion,
 			Annotations:     release.Chart.Metadata.Annotations,
+			ComponentLabel:  record.componentLabel,
 		})
 	}
 
