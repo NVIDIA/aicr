@@ -624,8 +624,8 @@ with the Client's version.
 [outcome](../user/cli-reference.md#run-outcome) set at
 `results.environment.extra.outcome`, the combined document `aicr validate`
 writes. It classifies the run against the checks `recipe` declares. `phases`
-are the phases the run requested, in order; empty means deployment, performance
-and conformance, so pass the ones you ran, or the others read as `not-run`. A
+are the phases the run requested, in order; empty means deployment, conformance
+and performance, so pass the ones you ran, or the others read as `not-run`. A
 nil or unresolved recipe fails with `ErrCodeInvalidRequest`. Not in v1.5.0 or
 earlier.
 

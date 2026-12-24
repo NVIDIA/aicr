@@ -1815,8 +1815,8 @@ orchestrator records:
 |--------------|---------|
 | `named-in-skip-checks` | Excluded with `--skip-check` |
 | `fail-fast` | An earlier phase failed under `--fail-fast` |
-| `canceled` | The run was canceled before the check started |
-| `timed-out` | The run timed out before the check started |
+| `canceled` | The run was canceled before the check started, in the phase it was interrupted in; checks in phases never reached are `not-run` with no `reason` |
+| `timed-out` | The run timed out before the check started, in the phase it was interrupted in; checks in phases never reached are `not-run` with no `reason` |
 | `no-cluster` | The run used `--no-cluster` |
 | `crashed` | The validator exited `2` without a termination message: a crash, not a skip |
 | `unattributed` | As `crashed`, but from a result without the runner's stamp, so a crash and a skip cannot be told apart |
@@ -1824,8 +1824,11 @@ orchestrator records:
 A check whose Job outlived its deadline stays `failed`, with
 `extra.failReason: deadline-exceeded`, and is classified `indeterminate`.
 
-With `--emit-attestation`, each bundled `ctrf/<phase>.json` carries the same
-outcome, computed after redaction.
+With `--emit-attestation`, each bundled `ctrf/<phase>.json` carries the run's
+outcome, computed after redaction. A minimal bundle drops a `skipReason` code
+that is not on the redaction allowlist, so a custom validator's own code can
+appear as `reason` in `--output` but not in the bundle. With `--full`, nothing
+is redacted.
 
 **Test Statuses:**
 | Status | Description |

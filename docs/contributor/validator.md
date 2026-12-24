@@ -2999,13 +2999,15 @@ extras. So every consumer computes the same outcome from the same report, and
 none keeps its own copy of the rules. It never changes a CTRF status or an exit
 code.
 
-The classifier runs in three places:
+The classifier is called from:
 
 - `Client.CombinedReport`, which writes the `--output` report;
 - the evidence emitter, after redaction, which stamps the full run outcome on
   each bundled `ctrf/<phase>.json` before it is digested;
 - CNCF aggregation and the corroboration dashboard, which read "observed" from
-  it.
+  it;
+- the SDK facade's CNCF rendering, which refuses a report with a `withheld`
+  check.
 
 The outcome is the `ctrf.Outcome` type at
 `results.environment.extra.outcome`. `outcome.ResultVocabulary` (`1`) versions
@@ -3057,8 +3059,8 @@ as free text. The codes are constants in `pkg/validator/ctrf/extra_keys.go`.
 |--------------|---------------|
 | `skipReason: named-in-skip-checks` | The caller withheld the check with `--skip-check`. It keeps this code under `--fail-fast` and `--no-cluster`. |
 | `skipReason: fail-fast` | An earlier phase failed under `--fail-fast`. |
-| `skipReason: canceled` | The run was canceled before the check started. |
-| `skipReason: timed-out` | The run's deadline passed before the check started. |
+| `skipReason: canceled` | The run was canceled before the check started, in the phase it was interrupted in; checks in phases never reached are `not-run` with no `reason`. |
+| `skipReason: timed-out` | The run's deadline passed before the check started, in the phase it was interrupted in; checks in phases never reached are `not-run` with no `reason`. |
 | `skipReason: no-cluster` | The run used `--no-cluster`. |
 | `skipReason: crashed` | Exit `2` with an empty termination message, from a result carrying the trusted `resultSchema` stamp and the Job's nonce. `validators.Run` writes a message on every deliberate skip, so this is a crash. |
 | `skipReason: unattributed` | Exit `2` with an empty termination message and no such stamp: a crash and a skip look the same. |
