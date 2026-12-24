@@ -314,15 +314,15 @@ jobs:
     # while grype catalogs them (#3249). A 16 GiB ubuntu-24.04 runner runs out
     # of memory and gets killed with a shutdown signal; linux-amd64-cpu16
     # (NVIDIA self-hosted, 61 GiB) holds it in RAM. The NVCRE workload images
-    # (#3511), 5-10 GiB compressed against the NCCL images' 12, take the same
-    # runner.
+    # (#3511), 5-13 GiB compressed against the NCCL images' 12, take the same
+    # runner, except an auth_gated leg, which pulls nothing.
     runs-on: ${{ matrix.large && 'linux-amd64-cpu16' || 'ubuntu-24.04' }}
     needs: [build-ko, docker-manifest]
     # 30, not 15: the NCCL check images take about five minutes on cpu16 but
     # ten or more wherever they get less memory, and a slow registry pull
     # adds to either. Matrix jobs get their own runner, so the larger budget
     # costs nothing for the images that finish in two. The NVCRE PyTorch legs
-    # (8.5-10.3 GiB, close to the NCCL check images, and never timed) set a
+    # (8.5-12.8 GiB, as large as the NCCL check images, and never timed) set a
     # provisional timeout_minutes: 60; the nccl-tests legs (5-6 GiB) keep 30.
     # Change either only from a measured run, keeping headroom for a slow pull.
     timeout-minutes: ${{ matrix.timeout_minutes || 30 }}
@@ -490,19 +490,27 @@ jobs:
           # NVCRE certification workload images (#3511): every image in
           # recipes/components/nvcre/workload-images*.yaml. NVCRE compiles its
           # workload catalog into the manager, so no rendered manifest names
-          # them. Keep these repositories out of the image list above: an
-          # include whose image is listed amends that leg, so two tags of one
-          # repository would collapse into one. Each distinct
-          # repository:tag@digest gets exactly one include-only leg, which sets
-          # name (<repository basename>-<tag without the digest>) to keep the
-          # jobs and result files apart, closure: nvcre (the marker
-          # TestWeeklyScanCoversWorkloadClosures reads) and large: true; the
-          # PyTorch legs also set timeout_minutes: 60 (see timeout-minutes). The
-          # gb300 workloads run on arm64, but grype resolves each digest to
-          # linux/amd64 here, as for every other leg. That test fails if these
-          # drift from the closures: after `make nvcre-closure`, give every
-          # closure image such a leg and remove any leg whose image no closure
-          # records any more.
+          # most of them; the gcp tcpxo-daemon is the exception, also pinned in
+          # the kubeflow-trainer runtime manifest. Keep these repositories out
+          # of the image list above: an include whose image is listed amends
+          # that leg, so two tags of one repository would collapse into one.
+          # Each distinct repository:tag@digest gets exactly one include-only
+          # leg, which sets name (<repository basename>-<tag without the
+          # digest>) to keep the jobs and result files apart, closure: nvcre
+          # (the marker TestWeeklyScanCoversWorkloadClosures reads) and either
+          # large: true or, on a registry the job cannot pull from,
+          # auth_gated: true; the PyTorch legs also set timeout_minutes: 60
+          # (see timeout-minutes). The gb300 workloads run on arm64, but grype
+          # resolves each digest to linux/amd64 here, as for every other leg.
+          # That test fails if these drift from the closures: after
+          # `make nvcre-closure`, give every closure image such a leg and
+          # remove any leg whose image no closure records any more.
+          - image: nvcr.io/nvidia/pytorch
+            name: pytorch-25.06-py3
+            tag: 25.06-py3@sha256:025d9b102b5436d4af8af58f12c6a46b7e5d16f19543b1d2cc4446bf2650b4f1
+            closure: nvcre
+            large: true
+            timeout_minutes: 60
           - image: nvcr.io/nvidia/pytorch
             name: pytorch-25.08-py3
             tag: 25.08-py3@sha256:ace9a848c0ae543317e3c4763b6b4248961c47902625abfe3c77a0fb931c50fb
@@ -525,17 +533,34 @@ jobs:
             tag: cuda13.1.2-efa1.50.0-ofiv1.21.1-ncclv2.31.2-1-testsv2.20.0@sha256:d6e0dfcb291f8c931a7c38420a13667ae0d9b83a32e667a91ec768e96dc4a4bb
             closure: nvcre
             large: true
+          # The gcp closure's tcpxo-daemon is on Google's auth-gated registry
+          # and this workflow holds no Google credentials. auth_gated skips
+          # grype and reports the leg as not scanned rather than incomplete,
+          # so the weekly report is not failed by an image it cannot pull. It
+          # runs nothing large, so it takes the default runner.
+          # TestWeeklyScanCoversWorkloadClosures requires it on that registry
+          # and rejects it elsewhere; once the job can authenticate there,
+          # change that test's authGatedRegistry rule along with this leg.
+          - image: us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev
+            name: tcpgpudmarxd-dev-v1.0.21
+            tag: v1.0.21@sha256:8d9e10fd589a34ab8a0aa64f7e70ad075c8f1c69bea176350f8d211367697e3d
+            closure: nvcre
+            auth_gated: true
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
+      # An auth_gated leg needs neither, so a transient failure in them
+      # cannot stop it from writing its not-scanned record.
       - name: Authenticate to registry
+        if: ${{ !matrix.auth_gated }}
         uses: ./.github/actions/ghcr-login
 
       - name: Load versions
         id: versions
+        if: ${{ !matrix.auth_gated }}
         uses: ./.github/actions/load-versions
 
       # NVSentinel publishes OpenVEX statements for its own images. Read at a
@@ -557,6 +582,7 @@ jobs:
 
       - name: Scan container image
         id: scan
+        if: ${{ !matrix.auth_gated }}
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         with:
           # matrix.tag is set only for images this workflow does not build,
@@ -585,15 +611,21 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
           SCAN_NAME: ${{ matrix.name }}
+          AUTH_GATED: ${{ matrix.auth_gated }}
         run: |
           set -euo pipefail
           JSON_FILE="${{ steps.scan.outputs.json }}"
           # matrix.name, set on every NVCRE leg, replaces the repository
-          # basename: the two pytorch legs share one, as do the two nccl-tests
-          # legs.
+          # basename: the pytorch legs share one, as do the nccl-tests legs.
           SHORT_NAME="${SCAN_NAME:-${IMAGE##*/}}"
           mkdir -p scan-results
           OUT="scan-results/${SHORT_NAME}.txt"
+
+          # tools/vuln-scan-summary reads this exact line as not scanned.
+          if [[ "${AUTH_GATED}" == "true" ]]; then
+            echo "${SHORT_NAME}: not scanned (auth-gated)" | tee "${OUT}"
+            exit 0
+          fi
 
           # grype killed by a signal can leave the scan step green with no
           # output. Fail the leg so the summary reports it as incomplete

@@ -1178,13 +1178,16 @@ if report.FailsRun() {
   reported in its section rather than returned as an error, unless the
   caller's own context ended, which returns `ErrCodeCanceled` or
   `ErrCodeTimeout`.
-- A Helm-sourced cluster read that reports an unstamped ordinary removal
+- A Helm-sourced cluster read that reports an ordinary removal with no
+  stamp and, under the `helm` deployer, no matching component label
   warns once per run through the process `slog` logger, with `components`,
   `reason`, and `remedy` attributes naming the components whose ownership
-  the read cannot establish from a stamp; an Argo CD read never warns.
+  the read cannot establish from a stamp or, under `helm`, AICR's
+  component label on the selected deployed record (a label on a failed,
+  pending or passed-over record does not count); an Argo CD read never warns.
   A removed row carrying `unreadable` or `dual-driver` unproven records
-  is left out of the warning, and nothing logs when no other unstamped
-  removal remains. Absence of a warning does not establish that AICR
+  is left out of the warning, and nothing logs when no other removal that
+  needs a name remains. Absence of a warning does not establish that AICR
   installed the release. There is no report field for that set, so a
   caller whose default handler drops WARN records loses it; treat log
   output as cluster metadata.

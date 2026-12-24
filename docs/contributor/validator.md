@@ -2109,7 +2109,7 @@ re-derives that file also moves the pins. `nccl-cre-all-reduce-bw` is qualified 
 cluster's TCPXO plugin release, and `TestCREQualifiedImagesMatchWorkloadClosure` requires it to stay
 unpinned. `cre-training-goodput` is qualified on `eks` x `h100`, `eks` x `gb300`, `gke` x `h100` and `aks` x `h100` with
 `training/nemotron5-8b`; the `eks` entries pin `pytorch:25.08-py3` by digest from their closures, and the `gke`
-entry stays unpinned because no committed closure covers `gcp`. The `aks` entries pin
+entry stays unpinned for the same reason as its NCCL entry. The `aks` entries pin
 `pytorch:26.01-py3` (NCCL) and `pytorch:25.08-py3` (goodput) from
 `recipes/components/nvcre/workload-images-azure.yaml`, and set `NicResource` so
 the Certification carries `spec.nicResourceName: rdma/hca_shared_devices_a`;
@@ -2130,6 +2130,47 @@ budgets that whole serial path — Certification wait, measurement finalize, the
 teardown — because the Job's `activeDeadlineSeconds` is the catalog timeout plus
 only `ValidatorJobDeadlineHeadroom`, and a pod killed partway through teardown
 leaves the `TrainJob`s holding GPUs with nothing reporting it.
+
+`make nvcre-closure` writes four closures: `workload-images.yaml` (`aws` x
+`h100`), `workload-images-gb300.yaml`, `workload-images-azure.yaml` and
+`workload-images-gcp.yaml`. The gcp one records the images CRE renders for the
+TCPXO plugin release the `gke-nccl-tcpxo` installer pins (v1.0.15); the tool
+takes those images from that release's entry in upstream `pkg/catalog/tcpxo.go`
+at the same commit as the catalog. Like every closure it is a union, so it also
+keeps the images the entries' base blocks name before the gcp override replaces
+them. It takes the auth-gated `tcpxo-daemon` digest from AICR's own runtime
+manifest rather than a registry lookup; no qualification entry pins from it.
+
+The catalog scanner reads only the image forms the catalog uses today: a lone
+literal reference or a single template field, and fails on any other value
+it finds under an image key. An image written in a form it does not recognize
+as one at all could still drop out unnoticed, so the tool runs only on an
+NVCRE version listed in `supportedVersions` in
+`tools/nvcre-closure/supported.go`, at the commit recorded there. After an
+NVCRE bump, `make nvcre-closure` stops and prints the line to add. Before
+adding it, read the catalog changes since the last supported version
+(`git diff <last supported commit> <new commit> -- pkg/catalog` in a full clone
+of NVIDIA/cluster-readiness-engine, since the tool's own clone is shallow and
+temporary; the tool prints both commits), confirm every
+image in a catalog entry is in one of those two forms and that `tcpxo.go`'s
+profile for each plugin release AICR ships names the intended images, and
+update the tool if not. Also add the new version to `nvcreBaseWorkloadImages`
+in `recipes/gke_tcpxo_pairing_test.go` with the images the entries' base
+blocks name, and, if the new `tcpxo.go` changes the NCCL or training image of
+the installer's plugin release, update that release in
+`gkeTCPXOProfileWorkloadImage` there too;
+`TestGKETCPXOClosureHoldsProfileImages` holds the gcp closure to both. Then
+run `make nvcre-closure` again, which now writes the closures, and
+`make bom-docs`, and give every image the regenerated closures record a
+`closure: nvcre` leg in `.github/workflows/vuln-scan-images.yaml`, removing
+legs whose image no closure records any more. The runtime manifest the daemon
+digest comes from is held to a reviewed template shape:
+`gatedPinFiles` in `tools/nvcre-closure/tcpxo.go` and `tcpxoRuntimeShape` in
+`recipes/gke_tcpxo_pairing_test.go` list its template actions, and no text
+inside a template branch and no action may mention an image. Both checks
+guard against honest mistakes and upstream drift that reach CODEOWNERS
+review; neither tries to catch a template written to evade it, which that
+review is for.
 
 A terminal Certification does not mean its measurements are readable. CRE marks
 the Job Succeeded before the final log read, and only a measurement with

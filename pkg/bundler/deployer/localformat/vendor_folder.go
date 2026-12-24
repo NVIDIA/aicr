@@ -158,12 +158,13 @@ func writeVendoredHelmFolder(
 	// is safe.
 	installData := struct {
 		Name                 string
+		Component            string
 		Namespace            string
 		CreateNamespace      bool
 		OwnsCRDs             bool
 		ClusterValuesFile    string
 		RequiredDynamicPaths []string
-	}{c.Name, c.Namespace, true, c.OwnsCRDs, "", c.RequiredDynamicPaths}
+	}{c.Name, c.Name, c.Namespace, true, c.OwnsCRDs, "", c.RequiredDynamicPaths}
 	if err = renderTemplateToFile(localHelmInstallTmpl, installData, folderDir, "install.sh", 0o755); err != nil {
 		return Folder{}, VendorRecord{}, err
 	}
