@@ -566,7 +566,10 @@ when it is one, and warns once per process that v2.0.0 rejects it. Go SDK
 callers see both warnings through `slog`. No identifier is deprecated, so
 `staticcheck` reports nothing. From v2.0.0 the command fails with an
 `INVALID_REQUEST` error instead. An alias inside the node it refers to is not
-part of this change. It crashed the command before, and now fails it.
+part of this change. In a manifest file, or in YAML embedded in a string value,
+it crashed the command before, and now fails it. In a chart template,
+`helm template` refuses the render, so the component's chart images are left
+out with a render warning, as before.
 
 **What to do.** Write out the content a repeated alias stands for. Splitting
 a chart render or manifest file into more YAML documents does not help, since

@@ -375,12 +375,14 @@ generate the deployment-specific manifest for a specific deployment.
 > source, such as an `--external-only` directory that does not provide one,
 > declares nothing and gives no warning. Invalid members in a recognized
 > mapping-valued `image` or `scalingPodImage` descriptor, a YAML alias inside
-> the node it refers to, a malformed `images.yaml`, an `images.yaml` with
-> `manifests` entries or an `enabledBy` that has a value, and an `images.yaml`
-> read that times out or is canceled, are the exception: `mirror list` exits
-> nonzero instead of emitting a known-incomplete image set. To find images a
-> running cluster uses that the list misses, such as ones an operator launches
-> that no `images.yaml` declares, see
+> the node it refers to in a manifest file or in YAML embedded in a string
+> value, a malformed `images.yaml`, an `images.yaml` with `manifests` entries
+> or an `enabledBy` that has a value, and an `images.yaml` read that times out
+> or is canceled, are the exception: `mirror list` exits nonzero instead of
+> emitting a known-incomplete image set. In a chart template, such an alias
+> fails `helm template`, which is a warning like any failed render. To find
+> images a running cluster uses that the list misses, such as ones an operator
+> launches that no `images.yaml` declares, see
 > [Checking a cluster's running images](../contributor/component.md#checking-a-clusters-running-images).
 
 > **Run:ai recipes need images mirrored by hand:** a run with no warnings
