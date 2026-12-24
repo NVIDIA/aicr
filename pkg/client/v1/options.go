@@ -30,7 +30,8 @@ import (
 type Option func(*Client)
 
 // ValidateOption configures a validation run launched via
-// Client.ValidateState. It is a facade-owned functional option type:
+// Client.ValidateState or Client.ValidateScale, and the run the Preflight*
+// methods check ahead of one. It is a facade-owned functional option type:
 // each factory below (the WithValidation* family and
 // WithValidatorServiceAccountName) captures its argument into an
 // internal validateConfig, and Client.ValidateState translates the
@@ -108,6 +109,17 @@ type validateConfig struct {
 	// serviceAccountName names the existing ServiceAccount validator Jobs run
 	// as. Empty is unset: the run creates its own per-run RBAC.
 	serviceAccountName string
+
+	// scaleEnvironment names the cluster a scale run is measured on. Empty is
+	// unset, which only a no-cluster scale run may be: a live one is rejected
+	// without it. No pointer is needed because the validator holds an empty
+	// string to the same "not recorded" meaning.
+	scaleEnvironment string
+
+	// scaleRunnerNodeSelector confines the scale runner pod. nil is unset;
+	// an explicit empty map means the same as unset downstream (no node
+	// affinity term is built from zero labels), so no set-flag is kept.
+	scaleRunnerNodeSelector map[string]string
 }
 
 // buildValidateConfig replays each WithValidation* option into a fresh
@@ -133,7 +145,7 @@ func buildValidateConfig(opts []ValidateOption) *validateConfig {
 // here and zero edits on the facade surface. phases is intentionally NOT
 // translated here — it is passed directly to ValidatePhases by the caller.
 func validateOptionsFromConfig(cfg *validateConfig) []validator.Option {
-	out := make([]validator.Option, 0, 12)
+	out := make([]validator.Option, 0, 17)
 	if cfg.kubeconfig != "" {
 		out = append(out, validator.WithKubeconfig(cfg.kubeconfig))
 	}
@@ -182,6 +194,12 @@ func validateOptionsFromConfig(cfg *validateConfig) []validator.Option {
 	}
 	if cfg.bundleDir != "" {
 		out = append(out, validator.WithBundle(cfg.bundleDir))
+	}
+	if cfg.scaleEnvironment != "" {
+		out = append(out, validator.WithScaleEnvironment(cfg.scaleEnvironment))
+	}
+	if len(cfg.scaleRunnerNodeSelector) > 0 {
+		out = append(out, validator.WithScaleRunnerNodeSelector(cfg.scaleRunnerNodeSelector))
 	}
 	return out
 }
@@ -288,8 +306,9 @@ func WithValidationNodeSelector(nodeSelector map[string]string) ValidateOption {
 
 // WithValidationPhases restricts the run to the named phases, in the
 // order given. Valid values are PhaseDeployment, PhasePerformance,
-// PhaseConformance and PhaseScale. PhaseScale must be requested alone and is
-// never part of the default run. When omitted (or called with no phases), all
+// PhaseConformance and PhaseScale. PhaseScale must be requested alone, is
+// never part of the default run, and has its own snapshot-free entry point in
+// Client.ValidateScale. When omitted (or called with no phases), all
 // default phases run in their canonical order — the default behavior. ValidateState
 // rejects any unrecognized phase value with ErrCodeInvalidRequest before
 // touching the cluster, so a typo cannot silently produce an empty run.
@@ -380,6 +399,39 @@ func WithValidationSkipChecks(names ...string) ValidateOption {
 // per-run RBAC.
 func WithValidatorServiceAccountName(name string) ValidateOption {
 	return func(c *validateConfig) { c.serviceAccountName = name }
+}
+
+// WithValidationScaleEnvironment records the cluster a scale run is measured
+// on, verbatim after trimming, as the CTRF report's testEnvironment. A scale
+// claim is about a particular cluster, so Client.ValidateScale rejects a live
+// run that does not name one; a WithValidationNoCluster(true) run produces no
+// measurement and may omit it, but a value it does give is held to the same
+// rules. The value must be a single line of printable characters within
+// defaults.ScaleEnvironmentMaxBytes.
+//
+// It reaches only the scale phase. Every other phase ignores it, so passing it
+// to a run that is not scale-only changes nothing.
+func WithValidationScaleEnvironment(environment string) ValidateOption {
+	return func(c *validateConfig) { c.scaleEnvironment = environment }
+}
+
+// WithValidationScaleRunnerNodeSelector confines the scale runner pod to nodes
+// carrying every one of these labels, as a hard scheduling requirement rather
+// than a preference: the selector exists to keep a disruptive runner off the
+// nodes under test, and a preference the scheduler declined would place it
+// there silently.
+//
+// It applies to the runner pod alone. The load a scenario generates is
+// scheduled by the cluster, so that what the scenario measures is the cluster
+// and not one node — unlike WithValidationNodeSelector, which places inner
+// validation workloads. A selector matching no node leaves the runner Job
+// unschedulable, which is reported rather than worked around.
+//
+// The input is defensively copied, so a caller mutating the map after this
+// returns cannot race with the validator reading it. Empty or nil places the
+// runner by the default preference.
+func WithValidationScaleRunnerNodeSelector(selector map[string]string) ValidateOption {
+	return func(c *validateConfig) { c.scaleRunnerNodeSelector = cloneStringMap(selector) }
 }
 
 // cloneStringSlice returns a shallow copy of s, preserving the

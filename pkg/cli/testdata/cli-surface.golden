@@ -291,6 +291,7 @@ flag    aicr validate  --cncf-submission  type=bool default=false required=false
 flag    aicr validate  --config  type=string default= required=false hidden=false env=
 flag    aicr validate  --data  type=string default= required=false hidden=false env=
 flag    aicr validate  --emit-attestation  type=string default= required=false hidden=false env=
+flag    aicr validate  --environment  type=string default= required=false hidden=false env=
 flag    aicr validate  --evidence-dir  type=string default= required=false hidden=false env=
 flag    aicr validate  --external-only  type=bool default=false required=false hidden=false env=
 flag    aicr validate  --fail-fast  type=bool default=false required=false hidden=false env=
@@ -319,6 +320,7 @@ flag    aicr validate  --push  type=string default= required=false hidden=false 
 flag    aicr validate  --recipe,-r  type=string default= required=false hidden=false env=
 flag    aicr validate  --rekor-url  type=string default= required=false hidden=false env=
 flag    aicr validate  --require-gpu  type=bool default=false required=false hidden=false env=AICR_REQUIRE_GPU
+flag    aicr validate  --scale-runner-node-selector  type=string default= required=false hidden=false env=
 flag    aicr validate  --service-account-name  type=string default="aicr" required=false hidden=false env=
 flag    aicr validate  --signing-config  type=string default= required=false hidden=false env=
 flag    aicr validate  --signing-key  type=string default= required=false hidden=false env=

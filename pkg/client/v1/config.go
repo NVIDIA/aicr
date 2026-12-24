@@ -541,10 +541,10 @@ func (c *Config) BundleInputOptions() (BundleInputOptions, error) {
 	}, nil
 }
 
-// ValidateSettings carries settings from both spec.validate.agent and
-// spec.validate.execution. Fields are exported so a caller derives, then
-// overrides any of them before use — the same derive-don't-apply precedence
-// the other derivations use.
+// ValidateSettings carries settings from spec.validate.agent,
+// spec.validate.execution and spec.validate.scale. Fields are exported so a
+// caller derives, then overrides any of them before use — the same
+// derive-don't-apply precedence the other derivations use.
 //
 // Not every field reaches Client.ValidateState. Image, JobName,
 // ServiceAccountName and RequireGPU configure the live snapshot-capture
@@ -555,6 +555,8 @@ func (c *Config) BundleInputOptions() (BundleInputOptions, error) {
 // The remaining eleven fields (Namespace, ValidatorServiceAccountName,
 // ImagePullSecrets, NodeSelector, Tolerations, Phases, SkipChecks, NoCluster,
 // Cleanup, FailFast, Timeout) do reach ValidateState via a matching option.
+// ScaleEnvironment and ScaleRunnerNodeSelector reach Client.ValidateScale
+// instead, which is the only entry point that reads them.
 type ValidateSettings struct {
 	Namespace string
 
@@ -591,22 +593,32 @@ type ValidateSettings struct {
 	// apply rather than being overridden by a zero value.
 	FailFast *bool
 	Timeout  *time.Duration
+
+	// ScaleEnvironment is spec.validate.scale.environment and
+	// ScaleRunnerNodeSelector is spec.validate.scale.runnerNodeSelector, both
+	// verbatim. They reach the run through WithValidationScaleEnvironment and
+	// WithValidationScaleRunnerNodeSelector, and the scale phase alone reads
+	// them: every entry point taking ValidateOptions forwards both, so a
+	// preflight is judged on the values the run it precedes will use.
+	ScaleEnvironment        string
+	ScaleRunnerNodeSelector map[string]string
 }
 
-// ValidateSettings derives settings from both spec.validate.agent and
-// spec.validate.execution, as a plain value rather than an opaque option
-// slice — so a caller (the CLI, in particular) can read and override
-// individual fields with its own flag precedence instead of replaying a
-// built option list.
+// ValidateSettings derives settings from spec.validate.agent,
+// spec.validate.execution and spec.validate.scale, as a plain value rather
+// than an opaque option slice — so a caller (the CLI, in particular) can read
+// and override individual fields with its own flag precedence instead of
+// replaying a built option list.
 //
-// Fifteen settings project: namespace, image, image pull secrets, job name,
+// Seventeen settings project: namespace, image, image pull secrets, job name,
 // service account name, validator service account name, node selector,
 // tolerations, require-GPU, phases, skip checks, no-cluster, cleanup,
-// fail-fast and timeout. Only eleven of them reach Client.ValidateState —
-// image, job name, service account name and require-GPU have no
-// ValidateState counterpart and are carried purely for the caller's own
-// agent/Job construction. See the ValidateSettings type godoc for which is
-// which.
+// fail-fast, timeout, scale environment and scale runner node selector. Only
+// eleven of them reach Client.ValidateState — image, job name, service account
+// name and require-GPU have no ValidateState counterpart and are carried
+// purely for the caller's own agent/Job construction, and the two scale
+// settings are read by Client.ValidateScale instead. See the ValidateSettings
+// type godoc for which is which.
 //
 // # Where the rest of spec.validate goes
 //
@@ -699,6 +711,9 @@ func (c *Config) ValidateSettings() (ValidateSettings, bool, error) {
 		Cleanup:  !resolved.NoCleanup,
 		FailFast: resolved.FailFast,
 		Timeout:  resolved.Timeout,
+		// Scale-only; every other phase ignores both.
+		ScaleEnvironment:        resolved.ScaleEnvironment,
+		ScaleRunnerNodeSelector: resolved.ScaleRunnerNodeSelector,
 	}, true, nil
 }
 

@@ -36,7 +36,9 @@ import (
 //     ships, for secondary-network-attachment.
 //   - 4: componentRefs carry the registry's inference gateway declaration
 //     (InferenceGatewayInputVersion).
-const ValidationInputVersion = 4
+//   - 5: CatalogInputs also carries the resolved scale scenarios, each with
+//     the digest of its definition, for the scale phase's per-scenario Jobs.
+const ValidationInputVersion = 5
 
 // InferenceGatewayInputVersion is the first ValidationInputVersion whose
 // componentRefs carry recipe.InferenceGatewayConfig. An input from an earlier
@@ -94,6 +96,12 @@ type CatalogInputs struct {
 	// for the secondary-network-attachment check. Nil when that check is
 	// not going to run; empty when the recipe ships none.
 	SecondaryNetworks *SecondaryNetworks `json:"secondaryNetworks,omitempty" yaml:"secondaryNetworks,omitempty"`
+
+	// ScaleScenarios carries the scale scenarios the caller selected and
+	// resolved, one per Job the scale phase runs (see ScaleScenarioInput).
+	// Empty for every run that is not a scale run: the phase is
+	// explicit-only, and no other phase reads these.
+	ScaleScenarios []ScaleScenarioInput `json:"scaleScenarios,omitempty" yaml:"scaleScenarios,omitempty"`
 }
 
 // SecondaryNetworks is what the caller derived about the recipe's secondary

@@ -327,7 +327,12 @@ jobs:
         run: |
           set -euo pipefail
           VALIDATOR_ARCH="$(go env GOARCH)"
-          VALIDATOR_ARCHES="${VALIDATOR_ARCH}" ./tools/build-validator-binaries
+          # UAT does not run the scale phase, so the scale binary is not built
+          # here: building it would download the kube-burner release tarballs
+          # for an image this lane never pushes (the loop below is the phase
+          # set UAT ships). Add "scale" to both when UAT gains a scale lane.
+          VALIDATOR_PHASES="deployment performance conformance" \
+            VALIDATOR_ARCHES="${VALIDATOR_ARCH}" ./tools/build-validator-binaries
           # CHAINSAW_* args dropped in #1236 — the deployment validator
           # no longer ships /usr/local/bin/chainsaw; it executes Chainsaw
           # Test format in-process via pkg/chainsaw/inprocess.go.
@@ -338,8 +343,9 @@ jobs:
           # the Go validators. It MUST be built+pushed here too, or the AIPerf
           # pod ImagePullBackOffs on a nonexistent uat-<run_id> tag and hangs
           # until the job timeout (#1636). It uses a different Dockerfile and
-          # does not consume a prebuilt Go binary. Keep the phase set in sync with
-          # VALIDATOR_PHASES in on-push.yaml / on-tag.yaml.
+          # does not consume a prebuilt Go binary. Keep this loop in sync with the
+          # VALIDATOR_PHASES set just above, not with on-push.yaml / on-tag.yaml,
+          # which build every phase the release ships.
           for phase in deployment performance conformance aiperf-bench; do
             IMAGE="${VALIDATOR_IMAGE_PREFIX}/${phase}:${VALIDATOR_TAG}"
             case "${phase}" in

@@ -59,7 +59,12 @@ type Context struct {
 	// DynamicClient is the Kubernetes dynamic client for CRD access.
 	DynamicClient dynamic.Interface
 
-	// Snapshot is the captured cluster state.
+	// Snapshot is the captured cluster state. It is nil for a check that
+	// runs without one, which the caller asks for by setting
+	// AICR_SNAPSHOT_PATH to the empty string: the scale phase takes no
+	// snapshot, because capturing one at scale is a separate problem
+	// (https://github.com/NVIDIA/aicr/issues/3253). A check that reads the
+	// snapshot must say so by its catalog phase, and must nil-check here.
 	Snapshot *snapshotter.Snapshot
 
 	// ValidationInput is the validation specification (config + context).
@@ -230,12 +235,11 @@ func LoadContext() (*Context, error) {
 	// Resolve namespace
 	namespace := resolveNamespace()
 
-	// Load snapshot
-	snapshotPath := envOrDefault("AICR_SNAPSHOT_PATH", "/data/snapshot/snapshot.yaml")
-	snap, err := serializer.FromFile[snapshotter.Snapshot](snapshotPath)
+	// Load the snapshot, unless the caller declared there is none.
+	snap, err := loadSnapshot()
 	if err != nil {
 		cancel()
-		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to load snapshot", err)
+		return nil, err
 	}
 
 	// Load validation
@@ -270,6 +274,40 @@ func LoadContext() (*Context, error) {
 		NodeSelector:    nodeSelector,
 		Tolerations:     tolerations,
 	}, nil
+}
+
+// snapshotPathEnv names the file LoadContext reads the cluster snapshot
+// from. Set to the empty string it declares that the run has none, which is
+// how the scale phase runs snapshot-free; unset it falls back to the path the
+// Job's ConfigMap mount uses. It is the orchestrator's own constant, so the
+// two ends of the contract cannot drift apart.
+const snapshotPathEnv = v1.SnapshotPathEnv
+
+// defaultSnapshotPath is the mounted snapshot ConfigMap's file.
+const defaultSnapshotPath = "/data/snapshot/snapshot.yaml"
+
+// loadSnapshot reads the snapshot, or returns nil when the caller set
+// snapshotPathEnv to the empty string. Only an explicitly empty value means
+// "no snapshot": an unset variable is a check running outside a Job, which
+// still expects the default path, so a missing file there stays an error
+// rather than becoming a silent nil snapshot.
+//
+// Errors:
+//   - ErrCodeInternal when a snapshot was expected and could not be read.
+func loadSnapshot() (*snapshotter.Snapshot, error) {
+	path, set := os.LookupEnv(snapshotPathEnv)
+	if set && path == "" {
+		slog.Info("running without a snapshot", "reason", snapshotPathEnv+" is set to the empty string")
+		return nil, nil //nolint:nilnil // nil snapshot is the declared no-snapshot mode, not a missing value
+	}
+	if !set {
+		path = defaultSnapshotPath
+	}
+	snap, err := serializer.FromFile[snapshotter.Snapshot](path)
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to load snapshot", err)
+	}
+	return snap, nil
 }
 
 // parseNodeSelectorEnv reads AICR_NODE_SELECTOR and parses it into a map.

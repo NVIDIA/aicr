@@ -1262,7 +1262,7 @@ func TestParseExtraSentinels(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cleaned, s := parseSentinels(tt.logs)
+			cleaned, s := parseSentinels(tt.logs, testScaleNonce)
 			extra := s.extra
 			if cleaned != tt.wantCleaned {
 				t.Errorf("cleaned = %q, want %q", cleaned, tt.wantCleaned)
@@ -1290,7 +1290,7 @@ func TestProcessValidatorLogs(t *testing.T) {
 	}
 	b.WriteString(p + `{"nodesValidated":"1","nodesTotal":"2"}`)
 
-	s, stdout := processValidatorLogs(b.String())
+	s, stdout := processValidatorLogs(b.String(), testScaleNonce)
 	extra := s.extra
 
 	if extra["nodesValidated"] != "1" || extra["nodesTotal"] != "2" {
@@ -1518,7 +1518,7 @@ func TestParseProvenanceSentinel(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cleaned, s := parseSentinels(tt.logs)
+			cleaned, s := parseSentinels(tt.logs, testScaleNonce)
 			extra, prov := s.extra, s.prov
 			if cleaned != tt.wantCleaned {
 				t.Errorf("cleaned = %q, want %q", cleaned, tt.wantCleaned)
@@ -1581,7 +1581,7 @@ func TestParseImageSentinel(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cleaned, s := parseSentinels(tt.logs)
+			cleaned, s := parseSentinels(tt.logs, testScaleNonce)
 			images := s.images
 			if cleaned != tt.wantCleaned {
 				t.Errorf("cleaned = %q, want %q", cleaned, tt.wantCleaned)
@@ -1621,7 +1621,7 @@ func TestParsePlatformSentinel(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cleaned, s := parseSentinels(tt.logs)
+			cleaned, s := parseSentinels(tt.logs, testScaleNonce)
 			if cleaned != tt.wantCleaned {
 				t.Errorf("cleaned = %q, want %q", cleaned, tt.wantCleaned)
 			}

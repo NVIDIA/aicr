@@ -441,15 +441,67 @@ results, err := client.ValidateState(ctx, result, snap,
 
 Valid phase values are `PhaseDeployment`, `PhaseConformance`,
 `PhasePerformance` (canonical execution order) and `PhaseScale`. `PhaseScale`
-is explicit-only: the default run never includes it, and it must be requested
-alone. In this release it resolves and validates the recipe's scale contract and
-then returns `ErrCodeInvalidRequest`, because no scale runner exists yet (the
-verdict does not depend on the cluster, so retrying it never helps); with
-`WithValidationNoCluster(true)` it reports the selected scenarios as skipped.
-`Client.PreflightScale` runs the same contract check without a cluster, for a
-caller that does cluster work of its own first. An unrecognized phase is rejected with
+is explicit-only: the default run never includes it, it must be requested
+alone, and it has its own entry point, `Client.ValidateScale` (below). An
+unrecognized phase is rejected with
 `ErrCodeInvalidRequest` before any cluster work, so a typo cannot
 silently degrade to an empty run.
+
+#### Running the scale phase
+
+```go
+result, err := client.ValidateScale(ctx, recipe,
+	aicr.WithValidationScaleEnvironment("eks us-east-1 aicr-scale-lab"),
+	aicr.WithValidationScaleRunnerNodeSelector(map[string]string{"my-org/scale-runner": "true"}))
+```
+
+`ValidateScale(ctx, recipe, opts...)` runs the scale phase alone and returns
+the single `*PhaseResult` it produces. It takes **no snapshot**: ADR-033 scale
+scenarios are snapshot-free, so the phase reads none and a caller needs none.
+That is why it is a method of its own — `ValidateState` still rejects a nil
+`*Snapshot`, unchanged. Requesting `PhaseScale` through
+`ValidateState` runs the same phase, but costs the caller a Snapshot it
+rejects as nil and the phase never reads.
+
+The run resolves the whole scale contract offline first and rejects it with
+`ErrCodeInvalidRequest` before any cluster object exists; it then deploys one
+validator Job per selected scenario, in recipe order, with the privileges the
+run grants them — by default a per-run ServiceAccount bound to `cluster-admin`.
+A scenario's disruptive actions are logged with their resolved namespace, kind
+and name before the first Job starts.
+
+- `WithValidationScaleEnvironment(s)` records the cluster the run measured,
+  verbatim after trimming, as the report's `testEnvironment`. **Required for a
+  live run**, which is otherwise rejected with `ErrCodeInvalidRequest`: a scale
+  result that does not name the cluster it measured is evidence of nothing. One
+  printable line within `defaults.ScaleEnvironmentMaxBytes`. With
+  `WithValidationNoCluster(true)` nothing is deployed, every selected scenario
+  is reported as skipped with its definition digest, and the environment may be
+  omitted — but a value given is held to the same rules.
+- `WithValidationScaleRunnerNodeSelector(m)` confines the runner pod to nodes
+  carrying those labels, as a hard requirement rather than a preference: it
+  exists to keep a disruptive runner off the nodes under test. It places the
+  runner pod alone; the load is scheduled by the cluster, which is what makes a
+  scenario a measurement of the cluster rather than of one node. The scale
+  phase *rejects* `WithValidationNodeSelector` with `ErrCodeInvalidRequest`
+  rather than ignoring it, so a caller that meant the runner selector is told
+  so. `WithValidationTolerations` is ignored: it reaches no scale pod, and
+  cannot be checked for the same reason, since the client defaults it to
+  tolerate-all and a non-empty value does not say the caller set one. The
+  runner pod itself carries no tolerations, unlike every other validator Job:
+  a disruptive runner must not land on a tainted node by accident, and a
+  Pending Job on a fully tainted cluster is the honest failure.
+
+`WithValidationPhases` is accepted only as `PhaseScale`; anything else is
+`ErrCodeInvalidRequest`. The returned status is the phase's, not a scenario's
+verdict: read each CTRF test's own status and its `scale` fields. A result
+travels with an interruption error, because a partial report is the only record
+of what the run did to the cluster. `ValidateScale` is not in v1.4.0 or earlier.
+
+`Client.PreflightScale` runs the same contract check without a cluster, for a
+caller that does cluster work of its own first. Pass it the same options,
+including the environment and runner selector, or it judges a different run
+than the one that follows.
 
 #### Running the agent as an existing ServiceAccount
 
@@ -567,6 +619,9 @@ are created. The other facade options cover the production-controller knobs:
   `WithValidationNodeSelector` — image pulls and scheduling for the
   validation workload pods.
 - `WithValidationPhases`, `WithValidationTimeout` — described above.
+- `WithValidationScaleEnvironment`, `WithValidationScaleRunnerNodeSelector` —
+  the scale phase's own inputs, read by `ValidateScale` and ignored by every
+  other phase. See [Running the scale phase](#running-the-scale-phase).
 - `WithValidationFailFast(true)` stops after the first failed phase. By
   default every requested phase runs.
 - `WithValidationSkipChecks(names...)` withholds the named checks from every
@@ -1559,7 +1614,7 @@ derive step rather than the load step.
 | `BundleVerifyOptions()` | `spec.verify.policy` + `spec.verify.trust` |
 | `BundleOptions()` | `spec.bundle.deployment` + `spec.bundle.scheduling` + `spec.bundle.runtimeMetrics` + `spec.bundle.attestation` |
 | `BundleInputOptions()` | `spec.bundle.input` + `.output` + `.registry` |
-| `ValidateSettings()` | `spec.validate.agent` + `.execution` |
+| `ValidateSettings()` | `spec.validate.agent` + `.execution` + `.scale` |
 | `ValidateInputOptions()` | `spec.validate.input` + `.execution.failOnError` |
 | `EvidenceAttestationOptions()` | `spec.validate.evidence.attestation` |
 | `CNCFEvidenceOptions()` | `spec.validate.evidence.cncf` |
@@ -1780,8 +1835,9 @@ means a checked-in file can never silently disable that check.
 ### What `ValidateSettings()` does and does not carry
 
 `spec.validate` is the one section that does not map to a single destination,
-so `ValidateSettings()` carries settings from both `spec.validate.agent` and
-`spec.validate.execution` as a plain value, not an option slice, so you read
+so `ValidateSettings()` carries settings from `spec.validate.agent`,
+`spec.validate.execution` and `spec.validate.scale` as a plain value, not an
+option slice, so you read
 and override individual fields directly — but not every field it carries
 reaches `Client.ValidateState`.
 Eleven do, via a matching option: namespace, image pull secrets, node
@@ -1843,6 +1899,7 @@ The rest of the section has other homes, and knowing which saves a search:
 | Field | Home |
 |---|---|
 | `spec.validate.agent.image`, `.jobName`, `.serviceAccountName`, `.requireGpu` | Still on `ValidateSettings()` (`Image`, `JobName`, `ServiceAccountName`, `RequireGPU`), but not passed to `ValidateState`: they configure the snapshot-capture agent, not the validator Jobs, so a `ValidateState` option here would have nothing to translate into. The CLI reads them directly to build the agent Job. `.validatorServiceAccountName` is not in this row; it reaches `ValidateState` through `WithValidatorServiceAccountName`. |
+| `spec.validate.scale.environment`, `.runnerNodeSelector` | Still on `ValidateSettings()` (`ScaleEnvironment`, `ScaleRunnerNodeSelector`), and read by the scale phase alone: no other phase records an environment or places a scale runner. `Client.ValidateScale` is the entry point to reach for, being snapshot-free, but `ValidateState` and `PreflightScale` forward them too, so a preflight is judged on the same values as the run it precedes. See [Running the scale phase](#running-the-scale-phase). |
 | `spec.validate.input.recipe`, `.snapshot`, `spec.validate.execution.failOnError` | `ValidateInputOptions()`, which targets the CALLER rather than `ValidateState` — see below. |
 | `spec.validate.evidence.attestation` | `EvidenceAttestationOptions()`, which targets `EmitRecipeEvidence` rather than `ValidateState` — see below. |
 | `spec.validate.evidence.cncf` | `CNCFEvidenceOptions()`, which the caller reads and carries into `RenderCNCFEvidenceWithResult` after `ValidateState`. See below. |
