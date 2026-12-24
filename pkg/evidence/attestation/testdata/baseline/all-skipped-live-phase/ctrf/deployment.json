@@ -1,0 +1,97 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.0.1",
+  "timestamp": "2026-01-01T00:00:00Z",
+  "generatedBy": "aicr",
+  "results": {
+    "tool": {
+      "name": "aicr",
+      "version": "0.0.0-baseline"
+    },
+    "summary": {
+      "tests": 4,
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "other": 0,
+      "start": 1767225600000,
+      "stop": 1767225600000
+    },
+    "tests": [
+      {
+        "name": "operator-health",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "expected-resources",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "gpu-operator-version",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "check-nvidia-smi",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      }
+    ],
+    "environment": {}
+  }
+}

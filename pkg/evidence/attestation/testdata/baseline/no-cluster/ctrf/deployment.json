@@ -1,0 +1,88 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.0.1",
+  "timestamp": "2026-01-01T00:00:00Z",
+  "generatedBy": "aicr",
+  "results": {
+    "tool": {
+      "name": "aicr",
+      "version": "0.0.0-baseline"
+    },
+    "summary": {
+      "tests": 8,
+      "passed": 0,
+      "failed": 0,
+      "skipped": 8,
+      "pending": 0,
+      "other": 0,
+      "start": 1767225600000,
+      "stop": 1767225600000
+    },
+    "tests": [
+      {
+        "name": "operator-health",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ]
+      },
+      {
+        "name": "expected-resources",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ]
+      },
+      {
+        "name": "secondary-network-attachment",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ]
+      },
+      {
+        "name": "gpu-operator-version",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ]
+      },
+      {
+        "name": "check-nvidia-smi",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ]
+      },
+      {
+        "name": "gke-gpu-nic-networks",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ]
+      },
+      {
+        "name": "gke-gpu-nic-topology",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ]
+      },
+      {
+        "name": "snapshot-requirements",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ]
+      }
+    ]
+  }
+}

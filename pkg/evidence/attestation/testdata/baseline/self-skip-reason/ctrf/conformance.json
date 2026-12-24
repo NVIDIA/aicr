@@ -1,0 +1,225 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.0.1",
+  "timestamp": "2026-01-01T00:00:00Z",
+  "generatedBy": "aicr",
+  "results": {
+    "tool": {
+      "name": "aicr",
+      "version": "0.0.0-baseline"
+    },
+    "summary": {
+      "tests": 11,
+      "passed": 10,
+      "failed": 0,
+      "skipped": 1,
+      "pending": 0,
+      "other": 0,
+      "start": 1767225600000,
+      "stop": 1767225600000
+    },
+    "tests": [
+      {
+        "name": "dra-support",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "gang-scheduling",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "accelerator-metrics",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "ai-service-metrics",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2",
+          "skipReason": "component-not-in-recipe"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "pod-autoscaling",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "cluster-autoscaling",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "observationOnly": "true",
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "robust-controller",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "secure-accelerator-access",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "driver-runtime-management",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "gpu-operator-health",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "platform-health",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      }
+    ],
+    "environment": {}
+  }
+}

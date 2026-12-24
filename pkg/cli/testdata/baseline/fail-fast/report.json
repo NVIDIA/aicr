@@ -1,0 +1,333 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.0.1",
+  "timestamp": "2026-01-01T00:00:00Z",
+  "generatedBy": "aicr",
+  "results": {
+    "tool": {
+      "name": "aicr",
+      "version": "0.0.0-baseline"
+    },
+    "summary": {
+      "tests": 28,
+      "passed": 3,
+      "failed": 1,
+      "skipped": 24,
+      "pending": 0,
+      "other": 0,
+      "start": 1767225600000,
+      "stop": 1767225600000
+    },
+    "tests": [
+      {
+        "name": "operator-health",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "stdout": [
+          ""
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "expected-resources",
+        "status": "failed",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "message": "2 expected resources are missing",
+        "stdout": [
+          ""
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "gpu-operator-version",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "stdout": [
+          ""
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "check-nvidia-smi",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "deployment"
+        ],
+        "stdout": [
+          ""
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/deployment:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "dra-support",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "gang-scheduling",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "accelerator-metrics",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "ai-service-metrics",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "inference-gateway",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "pod-autoscaling",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "cluster-autoscaling",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "robust-controller",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "secure-accelerator-access",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "driver-runtime-management",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "slinky-slurm-health",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "slinky-slurm-imex-channel",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "slinky-slurm-gpu-access",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "workload-sandboxing",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "gpu-operator-health",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "platform-health",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "dynamo-snapshot-restore",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "nccl-all-reduce-bw",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "inference-perf",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "nccl-all-reduce-bw-net",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "nccl-all-reduce-bw-nvls",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "nccl-cre-all-reduce-bw",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "nccl-cre-all-reduce-bw-net",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "message": "skipped due to previous phase failure"
+      },
+      {
+        "name": "cre-training-goodput",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "message": "skipped due to previous phase failure"
+      }
+    ],
+    "environment": {
+      "extra": {
+        "catalog": {
+          "mode": "embedded",
+          "digest": "<catalog-digest>"
+        }
+      }
+    }
+  }
+}

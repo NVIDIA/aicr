@@ -1,0 +1,160 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.0.1",
+  "timestamp": "2026-01-01T00:00:00Z",
+  "generatedBy": "aicr",
+  "results": {
+    "tool": {
+      "name": "aicr",
+      "version": "0.0.0-baseline"
+    },
+    "summary": {
+      "tests": 17,
+      "passed": 0,
+      "failed": 0,
+      "skipped": 17,
+      "pending": 0,
+      "other": 0,
+      "start": 1767225600000,
+      "stop": 1767225600000
+    },
+    "tests": [
+      {
+        "name": "dra-support",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "gang-scheduling",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "accelerator-metrics",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "ai-service-metrics",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "inference-gateway",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "pod-autoscaling",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "cluster-autoscaling",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "robust-controller",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "secure-accelerator-access",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "driver-runtime-management",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "slinky-slurm-health",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "slinky-slurm-imex-channel",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "slinky-slurm-gpu-access",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "workload-sandboxing",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "gpu-operator-health",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "platform-health",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      },
+      {
+        "name": "dynamo-snapshot-restore",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ]
+      }
+    ]
+  }
+}
