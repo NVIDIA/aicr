@@ -26,9 +26,9 @@ import (
 	evattest "aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/evidence/cncf"
 	"aicr.run/pkg/oci"
-	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/catalog"
 	"aicr.run/pkg/validator/ctrf"
+	"aicr.run/pkg/validator/outcome"
 )
 
 // OIDCResolveOptions selects how a pushed evidence bundle is signed: with the
@@ -511,7 +511,7 @@ func rejectWithheldChecks(report *ctrf.Report) error {
 		return nil
 	}
 	for _, t := range report.Results.Tests {
-		if t.Status == ctrf.StatusSkipped && t.Extra["skipReason"] == validator.SkipCheckReasonCode {
+		if r, _ := outcome.ClassifyTest(t); r == outcome.Withheld {
 			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 				"check %q was withheld by WithValidationSkipChecks: a run with withheld checks is narrower than "+
 					"the recipe by construction, so its CNCF evidence cannot stand for the recipe", t.Name))
