@@ -618,6 +618,28 @@ on an `images.yaml` with `manifests` entries.
 and `--system-node-toleration`. See
 [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
 
+### `aicr validate` passing runs that strict results would fail
+
+**Surface:** `aicr validate` exit code ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+By default `aicr validate` exits `0` when every phase reports `passed` or
+`skipped`, even if checks were withheld, never ran, all skipped themselves, or
+crashed and were recorded as a skip, or if a result was unexpected or a
+declared check had none. From v2.0.0,
+[strict results](validation.md#exit-modes) are the default, and such a run
+exits `8`.
+
+Through v1.x, a run that exits `0` but would fail strict results logs a warning
+on stderr naming the run verdict and each failing phase. Runs under
+`--no-cluster` or `--fail-on-error=false` are unaffected: they get no warning,
+and stay on today's rule in v2.0.0.
+
+**What to do.** Pass `--strict-results` (or set
+`spec.validate.execution.strictResults: true`) to adopt the new rule now. To
+keep today's rule, including after v2.0.0, pass `--strict-results=false` (or set
+`strictResults: false`), which also silences the warning.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values

@@ -2333,3 +2333,21 @@ func TestCaptureRemedyByCause(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateStateDedupesRequestedPhases(t *testing.T) {
+	t.Parallel()
+
+	client := newClientForBundleTest(t)
+	rec := newRecipeResultForBundleTest(client,
+		[]recipe.ComponentRef{{Name: "gpu-operator", Type: recipe.ComponentTypeHelm}},
+		[]ComponentRef{{Name: "gpu-operator", Kind: "Helm"}},
+	)
+	results, err := client.ValidateState(t.Context(), rec, &Snapshot{},
+		WithValidationNoCluster(true), WithValidationPhases(PhaseDeployment, PhaseDeployment))
+	if err != nil {
+		t.Fatalf("ValidateState: %v", err)
+	}
+	if len(results) != 1 || results[0].Phase != PhaseDeployment {
+		t.Errorf("results = %+v, want one deployment result", results)
+	}
+}

@@ -703,12 +703,6 @@ func TestEmit_RejectsRequestedPhases(t *testing.T) {
 			want:    `requested phase "scale"`,
 		},
 		{
-			name:    "repeated phase",
-			phases:  []validator.Phase{validator.PhaseDeployment, validator.PhaseDeployment},
-			results: []*validator.PhaseResult{deployment},
-			want:    `requested phase "deployment" is listed more than once`,
-		},
-		{
 			name:    "bundled phase left out",
 			phases:  []validator.Phase{validator.PhaseDeployment},
 			results: []*validator.PhaseResult{deployment, conformance},

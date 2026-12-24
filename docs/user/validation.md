@@ -1067,7 +1067,8 @@ it can't succeed. Each produces a `status: skipped` CTRF entry with a specific
 reason. Skipped checks are **not** failures: the validator container exits
 with code 2 internally (mapped to CTRF `skipped`), but `aicr validate` itself
 exits **0** for a skipped or passed phase — a skipped inference check never
-drives a non-zero CLI exit on its own. (A phase that reports `failed` or `other`
+drives a non-zero CLI exit on its own, except under
+[`--strict-results`](#exit-modes). (A phase that reports `failed` or `other`
 exits 8 by default, and is informational only under `--fail-on-error=false`.)
 
 | Guard | Trigger | Skip message |
@@ -1943,11 +1944,11 @@ error codes (see [`pkg/errors/exitcode.go`](https://github.com/NVIDIA/aicr/blob/
 
 | Code | Meaning |
 |------|---------|
-| `0` | All phases reported status `passed` or `skipped`; under `--cncf-submission`, additionally every applicable MUST requirement established (an all-skipped submission run exits `8`), see [Exit status of a submission run](#exit-status-of-a-submission-run) |
+| `0` | All phases reported status `passed` or `skipped`, and the run did not fail [strict results](#exit-modes) when on; under `--cncf-submission`, additionally every applicable MUST requirement established (an all-skipped submission run exits `8`), see [Exit status of a submission run](#exit-status-of-a-submission-run) |
 | `2` | Invalid input or request (`ErrCodeInvalidRequest`) — bad CLI flag, malformed argument, a validator rejecting a recipe value (e.g., an inference constraint that uses the wrong comparator direction), or a **readiness pre-flight** constraint not met. The readiness gate always fails closed with this code, even under `--fail-on-error=false` |
 | `5` | A structured `ErrCodeTimeout` reached the top-level CLI — for example while loading the recipe or snapshot, waiting on the snapshot-agent Job, or signing evidence under `--emit-attestation --push` (which runs after the checks). A per-validator wait deadline does **not** reach this code: `runPhase` converts that error into a check result, so it surfaces as exit `8` (see note 2) |
 | `6` | A structured `ErrCodeUnavailable` reached the top-level CLI; under `--cncf-submission`, the pinned upstream validator could not start because the CNCF landscape was unreachable ([Exit status of a submission run](#exit-status-of-a-submission-run)) |
-| `8` | A privileged RBAC revocation failed after operator cancellation (`ErrCodeInternal`; not suppressed by `--fail-on-error=false`), **or** one or more phases reported status `failed` (a check that returned a failure verdict — exit code `1` — or, in most cases, a validator Job killed on `activeDeadlineSeconds` — see the note below) **or** `other` (an indeterminate outcome — the check produced no usable verdict; a crash or OOM are the common examples, as is a validator Job that failed for a non-deadline reason with no inspectable pod), including per-check internal timeouts (e.g., DynamoGraphDeployment not ready within `InferenceWorkloadReadyTimeout`). Only the result-driven phase exits are suppressed by `--fail-on-error=false`. Under `--cncf-submission` also an applicable MUST requirement not established, regardless of `--fail-on-error`, and a submission write, redaction or upstream-validator failure ([Exit status of a submission run](#exit-status-of-a-submission-run)). |
+| `8` | The run failed [strict results](#exit-modes); a privileged RBAC revocation failed after operator cancellation (`ErrCodeInternal`; not suppressed by `--fail-on-error=false`), **or** one or more phases reported status `failed` (a check that returned a failure verdict — exit code `1` — or, in most cases, a validator Job killed on `activeDeadlineSeconds` — see the note below) **or** `other` (an indeterminate outcome — the check produced no usable verdict; a crash or OOM are the common examples, as is a validator Job that failed for a non-deadline reason with no inspectable pod), including per-check internal timeouts (e.g., DynamoGraphDeployment not ready within `InferenceWorkloadReadyTimeout`). Only the result-driven phase exits are suppressed by `--fail-on-error=false`. Under `--cncf-submission` also an applicable MUST requirement not established, regardless of `--fail-on-error`, and a submission write, redaction or upstream-validator failure ([Exit status of a submission run](#exit-status-of-a-submission-run)). |
 | `9` | Operator interrupted the CLI with Ctrl-C or SIGTERM (`ErrCodeCanceled`) before the last validation phase completed, and privileged cleanup did not fail. Not suppressed by `--fail-on-error=false`; completed checks and the partial current phase are retained, and CTRF output is attempted once at least one phase has results. A signal that arrives after the last phase completed takes the normal completion path instead (see **Interrupted runs** below) |
 
 > **Important:** two subtleties to be aware of when gating a pipeline on exit code:
@@ -2034,6 +2035,50 @@ before any phase executes. In `--no-cluster` mode this is the dominant path,
 since all phase checks report `skipped` and readiness is the only inline
 constraint evaluation. `--phase scale` is the exception: it evaluates no
 readiness constraints (see [Scale checks](#scale-checks-preview)).
+
+### Exit modes
+
+`aicr validate` decides its exit code in one of two modes. The default reads
+CTRF phase statuses. `--strict-results` (or
+`spec.validate.execution.strictResults: true`) also reads the
+[run outcome](cli-reference.md#run-outcome), and becomes the default in v2.0.0.
+
+| | Default | `--strict-results` |
+|---|---|---|
+| Phase status `failed` or `other` | Fails | Fails |
+| A check withheld with `--skip-check` | Passes | Fails: the phase is `incomplete`, or `failed` or `indeterminate` when another check puts it there |
+| A crash read as a skip (`skipReason: crashed`) | Passes | Fails: the phase is `indeterminate` |
+| Every check of a phase skipped itself (other than as not-applicable) | Passes | Fails |
+| An exit 2 with neither a termination message nor a stamp (`skipReason: unattributed`) | Passes | Counts as a skip: fails only when every applicable check of its phase skipped |
+| A passed phase with a `missing` check | Passes | Fails: the phase is `indeterminate` |
+| An `unexpected` check, one the phase does not declare | Passes | Fails |
+
+Under strict results a requested phase fails the run when:
+
+1. its state is `failed`, `indeterminate` or `incomplete` (or is not one the
+   rule knows); or
+2. its state is `skipped` and it has at least one check that applies, meaning
+   a result other than `unexpected` or `not-applicable`; or
+3. any of its checks is `unexpected`.
+
+A phase that declares no checks, or whose checks are all `not-applicable`, is
+never failed for being skipped. It still fails on an `unexpected` check, or when
+the run was interrupted during it (the phase is `indeterminate`).
+
+A `withheld` check makes its phase at least `incomplete`: a failed check makes
+it `failed` instead, and an indeterminate or missing check, or an interruption,
+makes it `indeterminate`. Either way `--skip-check` with `--strict-results`
+fails the run.
+
+An `unattributed` exit 2 counts as a skip, never as a crash. It does not fail a
+phase that demonstrated something, but a phase whose applicable checks all
+skipped fails strict results whatever the skip reason.
+
+Until you set the mode either way, a run that passes today but would fail
+strict results logs a warning, except under `--no-cluster` or
+`--fail-on-error=false`. See
+[Strict results](cli-reference.md#strict-results) for the warning, the rejected
+flag combinations and the exit message.
 
 ## Troubleshooting
 

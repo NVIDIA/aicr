@@ -275,6 +275,27 @@ type EnvironmentExtra struct {
 	Outcome *Outcome `json:"outcome,omitempty"`
 }
 
+// WithOutcome returns a copy of r whose results.environment.extra.outcome is
+// o. r, its Environment and its Extra are not modified. A nil r returns nil.
+func WithOutcome(r *Report, o *Outcome) *Report {
+	if r == nil {
+		return nil
+	}
+	report := *r
+	var env Environment
+	if report.Results.Environment != nil {
+		env = *report.Results.Environment
+	}
+	var extra EnvironmentExtra
+	if env.Extra != nil {
+		extra = *env.Extra
+	}
+	extra.Outcome = o
+	env.Extra = &extra
+	report.Results.Environment = &env
+	return &report
+}
+
 // Outcome is a run's classified outcome: a result word for every declared
 // check, a state for every requested phase, and the run's verdict, under the
 // classifier rules of ResultVocabulary.

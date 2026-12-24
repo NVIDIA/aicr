@@ -15,6 +15,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -40,6 +41,16 @@ type baselineExit struct {
 	ExitCode  int    `json:"exitCode"`
 	ErrorCode string `json:"errorCode"`
 	Message   string `json:"message"`
+}
+
+// compareBaselineExit compares the exit err gives against the golden at path.
+func compareBaselineExit(t *testing.T, path string, err error) {
+	t.Helper()
+	exit := baselineExit{ExitCode: errors.ExitCodeFromError(err)}
+	if err != nil {
+		exit.ErrorCode, exit.Message = string(errorstest.ReportedCode(err)), err.Error()
+	}
+	baselinetest.Compare(t, path, baselinetest.MarshalGolden(t, exit))
 }
 
 // baselinePhaseResults converts a scenario's recorded phases as the client
@@ -78,7 +89,8 @@ func baselineRunError(run baselinetest.Run) error {
 }
 
 // TestBaselineValidateExit pins, for every baseline scenario, the exit code
-// aicr validate reports and the combined report it writes to --output.
+// aicr validate reports, with and without strict results, and the combined
+// report it writes to --output.
 func TestBaselineValidateExit(t *testing.T) {
 	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()), aicr.WithVersion(baselineCLIVersion))
 	if err != nil {
@@ -115,26 +127,39 @@ func TestBaselineValidateExit(t *testing.T) {
 			}
 			err := finishValidation(ctx, cancellation, client, rec, aicr.WrapSnapshot(snap), cfg, baselinePhaseResults(t, run), validationErr)
 
-			exit := baselineExit{ExitCode: errors.ExitCodeFromError(err)}
-			if err != nil {
-				exit.ErrorCode, exit.Message = string(errorstest.ReportedCode(err)), err.Error()
-			}
 			golden := filepath.Join("testdata", "baseline", scenario)
-			baselinetest.Compare(t, filepath.Join(golden, "exit.json"), baselinetest.MarshalGolden(t, exit))
+			compareBaselineExit(t, filepath.Join(golden, "exit.json"), err)
 
 			data, readErr := os.ReadFile(filepath.Clean(output))
 			if readErr != nil {
 				t.Fatalf("read the combined report: %v", readErr)
 			}
 			var report ctrf.Report
-			if err := json.Unmarshal(data, &report); err != nil {
-				t.Fatalf("decode the combined report: %v", err)
+			if jsonErr := json.Unmarshal(data, &report); jsonErr != nil {
+				t.Fatalf("decode the combined report: %v", jsonErr)
 			}
 			if got := report.Results.Tool.Version; got != baselineCLIVersion {
 				t.Errorf("combined report tool.version = %q, want %q, as a real CLI run records", got, baselineCLIVersion)
 			}
 			baselinetest.NormalizeReport(&report)
 			baselinetest.Compare(t, filepath.Join(golden, "report.json"), baselinetest.MarshalGolden(t, &report))
+
+			// The flag check rejects strict results with --no-cluster before any run.
+			if scenario == "no-cluster" {
+				return
+			}
+			cfg.strictResults, cfg.strictResultsExplicit = true, true
+			cfg.output = filepath.Join(dir, "report-strict.json")
+			err = finishValidation(ctx, cancellation, client, rec, aicr.WrapSnapshot(snap), cfg, baselinePhaseResults(t, run), validationErr)
+			compareBaselineExit(t, filepath.Join(golden, "exit-strict.json"), err)
+			// Strict results decide the exit only; no CTRF status changes.
+			strictData, readErr := os.ReadFile(filepath.Clean(cfg.output))
+			if readErr != nil {
+				t.Fatalf("read the strict run's report: %v", readErr)
+			}
+			if !bytes.Equal(strictData, data) {
+				t.Errorf("strict run's report differs:\n%s\nwant:\n%s", strictData, data)
+			}
 		})
 	}
 	baselinetest.CheckScenarioSet(t, filepath.Join("testdata", "baseline"))

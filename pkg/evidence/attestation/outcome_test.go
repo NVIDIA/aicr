@@ -180,6 +180,14 @@ func TestEmitStampsOutcomeBeforeDigest(t *testing.T) {
 			phases:     validator.PhaseOrder,
 			wantPhases: []string{"deployment", "conformance", "performance"},
 		},
+		{
+			name: "repeated phases are stamped once",
+			phases: []validator.Phase{
+				validator.PhaseConformance, validator.PhaseConformance,
+				validator.PhaseDeployment, validator.PhaseConformance,
+			},
+			wantPhases: []string{"conformance", "deployment"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
