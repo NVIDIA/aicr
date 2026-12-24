@@ -1057,9 +1057,13 @@ func strictExit(cfg validationConfig, combined *ctrf.Report, exitErr error) erro
 	if strictErr == nil {
 		return exitErr
 	}
-	findings := strictErr.Error()
+	// An error without findings (no outcome) is logged by its message.
+	var findings any = strictErr.Error()
 	if se, ok := stderrors.AsType[*errors.StructuredError](strictErr); ok {
 		findings = se.Message
+		if f, found := se.Context["findings"]; found {
+			findings = f
+		}
 	}
 
 	if cfg.strictResults {
@@ -1086,6 +1090,21 @@ func resolveStrictResults(cmd *cli.Command, input aicr.ValidateInputOptions) (st
 	strict = boolFlagOrConfig(cmd, "strict-results", derefBoolOr(input.StrictResults, false))
 	explicit = cmd.IsSet("strict-results") || input.StrictResults != nil
 	return strict, explicit
+}
+
+// resolveExitRules returns a validationConfig holding the fields that decide
+// the run's exit, for the caller to complete. It rejects the combinations
+// validateStrictResults does.
+func resolveExitRules(cmd *cli.Command, input aicr.ValidateInputOptions, noCluster bool) (validationConfig, error) {
+	cfg := validationConfig{
+		noCluster:   noCluster,
+		failOnError: boolFlagOrConfig(cmd, "fail-on-error", derefBoolOr(input.FailOnError, true)),
+	}
+	cfg.strictResults, cfg.strictResultsExplicit = resolveStrictResults(cmd, input)
+	if err := validateStrictResults(cfg.strictResults, cfg.noCluster, cfg.failOnError); err != nil {
+		return validationConfig{}, err
+	}
+	return cfg, nil
 }
 
 // validateStrictResults rejects the combinations under which strict results
@@ -1685,16 +1704,18 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			warnIgnoredProjections(cmd, snapshotFilePath)
 			kubeconfig := cmd.String("kubeconfig")
 
+			// Before the --recipe check, so a rejected combination is reported
+			// without one.
+			runCfg, err := resolveExitRules(cmd, input, noCluster)
+			if err != nil {
+				return err
+			}
+
 			if recipeFilePath == "" {
 				return errors.New(errors.ErrCodeInvalidRequest,
 					"--recipe is required (or set spec.validate.input.recipe in --config)")
 			}
 
-			failOnError := boolFlagOrConfig(cmd, "fail-on-error", derefBoolOr(input.FailOnError, true))
-			strictResults, strictResultsExplicit := resolveStrictResults(cmd, input)
-			if err = validateStrictResults(strictResults, noCluster, failOnError); err != nil {
-				return err
-			}
 			failFast := boolFlagOrConfig(cmd, "fail-fast", derefBoolOr(opts.FailFast, false))
 
 			logValidationModeBanner(noCluster)
@@ -1809,36 +1830,32 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 
 			warnRetainedValidatorBinding(shared, validatorSA)
 
-			return runValidation(ctx, client, rec, snap, validationConfig{
-				phases:                      phases,
-				skipChecks:                  skipChecks,
-				bundleDir:                   cmd.String(flagBundle),
-				runID:                       runID,
-				kubeconfig:                  kubeconfig,
-				output:                      cmd.String("output"),
-				outFormat:                   serializer.FormatJSON,
-				failOnError:                 failOnError,
-				failFast:                    failFast,
-				strictResults:               strictResults,
-				strictResultsExplicit:       strictResultsExplicit,
-				validationNamespace:         shared.namespace,
-				validatorServiceAccountName: validatorSA,
-				cleanup:                     !shared.noCleanup,
-				imagePullSecrets:            shared.imagePullSecrets,
-				noCluster:                   noCluster,
-				nodeSelector:                shared.nodeSelector,
-				tolerations:                 shared.tolerations,
-				imageRegistryOverride:       os.Getenv("AICR_VALIDATOR_IMAGE_REGISTRY"),
-				imageTagOverride:            os.Getenv("AICR_VALIDATOR_IMAGE_TAG"),
-				evidenceDir:                 evidenceDir,
-				cncfSubmission:              cncfSubmission,
-				cncfNotApplicable:           cncfOpts.NotApplicable,
-				cncfDocumented:              cncfOpts.Documented,
-				cncfVendor:                  cncfOpts.Vendor,
-				cncfConformanceVersion:      cncfOpts.ConformanceVersion,
-				evidence:                    evidenceCfg,
-				imageRefs:                   imageRefs,
-			})
+			runCfg.phases = phases
+			runCfg.skipChecks = skipChecks
+			runCfg.bundleDir = cmd.String(flagBundle)
+			runCfg.runID = runID
+			runCfg.kubeconfig = kubeconfig
+			runCfg.output = cmd.String("output")
+			runCfg.outFormat = serializer.FormatJSON
+			runCfg.failFast = failFast
+			runCfg.validationNamespace = shared.namespace
+			runCfg.validatorServiceAccountName = validatorSA
+			runCfg.cleanup = !shared.noCleanup
+			runCfg.imagePullSecrets = shared.imagePullSecrets
+			runCfg.nodeSelector = shared.nodeSelector
+			runCfg.tolerations = shared.tolerations
+			runCfg.imageRegistryOverride = os.Getenv("AICR_VALIDATOR_IMAGE_REGISTRY")
+			runCfg.imageTagOverride = os.Getenv("AICR_VALIDATOR_IMAGE_TAG")
+			runCfg.evidenceDir = evidenceDir
+			runCfg.cncfSubmission = cncfSubmission
+			runCfg.cncfNotApplicable = cncfOpts.NotApplicable
+			runCfg.cncfDocumented = cncfOpts.Documented
+			runCfg.cncfVendor = cncfOpts.Vendor
+			runCfg.cncfConformanceVersion = cncfOpts.ConformanceVersion
+			runCfg.evidence = evidenceCfg
+			runCfg.imageRefs = imageRefs
+
+			return runValidation(ctx, client, rec, snap, runCfg)
 		},
 	}
 }

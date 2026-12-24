@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -45,16 +46,11 @@ func failingStrictReport() *ctrf.Report {
 	return strictReport(ctrf.PhaseOutcome{Phase: "deployment", State: string(outcome.StateIncomplete)})
 }
 
-// warnLines returns the captured text records at WARN.
-func warnLines(logs string) []string {
-	var lines []string
-	for _, line := range strings.Split(logs, "\n") {
-		if strings.Contains(line, "level=WARN") {
-			lines = append(lines, line)
-		}
-	}
-	return lines
-}
+const (
+	noticeMessage = "this run would fail under --strict-results, which becomes the default in v2.0.0; " +
+		"pass --strict-results=false to keep today's rule"
+	strictAlsoFailedMessage = "strict results also failed; the run's own exit error stands"
+)
 
 func TestValidateStrictResults(t *testing.T) {
 	tests := []struct {
@@ -64,8 +60,10 @@ func TestValidateStrictResults(t *testing.T) {
 		failOnError bool
 		wantMessage string
 	}{
-		{name: "strict with no-cluster", strict: true, noCluster: true, failOnError: true, wantMessage: "--no-cluster"},
-		{name: "strict with fail-on-error off", strict: true, wantMessage: "--fail-on-error=false"},
+		{name: "strict with no-cluster", strict: true, noCluster: true, failOnError: true,
+			wantMessage: "--no-cluster (spec.validate.execution.noCluster)"},
+		{name: "strict with fail-on-error off", strict: true,
+			wantMessage: "--fail-on-error=false (spec.validate.execution.failOnError: false)"},
 		{name: "strict alone", strict: true, failOnError: true},
 		{name: "no-cluster alone", noCluster: true, failOnError: true},
 		{name: "neither", failOnError: true},
@@ -93,14 +91,15 @@ func TestStrictExit(t *testing.T) {
 	passing := strictReport(ctrf.PhaseOutcome{Phase: "deployment", State: string(outcome.StateDemonstrated)})
 
 	tests := []struct {
-		name         string
-		cfg          validationConfig
-		report       *ctrf.Report
-		exitErr      error
-		wantSame     bool // the exit is exitErr itself
-		wantCode     errors.ErrorCode
-		wantMessage  string
-		wantWarnings []string // substrings of the one warn line; nil means none
+		name        string
+		cfg         validationConfig
+		report      *ctrf.Report
+		exitErr     error
+		wantSame    bool // the exit is exitErr itself
+		wantCode    errors.ErrorCode
+		wantMessage string
+		wantWarning string // message of the one WARN record; empty means none
+		wantAttrs   map[string]string
 	}{
 		{
 			name:     "strict fails a clean run",
@@ -113,7 +112,8 @@ func TestStrictExit(t *testing.T) {
 			cfg:     validationConfig{strictResults: true, strictResultsExplicit: true, failOnError: true},
 			report:  failingStrictReport(),
 			exitErr: runErr, wantSame: true,
-			wantWarnings: []string{"deployment: incomplete"},
+			wantWarning: strictAlsoFailedMessage,
+			wantAttrs:   map[string]string{"findings": "deployment: incomplete"},
 		},
 		{
 			name:     "strict with no outcome fails closed",
@@ -122,25 +122,34 @@ func TestStrictExit(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest, wantMessage: "no outcome",
 		},
 		{
+			name:    "strict with no outcome keeps the run's exit and logs why",
+			cfg:     validationConfig{strictResults: true, strictResultsExplicit: true, failOnError: true},
+			report:  &ctrf.Report{},
+			exitErr: runErr, wantSame: true,
+			wantWarning: strictAlsoFailedMessage,
+			wantAttrs:   map[string]string{"findings": "report carries no outcome at results.environment.extra.outcome"},
+		},
+		{
 			name:     "strict passes",
 			cfg:      validationConfig{strictResults: true, strictResultsExplicit: true, failOnError: true},
 			report:   passing,
 			wantSame: true,
 		},
 		{
-			name:     "unset gives the notice",
-			cfg:      validationConfig{failOnError: true},
-			report:   failingStrictReport(),
-			wantSame: true,
-			wantWarnings: []string{"--strict-results", "v2.0.0", "--strict-results=false",
-				"verdict=test-verdict", `findings="validation failed under strict results: deployment: incomplete"`},
+			name:        "unset gives the notice",
+			cfg:         validationConfig{failOnError: true},
+			report:      failingStrictReport(),
+			wantSame:    true,
+			wantWarning: noticeMessage,
+			wantAttrs:   map[string]string{"verdict": "test-verdict", "findings": "deployment: incomplete"},
 		},
 		{
-			name:         "unexpected-only demonstrated phase gives the notice",
-			cfg:          validationConfig{failOnError: true},
-			report:       unexpectedOnly,
-			wantSame:     true,
-			wantWarnings: []string{"--strict-results", "unexpected: surprise"},
+			name:        "unexpected-only demonstrated phase gives the notice",
+			cfg:         validationConfig{failOnError: true},
+			report:      unexpectedOnly,
+			wantSame:    true,
+			wantWarning: noticeMessage,
+			wantAttrs:   map[string]string{"findings": "deployment: demonstrated (unexpected: surprise)"},
 		},
 		{
 			name:     "no notice when explicitly false",
@@ -174,7 +183,7 @@ func TestStrictExit(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			logs := loggingtest.CaptureText(t, slog.LevelInfo)
+			logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
 
 			err := strictExit(tt.cfg, tt.report, tt.exitErr)
 
@@ -185,19 +194,24 @@ func TestStrictExit(t *testing.T) {
 			} else {
 				errorstest.WantError(t, err, tt.wantCode, tt.wantMessage)
 			}
-			warnings := warnLines(logs.String())
-			if tt.wantWarnings == nil {
-				if len(warnings) != 0 {
-					t.Errorf("warnings = %q, want none", warnings)
+			// strictExit logs nothing but its one warning.
+			lines := strings.Count(logs.String(), "\n")
+			if tt.wantWarning == "" {
+				if lines != 0 {
+					t.Errorf("logged %q, want nothing", logs.String())
 				}
 				return
 			}
-			if len(warnings) != 1 {
-				t.Fatalf("warnings = %q, want one", warnings)
+			if lines != 1 {
+				t.Fatalf("log lines = %d, want 1:\n%s", lines, logs.String())
 			}
-			for _, want := range tt.wantWarnings {
-				if !strings.Contains(warnings[0], want) {
-					t.Errorf("warning %q missing %q", warnings[0], want)
+			rec := loggingtest.FindRecord(t, logs.Bytes(), tt.wantWarning)
+			if rec["level"] != "WARN" {
+				t.Errorf("level = %v, want WARN", rec["level"])
+			}
+			for key, want := range tt.wantAttrs {
+				if rec[key] != want {
+					t.Errorf("%s = %v, want %q", key, rec[key], want)
 				}
 			}
 		})
@@ -257,6 +271,7 @@ func TestResolveStrictResults(t *testing.T) {
 		{name: "config false", config: &no, wantExplicit: true},
 		{name: "config true", config: &yes, wantStrict: true, wantExplicit: true},
 		{name: "flag false", args: []string{"--strict-results=false"}, wantExplicit: true},
+		{name: "flag false over config true", args: []string{"--strict-results=false"}, config: &yes, wantExplicit: true},
 		{name: "flag true over config false", args: []string{"--strict-results"}, config: &no, wantStrict: true, wantExplicit: true},
 	}
 	for _, tt := range tests {
@@ -280,25 +295,95 @@ func TestResolveStrictResults(t *testing.T) {
 	}
 }
 
-// The flag form is rejected before the recipe is read.
+func TestResolveExitRules(t *testing.T) {
+	yes, no := true, false
+	tests := []struct {
+		name      string
+		args      []string
+		input     aicr.ValidateInputOptions
+		noCluster bool
+		want      validationConfig
+		wantErr   bool
+	}{
+		{name: "defaults", want: validationConfig{failOnError: true}},
+		{name: "no-cluster", noCluster: true, want: validationConfig{noCluster: true, failOnError: true}},
+		{name: "flag set", args: []string{"--strict-results"},
+			want: validationConfig{failOnError: true, strictResults: true, strictResultsExplicit: true}},
+		{name: "flag false", args: []string{"--strict-results=false"},
+			want: validationConfig{failOnError: true, strictResultsExplicit: true}},
+		{name: "config true", input: aicr.ValidateInputOptions{StrictResults: &yes},
+			want: validationConfig{failOnError: true, strictResults: true, strictResultsExplicit: true}},
+		{name: "config false", input: aicr.ValidateInputOptions{StrictResults: &no},
+			want: validationConfig{failOnError: true, strictResultsExplicit: true}},
+		{name: "fail-on-error from config", input: aicr.ValidateInputOptions{FailOnError: &no}},
+		{name: "rejected combination", args: []string{"--strict-results"}, noCluster: true, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got validationConfig
+			var resolveErr error
+			app := &cli.Command{
+				Name:  "validate",
+				Flags: validateCmdFlags(),
+				Action: func(_ context.Context, cmd *cli.Command) error {
+					got, resolveErr = resolveExitRules(cmd, tt.input, tt.noCluster)
+					return nil
+				},
+			}
+			if err := app.Run(t.Context(), append([]string{"validate"}, tt.args...)); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, resolveErr, errors.ErrCodeInvalidRequest)
+			} else if resolveErr != nil {
+				t.Fatalf("resolveExitRules() error = %v", resolveErr)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("resolveExitRules() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// The flag form is rejected before --recipe is required or read.
 func TestValidateCmd_StrictResultsFlagRejected(t *testing.T) {
-	app := &cli.Command{Name: "aicr", Commands: []*cli.Command{validateCmd()}}
+	tests := []struct {
+		name         string
+		args         []string
+		wantMessages []string
+	}{
+		{name: "no-cluster with a recipe",
+			args:         []string{"--no-cluster", "--recipe", filepath.Join(t.TempDir(), "missing-recipe.yaml")},
+			wantMessages: []string{"--no-cluster", "spec.validate.execution.noCluster"}},
+		{name: "no-cluster without a recipe", args: []string{"--no-cluster"},
+			wantMessages: []string{"--no-cluster", "spec.validate.execution.noCluster"}},
+		{name: "fail-on-error off without a recipe", args: []string{"--fail-on-error=false"},
+			wantMessages: []string{"--fail-on-error=false", "spec.validate.execution.failOnError"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app := &cli.Command{Name: "aicr", Commands: []*cli.Command{validateCmd()}}
 
-	err := app.Run(t.Context(), []string{"aicr", "validate", "--strict-results", "--no-cluster",
-		"--recipe", filepath.Join(t.TempDir(), "missing-recipe.yaml")})
+			err := app.Run(t.Context(), append([]string{"aicr", "validate", "--strict-results"}, tt.args...))
 
-	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "--no-cluster")
+			for _, want := range tt.wantMessages {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, want)
+			}
+		})
+	}
 }
 
 // The config forms are rejected like the flags, before the recipe is read.
 func TestValidateCmd_StrictResultsConfigRejected(t *testing.T) {
 	tests := []struct {
-		name        string
-		execution   string
-		wantMessage string
+		name         string
+		execution    string
+		wantMessages []string
 	}{
-		{name: "no-cluster", execution: "      noCluster: true\n", wantMessage: "--no-cluster"},
-		{name: "fail-on-error off", execution: "      failOnError: false\n", wantMessage: "--fail-on-error=false"},
+		{name: "no-cluster", execution: "      noCluster: true\n",
+			wantMessages: []string{"--no-cluster", "spec.validate.execution.noCluster"}},
+		{name: "fail-on-error off", execution: "      failOnError: false\n",
+			wantMessages: []string{"--fail-on-error=false", "spec.validate.execution.failOnError"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -314,7 +399,9 @@ func TestValidateCmd_StrictResultsConfigRejected(t *testing.T) {
 			app := &cli.Command{Name: "aicr", Commands: []*cli.Command{validateCmd()}}
 			err := app.Run(t.Context(), []string{"aicr", "validate", "--config", cfgPath})
 
-			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMessage)
+			for _, want := range tt.wantMessages {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, want)
+			}
 		})
 	}
 }
