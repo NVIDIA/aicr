@@ -1202,6 +1202,23 @@ const (
 // it before validator Jobs launch.
 const ConfigMapMaxBytes = 1 << 20
 
+// Scale scenario bounds (ADR-033). A scale scenario deliberately disrupts
+// running workloads, so its destructive surface is capped in the catalog
+// rather than left to the runner: the cap is the offline gate every caller
+// shares, and a scenario rejected here can never reach a cluster.
+const (
+	// ScaleMaxDisruptiveActions is the most disruptive actions one scale
+	// scenario may declare. The ConfigMap limit alone would admit roughly
+	// twenty thousand, which is a workload roll with no rate limit and a
+	// preflight block no operator can read.
+	ScaleMaxDisruptiveActions = 64
+
+	// ScaleMaxNameLength bounds a componentRef or object name in a scale
+	// entry at the RFC 1123 subdomain limit the API server enforces, so an
+	// unusable name is rejected offline rather than at the first call.
+	ScaleMaxNameLength = 253
+)
+
 // HTTP response limits for conformance checks.
 const (
 	// HTTPResponseBodyLimit is the maximum size in bytes for HTTP response bodies
@@ -1694,6 +1711,29 @@ const (
 	// upstream, but the result flows into ConfigMaps and rendered reports, so
 	// this bounds it defensively at the source regardless of upstream behavior.
 	ValidatorMaxTerminationMsgBytes = 4096
+
+	// ScaleResultMaxBytes bounds the JSON payload of one scale sentinel line
+	// (ctrf.ScaleLinePrefix) the orchestrator will parse. The record is
+	// pod-supplied and flows into ConfigMaps and rendered reports, so an
+	// oversized line is dropped rather than decoded.
+	ScaleResultMaxBytes = 16384
+
+	// ScaleMaxResultEntries bounds each repeated list of a parsed scale
+	// result — observed quantities, condition results and action results.
+	// Entries past it are dropped.
+	ScaleMaxResultEntries = 64
+
+	// ScaleMaxResidueEntries bounds the residue list of a parsed scale
+	// result. It is smaller than ScaleMaxResultEntries because residue is a
+	// diagnostic sample, not an inventory: the cleanup state already says
+	// that residue remains.
+	ScaleMaxResidueEntries = 32
+
+	// ScaleMaxResultFieldBytes bounds one string field of a parsed scale
+	// result, and the pending-execution reason and message appended to a
+	// termination message. A truncated field carries a note saying so, so
+	// the rendered field runs about truncationNoteReserve bytes past this.
+	ScaleMaxResultFieldBytes = 512
 
 	// ValidatorLogReadAttempts is how many times the orchestrator reads a
 	// finished validator pod's logs before reporting the result output

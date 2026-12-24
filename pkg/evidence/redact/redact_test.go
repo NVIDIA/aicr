@@ -1154,3 +1154,70 @@ func TestCTRFRuntimeProvenancePathBounds(t *testing.T) {
 		t.Errorf("paths failing the key grammar must drop to nil, got %v", got.InheritedPaths)
 	}
 }
+
+// TestCTRFOmitsScaleRecord pins the fail-closed treatment of the per-test
+// scale record: it is a pod's own account of a disruptive run, naming the
+// namespaces and workloads it touched, and no minimal-evidence policy decides
+// yet what of it may be published. The rule must also be announced, because
+// the applied-rule list is signed into the predicate and a verifier reads it
+// to learn which scrubs ran.
+func TestCTRFOmitsScaleRecord(t *testing.T) {
+	in := sampleReport()
+	in.Results.Tests[0].Scale = &ctrf.ScaleResult{
+		Execution:    ctrf.ScaleExecutionStarted,
+		Cleanup:      ctrf.ScaleCleanupResidue,
+		Residue:      []string{"ns/aicr-scale-0001"},
+		ObservedLoad: []ctrf.ScaleQuantity{{Name: "ready-nodes", Unit: "nodes", Value: 300}},
+	}
+
+	out, rules := redact.CTRF(in)
+
+	for i, tr := range out.Results.Tests {
+		if tr.Scale != nil {
+			t.Errorf("test[%d] scale must be omitted, got %+v", i, tr.Scale)
+		}
+	}
+	if !slices.Contains(rules, "ctrf.tests.omit:scale") {
+		t.Errorf("applied rules must announce the scale scrub, got %v", rules)
+	}
+	// The scrub must not reach back into the caller's report: the redacted
+	// copy shares the pointer until it is cleared.
+	if in.Results.Tests[0].Scale == nil {
+		t.Error("redaction cleared the caller's scale record")
+	}
+}
+
+// TestPolicyVersionTracksTheRuleSet pins that the signed policy version and
+// the CTRF rule list move together. The applied-rule list is signed into
+// the predicate, so a scrub added or removed without a version bump leaves
+// verifiers unable to tell which rules produced a bundle.
+//
+// Only the CTRF list is pinned here. snapshotAppliedRules and
+// textAppliedRules are signed too and are not, so a snapshot or text rule
+// added without a bump passes this test.
+//
+// The pinned pair below must be updated deliberately, in the same change as
+// the rule and the PolicyVersion doc's version history. That is the point:
+// an accidental change fails, and a considered one costs one line.
+func TestPolicyVersionTracksTheRuleSet(t *testing.T) {
+	const (
+		wantVersion = "v18"
+		wantRules   = "ctrf.environment.extra.artifacts.bound,ctrf.environment.extra.bound," +
+			"ctrf.tests.extra.allowlist,ctrf.tests.images.bound,ctrf.tests.omit:message," +
+			"ctrf.tests.omit:scale,ctrf.tests.omit:stdout,ctrf.tests.runtimeProvenance.bound"
+	)
+
+	_, rules := redact.CTRF(sampleReport())
+	got := strings.Join(rules, ",")
+	if got == wantRules && redact.PolicyVersion == wantVersion {
+		return
+	}
+	if got != wantRules {
+		t.Errorf("CTRF rule set changed:\n got  %s\n want %s\nBump PolicyVersion (now %q) and update this test together.",
+			got, wantRules, redact.PolicyVersion)
+	}
+	if redact.PolicyVersion != wantVersion {
+		t.Errorf("PolicyVersion = %q, want %q — update this test with the version history in the PolicyVersion doc comment.",
+			redact.PolicyVersion, wantVersion)
+	}
+}
