@@ -82,8 +82,9 @@ type EvidenceOptions struct {
 	// comparable. Nil or empty means the phases that have a report, in
 	// PhaseOrder, so a caller that validated only some phases does not sign a
 	// bundle reporting the rest as not-run. A list that names a phase outside
-	// deployment, conformance and performance or names one twice, or leaves
-	// out a phase with a report, is rejected with ErrCodeInvalidRequest.
+	// deployment, conformance and performance, or leaves out a phase with a
+	// report, is rejected with ErrCodeInvalidRequest. A repeated phase counts
+	// once, at its first occurrence.
 	Phases *[]Phase
 
 	// AllowMutableValidatorTags permits emission when a validator image
@@ -127,10 +128,11 @@ func (c *Client) MergeReports(results []*PhaseResult) *ctrf.Report {
 
 // CombinedReport is MergeReports with the run's classified outcome (ADR-034)
 // set at results.environment.extra.outcome. phases are the phases the run
-// requested, in order; empty means validator.PhaseOrder. A requested phase with
-// no report in results never started. It returns ErrCodeInvalidRequest when rec
-// is nil, unresolved or not produced by this Client, or when phases names an
-// unknown phase or one twice, or leaves out a phase with a report in results.
+// requested, in order; empty means validator.PhaseOrder, and a repeated phase
+// counts once, at its first occurrence. A requested phase with no report in
+// results never started. It returns ErrCodeInvalidRequest when rec is nil,
+// unresolved or not produced by this Client, or when phases names an unknown
+// phase or leaves out a phase with a report in results.
 // It leaves the reports in results unmodified.
 func (c *Client) CombinedReport(rec *RecipeResult, phases []Phase, results []*PhaseResult) (*ctrf.Report, error) {
 	if rec == nil || rec.internal == nil {
@@ -154,6 +156,7 @@ func (c *Client) CombinedReport(rec *RecipeResult, phases []Phase, results []*Ph
 	for i, p := range phases {
 		requested[i] = validatorv1.Phase(p)
 	}
+	requested = validator.UniquePhases(requested)
 	reports := make(map[validatorv1.Phase]*ctrf.Report, len(results))
 	for _, pr := range results {
 		if pr != nil && pr.Report != nil {
@@ -178,17 +181,13 @@ func (c *Client) CombinedReport(rec *RecipeResult, phases []Phase, results []*Ph
 }
 
 // checkRequestedPhases rejects a requested phase list naming a phase that is
-// not a validation phase or naming one twice, or leaving out a phase with a
-// report in results: the outcome would cover other phases than the report.
+// not a validation phase, or leaving out a phase with a report in results: the
+// outcome would cover other phases than the report.
 func checkRequestedPhases(phases []Phase, results []*PhaseResult) error {
-	for i, p := range phases {
+	for _, p := range phases {
 		if _, ok := validator.ParsePhase(string(p)); !ok {
 			return errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("requested phase %q is not a validation phase", p))
-		}
-		if slices.Contains(phases[:i], p) {
-			return errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("requested phase %q is listed more than once", p))
 		}
 	}
 	for _, pr := range results {

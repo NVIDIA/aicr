@@ -90,6 +90,21 @@ func ParsePhase(s string) (Phase, bool) {
 	return "", false
 }
 
+// UniquePhases returns phases without repeats, keeping each phase's first
+// occurrence in order. It never modifies phases; nil stays nil.
+func UniquePhases(phases []Phase) []Phase {
+	if phases == nil {
+		return nil
+	}
+	unique := make([]Phase, 0, len(phases))
+	for _, p := range phases {
+		if !slices.Contains(unique, p) {
+			unique = append(unique, p)
+		}
+	}
+	return unique
+}
+
 // ParsePhaseSelection parses a list of user-facing phase names (from the
 // `--phase` CLI flag or the spec.validate.execution.phases config field)
 // into typed Phase values. The PhaseAll wildcard collapses the whole
@@ -112,7 +127,6 @@ func ParsePhaseSelection(phaseStrs []string) ([]Phase, error) {
 	var (
 		sawAll bool
 		phases []Phase
-		seen   = make(map[Phase]bool)
 	)
 	for _, s := range phaseStrs {
 		if s == PhaseAll {
@@ -125,11 +139,9 @@ func ParsePhaseSelection(phaseStrs []string) ([]Phase, error) {
 				fmt.Sprintf("invalid phase %q: must be one of: %s",
 					s, strings.Join(PhaseNames, ", ")))
 		}
-		if !seen[p] {
-			phases = append(phases, p)
-			seen[p] = true
-		}
+		phases = append(phases, p)
 	}
+	phases = UniquePhases(phases)
 
 	if sawAll && len(phases) > 0 {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,

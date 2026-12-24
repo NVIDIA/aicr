@@ -420,12 +420,6 @@ func TestCombinedReportRejectsRequestedPhases(t *testing.T) {
 			want:    `requested phase "bogus"`,
 		},
 		{
-			name:    "repeated phase",
-			phases:  []Phase{PhaseDeployment, PhaseDeployment},
-			results: []*PhaseResult{withReport(PhaseDeployment)},
-			want:    `requested phase "deployment" is listed more than once`,
-		},
-		{
 			name:    "phase with a report left out",
 			phases:  []Phase{PhaseDeployment},
 			results: []*PhaseResult{withReport(PhaseDeployment), withReport(PhaseConformance)},
@@ -444,6 +438,19 @@ func TestCombinedReportRejectsRequestedPhases(t *testing.T) {
 			errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, tt.want)
 		})
 	}
+
+	t.Run("repeated phase is reported once", func(t *testing.T) {
+		t.Parallel()
+		report, err := client.CombinedReport(rec, []Phase{PhaseConformance, PhaseConformance},
+			[]*PhaseResult{withReport(PhaseConformance)})
+		if err != nil {
+			t.Fatalf("CombinedReport: %v", err)
+		}
+		phases := report.Results.Environment.Extra.Outcome.Phases
+		if len(phases) != 1 || phases[0].Phase != string(PhaseConformance) {
+			t.Errorf("outcome phases = %+v, want one conformance", phases)
+		}
+	})
 
 	t.Run("scale requested alone", func(t *testing.T) {
 		t.Parallel()

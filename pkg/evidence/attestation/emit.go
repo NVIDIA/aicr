@@ -80,9 +80,9 @@ type EmitOptions struct {
 
 	// Phases are the phases the run requested, in order, for the outcome each
 	// bundled report carries. Empty means the phases that have a report, so a
-	// bundle of a partial run does not sign the rest as not-run. Emit rejects
-	// a list that names a phase outside AllPhases or twice, or leaves out a
-	// phase that has a report.
+	// bundle of a partial run does not sign the rest as not-run. A repeated
+	// phase counts once, at its first occurrence. Emit rejects a list that
+	// names a phase outside AllPhases, or leaves out a phase that has a report.
 	Phases []validator.Phase
 
 	// AllowMutableValidatorTags lets Emit proceed when a validator image
@@ -191,6 +191,7 @@ func Emit(ctx context.Context, opts EmitOptions) (*EmitResult, error) {
 				fmt.Sprintf("phase %q results cannot be emitted as recipe evidence", pr.Phase))
 		}
 	}
+	opts.Phases = validator.UniquePhases(opts.Phases)
 	if err := checkRequestedPhases(opts.Phases, opts.PhaseResults); err != nil {
 		return nil, err
 	}
@@ -347,21 +348,16 @@ func applyRedaction(opts EmitOptions) (*snapshotter.Snapshot, []*validator.Phase
 }
 
 // checkRequestedPhases rejects a non-empty requested phase list naming a phase
-// outside AllPhases or naming one twice, or leaving out a phase whose report
-// the bundle carries: the signed outcome would cover other phases than the
-// bundle does.
+// outside AllPhases, or leaving out a phase whose report the bundle carries:
+// the signed outcome would cover other phases than the bundle does.
 func checkRequestedPhases(phases []validator.Phase, results []*validator.PhaseResult) error {
 	if len(phases) == 0 {
 		return nil
 	}
-	for i, p := range phases {
+	for _, p := range phases {
 		if !slices.Contains(AllPhases, Phase(p)) {
 			return errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("requested phase %q is not a recipe evidence phase", p))
-		}
-		if slices.Contains(phases[:i], p) {
-			return errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("requested phase %q is listed more than once", p))
 		}
 	}
 	for _, pr := range results {
