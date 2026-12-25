@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -736,6 +737,87 @@ func TestRecountOtherFromSchema110(t *testing.T) {
 			}
 			if len(rows) != tt.wantRows {
 				t.Errorf("rows = %+v, want %d", rows, tt.wantRows)
+			}
+		})
+	}
+}
+
+// endingContext reports no error for its first live calls to Err and end
+// afterwards, so a test can end a context between two of the recount's checks.
+type endingContext struct {
+	context.Context
+	live, calls int
+	end         error
+}
+
+func (c *endingContext) Err() error {
+	c.calls++
+	if c.calls <= c.live {
+		return nil
+	}
+	return c.end
+}
+
+// TestRecountContextEndsMidway ends the context at each of the recount's checks
+// in turn: entry, each phase report, before classification and after it.
+func TestRecountContextEndsMidway(t *testing.T) {
+	mat := &MaterializedBundle{BundleDir: emitBaselineBundle(t, "all-pass")}
+	pred, _, err := loadUnsignedPredicate(t.Context(), mat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipeYAML, _, err := checkInventoryCaptureRecipe(t.Context(), mat, pred.Manifest.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports, _, err := checkPhaseDigestsCapture(t.Context(), mat, pred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := len(pred.Run.Phases) + 3
+
+	complete := &endingContext{Context: t.Context(), live: checks, end: context.Canceled}
+	if o, _, rerr := recount(complete, pred, true, recipeYAML, reports); rerr != nil || o == nil || complete.calls != checks {
+		t.Fatalf("recount = (%+v, %v) after %d context checks, want an outcome after %d", o, rerr, complete.calls, checks)
+	}
+
+	tests := []struct {
+		name      string
+		end       error
+		wantCode  errors.ErrorCode
+		wantClass string
+	}{
+		{"canceled", context.Canceled, errors.ErrCodeCanceled, CauseCanceled},
+		{"deadline", context.DeadlineExceeded, errors.ErrCodeTimeout, CauseTransient},
+	}
+	for _, tt := range tests {
+		for live := range checks {
+			t.Run(tt.name+" after "+strconv.Itoa(live)+" checks", func(t *testing.T) {
+				o, rows, err := recount(&endingContext{Context: t.Context(), live: live, end: tt.end},
+					pred, true, recipeYAML, reports)
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				if o != nil || rows != nil {
+					t.Errorf("outcome = %+v, rows = %+v, want neither", o, rows)
+				}
+
+				r := &VerifyResult{}
+				if stepRecountCheck(&endingContext{Context: t.Context(), live: live, end: tt.end},
+					r, pred, true, recipeYAML, reports) {
+
+					t.Error("stepRecountCheck reported a completed recount")
+				}
+				if r.Exit != ExitIncomplete || r.FailureCause == nil || r.FailureCause.Class != tt.wantClass {
+					t.Errorf("Exit = %d, FailureCause = %+v, want %d and class %s",
+						r.Exit, r.FailureCause, ExitIncomplete, tt.wantClass)
+				}
+			})
+		}
+		t.Run(tt.name+" with an undecodable recipe", func(t *testing.T) {
+			_, rows, err := recount(&endingContext{Context: t.Context(), live: 1, end: tt.end},
+				pred, true, []byte("{"), reports)
+			errorstest.WantReportedCode(t, err, tt.wantCode)
+			if rows != nil {
+				t.Errorf("rows = %+v, want none", rows)
 			}
 		})
 	}

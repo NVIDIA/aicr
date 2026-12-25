@@ -94,6 +94,9 @@ func recountRows(
 	}
 	rec, err := recipe.DecodeRecipeResult(recipeYAML, serializer.FormatYAML)
 	if err != nil {
+		if ctxErr := recountCtxErr(ctx); ctxErr != nil {
+			return nil, nil, ctxErr
+		}
 		return nil, []KV{{Key: attestation.RecipeFilename, Value: "recipe could not be decoded: " + err.Error()}}, nil
 	}
 	phases := requestedPhases(pred, full)
@@ -108,6 +111,9 @@ func recountRows(
 	}
 	rows = append(rows, parseRows...)
 	if len(parseRows) > 0 {
+		if err = recountCtxErr(ctx); err != nil {
+			return nil, nil, err
+		}
 		return nil, rows, nil
 	}
 
@@ -123,6 +129,11 @@ func recountRows(
 	rows = append(rows, countMismatches(pred, full, phases, parsed)...)
 	if full {
 		rows = append(rows, outcomeMismatches(pred, o, phases, parsed)...)
+	}
+	// Classification and the comparisons do not take ctx, so it is read again
+	// before a verdict is returned.
+	if err = recountCtxErr(ctx); err != nil {
+		return nil, nil, err
 	}
 	return o, rows, nil
 }
