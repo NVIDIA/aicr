@@ -52,8 +52,10 @@ type PredicateInputs struct {
 	// ones.
 	Profile *ProfilePredicate
 
-	// Results is the run's classified outcome, from SummarizeOutcome. Nil
-	// records none of the schema 1.2.0 fields, Run's included.
+	// Results is the run's classified outcome, from SummarizeOutcome. It is
+	// required for a verifiable predicate: one built without it carries
+	// schemaVersion 1.2.0 with none of the fields that version requires, Run's
+	// included, so verifiers reject it.
 	Results *OutcomeSummary
 
 	// Run is recorded with Results.
@@ -67,8 +69,8 @@ type PredicateInputs struct {
 // is lowercased and dropped unless it is a 7-40 character hex SHA, so the
 // ldflags default "unknown" is never recorded.
 //
-// With in.Results set, the predicate records the outcome fields of schema
-// 1.2.0. A phase's state, expected checks and result counts are added to its
+// The predicate records the outcome fields of schema 1.2.0 from in.Results,
+// which verifiers require; see PredicateInputs.Results. A phase's state, expected checks and result counts are added to its
 // in.Phases entry, so a phase without an entry is named only in run.phases.
 func BuildPredicate(in PredicateInputs) *Predicate {
 	commit := strings.ToLower(in.AICRCommit)

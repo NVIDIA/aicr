@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/evidence/attestation"
 )
 
@@ -198,4 +199,15 @@ func TestVerifyRejectsStrippedRun(t *testing.T) {
 	if res.FailureCause == nil || res.FailureCause.Class != CauseSchema {
 		t.Errorf("failureCause = %+v, want class %s", res.FailureCause, CauseSchema)
 	}
+}
+
+// TestPredicateSchemaRejectsNilResults pins that a predicate BuildPredicate
+// built without Results, whatever Run says, does not verify.
+func TestPredicateSchemaRejectsNilResults(t *testing.T) {
+	pred := attestation.BuildPredicate(attestation.PredicateInputs{
+		Phases: map[attestation.Phase]attestation.PhaseSummary{attestation.PhaseDeployment: {Passed: 1}},
+		Run:    attestation.RunSettings{ChecklistVersion: "v1"},
+	})
+	_, err := checkPredicateSchema(pred)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "missing resultVocabulary")
 }
