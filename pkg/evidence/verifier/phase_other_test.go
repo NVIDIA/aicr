@@ -68,9 +68,9 @@ func TestWritePhasesRendersOther(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var b strings.Builder
-			writePhases(&b, &attestation.Predicate{Phases: map[attestation.Phase]attestation.PhaseSummary{
+			writePhases(&b, &VerifyResult{Predicate: &attestation.Predicate{Phases: map[attestation.Phase]attestation.PhaseSummary{
 				attestation.PhasePerformance: tt.summary,
-			}})
+			}}})
 			if !strings.Contains(b.String(), tt.want) {
 				t.Errorf("rendered:\n%s\nwant line %q", b.String(), tt.want)
 			}
@@ -136,6 +136,11 @@ func TestVerify_PredicateWithoutOtherStillVerifies(t *testing.T) {
 		t.Fatalf("schemaVersion = %v, want %s", got, attestation.PredicateSchemaVersion)
 	}
 	stmt.Predicate["schemaVersion"] = "1.0.0"
+	delete(stmt.Predicate, "resultVocabulary")
+	delete(stmt.Predicate, "run")
+	delete(phase, "state")
+	delete(phase, "expected")
+	delete(phase, "results")
 	legacy, err := json.Marshal(stmt)
 	if err != nil {
 		t.Fatal(err)

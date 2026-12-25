@@ -79,6 +79,13 @@ func tokenizeVerifyJSON(t *testing.T, data []byte, dir string) []byte {
 // --emit-attestation does, with a fixed BOM, and returns its directory.
 func emitBaselineBundle(t *testing.T, scenario string) string {
 	t.Helper()
+	return emitBaselineBundleWith(t, scenario, nil)
+}
+
+// emitBaselineBundleWith is emitBaselineBundle with override, when not nil,
+// applied to the options before Emit runs.
+func emitBaselineBundleWith(t *testing.T, scenario string, override func(*attestation.EmitOptions)) string {
+	t.Helper()
 	ctx := t.Context()
 	rec, err := recipe.LoadFromFileWithProvider(ctx, baselinetest.RecipePath(), "", baselineVersion, nil)
 	if err != nil {
@@ -102,12 +109,15 @@ func emitBaselineBundle(t *testing.T, scenario string) string {
 	if err = os.WriteFile(bom, []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","version":1}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out := filepath.Join(dir, "evidence")
-	res, err := attestation.Emit(ctx, attestation.EmitOptions{
-		OutDir: out, BOMPath: bom, NoSign: true,
+	opts := attestation.EmitOptions{
+		OutDir: filepath.Join(dir, "evidence"), BOMPath: bom, NoSign: true,
 		Recipe: rec, Snapshot: snap, PhaseResults: results, Catalog: cat,
 		AICRVersion: baselineVersion, AICRCommit: "baseline",
-	})
+	}
+	if override != nil {
+		override(&opts)
+	}
+	res, err := attestation.Emit(ctx, opts)
 	if err != nil {
 		t.Fatalf("emit the evidence bundle: %v", err)
 	}

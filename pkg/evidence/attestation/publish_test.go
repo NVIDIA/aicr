@@ -16,6 +16,7 @@ package attestation
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,6 +52,32 @@ func emitUnsignedBundle(t *testing.T) string {
 	})
 	if err != nil {
 		t.Fatalf("Emit: %v", err)
+	}
+	return dir
+}
+
+// emitBundleWithFutureField emits an unsigned bundle and adds a predicate field
+// this binary does not know to its statement, as a newer binary would have.
+func emitBundleWithFutureField(t *testing.T) string {
+	t.Helper()
+	dir := emitUnsignedBundle(t)
+	path := filepath.Join(dir, SummaryBundleDirName, StatementFilename)
+	body := mustReadFile(t, path)
+	var stmt map[string]any
+	if err := json.Unmarshal(body, &stmt); err != nil {
+		t.Fatalf("decode statement: %v", err)
+	}
+	pred, ok := stmt["predicate"].(map[string]any)
+	if !ok {
+		t.Fatalf("statement has no predicate: %s", body)
+	}
+	pred["futureField"] = map[string]any{"x": 1}
+	out, err := json.Marshal(stmt)
+	if err != nil {
+		t.Fatalf("encode statement: %v", err)
+	}
+	if err := os.WriteFile(path, out, 0o600); err != nil {
+		t.Fatalf("write statement: %v", err)
 	}
 	return dir
 }

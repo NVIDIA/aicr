@@ -36,9 +36,9 @@ const baselineVersion = "0.0.0-baseline"
 // BuildAutoBOM's, whose serial number and timestamp change on every run.
 const baselineBOM = `{"bomFormat":"CycloneDX","specVersion":"1.6","version":1}`
 
-// buildBaselineBundle builds the default (minimal) evidence bundle for one
-// baseline scenario as Emit does, with a fixed BOM and attestation time.
-func buildBaselineBundle(t *testing.T, scenario string) (string, *Bundle) {
+// baselineInputs loads the frozen recipe, the baseline snapshot and one
+// baseline scenario's phase results.
+func baselineInputs(t *testing.T, scenario string) (*recipe.RecipeResult, *snapshotter.Snapshot, []*validator.PhaseResult) {
 	t.Helper()
 	ctx := t.Context()
 	rec, err := recipe.LoadFromFileWithProvider(ctx, baselinetest.RecipePath(), "", baselineVersion, nil)
@@ -49,18 +49,26 @@ func buildBaselineBundle(t *testing.T, scenario string) (string, *Bundle) {
 	if err != nil {
 		t.Fatalf("load the baseline snapshot: %v", err)
 	}
-	cat, err := catalog.LoadWithDataProvider(ctx, nil, baselineVersion, "")
-	if err != nil {
-		t.Fatalf("load the validator catalog: %v", err)
-	}
 	run := baselinetest.Load(t, scenario)
 	results := make([]*validator.PhaseResult, 0, len(run.Phases))
 	for _, p := range run.Phases {
 		results = append(results, &validator.PhaseResult{Phase: validator.Phase(p.Phase), Status: p.Status, Report: p.Report})
 	}
+	return rec, snap, results
+}
+
+// buildBaselineBundle builds the default (minimal) evidence bundle for one
+// baseline scenario as Emit does, with a fixed BOM and attestation time.
+func buildBaselineBundle(t *testing.T, scenario string) (string, *Bundle) {
+	t.Helper()
+	ctx := t.Context()
+	rec, snap, results := baselineInputs(t, scenario)
+	cat, err := catalog.LoadWithDataProvider(ctx, nil, baselineVersion, "")
+	if err != nil {
+		t.Fatalf("load the validator catalog: %v", err)
+	}
 
 	snapshotForBundle, phaseResults, redaction := applyRedaction(EmitOptions{Recipe: rec, Snapshot: snap, PhaseResults: results})
-	phaseResults = stampOutcome(rec, nil, phaseResults)
 	recipeYAML, err := serializer.MarshalYAMLDeterministic(rec)
 	if err != nil {
 		t.Fatal(err)

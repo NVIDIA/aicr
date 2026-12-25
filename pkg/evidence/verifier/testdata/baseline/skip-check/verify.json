@@ -1,7 +1,7 @@
 {
   "input": "dir",
   "predicate": {
-    "schemaVersion": "1.1.0",
+    "schemaVersion": "1.2.0",
     "attestedAt": "<attested-at>",
     "aicrVersion": "0.0.0-baseline",
     "validatorCatalogVersion": "1.0.0",
@@ -95,20 +95,70 @@
         "passed": 10,
         "failed": 0,
         "skipped": 1,
-        "ctrfDigest": "sha256:97880a9641349a377ffe66eb3ece31089e57c64e998fbfa658426e05cd20353b"
+        "ctrfDigest": "sha256:97880a9641349a377ffe66eb3ece31089e57c64e998fbfa658426e05cd20353b",
+        "state": "incomplete",
+        "expected": [
+          "platform-health",
+          "gpu-operator-health",
+          "dra-support",
+          "accelerator-metrics",
+          "ai-service-metrics",
+          "gang-scheduling",
+          "pod-autoscaling",
+          "cluster-autoscaling",
+          "secure-accelerator-access",
+          "driver-runtime-management",
+          "robust-controller"
+        ],
+        "results": {
+          "demonstrated": 9,
+          "observed": 1,
+          "withheld": 1
+        }
       },
       "deployment": {
         "passed": 4,
         "failed": 0,
         "skipped": 0,
-        "ctrfDigest": "sha256:8640c103303eb8e39ab33325e5038e24b1ed3dc8edbc1a2a12d0d9c515d434d9"
+        "ctrfDigest": "sha256:8640c103303eb8e39ab33325e5038e24b1ed3dc8edbc1a2a12d0d9c515d434d9",
+        "state": "demonstrated",
+        "expected": [
+          "operator-health",
+          "expected-resources",
+          "gpu-operator-version",
+          "check-nvidia-smi"
+        ],
+        "results": {
+          "demonstrated": 4
+        }
       },
       "performance": {
         "passed": 3,
         "failed": 0,
         "skipped": 0,
-        "ctrfDigest": "sha256:37b5e048c00ce69f33a0ae6b5828248cce730da7f25724c1789088395a9089b3"
+        "ctrfDigest": "sha256:37b5e048c00ce69f33a0ae6b5828248cce730da7f25724c1789088395a9089b3",
+        "state": "demonstrated",
+        "expected": [
+          "nccl-all-reduce-bw",
+          "nccl-cre-all-reduce-bw",
+          "cre-training-goodput"
+        ],
+        "results": {
+          "demonstrated": 3
+        }
       }
+    },
+    "resultVocabulary": 1,
+    "run": {
+      "phases": [
+        "deployment",
+        "conformance",
+        "performance"
+      ],
+      "withheld": [
+        "accelerator-metrics"
+      ],
+      "verdict": "incomplete"
     },
     "bom": {
       "format": "CycloneDX",
@@ -155,7 +205,7 @@
       "step": 3,
       "name": "predicate-parse",
       "status": "passed",
-      "detail": "predicate 1.1.0 for recipe h100-eks-ubuntu-training-kubeflow (from unsigned statement.intoto.json)"
+      "detail": "predicate 1.2.0 for recipe h100-eks-ubuntu-training-kubeflow (from unsigned statement.intoto.json)"
     },
     {
       "step": 4,
@@ -165,11 +215,117 @@
     },
     {
       "step": 5,
+      "name": "results-recount",
+      "status": "passed",
+      "detail": "signed results match the outcome recomputed from the bundled recipe and reports"
+    },
+    {
+      "step": 6,
       "name": "render-summary",
       "status": "informational",
       "detail": "report assembled"
     }
   ],
   "exit": 0,
-  "pending": true
+  "pending": true,
+  "outcome": {
+    "resultVocabulary": 1,
+    "verdict": "incomplete",
+    "phases": [
+      {
+        "phase": "deployment",
+        "state": "demonstrated",
+        "checks": [
+          {
+            "name": "operator-health",
+            "result": "demonstrated"
+          },
+          {
+            "name": "expected-resources",
+            "result": "demonstrated"
+          },
+          {
+            "name": "gpu-operator-version",
+            "result": "demonstrated"
+          },
+          {
+            "name": "check-nvidia-smi",
+            "result": "demonstrated"
+          }
+        ]
+      },
+      {
+        "phase": "conformance",
+        "state": "incomplete",
+        "checks": [
+          {
+            "name": "platform-health",
+            "result": "demonstrated"
+          },
+          {
+            "name": "gpu-operator-health",
+            "result": "demonstrated"
+          },
+          {
+            "name": "dra-support",
+            "result": "demonstrated"
+          },
+          {
+            "name": "accelerator-metrics",
+            "result": "withheld",
+            "reason": "named-in-skip-checks"
+          },
+          {
+            "name": "ai-service-metrics",
+            "result": "demonstrated"
+          },
+          {
+            "name": "gang-scheduling",
+            "result": "demonstrated"
+          },
+          {
+            "name": "pod-autoscaling",
+            "result": "demonstrated"
+          },
+          {
+            "name": "cluster-autoscaling",
+            "result": "observed"
+          },
+          {
+            "name": "secure-accelerator-access",
+            "result": "demonstrated"
+          },
+          {
+            "name": "driver-runtime-management",
+            "result": "demonstrated"
+          },
+          {
+            "name": "robust-controller",
+            "result": "demonstrated"
+          }
+        ]
+      },
+      {
+        "phase": "performance",
+        "state": "demonstrated",
+        "checks": [
+          {
+            "name": "nccl-all-reduce-bw",
+            "result": "demonstrated"
+          },
+          {
+            "name": "nccl-cre-all-reduce-bw",
+            "result": "demonstrated"
+          },
+          {
+            "name": "cre-training-goodput",
+            "result": "demonstrated"
+          }
+        ]
+      }
+    ]
+  },
+  "strictFindings": [
+    "conformance: incomplete"
+  ]
 }

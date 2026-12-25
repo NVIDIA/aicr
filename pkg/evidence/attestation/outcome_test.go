@@ -26,6 +26,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/ctrf"
+	validatorv1 "aicr.run/pkg/validator/v1"
 )
 
 func outcomeRecipe() *recipe.RecipeResult {
@@ -116,11 +117,10 @@ func TestStampOutcome(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := stampOutcome(outcomeRecipe(), tt.phases, tt.results)
+			got, first := stampOutcome(outcomeRecipe(), tt.phases, tt.results)
 			if len(got) != len(tt.results) {
 				t.Fatalf("len = %d, want %d", len(got), len(tt.results))
 			}
-			var first *ctrf.Outcome
 			for i, pr := range got {
 				in := tt.results[i]
 				if in == nil || in.Report == nil {
@@ -133,11 +133,8 @@ func TestStampOutcome(t *testing.T) {
 				if env == nil || env.Extra == nil || env.Extra.Outcome == nil {
 					t.Fatalf("slot %d environment = %+v, want an outcome", i, env)
 				}
-				if first == nil {
-					first = env.Extra.Outcome
-				}
 				if !reflect.DeepEqual(env.Extra.Outcome, first) {
-					t.Errorf("slot %d carries a different outcome", i)
+					t.Errorf("slot %d carries an outcome other than the one returned", i)
 				}
 				if in.Report.Results.Environment != nil && env.AppName != "kept" {
 					t.Errorf("slot %d appName = %q, want the environment kept", i, env.AppName)
@@ -160,7 +157,7 @@ func TestStampOutcome(t *testing.T) {
 func TestStampOutcomeKeepsCallerPhases(t *testing.T) {
 	backing := make([]validator.Phase, 0, len(validator.PhaseOrder))
 	results := []*validator.PhaseResult{outcomeResult(validator.PhaseDeployment, "dep-check", ctrf.StatusPassed)}
-	stampOutcome(outcomeRecipe(), backing, results)
+	_, _ = stampOutcome(outcomeRecipe(), backing, results)
 	if full := backing[:cap(backing)]; slices.ContainsFunc(full, func(p validator.Phase) bool { return p != "" }) {
 		t.Errorf("caller's backing array = %v, want it untouched", full)
 	}
@@ -177,8 +174,8 @@ func TestEmitStampsOutcomeBeforeDigest(t *testing.T) {
 		{name: "full, empty phases", full: true, wantPhases: []string{"deployment", "conformance"}},
 		{
 			name:       "requested phases",
-			phases:     validator.PhaseOrder,
-			wantPhases: []string{"deployment", "conformance", "performance"},
+			phases:     []validator.Phase{validator.PhaseDeployment, validator.PhaseConformance},
+			wantPhases: []string{"deployment", "conformance"},
 		},
 		{
 			name: "repeated phases are stamped once",
@@ -238,4 +235,85 @@ func TestEmitStampsOutcomeBeforeDigest(t *testing.T) {
 			assertUnstamped(t, results)
 		})
 	}
+}
+
+func TestBuildStampsAndRecordsOutcome(t *testing.T) {
+	rec := outcomeRecipe()
+	deployment := outcomeResult(validator.PhaseDeployment, "dep-check", ctrf.StatusSkipped)
+	deployment.Report.Results.Tests[0].Extra = map[string]string{ctrf.ExtraKeySkipReason: ctrf.SkipReasonWithheld}
+	deployment.Report.Results.Tests = append(deployment.Report.Results.Tests,
+		ctrf.TestResult{Name: "undeclared", Status: ctrf.StatusPassed})
+	// The summary blocks stay zero and the results are out of PhaseOrder: the
+	// counts must come from the tests, and run.phases from PhaseOrder.
+	results := []*validator.PhaseResult{
+		outcomeResult(validator.PhasePerformance, "perf-check", ctrf.StatusFailed),
+		outcomeResult(validator.PhaseConformance, "conf-check", ctrf.StatusPassed),
+		deployment,
+	}
+	reports := map[validator.Phase]*ctrf.Report{}
+	for _, pr := range results {
+		reports[pr.Phase] = pr.Report
+	}
+	want := validatorv1.ClassifyRun(validatorv1.ToValidationInput(rec), validator.PhaseOrder, reports)
+	wantOutcome, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bundle, err := Build(context.Background(), BuildOptions{
+		OutputDir:    t.TempDir(),
+		Recipe:       rec,
+		RecipeYAML:   buildTestRecipeYAML,
+		SnapshotYAML: []byte("measurements: []\n"),
+		BOM:          BOMInputs{Body: []byte("{}"), CycloneDXVersion: DefaultCycloneDXVersion},
+		PhaseResults: results,
+	})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	pred := bundle.Predicate
+	if pred.Run == nil {
+		t.Fatal("predicate carries no run")
+	}
+	if wantPhases := []Phase{PhaseDeployment, PhaseConformance, PhasePerformance}; !slices.Equal(pred.Run.Phases, wantPhases) {
+		t.Errorf("run.phases = %v, want the reported phases in PhaseOrder %v", pred.Run.Phases, wantPhases)
+	}
+	summary := SummarizeOutcome(want)
+	if pred.ResultVocabulary == nil || *pred.ResultVocabulary != summary.ResultVocabulary {
+		t.Errorf("resultVocabulary = %v, want %d", pred.ResultVocabulary, summary.ResultVocabulary)
+	}
+	wantRun := &PredicateRun{Phases: summary.Phases, Withheld: summary.Withheld, Verdict: summary.Verdict}
+	if !reflect.DeepEqual(pred.Run, wantRun) {
+		t.Errorf("run = %+v, want %+v", pred.Run, wantRun)
+	}
+	for _, p := range summary.Phases {
+		body, err := os.ReadFile(filepath.Join(bundle.SummaryDir, CTRFRelPath(p)))
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		var report ctrf.Report
+		if err = json.Unmarshal(body, &report); err != nil {
+			t.Fatalf("parse %s: %v", p, err)
+		}
+		if report.Results.Environment == nil || report.Results.Environment.Extra == nil {
+			t.Fatalf("%s carries no outcome", p)
+		}
+		gotOutcome, err := json.Marshal(report.Results.Environment.Extra.Outcome)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(gotOutcome) != string(wantOutcome) {
+			t.Errorf("%s outcome = %s, want %s", p, gotOutcome, wantOutcome)
+		}
+
+		wantPhase := StatusCounts(&report)
+		wantPhase.CTRFDigest = HashBytesSHA256(body)
+		r := summary.PhaseResults[p]
+		wantPhase.State, wantPhase.Expected, wantPhase.Results = r.State, &r.Expected, &r.Results
+		if got := pred.Phases[p]; !reflect.DeepEqual(got, wantPhase) {
+			t.Errorf("%s entry = %+v, want %+v", p, got, wantPhase)
+		}
+	}
+	assertUnstamped(t, results)
 }

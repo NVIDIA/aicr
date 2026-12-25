@@ -133,6 +133,46 @@ Without it the orchestrator drops every `##AICR-IMAGE##` line, so the image is
 missing from `validatorImages` and the BOM, and the mutable-tag check never
 sees it.
 
+## Predicate schema 1.2.0 fields
+
+Predicate `schemaVersion: 1.2.0` adds the run's classified outcome, the
+[run outcome](../user/cli-reference.md#run-outcome) of `aicr validate`
+projected onto these fields. The per-phase fields are required on each phase
+that `run.phases` names.
+[`aicr evidence verify`](../user/cli-reference.md#aicr-evidence-verify) rejects,
+with class `schema`, a predicate that is missing a required field, and a
+predicate older than `1.2.0` that carries any of these fields.
+
+| Field | Required | Meaning |
+|-------|----------|---------|
+| `resultVocabulary` | Yes | Version of the classifier rules the outcome was classified under. `aicr` writes `1`, and verify rejects a value it does not know. |
+| `run.phases` | Yes | The requested phases, in run order. May be empty. An unknown or repeated phase is rejected, and the list must name the same phases as the `phases` keys. |
+| `run.failFast` | No | The run's fail-fast setting. Omitted when the producer did not give it. A `false` beside a check that was not run because of fail-fast is rejected. |
+| `run.failOnError` | No | The run's fail-on-error setting, recorded as given. Omitted when the producer did not give it. |
+| `run.strictResults` | No | The run's strict-results setting, recorded as given. Omitted when the producer did not give it. |
+| `run.withheld` | No | Names of the checks classified `withheld` in any phase, sorted and unique. Omitted when there are none. |
+| `run.verdict` | Yes | The highest-precedence state among the requested phases (`failed`, then `indeterminate`, `incomplete`, `demonstrated`, `observed`, `skipped`); `skipped` when no phase was requested. |
+| `checklistVersion` | No | CNCF AI Conformance checklist version the run rendered a submission for, recorded as given. Omitted when the run rendered none. |
+| `phases.<phase>.state` | Yes | The phase's state. |
+| `phases.<phase>.expected` | Yes | The phase's declared checks, in recipe order; `[]` when it declares none. |
+| `phases.<phase>.results` | Yes | The phase's count of checks per result word, unexpected results included, listing only nonzero counts; `{}` when it has none. |
+
+The verifier recomputes `run.verdict`, `run.withheld` when present, and each
+phase's `state`, `expected` and `results` from the bundled `recipe.yaml` and
+`ctrf/<phase>.json` reports, and rejects any disagreement with class
+`integrity`. `failOnError`, `strictResults` and `checklistVersion` are recorded
+as given, because the reports hold nothing to check them against.
+
+## Signing needs v1.6 or later for schema 1.2.0
+
+A bundle with predicate `schemaVersion: 1.2.0` must be signed, by
+`aicr evidence publish` or `aicr evidence sign`, with v1.6 or later. An older
+binary re-encodes the predicate and drops the fields it does not know, and
+[`aicr evidence verify`](../user/cli-reference.md#aicr-evidence-verify) then
+rejects the signed result as missing required fields (class `schema`). This
+matters when the signing leg builds `aicr` from a fork: update the fork before
+signing. From v1.6, both commands sign the on-disk predicate verbatim.
+
 ## The Fulcio connectivity problem
 
 Keyless signing reaches `fulcio.sigstore.dev` and `rekor.sigstore.dev`.

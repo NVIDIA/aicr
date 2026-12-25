@@ -2061,6 +2061,11 @@ Under strict results a requested phase fails the run when:
    a result other than `unexpected` or `not-applicable`; or
 3. any of its checks is `unexpected`.
 
+A run that requested no phases fails as well, with the finding
+`run: skipped (no phases requested)`.
+[`aicr evidence verify --strict-results`](cli-reference.md#aicr-evidence-verify)
+applies the same rule to evidence.
+
 A phase that declares no checks, or whose checks are all `not-applicable`, is
 never failed for being skipped. It still fails on an `unexpected` check, or when
 the run was interrupted during it (the phase is `indeterminate`).

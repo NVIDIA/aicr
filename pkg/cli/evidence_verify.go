@@ -18,7 +18,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/urfave/cli/v3"
 
@@ -57,7 +59,8 @@ instead. -t selects the format (text = Markdown, json = structured).
 Verdict codes (the "exit" field in --format json):
 
   0   bundle valid; every check passed.
-  1   bundle valid; recorded validator results show failures (informational).
+  1   bundle valid; recorded validator results show failures (informational),
+      or, with --strict-results, the recomputed results fail the strict rule.
   2   bundle invalid (signature, schema, or integrity failure).
   3   verification did not complete, so no verdict was reached — either the
       bundle was not readable (failureCause.class "transient": dead mount,
@@ -128,6 +131,12 @@ tell 1 from 2.
 				Category: catEvidence,
 			},
 			&cli.BoolFlag{
+				Name: "strict-results",
+				Usage: "Fail with verdict 1 unless every requested phase passed, judged from the results recomputed " +
+					"from the bundle. Becomes the default in v2.0.0.",
+				Category: catEvidence,
+			},
+			&cli.BoolFlag{
 				Name:     "allow-unpinned-tag",
 				Usage:    "Accept tag-only OCI references (default: refuse). Tags are not content-addressable; opt in only for one-off debugging.",
 				Category: catEvidence,
@@ -168,6 +177,7 @@ func runEvidenceVerifyCmd(ctx context.Context, cmd *cli.Command) (err error) {
 		PlainHTTP:              cmd.Bool("registry-plain-http"),
 		InsecureTLS:            cmd.Bool("registry-insecure-tls"),
 		AllowUnpinnedTag:       cmd.Bool("allow-unpinned-tag"),
+		StrictResults:          cmd.Bool("strict-results"),
 	})
 	if verifyErr != nil {
 		return verifyErr
@@ -188,7 +198,36 @@ func runEvidenceVerifyCmd(ctx context.Context, cmd *cli.Command) (err error) {
 		return writeErr
 	}
 
+	warnStrictVerify(cmd, result)
+
 	return verdictError(result)
+}
+
+// warnStrictVerify warns that a bundle which verifies cleanly would fail under
+// strict results, unless --strict-results chose a rule.
+func warnStrictVerify(cmd *cli.Command, result *aicr.EvidenceVerification) {
+	if cmd.IsSet("strict-results") || result.Exit != aicr.EvidenceExitValidPassed || len(result.StrictFindings) == 0 {
+		return
+	}
+	slog.Warn("this bundle would fail under --strict-results, which becomes the default in v2.0.0; "+
+		"pass --strict-results=false to keep today's rule",
+		"findings", result.StrictFindings)
+}
+
+// strictOnlyFailure reports whether strict results alone produced verdict 1:
+// no recorded phase carries a failed or other result.
+func strictOnlyFailure(result *aicr.EvidenceVerification) bool {
+	if !result.StrictResults || len(result.StrictFindings) == 0 {
+		return false
+	}
+	if result.Predicate != nil {
+		for _, p := range result.Predicate.Phases {
+			if p.Failed > 0 || p.Other > 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // verdictError maps a verifier verdict to the coded error whose exit code the
@@ -204,6 +243,10 @@ func verdictError(result *aicr.EvidenceVerification) error {
 	case aicr.EvidenceExitValidPassed:
 		return nil
 	case aicr.EvidenceExitValidPhaseFailures:
+		if strictOnlyFailure(result) {
+			return errors.New(errors.ErrCodeConflict,
+				"bundle valid; strict results failed: "+strings.Join(result.StrictFindings, "; "))
+		}
 		return errors.New(errors.ErrCodeConflict,
 			"bundle valid; recorded validator results show failures")
 	case aicr.EvidenceExitIncomplete:

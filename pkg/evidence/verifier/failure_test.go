@@ -74,6 +74,7 @@ func TestClassifyFailure_StepWhenNoRegistryStatus(t *testing.T) {
 		{"signature", stepSignature, CauseSignature},
 		{"inventory", stepInventory, CauseIntegrity},
 		{"predicate", stepPredicate, CauseSchema},
+		{"recount", stepRecount, CauseIntegrity},
 		{"materialize (no registry status) is unknown, not registry", stepMaterialize, CauseUnknown},
 		{"unknown step", 99, CauseUnknown},
 	}

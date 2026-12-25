@@ -3060,11 +3060,15 @@ result already blocks the interrupted phase, so an interrupted phase can read
 
 `outcome.StrictFindings` is the one copy of the ADR-034 strict rule. It reads
 only the `ctrf.Outcome`, never test statuses or the recipe, and returns a
-finding for each requested phase that fails. A phase passes when it is
+finding for each requested phase that fails, or one `run` finding when no phase
+was requested. A phase passes when it is
 `demonstrated`, `observed`, or `skipped` with no check that applies (a result
 other than `unexpected` or `not-applicable`), and has no `unexpected` check.
 Every other state fails, including an empty or unknown one. A nil outcome
 returns `ok == false`, which callers must not read as a pass.
+
+The evidence verifier calls it on the outcome it recomputes, for
+`aicr evidence verify --strict-results`.
 
 `aicr.StrictResultsError` wraps it for the SDK. The CLI calls that function for
 both the `--strict-results` exit and the notice printed when the mode is unset,
