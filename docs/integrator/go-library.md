@@ -2235,9 +2235,10 @@ would get `EvidenceExitValidPassed` and has findings gets
 
 - `Outcome`: the run's [outcome](../user/cli-reference.md#run-outcome),
   recomputed from the bundled recipe and reports. Nil when the recount did not
-  run or could not decode them.
+  run or did not complete, or could not decode them.
 - `StrictFindings`: what fails strict results, set whether or not
-  `StrictResults` is on. Empty when the results pass or the recount did not run.
+  `StrictResults` is on. Empty when the results pass, or the recount did not
+  run or did not complete.
 - `StrictResults`: true when the option was set.
 
 The SDK logs no notice about findings, so read `StrictFindings` to learn that a

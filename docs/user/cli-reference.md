@@ -4639,7 +4639,7 @@ Verdicts 1 and 2 are indistinguishable at the process level because both map thr
 
 Step 3 also rejects, with class `schema`, a `schemaVersion` that is not a semantic version or whose major version is not `1`, and a predicate below `1.2.0` that carries `1.2.0` fields. A bundle produced at `1.2.0` and then signed by an `aicr` binary older than v1.6 loses those fields and is rejected as missing them; sign it with v1.6 or later.
 
-The JSON output carries the recomputed outcome as `outcome`, for evidence of any schema version.
+The JSON output carries the recomputed outcome as `outcome`, for evidence of any schema version. It is absent unless step 4 passes, when the recipe or a report cannot be decoded, and when verification is canceled or times out during the recount, which then ends as verdict `3`.
 
 **Strict results.** Verify applies the [strict results rule](validation.md#exit-modes) of `aicr validate` to the recomputed outcome, not to the signed fields, so it covers older evidence too. What fails the rule is listed in the JSON `strictFindings` field and in the "Strict results" section of the Markdown summary, with or without the flag.
 

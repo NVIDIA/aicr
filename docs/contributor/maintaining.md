@@ -986,7 +986,10 @@ The CI check does not pass `--strict-results`, so an `exit: 0` bundle can still
 list `strictFindings` in the JSON output. For predicate schema `1.2.0` and later,
 signed results that disagree with the bundled reports are `exit: 2` (class
 `integrity`), not `exit: 1`; for older evidence the same disagreement is only a
-warning in the summary's "Check warnings" section, so read it. See
+warning. The CI check runs verify with `--format json`, so its output has no
+"Check warnings" section. Run `aicr evidence verify <pointer>` locally and read
+that section of the summary, or read the `subRows` of the `results-recount`
+entry (step 5) in the JSON `steps`. See
 [`aicr evidence verify`](../user/cli-reference.md#aicr-evidence-verify).
 
 A structured `exit: 1` is **not** the same as evidence/exempt: `exit: 1` means

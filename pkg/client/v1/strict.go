@@ -24,7 +24,8 @@ import (
 
 // StrictResultsError returns nil when the combined report passes strict
 // results (ADR-034), ErrCodeInternal naming each failing phase when it does
-// not (a report with no phases fails with a "run" entry), and ErrCodeInvalidRequest when report is nil or carries no outcome at
+// not (a report with no phases fails with a "run" entry), and
+// ErrCodeInvalidRequest when report is nil or carries no outcome at
 // results.environment.extra.outcome. Client.CombinedReport sets the outcome;
 // Client.MergeReports does not.
 //

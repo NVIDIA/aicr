@@ -653,6 +653,9 @@ or no requested phase at all. From v2.0.0,
 [strict results](cli-reference.md#aicr-evidence-verify) are the default, and
 such a bundle gets verdict `1` (process exit `2`). Evidence produced before
 predicate schema `1.2.0` is judged the same way, from its recomputed results.
+When its recipe or a report cannot be decoded, which today is only a warning,
+it has the finding `outcome could not be recomputed` instead, so it too moves
+from verdict `0` to verdict `1`.
 
 Through v1.x, a bundle that gets verdict `0` but would fail strict results logs
 a warning on stderr naming each finding.
