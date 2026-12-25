@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-23T08:07:47Z",
+  "generatedAt": "2026-12-25T08:50:23Z",
   "repo": "NVIDIA/aicr",
   "windowDays": 3,
-  "commit": "c70a11d1290d2d59cb4d766cdf0bf8334f38d8e5",
-  "runUrl": "https://github.com/NVIDIA/aicr/actions/runs/51282899476",
+  "commit": "d794f527d891f363a1fc146f3cce120f1d31e164",
+  "runUrl": "https://github.com/NVIDIA/aicr/actions/runs/51758096501",
   "summary": {
     "total": 12,
     "pass": 9,
@@ -16,7 +16,7 @@
     "offBranch": 0,
     "offEvent": 0,
     "stale": 0,
-    "nonNightly": 22
+    "nonNightly": 21
   },
   "lanes": [
     {
@@ -27,14 +27,15 @@
       "accelerator": "h100",
       "intent": "inference",
       "status": "pass",
+      "detail": "passed on retry; the first run failed",
       "lastRun": {
-        "id": "51259252371",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/51259252371",
-        "createdAt": "2026-12-23T05:46:08Z",
+        "id": "51742739606",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51742739606",
+        "createdAt": "2026-12-25T06:51:48Z",
         "conclusion": "success"
       },
       "passed": 3,
-      "completed": 3
+      "completed": 4
     },
     {
       "id": "aws-h100/training",
@@ -45,12 +46,12 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "51243324934",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/51243324934",
-        "createdAt": "2026-12-23T04:03:27Z",
+        "id": "51721485219",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51721485219",
+        "createdAt": "2026-12-25T04:03:43Z",
         "conclusion": "success"
       },
-      "passed": 2,
+      "passed": 3,
       "completed": 3
     },
     {
@@ -62,13 +63,13 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "51243327780",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/51243327780",
-        "createdAt": "2026-12-23T04:03:28Z",
+        "id": "51721488489",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51721488489",
+        "createdAt": "2026-12-25T04:03:44Z",
         "conclusion": "success"
       },
       "passed": 3,
-      "completed": 4
+      "completed": 3
     },
     {
       "id": "azure-h100/inference",
@@ -79,12 +80,12 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "51252901360",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/51252901360",
-        "createdAt": "2026-12-23T05:05:42Z",
+        "id": "51733817697",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51733817697",
+        "createdAt": "2026-12-25T05:42:23Z",
         "conclusion": "success"
       },
-      "passed": 2,
+      "passed": 3,
       "completed": 3
     },
     {
@@ -96,13 +97,13 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "51243324803",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/51243324803",
-        "createdAt": "2026-12-23T04:03:27Z",
+        "id": "51721481442",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51721481442",
+        "createdAt": "2026-12-25T04:03:41Z",
         "conclusion": "success"
       },
-      "passed": 2,
-      "completed": 4
+      "passed": 3,
+      "completed": 3
     },
     {
       "id": "gcp-h100/inference",
@@ -113,13 +114,13 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "51253833753",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/51253833753",
-        "createdAt": "2026-12-23T05:11:35Z",
+        "id": "51729701713",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51729701713",
+        "createdAt": "2026-12-25T05:09:55Z",
         "conclusion": "success"
       },
-      "passed": 2,
-      "completed": 4
+      "passed": 3,
+      "completed": 3
     },
     {
       "id": "gcp-h100/training",
@@ -130,13 +131,13 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "51243321773",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/51243321773",
-        "createdAt": "2026-12-23T04:03:26Z",
+        "id": "51721481886",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51721481886",
+        "createdAt": "2026-12-25T04:03:41Z",
         "conclusion": "success"
       },
-      "passed": 2,
-      "completed": 4
+      "passed": 3,
+      "completed": 3
     },
     {
       "id": "kind-h100/inference",
@@ -147,9 +148,9 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "51247443240",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/51247443240",
-        "createdAt": "2026-12-23T04:29:54Z",
+        "id": "51724675275",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51724675275",
+        "createdAt": "2026-12-25T04:29:08Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -164,9 +165,9 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "51243316701",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/51243316701",
-        "createdAt": "2026-12-23T04:03:24Z",
+        "id": "51721477257",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/51721477257",
+        "createdAt": "2026-12-25T04:03:39Z",
         "conclusion": "success"
       },
       "passed": 3,
