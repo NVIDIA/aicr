@@ -109,6 +109,15 @@ function Write-ToolStatus {
     }
 }
 
+function Get-DockerStatus {
+    param([AllowNull()][string]$ServerVersion)
+
+    if ([string]::IsNullOrWhiteSpace($ServerVersion) -or $ServerVersion -match "Cannot connect|not running") {
+        return @{ Installed = "daemon stopped"; Status = "missing" }
+    }
+    return @{ Installed = (Normalize-Version $ServerVersion); Status = "installed" }
+}
+
 if (-not $SkipCheck) {
     Write-Host ""
     Write-Host "AICR Windows Development Prerequisites"
@@ -155,11 +164,8 @@ if (-not $SkipCheck) {
     } else {
         $dockerOutput = (& docker version --format '{{.Server.Version}}' 2>$null)
         $installed = $dockerOutput | Select-Object -First 1
-        if ([string]::IsNullOrWhiteSpace($installed) -or $installed -match "Cannot connect|not running") {
-            Write-ToolStatus -Tool "docker" -Installed "daemon stopped" -Status "missing"
-        } else {
-            Write-ToolStatus -Tool "docker" -Installed (Normalize-Version $installed)
-        }
+        $dockerStatus = Get-DockerStatus -ServerVersion $installed
+        Write-ToolStatus -Tool "docker" -Installed $dockerStatus.Installed -Status $dockerStatus.Status
     }
 
     $toolPins = @(

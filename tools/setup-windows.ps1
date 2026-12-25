@@ -40,6 +40,16 @@ function Get-WindowsBootstrapPackages {
     return $packages
 }
 
+function Update-ProcessPath {
+    $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    $processPath = [Environment]::GetEnvironmentVariable("Path", "Process")
+    $merged = @($processPath, $machinePath, $userPath) |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+        ForEach-Object { $_.TrimEnd(";") }
+    $env:Path = ($merged -join ";")
+}
+
 if ($SkipCheck) {
     return
 }
@@ -63,6 +73,7 @@ if ($Install) {
             Write-Warning "winget failed to install $($package.Name). Continue with the remaining checks."
         }
     }
+    Update-ProcessPath
     Write-Host ""
 }
 
