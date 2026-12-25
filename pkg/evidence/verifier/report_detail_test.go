@@ -18,8 +18,11 @@ import (
 	"bytes"
 	"html"
 	"regexp"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
@@ -109,5 +112,46 @@ func TestRenderMarkdown_DetailAsRendered(t *testing.T) {
 				t.Errorf("text shows %q %d times, want 2 (cell and quote):\n%s\n%s", tt.shown, n, md, rendered)
 			}
 		})
+	}
+}
+
+// A detail can carry text from a bundle that is not trusted, so escaping it
+// stays linear in the number of code spans. As TestClassifyScalesLinearly does,
+// it compares the best of three alternating runs at n and 4n spans, so machine
+// speed and steady load cancel: linear measures about 4x and quadratic about
+// 16x. The GC is held off so no collection lands in one run alone.
+func TestEscapeDetailScalesLinearly(t *testing.T) {
+	const (
+		minRun   = 2 * time.Millisecond
+		maxN     = 1 << 17
+		maxRatio = 10.0
+	)
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	timeEscape := func(in string) time.Duration {
+		runtime.GC()
+		start := time.Now()
+		escapeDetail(in, true)
+		return time.Since(start)
+	}
+	// No space, so every span belongs to one ever longer token.
+	const span = "`a`,"
+	n := 1 << 12
+	for timeEscape(strings.Repeat(span, n)) < minRun && n < maxN {
+		n *= 2
+	}
+	small, large := strings.Repeat(span, n), strings.Repeat(span, 4*n)
+	best := [2]time.Duration{time.Hour, time.Hour}
+	for range 3 {
+		best[0] = min(best[0], timeEscape(small))
+		best[1] = min(best[1], timeEscape(large))
+	}
+	ratio := float64(best[1]) / float64(best[0])
+	t.Logf("n=%d: %v, 4n: %v, ratio %.1f", n, best[0], best[1], ratio)
+	if ratio >= maxRatio {
+		t.Errorf("escaping %d spans took %.1fx as long as %d (%v against %v), want under %.0fx",
+			4*n, ratio, n, best[1], best[0], maxRatio)
+	}
+	if got := escapeDetail(large, false); got != large {
+		t.Error("spans were not kept as written")
 	}
 }

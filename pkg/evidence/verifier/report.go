@@ -382,6 +382,10 @@ func escapeDetail(s string, cell bool) string {
 	s = flattenLines.Replace(s)
 	var b strings.Builder
 	done := 0 // s[:done] is already written to b
+	// s[:checked] holds no URL in the token that reaches checked, so each check
+	// reads only what follows and the whole escape stays linear.
+	checked := 0
+	closers := backtickRunEnds(s)
 	for i := 0; i < len(s); {
 		if s[i] != '`' {
 			i++
@@ -396,14 +400,17 @@ func escapeDetail(s string, cell bool) string {
 				continue
 			}
 		}
-		end := closingBackticks(s, i+n, n)
+		end := closers.after(i+n, n)
 		if end < 0 {
 			i += n
 			continue
 		}
-		chunk := strings.ToLower(s[strings.LastIndexByte(s[:i], ' ')+1 : i])
+		// s[checked] is a backtick or the start, so no match straddles it.
+		token := s[checked:i]
+		token = strings.ToLower(token[strings.LastIndexByte(token, ' ')+1:])
+		checked = i
 		span := s[i:end]
-		if strings.Contains(chunk, "://") || strings.Contains(chunk, "www.") ||
+		if strings.Contains(token, "://") || strings.Contains(token, "www.") ||
 			(cell && strings.Contains(span, `\|`)) {
 
 			break
@@ -428,21 +435,37 @@ func backtickRun(s string, i int) int {
 	return n
 }
 
-// closingBackticks returns the index just past the first run of exactly n
-// backticks in s from i, which closes a code span opened by n, or -1.
-func closingBackticks(s string, i, n int) int {
-	for i < len(s) {
-		if s[i] != '`' {
-			i++
-			continue
-		}
-		run := backtickRun(s, i)
-		i += run
-		if run == n {
-			return i
+// runEnds maps a length to the ends of the backtick runs of exactly that length,
+// in order.
+type runEnds map[int][]int
+
+// backtickRunEnds indexes the backtick runs of s. Searching s for each closer
+// instead would rescan it once for every run length that has none.
+func backtickRunEnds(s string) runEnds {
+	ends := runEnds{}
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			n := backtickRun(s, i)
+			i += n - 1
+			ends[n] = append(ends[n], i+1)
 		}
 	}
-	return -1
+	return ends
+}
+
+// after returns the end of the first run of exactly n backticks that starts at
+// from or later, which closes a code span opened by n, or -1. It drops the
+// runs before from, so from must not decrease between calls for one n.
+func (r runEnds) after(from, n int) int {
+	q := r[n]
+	for len(q) > 0 && q[0]-n < from {
+		q = q[1:]
+	}
+	r[n] = q
+	if len(q) == 0 {
+		return -1
+	}
+	return q[0]
 }
 
 // codeSpan renders s as a single-line code span that s cannot close: the
