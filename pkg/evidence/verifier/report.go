@@ -31,7 +31,7 @@ import (
 // directly — when the signature step passed, the predicate body is
 // cryptographically anchored to the Fulcio cert claims shown on the
 // Signer line. Text that can come from the bundle is rendered inert, through
-// escapeMD or codeSpan, and never starts a line, where it could open a block
+// escapeMD, escapeDetail or codeSpan, and never starts a line, where it could open a block
 // such as a code fence.
 func RenderMarkdown(r *VerifyResult) string {
 	if r == nil {
@@ -293,7 +293,7 @@ func writeSteps(b *strings.Builder, r *VerifyResult) {
 	b.WriteString("### Verification steps\n| # | Step | Status | Detail |\n|---|---|---|---|\n")
 	for _, s := range r.Steps {
 		fmt.Fprintf(b, "| %d | %s | %s | %s |\n",
-			s.Step, s.Name, s.Status, escapeMD(s.Detail))
+			s.Step, s.Name, s.Status, escapeDetail(s.Detail, true))
 	}
 	b.WriteString("\n")
 }
@@ -340,7 +340,7 @@ func writeFailureCause(b *strings.Builder, c *FailureCause) {
 		fmt.Fprintf(b, "**Hint:** %s\n", c.Hint)
 	}
 	if c.Detail != "" {
-		fmt.Fprintf(b, "\n> Detail: %s\n", escapeMD(c.Detail))
+		fmt.Fprintf(b, "\n> Detail: %s\n", escapeDetail(c.Detail, false))
 	}
 }
 
@@ -367,6 +367,82 @@ func escapeMD(s string) string {
 	return pipeRun.ReplaceAllStringFunc(s, func(run string) string {
 		return strings.Repeat(`\`, 2*len(run)-1) + "|"
 	})
+}
+
+// escapeDetail is escapeMD for an error or step detail, which may quote values
+// in code spans. Markdown shows entities and backslashes literally inside a
+// span, so span content is kept as it is. cell says s is a table cell, where
+// pipes are split before spans are read and so are escaped inside them too.
+//
+// Keeping content is safe only if the renderer sees the same spans, so s must
+// be the only bundle text in its block. From a backtick that touches a bare
+// URL, which GitHub's autolink can swallow, or a span in a cell holding an
+// escaped pipe, the rest of s is escaped as ordinary text.
+func escapeDetail(s string, cell bool) string {
+	s = flattenLines.Replace(s)
+	var b strings.Builder
+	done := 0 // s[:done] is already written to b
+	for i := 0; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		n := backtickRun(s, i)
+		before := s[:i]
+		if (len(before)-len(strings.TrimRight(before, `\`)))%2 == 1 {
+			// The backslash makes the first backtick literal.
+			i++
+			if n--; n == 0 {
+				continue
+			}
+		}
+		end := closingBackticks(s, i+n, n)
+		if end < 0 {
+			i += n
+			continue
+		}
+		chunk := strings.ToLower(s[strings.LastIndexByte(s[:i], ' ')+1 : i])
+		span := s[i:end]
+		if strings.Contains(chunk, "://") || strings.Contains(chunk, "www.") ||
+			(cell && strings.Contains(span, `\|`)) {
+
+			break
+		}
+		if cell {
+			span = strings.ReplaceAll(span, "|", `\|`)
+		}
+		b.WriteString(escapeMD(s[done:i]))
+		b.WriteString(span)
+		i, done = end, end
+	}
+	b.WriteString(escapeMD(s[done:]))
+	return b.String()
+}
+
+// backtickRun returns the number of consecutive backticks in s from i.
+func backtickRun(s string, i int) int {
+	n := 0
+	for i+n < len(s) && s[i+n] == '`' {
+		n++
+	}
+	return n
+}
+
+// closingBackticks returns the index just past the first run of exactly n
+// backticks in s from i, which closes a code span opened by n, or -1.
+func closingBackticks(s string, i, n int) int {
+	for i < len(s) {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		run := backtickRun(s, i)
+		i += run
+		if run == n {
+			return i
+		}
+	}
+	return -1
 }
 
 // codeSpan renders s as a single-line code span that s cannot close: the
