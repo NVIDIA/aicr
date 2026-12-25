@@ -28,9 +28,10 @@ func TestEscapeMD(t *testing.T) {
 		{"newlines", "a\nb\r\nc\rd", "a b c d"},
 		{"pipe", "a|b", `a\|b`},
 		{"html", "<img src=x> & &lt;", "&lt;img src=x&gt; &amp; &amp;lt;"},
-		{"link", "[x](http://y)", `\[x\](http://y)`},
-		{"emphasis and code", "*a* _b_ `c`", "\\*a\\* \\_b\\_ \\`c\\`"},
-		{"backslash first", `\[x|`, `\\\[x\|`},
+		{"link", "[x](http://y)", `[x]\(http://y)`},
+		{"image", "![x](http://y)", `![x]\(http://y)`},
+		{"error code and identity stay readable", "[TIMEOUT] repo/release_build.yaml *a* `c` a\\b",
+			"[TIMEOUT] repo/release_build.yaml *a* `c` a\\b"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -62,7 +63,7 @@ func TestCodeSpan(t *testing.T) {
 // Every bundle-derived value renders inert, wherever the report puts it.
 func TestRenderMarkdown_BundleTextIsInert(t *testing.T) {
 	const raw = "<img src=x> [x](http://y)"
-	const inert = `&lt;img src=x&gt; \[x\](http://y)`
+	const inert = `&lt;img src=x&gt; [x]\(http://y)`
 	r := &VerifyResult{
 		Exit:          ExitInvalid,
 		RecipeName:    raw,

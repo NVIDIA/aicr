@@ -346,11 +346,12 @@ func writeFailureCause(b *strings.Builder, c *FailureCause) {
 // items are single-line.
 var flattenLines = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
 
-// markdownEscaper neutralizes HTML, the inline Markdown syntax and the table
-// cell separator. It replaces in one pass, so no output is escaped twice.
+// markdownEscaper neutralizes HTML, inline links and images, and the table cell
+// separator. Emphasis, code spans and brackets are left alone: they cannot
+// inject anything, and the summary is also read unrendered in a terminal. It
+// replaces in one pass, so no output is escaped twice.
 var markdownEscaper = strings.NewReplacer(
-	"&", "&amp;", "<", "&lt;", ">", "&gt;",
-	`\`, `\\`, "`", "\\`", "*", `\*`, "_", `\_`, "[", `\[`, "]", `\]`, "|", `\|`,
+	"&", "&amp;", "<", "&lt;", ">", "&gt;", "](", `]\(`, "|", `\|`,
 )
 
 // escapeMD renders s as inert single-line Markdown text. It must not be used
