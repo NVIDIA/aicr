@@ -3189,6 +3189,32 @@ kubectl delete clusterrolebinding,clusterrole -l "${SELECTOR}" --ignore-not-foun
 kubectl delete serviceaccount -n "${NAMESPACE}" -l "${SELECTOR}" --ignore-not-found
 ```
 
+### Nodewright operator memory
+
+`nktp` ships a ServiceMonitor for the `nodewright-operator` manager, so NKTP
+collects `process_resident_memory_bytes` from each replica. The leader is the
+replica whose `leader_election_master_status` is `1` for the
+`3c22c1ae.nvidia.com` lease. The monitor keeps only the `process_*`, `go_*`,
+and leader-election series.
+
+The endpoint requires a bearer token. NKTP's node collector is already allowed
+to read it. For another Prometheus Operator compatible scraper to use the
+monitor, bind its service account when you build the bundle:
+
+```shell
+SCRAPER_NAMESPACE="monitoring"       # replace with your scraper's namespace
+SCRAPER_SERVICE_ACCOUNT="prometheus" # replace with its service account
+aicr bundle -r recipe.yaml \
+  --set nodewright:metrics.addServiceAccountBinding=true \
+  --set "nodewright:metrics.serviceAccountName=${SCRAPER_SERVICE_ACCOUNT}" \
+  --set "nodewright:metrics.serviceAccountNamespace=${SCRAPER_NAMESPACE}" \
+  -o ./bundle
+```
+
+The monitor needs the ServiceMonitor CRD. If you disable
+`prometheus-operator-crds` and nothing else installs that CRD, also set
+`--set nktp:nodewrightServiceMonitor.enabled=false`.
+
 ## Workload Map
 
 [Workload Map](https://github.com/dsx-ai-factory/workload-map) exposes normalized
