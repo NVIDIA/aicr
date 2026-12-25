@@ -113,13 +113,27 @@ func TestVerifyStrictResults(t *testing.T) {
 	}
 }
 
-// A run that never reached the recount has nothing to judge.
-func TestVerifyStrictResultsRecountSkipped(t *testing.T) {
+// brokenRecipe fails the manifest hash check, which skips the recount.
+func brokenRecipe(t *testing.T) string {
+	t.Helper()
 	dir := emitBaselineBundle(t, "all-pass")
 	if err := os.WriteFile(filepath.Join(dir, attestation.RecipeFilename), []byte("kind: RecipeResult\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	result, err := Verify(t.Context(), VerifyOptions{Input: dir, StrictResults: true})
+	return dir
+}
+
+// unsupportedSchema fails predicate parse, before the recount is recorded.
+func unsupportedSchema(t *testing.T) string {
+	t.Helper()
+	dir := emitBaselineBundle(t, "all-pass")
+	editPredicate(t, dir, func(p *attestation.Predicate) { p.SchemaVersion = "9.0.0" })
+	return dir
+}
+
+// A run that never reached the recount has nothing to judge.
+func TestVerifyStrictResultsRecountSkipped(t *testing.T) {
+	result, err := Verify(t.Context(), VerifyOptions{Input: brokenRecipe(t), StrictResults: true})
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
@@ -147,6 +161,13 @@ func TestRenderStrictResults(t *testing.T) {
 			want: []string{heading, "Applied", "show failures"}},
 		{name: "applied without findings", bundle: emitted("all-pass"), strict: true,
 			want: []string{heading, "Applied", "No findings"}},
+		{name: "recount skipped", bundle: brokenRecipe, strict: true,
+			want:    []string{heading, "Not evaluated: the results recount did not run."},
+			notWant: []string{"Applied", "No findings"}},
+		{name: "failed before the recount", bundle: unsupportedSchema, strict: true,
+			want:    []string{heading, "Not evaluated: the results recount did not run."},
+			notWant: []string{"Applied", "No findings"}},
+		{name: "recount skipped lenient", bundle: brokenRecipe, notWant: []string{heading}},
 		{name: "nothing to say", bundle: emitted("all-pass"), notWant: []string{heading}},
 	}
 	for _, tt := range tests {

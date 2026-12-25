@@ -17,6 +17,7 @@ package verifier
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"aicr.run/pkg/errors"
@@ -79,12 +80,17 @@ func writeStepDetails(b *strings.Builder, r *VerifyResult, status StepStatus, he
 
 // writeStrictResults lists the strict findings and says whether they counted
 // toward the verdict. It is omitted when there is nothing to list and strict
-// results was not requested.
+// results was not requested. Without the recount an empty list means nothing
+// was judged, not that the results pass.
 func writeStrictResults(b *strings.Builder, r *VerifyResult) {
 	if !r.StrictResults && len(r.StrictFindings) == 0 {
 		return
 	}
 	b.WriteString("### Strict results\n")
+	if len(r.StrictFindings) == 0 && !recountRan(r) {
+		b.WriteString("Not evaluated: the results recount did not run.\n\n")
+		return
+	}
 	if r.StrictResults {
 		b.WriteString("Applied (`--strict-results`): a finding fails an otherwise passing verdict.\n")
 	} else {
@@ -126,6 +132,13 @@ func writeHeader(b *strings.Builder, r *VerifyResult) {
 		fmt.Fprintf(b, "  •  **Bundle digest:** %s", r.BundleDigest)
 	}
 	b.WriteString("\n\n")
+}
+
+// recountRan reports whether the results-recount step was recorded as run.
+func recountRan(r *VerifyResult) bool {
+	return slices.ContainsFunc(r.Steps, func(s StepResult) bool {
+		return s.Step == stepRecount && s.Status != StepSkipped
+	})
 }
 
 // signatureStepStatus returns the recorded status of the signature
