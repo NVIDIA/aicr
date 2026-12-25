@@ -191,7 +191,7 @@ func Build(ctx context.Context, opts BuildOptions) (*Bundle, error) {
 	}
 
 	summaryDir := filepath.Join(opts.OutputDir, SummaryBundleDirName)
-	if err := os.MkdirAll(summaryDir, 0o755); err != nil {
+	if err = os.MkdirAll(summaryDir, 0o755); err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create summary bundle dir", err)
 	}
 
