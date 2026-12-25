@@ -820,8 +820,9 @@ func TestBundledCRDNamesReadsTheDeployersPath(t *testing.T) {
 
 // A component's manifest files can render empty by value, as
 // dynamo-platform's a4x storage class does when a4xStorageClass.create is
-// false, and then no "-post" release is written for a component with a
-// chart. Its absence installs no CRD, so the check still runs.
+// false. The localformat writer drops post manifests that render no objects
+// before release planning, so no "-post" release is written for a component
+// with a chart. Its absence installs no CRD, so the check still runs.
 func TestUpgradeCheckCRDOwnersWithNoPostRelease(t *testing.T) {
 	t.Parallel()
 

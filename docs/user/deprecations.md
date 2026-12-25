@@ -1050,12 +1050,11 @@ allows for closing a fail-open gate.
 
 One case is newly rejected even though it bundles. Validation does not apply
 bundle-time options, so a recipe that bundles only because an option drops
-the missing file now fails. Two examples are `--set <component>:enabled=false`
-and `--set dynamo-platform:a4xStorageClass.create=false`. The maintainers
-decided that the waiver covers this case too. A bundle-time option is the
-operator's change to the recipe at install time, not part of the catalog,
-and the catalog itself names a file it does not have. No ADR governs this
-check, so this entry records the rationale.
+the missing file now fails, such as with `--set <component>:enabled=false`.
+The maintainers decided that the waiver covers this case too. A bundle-time
+option is the operator's change to the recipe at install time, not part of
+the catalog, and the catalog itself names a file it does not have. No ADR
+governs this check, so this entry records the rationale.
 
 A missing health check also fails the command, as before. Any other missing
 file that the catalog names is reported as `info` and does not fail the

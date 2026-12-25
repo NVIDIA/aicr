@@ -857,10 +857,8 @@ see below. A missing health check is an `error` too. So is the missing
 that is not vendored reads it on every build.
 
 Validation does not apply bundle-time options, so a file a resolved recipe
-lists is required even when an option would make a bundle leave it out. Two
-examples are a component a bundle disables with `--set <component>:enabled=false`,
-and `dynamo-platform`'s `a4x-storage-class.yaml`, which a bundle built with
-`--set dynamo-platform:a4xStorageClass.create=false` skips.
+lists is required even when an option would make a bundle leave it out, such
+as a component a bundle disables with `--set <component>:enabled=false`.
 
 Every other missing file is reported as `info` and does not change the exit
 status. Validation does not fail a catalog for a file it has not seen a

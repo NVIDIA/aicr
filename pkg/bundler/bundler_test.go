@@ -5599,6 +5599,7 @@ func TestDynamoA4xStorageClassTemplateRender(t *testing.T) {
 		{name: "absent key renders by default", values: map[string]any{}, wantObject: true},
 		{name: "create true", values: map[string]any{"a4xStorageClass": map[string]any{"create": true}}, wantObject: true},
 		{name: "create false", values: map[string]any{"a4xStorageClass": map[string]any{"create": false}}},
+		{name: "create string false", values: map[string]any{"a4xStorageClass": map[string]any{"create": "false"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -5685,6 +5686,13 @@ func TestMake_DynamoA4xStorageClassGate(t *testing.T) {
 			wantSC: false,
 		},
 		{
+			name: "--set-json string false omits StorageClass",
+			opts: []config.Option{config.WithValueOverridesTypedPaths([]config.TypedComponentPath{
+				{Component: component, Path: "a4xStorageClass.create", Value: "false"},
+			})},
+			wantSC: false,
+		},
+		{
 			name: "--set-json false omits StorageClass",
 			opts: []config.Option{config.WithValueOverridesTypedPaths([]config.TypedComponentPath{
 				{Component: component, Path: "a4xStorageClass.create", Value: false},
@@ -5699,8 +5707,8 @@ func TestMake_DynamoA4xStorageClassGate(t *testing.T) {
 				t.Fatalf("New() error = %v", err)
 			}
 			outDir := t.TempDir()
-			if _, err := bundler.Make(context.Background(), newRecipeResult(), outDir); err != nil {
-				t.Fatalf("Make() error = %v", err)
+			if _, makeErr := bundler.Make(context.Background(), newRecipeResult(), outDir); makeErr != nil {
+				t.Fatalf("Make() error = %v", makeErr)
 			}
 			var found bool
 			err = filepath.WalkDir(outDir, func(p string, d fs.DirEntry, walkErr error) error {
@@ -5725,6 +5733,71 @@ func TestMake_DynamoA4xStorageClassGate(t *testing.T) {
 				t.Errorf("StorageClass present = %v, want %v", found, tt.wantSC)
 			}
 		})
+	}
+}
+
+// TestMake_DynamoA4xStorageClassNoPostRelease covers the maintainer CR: the
+// a4x manifest rendering empty must not leave an empty -post release in any
+// localformat deployer, for both --set and --set-json string false.
+func TestMake_DynamoA4xStorageClassNoPostRelease(t *testing.T) {
+	const (
+		component    = "dynamo-platform"
+		manifestPath = "components/dynamo-platform/manifests/a4x-storage-class.yaml"
+	)
+	newRecipeResult := func() *recipe.RecipeResult {
+		return &recipe.RecipeResult{
+			APIVersion: "aicr.run/v1",
+			Kind:       "Recipe",
+			ComponentRefs: []recipe.ComponentRef{
+				{Name: component, Version: "1.6.2", Type: recipe.ComponentTypeHelm,
+					Source:        "https://helm.ngc.nvidia.com/nvidia/ai-dynamo",
+					ValuesFile:    "components/dynamo-platform/values.yaml",
+					ManifestFiles: []string{manifestPath}},
+			},
+		}
+	}
+	falseForms := []struct {
+		name string
+		opts []config.Option
+	}{
+		{"--set false", []config.Option{config.WithValueOverrides(map[string]map[string]string{
+			component: {"a4xStorageClass.create": "false"}})}},
+		{"--set-json string false", []config.Option{config.WithValueOverridesTypedPaths([]config.TypedComponentPath{
+			{Component: component, Path: "a4xStorageClass.create", Value: "false"}})}},
+	}
+	for _, tt := range allDeployerCases() {
+		if tt.deployer == config.DeployerFlux {
+			continue // Flux packages unrendered templates and retains its runtime post release.
+		}
+		for _, form := range falseForms {
+			t.Run(tt.name+"/"+form.name, func(t *testing.T) {
+				cfg := tt.configFor(
+					append([]config.Option{config.WithRepoURL("https://github.com/example/bundles.git")}, form.opts...)...)
+				b, err := New(WithConfig(cfg))
+				if err != nil {
+					t.Fatalf("New() error = %v", err)
+				}
+				outDir := t.TempDir()
+				if _, makeErr := b.Make(context.Background(), newRecipeResult(), outDir); makeErr != nil {
+					t.Fatalf("Make() error = %v", makeErr)
+				}
+				if _, statErr := os.Stat(filepath.Join(outDir, "001-"+component+"-post")); !stderrors.Is(statErr, os.ErrNotExist) {
+					t.Errorf("unexpected %s-post folder (stat = %v)", component, statErr)
+				}
+				err = filepath.WalkDir(outDir, func(p string, d fs.DirEntry, walkErr error) error {
+					if walkErr != nil {
+						return walkErr
+					}
+					if d.IsDir() && strings.HasSuffix(d.Name(), component+"-post") {
+						t.Errorf("unexpected empty post folder %q", p)
+					}
+					return nil
+				})
+				if err != nil {
+					t.Fatalf("walk output: %v", err)
+				}
+			})
+		}
 	}
 }
 

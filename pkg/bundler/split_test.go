@@ -502,7 +502,12 @@ func TestValidateSplitHelmIdentities(t *testing.T) {
 			Name: "gpu-operator-post", Namespace: "gpu-operator", Version: "1.0.0", Type: "helm",
 			Source: "https://charts.example.com", Chart: "shim",
 		})
-		err := b.validateSplitHelmIdentities(t.Context(), rr, nil)
+		values := map[string]map[string]any{
+			"gpu-operator": {
+				"driver": map[string]any{"kernelModuleConfig": map[string]any{"name": "kernel-module-params"}},
+			},
+		}
+		err := b.validateSplitHelmIdentities(t.Context(), rr, values)
 		if err == nil {
 			t.Fatal("validateSplitHelmIdentities() = nil, want the release collision")
 		}

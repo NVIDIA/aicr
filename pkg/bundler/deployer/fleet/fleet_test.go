@@ -410,6 +410,32 @@ func TestGenerate_HelmOpMode(t *testing.T) {
 	}
 }
 
+func TestGenerate_HelmOpModeWithEmptyPostManifests(t *testing.T) {
+	post := map[string]map[string][]byte{"cert-manager": {
+		"components/cert-manager/manifests/optional.yaml": []byte(
+			"{{- if false }}\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: never\n{{- end }}\n"),
+	}}
+	g := &Generator{
+		RecipeResult: recipeWith(
+			ref("cert-manager", "cert-manager", "cert-manager", "v1.17.2", "https://charts.jetstack.io")),
+		ComponentValues:        map[string]map[string]any{"cert-manager": {}},
+		Version:                testBundlerVersion,
+		Mode:                   ModeHelmOp,
+		ComponentPostManifests: post,
+	}
+	out := t.TempDir()
+	if _, err := g.Generate(context.Background(), out); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "001-cert-manager-post")); !os.IsNotExist(err) {
+		t.Errorf("unexpected -post folder (stat = %v)", err)
+	}
+	hos := readHelmOps(t, out)
+	if len(hos) != 1 || strings.Contains(hos[0].Metadata.Name, "-post") {
+		t.Errorf("HelmOps = %+v, want only the primary release", hos)
+	}
+}
+
 func TestGenerate_HelmOpModeRejects(t *testing.T) {
 	gpu := ref("gpu-operator", "gpu-operator", "gpu-operator", "v25.3.3", "https://helm.ngc.nvidia.com/nvidia")
 	tests := []struct {

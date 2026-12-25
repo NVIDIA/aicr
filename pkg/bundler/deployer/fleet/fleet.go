@@ -283,9 +283,13 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
 				"vendored charts are local charts, which --fleet-mode helmop cannot deploy; use --fleet-mode gitrepo")
 		}
+		_, postManifests, filterErr := g.filterEmptyManifests(ctx, g.RecipeResult.ComponentRefs)
+		if filterErr != nil {
+			return nil, filterErr
+		}
 		// Reject before writing anything, so a refused bundle leaves no
 		// half-written tree behind.
-		if local := localChartComponents(g.RecipeResult.ComponentRefs, g.ComponentPreManifests, g.ComponentPostManifests); len(local) > 0 {
+		if local := localChartComponents(g.RecipeResult.ComponentRefs, g.ComponentPreManifests, postManifests); len(local) > 0 {
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("components %s need local charts (raw manifests or kustomize), which --fleet-mode helmop "+
 					"cannot deploy because a HelmOp needs a chart repository; use --fleet-mode gitrepo",
@@ -297,7 +301,11 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	}
 
 	// Like the HelmOp checks above, reject before writing anything.
-	for _, release := range plannedReleases(g.RecipeResult.ComponentRefs, g.ComponentPreManifests, g.ComponentPostManifests) {
+	preManifests, postManifests, err := g.filterEmptyManifests(ctx, g.RecipeResult.ComponentRefs)
+	if err != nil {
+		return nil, err
+	}
+	for _, release := range plannedReleases(g.RecipeResult.ComponentRefs, preManifests, postManifests) {
 		if err := checkBundleNameLen(bundleName(g.appName(), release)); err != nil {
 			return nil, err
 		}
@@ -336,8 +344,8 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		OutputDir:              outputDir,
 		Components:             lfComponents,
 		AICRVersion:            g.Version,
-		ComponentPreManifests:  g.ComponentPreManifests,
-		ComponentPostManifests: g.ComponentPostManifests,
+		ComponentPreManifests:  preManifests,
+		ComponentPostManifests: postManifests,
 		VendorCharts:           g.VendorCharts,
 		Puller:                 g.Puller,
 	})
@@ -610,6 +618,16 @@ func valuesFilesFor(f localformat.Folder) []string {
 		}
 	}
 	return out
+}
+
+func (g *Generator) filterEmptyManifests(ctx context.Context, refs []recipe.ComponentRef) (
+	map[string]map[string][]byte, map[string]map[string][]byte, error) {
+	lfComponents, err := g.toLocalformatComponents(ctx, refs)
+	if err != nil {
+		return nil, nil, err
+	}
+	return localformat.FilterEmptyManifests(ctx, lfComponents,
+		g.ComponentPreManifests, g.ComponentPostManifests)
 }
 
 func (g *Generator) toLocalformatComponents(
