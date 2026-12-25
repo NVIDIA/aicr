@@ -15,6 +15,8 @@
 package outcome
 
 import (
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"testing"
 	"time"
@@ -224,37 +226,74 @@ func manyTests(n int) (names []string, r *ctrf.Report) {
 	return names, report(tests...)
 }
 
-// TestClassifyLargeReportInLinearTime pins that classification stays linear in
-// the declared checks and the report's tests. A quadratic classifier took about
-// three seconds on these 50,000 checks, each reported twice; a linear one takes
-// under 0.1 seconds with the race detector, so the one-second budget holds.
-func TestClassifyLargeReportInLinearTime(t *testing.T) {
-	const n = 50_000
-	names, r := manyTests(n)
+// TestClassifyScalesLinearly pins that classification stays linear in the
+// declared checks and the report's tests, which the evidence verifier reads from
+// bundles it does not trust. It compares the best of three alternating runs at
+// n and 4n checks, so machine speed and steady load cancel: a linear classifier
+// measures about 5x and the quadratic one it replaced about 15x. n doubles until
+// a run takes minRun, well above timer noise, and the GC is held off while
+// timing so that no collection lands in one run alone.
+func TestClassifyScalesLinearly(t *testing.T) {
+	const (
+		minRun   = 20 * time.Millisecond
+		maxN     = 1 << 16
+		maxRatio = 10.0
+	)
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	tests := []struct {
-		name     string
-		declared []string
-		want     Result
+		name    string
+		declare bool
+		want    Result
 	}{
-		{"unexpected", nil, Unexpected},
-		{"declared", names, Demonstrated},
+		{"unexpected", false, Unexpected},
+		{"declared", true, Demonstrated},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			start := time.Now()
-			out := Classify([]PhaseInput{{Phase: "deployment", Declared: tt.declared, Report: r}})
-			if elapsed := time.Since(start); elapsed > time.Second {
-				t.Errorf("classifying %d tests took %v, want under 1s", 2*n, elapsed)
+			input := func(n int) []PhaseInput {
+				names, r := manyTests(n)
+				if !tt.declare {
+					names = nil
+				}
+				return []PhaseInput{{Phase: "deployment", Declared: names, Report: r}}
 			}
-			checks := out.Phases[0].Checks
-			if len(checks) != n || checks[0].Name != names[0] || checks[n-1].Name != names[n-1] {
-				t.Fatalf("got %d checks, want %d in report order", len(checks), n)
+			n := 1 << 12
+			small := input(n)
+			for timeClassify(small) < minRun && n < maxN {
+				n *= 2
+				small = input(n)
+			}
+			large := input(4 * n)
+			best := [2]time.Duration{time.Hour, time.Hour}
+			for range 3 {
+				best[0] = min(best[0], timeClassify(small))
+				best[1] = min(best[1], timeClassify(large))
+			}
+			ratio := float64(best[1]) / float64(best[0])
+			t.Logf("n=%d: %v, 4n: %v, ratio %.1f", n, best[0], best[1], ratio)
+			if ratio >= maxRatio {
+				t.Errorf("classifying %d checks took %.1fx as long as %d (%v against %v), want under %.0fx",
+					4*n, ratio, n, best[1], best[0], maxRatio)
+			}
+
+			checks := Classify(large).Phases[0].Checks
+			first, last := "check-0", "check-"+strconv.Itoa(4*n-1)
+			if len(checks) != 4*n || checks[0].Name != first || checks[4*n-1].Name != last {
+				t.Fatalf("got %d checks, want %d in report order", len(checks), 4*n)
 			}
 			if checks[0].Result != string(tt.want) {
 				t.Errorf("result = %q, want %q", checks[0].Result, tt.want)
 			}
 		})
 	}
+}
+
+// timeClassify returns how long Classify takes on in, timed after a collection.
+func timeClassify(in []PhaseInput) time.Duration {
+	runtime.GC()
+	start := time.Now()
+	Classify(in)
+	return time.Since(start)
 }
 
 func BenchmarkClassify(b *testing.B) {
