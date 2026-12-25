@@ -194,11 +194,131 @@
     },
     {
       "step": 5,
+      "name": "results-recount",
+      "status": "passed",
+      "detail": "signed results match the outcome recomputed from the bundled recipe and reports"
+    },
+    {
+      "step": 6,
       "name": "render-summary",
       "status": "informational",
       "detail": "report assembled"
     }
   ],
   "exit": 0,
-  "pending": true
+  "pending": true,
+  "outcome": {
+    "resultVocabulary": 1,
+    "verdict": "incomplete",
+    "phases": [
+      {
+        "phase": "deployment",
+        "state": "incomplete",
+        "checks": [
+          {
+            "name": "operator-health",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "expected-resources",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "gpu-operator-version",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "check-nvidia-smi",
+            "result": "not-run",
+            "reason": "no-cluster"
+          }
+        ]
+      },
+      {
+        "phase": "conformance",
+        "state": "incomplete",
+        "checks": [
+          {
+            "name": "platform-health",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "gpu-operator-health",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "dra-support",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "accelerator-metrics",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "ai-service-metrics",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "gang-scheduling",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "pod-autoscaling",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "cluster-autoscaling",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "secure-accelerator-access",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "driver-runtime-management",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "robust-controller",
+            "result": "not-run",
+            "reason": "no-cluster"
+          }
+        ]
+      },
+      {
+        "phase": "performance",
+        "state": "incomplete",
+        "checks": [
+          {
+            "name": "nccl-all-reduce-bw",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "nccl-cre-all-reduce-bw",
+            "result": "not-run",
+            "reason": "no-cluster"
+          },
+          {
+            "name": "cre-training-goodput",
+            "result": "not-run",
+            "reason": "no-cluster"
+          }
+        ]
+      }
+    ]
+  }
 }

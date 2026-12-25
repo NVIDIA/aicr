@@ -29,13 +29,15 @@ import (
 // Step numbers recorded in StepResult.Step. Signature verification
 // runs between materialize and predicate-parse so the predicate body
 // downstream steps consume is the cryptographically anchored one when
-// available. Constraint replay is reserved for a follow-up slice.
+// available. The results recount runs only on bytes the manifest hash check
+// verified. Constraint replay is reserved for a follow-up slice.
 const (
 	stepMaterialize = 1
 	stepSignature   = 2
 	stepPredicate   = 3
 	stepInventory   = 4
-	stepRender      = 5
+	stepRecount     = 5
+	stepRender      = 6
 )
 
 var stepNames = map[int]string{
@@ -43,6 +45,7 @@ var stepNames = map[int]string{
 	stepSignature:   "signature-verify",
 	stepPredicate:   "predicate-parse",
 	stepInventory:   "manifest-hash-check",
+	stepRecount:     "results-recount",
 	stepRender:      "render-summary",
 }
 
@@ -114,7 +117,6 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 		recordFailure(r, stepPredicate, serr)
 		return r, nil
 	}
-	_ = full // The results recount (ADR-034 step 5) applies only when full.
 	// Early pointer-to-predicate name check (fast fail with clear step
 	// attribution). The AUTHORITATIVE identity binding — including the
 	// profile claim, which suffix rules alone cannot secure against
@@ -144,11 +146,15 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 	// The capture variant retains the exact recipe.yaml bytes the inventory
 	// pass hashed, so the identity binding below cannot be raced by a
 	// swap of the caller-owned file between the two steps (CWE-367).
+	// The phase reports are captured the same way, so the recount parses the
+	// bytes whose digests were checked.
 	recipeYAML, mismatches, invErr := checkInventoryCaptureRecipe(ctx, mat, pred.Manifest.Digest)
+	var reports map[attestation.Phase][]byte
+	inventoryPassed := false
 	if invErr != nil {
 		record(r, stepInventory, StepFailed, invErr.Error(), mismatches)
 		recordFailure(r, stepInventory, invErr)
-	} else if phaseRows, phaseErr := CheckPhaseDigestsContext(ctx, mat, pred); phaseErr != nil {
+	} else if captured, phaseRows, phaseErr := checkPhaseDigestsCapture(ctx, mat, pred); phaseErr != nil {
 		// Manifest chain is intact, but the predicate's per-phase CTRFDigest
 		// claim disagrees with the committed report — fail closed.
 		record(r, stepInventory, StepFailed, phaseErr.Error(), phaseRows)
@@ -165,6 +171,15 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 	} else {
 		record(r, stepInventory, StepPassed,
 			"manifest digest matches predicate; bundle files, phase digests, and recipe identity (name/profile/digest) verified", nil)
+		reports, inventoryPassed = captured, true
+	}
+
+	// Step 5 — results recount (ADR-034). Recomputes each check's result
+	// word, each phase state and the verdict from the verified bytes.
+	if inventoryPassed {
+		stepRecountCheck(r, pred, full, recipeYAML, reports)
+	} else {
+		record(r, stepRecount, StepSkipped, "not run: the manifest hash check did not pass", nil)
 	}
 
 	// Surface recorded phase failures as the informational exit-1 signal.
@@ -238,6 +253,37 @@ func stepSignatureCheck(ctx context.Context, r *VerifyResult, mat *MaterializedB
 		}
 		record(r, stepSignature, StepPassed, detail, sub)
 		return sig.Predicate, sig.PredicateType, false
+	}
+}
+
+// stepRecountCheck runs step 5, sets r.Outcome to the recomputed outcome and
+// records the step row. Schema 1.2.0 evidence that disagrees with the recount
+// fails as an integrity failure; older evidence only reports its
+// disagreements.
+func stepRecountCheck(
+	r *VerifyResult,
+	pred *attestation.Predicate,
+	full bool,
+	recipeYAML []byte,
+	reports map[attestation.Phase][]byte,
+) {
+
+	o, rows, err := recount(pred, full, recipeYAML, reports)
+	r.Outcome = o
+	switch {
+	case err != nil:
+		record(r, stepRecount, StepFailed, err.Error(), rows)
+		recordFailure(r, stepRecount, err)
+	case len(rows) > 0:
+		record(r, stepRecount, StepInformational,
+			"schema "+pred.SchemaVersion+" evidence disagrees with its bundled reports in "+
+				strconv.Itoa(len(rows))+" place(s); reported, not rejected", rows)
+	case full:
+		record(r, stepRecount, StepPassed,
+			"signed results match the outcome recomputed from the bundled recipe and reports", nil)
+	default:
+		record(r, stepRecount, StepPassed,
+			"status counts match the bundled reports; schema "+pred.SchemaVersion+" signs no outcome to compare", nil)
 	}
 }
 

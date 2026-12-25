@@ -103,7 +103,7 @@ func classifyFailure(step int, err error) *FailureCause {
 	switch step {
 	case stepSignature:
 		c.Class = CauseSignature
-	case stepInventory:
+	case stepInventory, stepRecount:
 		c.Class = CauseIntegrity
 	case stepPredicate:
 		c.Class = CauseSchema

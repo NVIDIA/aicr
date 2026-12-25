@@ -48,6 +48,9 @@ func TestLegacyBundlesVerify(t *testing.T) {
 			if err != nil {
 				t.Fatalf("verify: %v", err)
 			}
+			if result.Predicate == nil || result.Predicate.SchemaVersion != "1.1.0" {
+				t.Fatalf("predicate = %+v, want schemaVersion 1.1.0: the fixture was regenerated", result.Predicate)
+			}
 			if result.Exit != tt.wantExit {
 				t.Errorf("Exit = %d, want %d", result.Exit, tt.wantExit)
 			}

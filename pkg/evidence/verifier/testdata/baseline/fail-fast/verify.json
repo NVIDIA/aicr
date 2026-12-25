@@ -201,10 +201,126 @@
     },
     {
       "step": 5,
+      "name": "results-recount",
+      "status": "passed",
+      "detail": "signed results match the outcome recomputed from the bundled recipe and reports"
+    },
+    {
+      "step": 6,
       "name": "render-summary",
       "status": "informational",
       "detail": "report assembled"
     }
   ],
-  "exit": 1
+  "exit": 1,
+  "outcome": {
+    "resultVocabulary": 1,
+    "verdict": "failed",
+    "phases": [
+      {
+        "phase": "deployment",
+        "state": "failed",
+        "checks": [
+          {
+            "name": "operator-health",
+            "result": "demonstrated"
+          },
+          {
+            "name": "expected-resources",
+            "result": "failed"
+          },
+          {
+            "name": "gpu-operator-version",
+            "result": "demonstrated"
+          },
+          {
+            "name": "check-nvidia-smi",
+            "result": "demonstrated"
+          }
+        ]
+      },
+      {
+        "phase": "conformance",
+        "state": "incomplete",
+        "checks": [
+          {
+            "name": "platform-health",
+            "result": "not-run",
+            "reason": "fail-fast"
+          },
+          {
+            "name": "gpu-operator-health",
+            "result": "not-run",
+            "reason": "fail-fast"
+          },
+          {
+            "name": "dra-support",
+            "result": "not-run",
+            "reason": "fail-fast"
+          },
+          {
+            "name": "accelerator-metrics",
+            "result": "not-run",
+            "reason": "fail-fast"
+          },
+          {
+            "name": "ai-service-metrics",
+            "result": "not-run",
+            "reason": "fail-fast"
+          },
+          {
+            "name": "gang-scheduling",
+            "result": "not-run",
+            "reason": "fail-fast"
+          },
+          {
+            "name": "pod-autoscaling",
+            "result": "not-run",
+            "reason": "fail-fast"
+          },
+          {
+            "name": "cluster-autoscaling",
+            "result": "not-run",
+            "reason": "fail-fast"
+          },
+          {
+            "name": "secure-accelerator-access",
+            "result": "not-run",
+            "reason": "fail-fast"
+          },
+          {
+            "name": "driver-runtime-management",
+            "result": "not-run",
+            "reason": "fail-fast"
+          },
+          {
+            "name": "robust-controller",
+            "result": "not-run",
+            "reason": "fail-fast"
+          }
+        ]
+      },
+      {
+        "phase": "performance",
+        "state": "incomplete",
+        "checks": [
+          {
+            "name": "nccl-all-reduce-bw",
+            "result": "not-run",
+            "reason": "fail-fast"
+          },
+          {
+            "name": "nccl-cre-all-reduce-bw",
+            "result": "not-run",
+            "reason": "fail-fast"
+          },
+          {
+            "name": "cre-training-goodput",
+            "result": "not-run",
+            "reason": "fail-fast"
+          }
+        ]
+      }
+    ]
+  }
 }

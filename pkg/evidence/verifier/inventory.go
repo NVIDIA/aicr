@@ -246,11 +246,28 @@ func CheckPhaseDigestsContext(
 	pred *attestation.Predicate,
 ) ([]KV, error) {
 
+	_, mismatches, err := checkPhaseDigestsCapture(ctx, mat, pred)
+	return mismatches, err
+}
+
+// checkPhaseDigestsCapture is CheckPhaseDigestsContext plus report capture: on
+// success it returns, for every phase the predicate names, the exact bytes
+// whose sha256 matched the phase's ctrfDigest. The results recount parses
+// those bytes, never a path reread, so a writer swapping a report in the
+// caller-owned bundle directory between the two steps cannot have the
+// recount read bytes the digest check never covered (CWE-367). reports is
+// nil whenever the check fails.
+func checkPhaseDigestsCapture(
+	ctx context.Context,
+	mat *MaterializedBundle,
+	pred *attestation.Predicate,
+) (reports map[attestation.Phase][]byte, mismatches []KV, err error) {
+
 	if mat == nil || mat.BundleDir == "" {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, "materialized bundle is required")
+		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "materialized bundle is required")
 	}
 	if pred == nil {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, "predicate is required")
+		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "predicate is required")
 	}
 
 	allowed := make(map[attestation.Phase]struct{}, len(attestation.AllPhases))
@@ -258,7 +275,7 @@ func CheckPhaseDigestsContext(
 		allowed[p] = struct{}{}
 	}
 
-	var mismatches []KV
+	reports = make(map[attestation.Phase][]byte, len(pred.Phases))
 	// Iterate the predicate's own phases so an entry with an unknown/misspelled
 	// key cannot slip through unverified — that would leave a signed CTRFDigest
 	// claim unchecked and defeat the fail-closed guarantee.
@@ -283,7 +300,7 @@ func CheckPhaseDigestsContext(
 			// mount into "this bundle's phase digests are wrong" — the exact
 			// mis-diagnosis this bounding work exists to prevent.
 			if isInventoryAbortError(err) {
-				return mismatches, err
+				return nil, mismatches, err
 			}
 			mismatches = append(mismatches, KV{Key: rel, Value: err.Error()})
 			continue
@@ -292,14 +309,16 @@ func CheckPhaseDigestsContext(
 		if got != ps.CTRFDigest {
 			mismatches = append(mismatches, KV{Key: rel,
 				Value: "ctrfDigest mismatch (got " + got + ", want " + ps.CTRFDigest + ")"})
+			continue
 		}
+		reports[p] = body
 	}
 
 	if len(mismatches) > 0 {
-		return mismatches, errors.New(errors.ErrCodeInvalidRequest,
+		return nil, mismatches, errors.New(errors.ErrCodeInvalidRequest,
 			"phase report digest check failed for "+strconv.Itoa(len(mismatches))+" phase(s)")
 	}
-	return nil, nil
+	return reports, nil, nil
 }
 
 func hashFile(ctx context.Context, bundleDir, rel string, expectedSize int64) (string, error) {

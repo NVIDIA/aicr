@@ -68,9 +68,9 @@ func TestWritePhasesRendersOther(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var b strings.Builder
-			writePhases(&b, &attestation.Predicate{Phases: map[attestation.Phase]attestation.PhaseSummary{
+			writePhases(&b, &VerifyResult{Predicate: &attestation.Predicate{Phases: map[attestation.Phase]attestation.PhaseSummary{
 				attestation.PhasePerformance: tt.summary,
-			}})
+			}}})
 			if !strings.Contains(b.String(), tt.want) {
 				t.Errorf("rendered:\n%s\nwant line %q", b.String(), tt.want)
 			}

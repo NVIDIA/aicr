@@ -15,7 +15,7 @@
 // Package verifier implements `aicr evidence verify`: offline
 // verification of a recipe-evidence bundle (v4 for new evidence; v1 through
 // v3 stay verifiable) produced by
-// `aicr validate --emit-attestation`. Five steps run:
+// `aicr validate --emit-attestation`. Six steps run:
 //
 //  1. Materialize — resolve the input (directory / pointer file / OCI
 //     reference) to a bundle root on disk. Pointer and OCI forms pull
@@ -37,8 +37,13 @@
 //     must match its recorded sha256. Together these transitively
 //     bind every bundled file to the (now signature-anchored)
 //     predicate.
-//  5. Render — Markdown / JSON; surfaces signer identity, fingerprint,
-//     phase counts, and BOM info.
+//  5. Results recount — reclassify the run (ADR-034) from the verified
+//     recipe and phase report bytes. Schema 1.2.0 evidence whose signed
+//     counts, states, expected checks, result counts, verdict or stamped
+//     outcomes disagree is rejected; older evidence only has its status
+//     counts compared, and a disagreement is reported, not rejected.
+//  6. Render — Markdown / JSON; surfaces signer identity, fingerprint,
+//     phase counts and recomputed states, and BOM info.
 //
 // The trust chain when a signature is present:
 //

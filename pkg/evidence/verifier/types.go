@@ -16,6 +16,7 @@ package verifier
 
 import (
 	"aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/validator/ctrf"
 )
 
 // InputForm enumerates supported bundle transport shapes.
@@ -197,4 +198,10 @@ type VerifyResult struct {
 	// of which is a failure. For Exit 3 the Class distinguishes an
 	// environmental fault (transient) from an operator abort (canceled).
 	FailureCause *FailureCause `json:"failureCause,omitempty" yaml:"failureCause,omitempty"`
+
+	// Outcome is the run's classified outcome, recomputed by the results
+	// recount from the bundled recipe and phase reports, for evidence of any
+	// predicate schema version. Nil when the recount did not run or a report
+	// could not be parsed.
+	Outcome *ctrf.Outcome `json:"outcome,omitempty" yaml:"outcome,omitempty"`
 }

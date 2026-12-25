@@ -42,7 +42,7 @@ func RenderMarkdown(r *VerifyResult) string {
 
 	writeHeader(&b, r)
 	writeFingerprint(&b, r.Predicate)
-	writePhases(&b, r.Predicate)
+	writePhases(&b, r)
 	writeBOM(&b, r.Predicate)
 	writeRedaction(&b, r.Predicate)
 	writeSteps(&b, r)
@@ -183,9 +183,18 @@ func dimensionsWith(m fingerprint.MatchResult, want fingerprint.DimensionMatch) 
 	return names
 }
 
-func writePhases(b *strings.Builder, p *attestation.Predicate) {
+// writePhases lists each phase's signed counts beside its state in the
+// recomputed outcome, when the recount produced one.
+func writePhases(b *strings.Builder, r *VerifyResult) {
+	p := r.Predicate
 	if p == nil || len(p.Phases) == 0 {
 		return
+	}
+	states := map[string]string{}
+	if r.Outcome != nil {
+		for _, po := range r.Outcome.Phases {
+			states[po.Phase] = po.State
+		}
 	}
 	b.WriteString("### Phase results\n")
 	for _, ph := range attestation.AllPhases {
@@ -203,7 +212,13 @@ func writePhases(b *strings.Builder, p *attestation.Predicate) {
 		if s.Other > 0 {
 			fmt.Fprintf(b, " other=%d", s.Other)
 		}
+		if state, ok := states[string(ph)]; ok {
+			fmt.Fprintf(b, " state=%s", state)
+		}
 		b.WriteString("\n")
+	}
+	if r.Outcome != nil && !schemaAtLeast(p.SchemaVersion, outcomeSchemaVersion) {
+		b.WriteString("\nStates were recomputed from evidence recorded before predicate schema 1.2.0, so no signed state backs them.\n")
 	}
 	b.WriteString("\n")
 }

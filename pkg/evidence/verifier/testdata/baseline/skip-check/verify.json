@@ -215,11 +215,114 @@
     },
     {
       "step": 5,
+      "name": "results-recount",
+      "status": "passed",
+      "detail": "signed results match the outcome recomputed from the bundled recipe and reports"
+    },
+    {
+      "step": 6,
       "name": "render-summary",
       "status": "informational",
       "detail": "report assembled"
     }
   ],
   "exit": 0,
-  "pending": true
+  "pending": true,
+  "outcome": {
+    "resultVocabulary": 1,
+    "verdict": "incomplete",
+    "phases": [
+      {
+        "phase": "deployment",
+        "state": "demonstrated",
+        "checks": [
+          {
+            "name": "operator-health",
+            "result": "demonstrated"
+          },
+          {
+            "name": "expected-resources",
+            "result": "demonstrated"
+          },
+          {
+            "name": "gpu-operator-version",
+            "result": "demonstrated"
+          },
+          {
+            "name": "check-nvidia-smi",
+            "result": "demonstrated"
+          }
+        ]
+      },
+      {
+        "phase": "conformance",
+        "state": "incomplete",
+        "checks": [
+          {
+            "name": "platform-health",
+            "result": "demonstrated"
+          },
+          {
+            "name": "gpu-operator-health",
+            "result": "demonstrated"
+          },
+          {
+            "name": "dra-support",
+            "result": "demonstrated"
+          },
+          {
+            "name": "accelerator-metrics",
+            "result": "withheld",
+            "reason": "named-in-skip-checks"
+          },
+          {
+            "name": "ai-service-metrics",
+            "result": "demonstrated"
+          },
+          {
+            "name": "gang-scheduling",
+            "result": "demonstrated"
+          },
+          {
+            "name": "pod-autoscaling",
+            "result": "demonstrated"
+          },
+          {
+            "name": "cluster-autoscaling",
+            "result": "observed"
+          },
+          {
+            "name": "secure-accelerator-access",
+            "result": "demonstrated"
+          },
+          {
+            "name": "driver-runtime-management",
+            "result": "demonstrated"
+          },
+          {
+            "name": "robust-controller",
+            "result": "demonstrated"
+          }
+        ]
+      },
+      {
+        "phase": "performance",
+        "state": "demonstrated",
+        "checks": [
+          {
+            "name": "nccl-all-reduce-bw",
+            "result": "demonstrated"
+          },
+          {
+            "name": "nccl-cre-all-reduce-bw",
+            "result": "demonstrated"
+          },
+          {
+            "name": "cre-training-goodput",
+            "result": "demonstrated"
+          }
+        ]
+      }
+    ]
+  }
 }
