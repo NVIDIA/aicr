@@ -30,6 +30,9 @@ func TestEscapeMD(t *testing.T) {
 		{"html", "<img src=x> & &lt;", "&lt;img src=x&gt; &amp; &amp;lt;"},
 		{"link", "[x](http://y)", `[x]\(http://y)`},
 		{"image", "![x](http://y)", `![x]\(http://y)`},
+		{"backslash pipe", `a\|b`, `a\\\|b`},
+		{"two backslashes pipe", `a\\|b`, `a\\\\\|b`},
+		{"backslash away from a pipe", `a\b\`, `a\b\`},
 		{"error code and identity stay readable", "[TIMEOUT] repo/release_build.yaml *a* `c` a\\b",
 			"[TIMEOUT] repo/release_build.yaml *a* `c` a\\b"},
 	}
@@ -94,5 +97,36 @@ func TestRenderMarkdown_BundleTextIsInert(t *testing.T) {
 		if strings.Contains(md, active) {
 			t.Errorf("unescaped %q in:\n%s", active, md)
 		}
+	}
+}
+
+// A bundle-derived value must not open a code fence, which would swallow the
+// rest of the report.
+func TestRenderMarkdown_BundleTextCannotOpenAFence(t *testing.T) {
+	for _, fence := range []string{"~~~", "```"} {
+		t.Run(fence, func(t *testing.T) {
+			r := &VerifyResult{
+				Exit:       ExitInvalid,
+				RecipeName: fence, BundleDigest: fence,
+				Signer:        &SignerClaims{Identity: fence, Issuer: fence},
+				StrictResults: true, StrictFindings: []string{"deployment: " + fence},
+				FailureCause: &FailureCause{Class: CauseIntegrity, Detail: fence},
+				Predicate: &attestation.Predicate{
+					AICRVersion: fence, SchemaVersion: fence,
+					BOM:       attestation.BOMRef{Format: fence, Version: fence, Digest: fence},
+					Redaction: &attestation.RedactionInfo{Policy: fence, Version: fence, Applied: []string{fence}},
+				},
+				Steps: []StepResult{{Step: stepRecount, Name: "results-recount", Status: StepFailed, Detail: fence,
+					SubRows: []KV{{Key: fence, Value: fence}}}},
+			}
+			md := RenderMarkdown(r)
+			for _, line := range strings.Split(md, "\n") {
+				// A fence opens after any quote or list markers.
+				content := strings.TrimLeft(line, " >-")
+				if strings.HasPrefix(content, "~~~") || (strings.HasPrefix(content, "```") && strings.Count(content, "```") < 2) {
+					t.Errorf("line opens a fence: %q", line)
+				}
+			}
+		})
 	}
 }

@@ -17,6 +17,7 @@ package verifier
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -30,7 +31,8 @@ import (
 // directly — when the signature step passed, the predicate body is
 // cryptographically anchored to the Fulcio cert claims shown on the
 // Signer line. Text that can come from the bundle is rendered inert, through
-// escapeMD or codeSpan.
+// escapeMD or codeSpan, and never starts a line, where it could open a block
+// such as a code fence.
 func RenderMarkdown(r *VerifyResult) string {
 	if r == nil {
 		return "## Evidence verification — (no result)\n"
@@ -268,7 +270,7 @@ func writeBOM(b *strings.Builder, p *attestation.Predicate) {
 	if p == nil || p.BOM.Format == "" {
 		return
 	}
-	fmt.Fprintf(b, "### BOM\n%s %s — %d components (digest %s)\n\n",
+	fmt.Fprintf(b, "### BOM\nFormat: %s %s — %d components (digest %s)\n\n",
 		escapeMD(p.BOM.Format), escapeMD(p.BOM.Version), p.BOM.ImageCount, escapeMD(p.BOM.Digest))
 }
 
@@ -338,7 +340,7 @@ func writeFailureCause(b *strings.Builder, c *FailureCause) {
 		fmt.Fprintf(b, "**Hint:** %s\n", c.Hint)
 	}
 	if c.Detail != "" {
-		fmt.Fprintf(b, "\n> %s\n", escapeMD(c.Detail))
+		fmt.Fprintf(b, "\n> Detail: %s\n", escapeMD(c.Detail))
 	}
 }
 
@@ -346,18 +348,25 @@ func writeFailureCause(b *strings.Builder, c *FailureCause) {
 // items are single-line.
 var flattenLines = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
 
-// markdownEscaper neutralizes HTML, inline links and images, and the table cell
-// separator. Emphasis, code spans and brackets are left alone: they cannot
+// markdownEscaper neutralizes HTML and inline links and images. Emphasis, code spans and brackets are left alone: they cannot
 // inject anything, and the summary is also read unrendered in a terminal. It
 // replaces in one pass, so no output is escaped twice.
 var markdownEscaper = strings.NewReplacer(
-	"&", "&amp;", "<", "&lt;", ">", "&gt;", "](", `]\(`, "|", `\|`,
+	"&", "&amp;", "<", "&lt;", ">", "&gt;", "](", `]\(`,
 )
 
-// escapeMD renders s as inert single-line Markdown text. It must not be used
-// inside a code span, where its escapes would show; see codeSpan.
+// pipeRun matches a table cell separator with the backslashes before it.
+var pipeRun = regexp.MustCompile(`\\*\|`)
+
+// escapeMD renders s as inert single-line Markdown text. A pipe preceded by n
+// backslashes gets 2n+1, so that each stays literal and the pipe cannot end a
+// table cell. It must not be used inside a code span, where its escapes would
+// show; see codeSpan.
 func escapeMD(s string) string {
-	return markdownEscaper.Replace(flattenLines.Replace(s))
+	s = markdownEscaper.Replace(flattenLines.Replace(s))
+	return pipeRun.ReplaceAllStringFunc(s, func(run string) string {
+		return strings.Repeat(`\`, 2*len(run)-1) + "|"
+	})
 }
 
 // codeSpan renders s as a single-line code span that s cannot close: the
