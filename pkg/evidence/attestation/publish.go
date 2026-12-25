@@ -146,8 +146,9 @@ func Publish(ctx context.Context, opts PublishOptions) error {
 // the minimal *Bundle the sign+push leg needs by reading the bundle's
 // unsigned in-toto Statement. The predicate is trusted as-is — Publish
 // signs the pre-built bundle bytes verbatim; integrity auditing is the
-// job of `aicr evidence verify`. A predicate that bundlePredicateStruct
-// rejects fails here, before anything is checked, signed or pushed.
+// job of `aicr evidence verify`. A statement with keys differing only in case,
+// or with no predicate the signer can read, fails here, before anything is
+// checked, signed or pushed.
 func loadOnDiskBundle(ctx context.Context, dir string) (*Bundle, string, error) {
 	if dir == "" {
 		return nil, "", errors.New(errors.ErrCodeInvalidRequest, "bundle directory is required")
@@ -160,8 +161,8 @@ func loadOnDiskBundle(ctx context.Context, dir string) (*Bundle, string, error) 
 	if err != nil {
 		return nil, "", err
 	}
-	// pred was decoded case-insensitively, so trust it only once the signed
-	// form of the same statement is known to have no colliding keys.
+	// pred was decoded case-insensitively, so require the form that gets
+	// signed to be readable too.
 	if _, err = bundlePredicateStruct(&Bundle{StatementJSON: stmt}); err != nil {
 		return nil, "", err
 	}
@@ -386,6 +387,9 @@ func readBundlePredicate(ctx context.Context, summaryDir string) (*Predicate, st
 	}
 	if uErr := json.Unmarshal(body, &envelope); uErr != nil {
 		return nil, "", nil, errors.Wrap(errors.ErrCodeInvalidRequest, "statement is not valid JSON", uErr)
+	}
+	if kErr := checkStatementKeys(body); kErr != nil {
+		return nil, "", nil, kErr
 	}
 	if cErr := ValidatePredicateTypeCoherence(envelope.PredicateType, &envelope.Predicate); cErr != nil {
 		return nil, "", nil, cErr

@@ -409,6 +409,18 @@ func bundlePredicateStruct(b *Bundle) (*structpb.Struct, error) {
 	return stmt.GetPredicate(), nil
 }
 
+// checkStatementKeys rejects a statement holding an object, the envelope
+// included, with two keys that differ only in case. encoding/json matches keys
+// case-insensitively and the signer does not, so "predicate" beside
+// "Predicate" would check one predicate and sign another.
+func checkStatementKeys(statement []byte) error {
+	var v structpb.Value
+	if err := protojson.Unmarshal(statement, &v); err != nil {
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "statement is not valid JSON", err)
+	}
+	return rejectCaseCollidingKeys("statement", &v)
+}
+
 // rejectCaseCollidingKeys returns an error when v, or any value nested in it,
 // is an object with two keys equal under strings.EqualFold. path names v in the
 // error. Keys and objects are visited in order, so the error is deterministic.

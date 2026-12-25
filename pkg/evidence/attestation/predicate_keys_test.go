@@ -136,6 +136,74 @@ func TestPredicateKeysDifferingOnlyInCaseAreRejected(t *testing.T) {
 	}
 }
 
+// encoding/json reads "Predicate" as "predicate" and takes the last one, while
+// the signer takes only "predicate", so an envelope collision would check one
+// predicate and sign another.
+func TestStatementEnvelopeKeysDifferingOnlyInCaseAreRejected(t *testing.T) {
+	tests := []struct {
+		name  string
+		extra string
+		want  string
+	}{
+		{"second predicate", "Predicate", `statement: keys "Predicate" and "predicate"`},
+		{"second predicate type", "PredicateType", `statement: keys "PredicateType" and "predicateType"`},
+		{"subject list entry", "", `statement.subject[0]: keys "NAME" and "name"`},
+	}
+	signing := fakeVaultKMS(t)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := emitUnsignedBundle(t)
+			path := filepath.Join(dir, SummaryBundleDirName, StatementFilename)
+			body := mustReadFile(t, path)
+			var stmt map[string]json.RawMessage
+			if err := json.Unmarshal(body, &stmt); err != nil {
+				t.Fatalf("decode statement: %v", err)
+			}
+			var out string
+			if tt.extra == "" {
+				out = strings.Replace(string(body), `"name":`, `"NAME":"x","name":`, 1)
+			} else {
+				// The signed key keeps an altered value; the added key, last so
+				// that encoding/json takes it, keeps the original.
+				original := string(stmt[strings.ToLower(tt.extra[:1])+tt.extra[1:]])
+				altered := strings.Replace(original, "v0.0.0-test", "v9-never-checked", 1)
+				trimmed := strings.TrimSuffix(strings.TrimSpace(string(body)), "}")
+				out = strings.Replace(trimmed, original, altered, 1) + `,"` + tt.extra + `":` + original + "}"
+			}
+			if out == string(body) {
+				t.Fatal("statement was not edited")
+			}
+			if err := os.WriteFile(path, []byte(out), 0o600); err != nil {
+				t.Fatalf("write statement: %v", err)
+			}
+
+			_, _, err := loadOnDiskBundle(context.Background(), dir)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+
+			repo, requests := countingRegistry(t)
+			for _, noSign := range []bool{false, true} {
+				err = Publish(context.Background(), PublishOptions{
+					BundleDir: dir, Push: repo + ":tag", PlainHTTP: true, NoSign: noSign, OIDCResolve: signing,
+				})
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+			}
+			err = SignExisting(context.Background(), SignExistingOptions{
+				Pointer: signableSignPointer(), PointerPath: filepath.Join(dir, "pointer.yaml"), BundleDir: dir,
+				Artifact:    MainArtifactDescriptor{Digest: "sha256:abc", MediaType: "application/json", Size: 1},
+				OIDCResolve: signing,
+			})
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+
+			if n := requests.Load(); n != 0 {
+				t.Errorf("registry received %d requests, want none", n)
+			}
+			if _, statErr := os.Stat(filepath.Join(dir, SummaryBundleDirName, AttestationFilename)); !os.IsNotExist(statErr) {
+				t.Errorf("signed attestation exists or stat failed: %v", statErr)
+			}
+		})
+	}
+}
+
 func TestMisshapenPredicateFailsBeforeAnyRegistryWrite(t *testing.T) {
 	const statement = `{"predicate":{"recipe":"not-an-object"}}`
 	signing := fakeVaultKMS(t)
