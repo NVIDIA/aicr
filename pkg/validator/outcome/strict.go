@@ -23,7 +23,8 @@ import (
 // RunFindingPhase names the finding for a run that requested no phases.
 const RunFindingPhase = "run"
 
-// StrictFinding is one requested phase that fails strict results (ADR-034).
+// StrictFinding is one reason a run fails strict results (ADR-034): a requested
+// phase, or, under RunFindingPhase, a run that requested none.
 type StrictFinding struct {
 	Phase      string
 	State      State
@@ -33,7 +34,7 @@ type StrictFinding struct {
 // String returns "<phase>: <state>", followed by the unexpected check names
 // when there are any.
 func (f StrictFinding) String() string {
-	if f.Phase == RunFindingPhase && len(f.Unexpected) == 0 {
+	if f.Phase == RunFindingPhase && f.State == StateSkipped && len(f.Unexpected) == 0 {
 		return RunFindingPhase + ": " + string(StateSkipped) + " (no phases requested)"
 	}
 	s := f.Phase + ": " + string(f.State)

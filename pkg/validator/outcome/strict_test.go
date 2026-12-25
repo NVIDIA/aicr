@@ -144,6 +144,7 @@ func TestStrictFindingString(t *testing.T) {
 		{"state only", StrictFinding{Phase: "conformance", State: StateIncomplete}, "conformance: incomplete"},
 		{"with unexpected", StrictFinding{Phase: "deployment", State: StateDemonstrated, Unexpected: []string{"a", "b"}},
 			"deployment: demonstrated (unexpected: a, b)"},
+		{"run phase not skipped", StrictFinding{Phase: RunFindingPhase, State: StateIncomplete}, "run: incomplete"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
