@@ -24,6 +24,8 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/validator/ctrf"
+	"aicr.run/pkg/validator/outcome"
 )
 
 // Step numbers recorded in StepResult.Step. Signature verification
@@ -65,7 +67,7 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 		return nil, err
 	}
 
-	r := &VerifyResult{Input: form, Steps: make([]StepResult, 0, len(stepNames))}
+	r := &VerifyResult{Input: form, Steps: make([]StepResult, 0, len(stepNames)), StrictResults: opts.StrictResults}
 
 	// Pointer file is loaded up front for the pointer input form so
 	// materialization knows the OCI ref to pull from.
@@ -178,6 +180,7 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 	// word, each phase state and the verdict from the verified bytes.
 	if inventoryPassed {
 		stepRecountCheck(r, pred, full, recipeYAML, reports)
+		r.StrictFindings = strictFindings(r.Outcome)
 	} else {
 		record(r, stepRecount, StepSkipped, "not run: the manifest hash check did not pass", nil)
 	}
@@ -187,9 +190,14 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 		r.Exit = ExitValidPhaseFailures
 	}
 
+	if opts.StrictResults && r.Exit == ExitValidPassed && len(r.StrictFindings) > 0 {
+		r.Exit = ExitValidPhaseFailures
+	}
+
 	// "Pending signature" is strictly an exit-0 state. Set it only once the
 	// final exit is known, so an unsigned bundle that later failed predicate
-	// parsing, the manifest hash check, or carries phase failures is reported
+	// parsing, the manifest hash check, or carries phase failures or strict
+	// findings is reported
 	// as that failure — never as a misleading pending result with a non-zero
 	// exit.
 	if r.Exit == ExitValidPassed && pendingSignature {
@@ -285,6 +293,21 @@ func stepRecountCheck(
 		record(r, stepRecount, StepPassed,
 			"status counts match the bundled reports; schema "+pred.SchemaVersion+" signs no outcome to compare", nil)
 	}
+}
+
+// strictFindings renders the strict results rule's findings for o. An outcome
+// that could not be recomputed is itself a finding, so strict results never
+// passes what it could not judge.
+func strictFindings(o *ctrf.Outcome) []string {
+	findings, ok := outcome.StrictFindings(o)
+	if !ok {
+		return []string{"outcome could not be recomputed"}
+	}
+	var out []string
+	for _, f := range findings {
+		out = append(out, f.String())
+	}
+	return out
 }
 
 // resolvePredicate picks the predicate and its predicateType for

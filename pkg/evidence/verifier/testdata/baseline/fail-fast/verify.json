@@ -322,5 +322,10 @@
         ]
       }
     ]
-  }
+  },
+  "strictFindings": [
+    "deployment: failed",
+    "conformance: incomplete",
+    "performance: incomplete"
+  ]
 }

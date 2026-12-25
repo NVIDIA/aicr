@@ -322,5 +322,8 @@
         ]
       }
     ]
-  }
+  },
+  "strictFindings": [
+    "performance: skipped"
+  ]
 }

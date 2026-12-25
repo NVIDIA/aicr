@@ -52,7 +52,9 @@ const (
 	// EvidenceExitValidPhaseFailures: bundle valid, but the validator
 	// results recorded inside it show phase failures: a failed check, or,
 	// from predicate schema 1.1.0, a check that ended without a verdict.
-	// Informational — the evidence itself is sound.
+	// With EvidenceVerifyOptions.StrictResults, also results that fail strict
+	// results (EvidenceVerification.StrictFindings). Informational — the
+	// evidence itself is sound.
 	EvidenceExitValidPhaseFailures = evverifier.ExitValidPhaseFailures
 
 	// EvidenceExitInvalid: bundle invalid (signature, schema, or integrity
@@ -313,6 +315,12 @@ type EvidenceVerifyOptions struct {
 	// not content-addressable.
 	AllowUnpinnedTag bool
 
+	// StrictResults turns a valid bundle whose results fail strict results
+	// from EvidenceExitValidPassed into EvidenceExitValidPhaseFailures, as
+	// `aicr validate --strict-results` does for a run. It changes no other
+	// verdict.
+	StrictResults bool
+
 	// Timeout overrides the facade's operation cap for this call.
 	//
 	// Nil -- the zero value -- keeps defaults.VerifyOperationTimeout, so a
@@ -396,6 +404,7 @@ func (c *Client) VerifyEvidence(ctx context.Context, opts EvidenceVerifyOptions)
 		PlainHTTP:              opts.PlainHTTP,
 		InsecureTLS:            opts.InsecureTLS,
 		AllowUnpinnedTag:       opts.AllowUnpinnedTag,
+		StrictResults:          opts.StrictResults,
 	})
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "evidence verification failed")

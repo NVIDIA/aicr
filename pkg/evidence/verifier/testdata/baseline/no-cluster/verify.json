@@ -320,5 +320,10 @@
         ]
       }
     ]
-  }
+  },
+  "strictFindings": [
+    "deployment: incomplete",
+    "conformance: incomplete",
+    "performance: incomplete"
+  ]
 }

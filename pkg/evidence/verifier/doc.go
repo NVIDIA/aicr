@@ -38,10 +38,14 @@
 //     bind every bundled file to the (now signature-anchored)
 //     predicate.
 //  5. Results recount — reclassify the run (ADR-034) from the verified
-//     recipe and phase report bytes. Schema 1.2.0 evidence whose signed
-//     counts, states, expected checks, result counts, verdict or stamped
-//     outcomes disagree is rejected; older evidence only has its status
-//     counts compared, and a disagreement is reported, not rejected.
+//     recipe and phase report bytes. Schema 1.2.0 evidence is rejected when
+//     its signed requested phase set, status counts, states, expected
+//     checks, result counts, verdict, run.withheld (when present),
+//     run.failFast (when present and false) or stamped outcomes disagree.
+//     Older evidence only has its status counts compared, and a
+//     disagreement is reported, not rejected. With
+//     VerifyOptions.StrictResults, results that fail the strict results rule
+//     turn a passing verdict into exit 1.
 //  6. Render — Markdown / JSON; surfaces signer identity, fingerprint,
 //     phase counts and recomputed states, and BOM info.
 //

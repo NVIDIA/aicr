@@ -289,5 +289,8 @@
         ]
       }
     ]
-  }
+  },
+  "strictFindings": [
+    "conformance: indeterminate"
+  ]
 }

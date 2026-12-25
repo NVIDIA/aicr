@@ -111,6 +111,12 @@ type VerifyOptions struct {
 	// non-empty bundle.digest (the pointer's digest claim becomes the
 	// pin and is cross-checked against the actual pulled digest).
 	AllowUnpinnedTag bool
+
+	// StrictResults turns a valid bundle whose results fail strict results
+	// (outcome.StrictFindings) from ExitValidPassed into
+	// ExitValidPhaseFailures. It changes no other verdict. The findings are
+	// reported either way.
+	StrictResults bool
 }
 
 // SignerClaims records the verified signer: the OIDC identity and issuer
@@ -201,7 +207,15 @@ type VerifyResult struct {
 
 	// Outcome is the run's classified outcome, recomputed by the results
 	// recount from the bundled recipe and phase reports, for evidence of any
-	// predicate schema version. Nil when the recount did not run or a report
-	// could not be parsed.
+	// predicate schema version. Nil when the recount did not run, or the
+	// recipe or a report could not be decoded.
 	Outcome *ctrf.Outcome `json:"outcome,omitempty" yaml:"outcome,omitempty"`
+
+	// StrictFindings lists what fails strict results in Outcome, one entry
+	// per requested phase, or the reason there is no outcome to judge. Empty
+	// when the results pass or the recount did not run.
+	StrictFindings []string `json:"strictFindings,omitempty" yaml:"strictFindings,omitempty"`
+
+	// StrictResults records that VerifyOptions.StrictResults was set.
+	StrictResults bool `json:"strictResults,omitempty" yaml:"strictResults,omitempty"`
 }

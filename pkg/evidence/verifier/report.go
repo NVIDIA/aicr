@@ -46,34 +46,55 @@ func RenderMarkdown(r *VerifyResult) string {
 	writeBOM(&b, r.Predicate)
 	writeRedaction(&b, r.Predicate)
 	writeSteps(&b, r)
-	writeFailedStepDetails(&b, r)
+	writeStepDetails(&b, r, StepFailed, "Failed check details")
+	writeStepDetails(&b, r, StepInformational, "Check warnings")
+	writeStrictResults(&b, r)
 	writeVerdict(&b, r)
 	return b.String()
 }
 
-// writeFailedStepDetails enumerates the sub-rows of any failed step so
-// the maintainer sees exactly which files / dimensions / constraints
-// caused the failure. Markdown tables can't render nested lists; this
-// section follows the steps table and breaks failures out as bullets.
-func writeFailedStepDetails(b *strings.Builder, r *VerifyResult) {
-	failedWithRows := 0
+// writeStepDetails enumerates the sub-rows of the steps with the given status
+// under heading, so the maintainer sees exactly which files / dimensions /
+// constraints they name. Markdown tables can't render nested lists; this
+// section follows the steps table and breaks the rows out as bullets.
+func writeStepDetails(b *strings.Builder, r *VerifyResult, status StepStatus, heading string) {
+	written := false
 	for _, s := range r.Steps {
-		if s.Status == StepFailed && len(s.SubRows) > 0 {
-			failedWithRows++
-		}
-	}
-	if failedWithRows == 0 {
-		return
-	}
-	b.WriteString("### Failed check details\n")
-	for _, s := range r.Steps {
-		if s.Status != StepFailed || len(s.SubRows) == 0 {
+		if s.Status != status || len(s.SubRows) == 0 {
 			continue
+		}
+		if !written {
+			fmt.Fprintf(b, "### %s\n", heading)
+			written = true
 		}
 		fmt.Fprintf(b, "- **%s**\n", s.Name)
 		for _, row := range s.SubRows {
 			fmt.Fprintf(b, "  - `%s` — %s\n", row.Key, row.Value)
 		}
+	}
+	if written {
+		b.WriteString("\n")
+	}
+}
+
+// writeStrictResults lists the strict findings and says whether they counted
+// toward the verdict. It is omitted when there is nothing to list and strict
+// results was not requested.
+func writeStrictResults(b *strings.Builder, r *VerifyResult) {
+	if !r.StrictResults && len(r.StrictFindings) == 0 {
+		return
+	}
+	b.WriteString("### Strict results\n")
+	if r.StrictResults {
+		b.WriteString("Applied (`--strict-results`): a finding fails an otherwise passing verdict.\n")
+	} else {
+		b.WriteString("Not applied: these findings do not change the verdict. Pass `--strict-results` to fail on them.\n")
+	}
+	if len(r.StrictFindings) == 0 {
+		b.WriteString("No findings.\n")
+	}
+	for _, f := range r.StrictFindings {
+		fmt.Fprintf(b, "- %s\n", escapeMD(f))
 	}
 	b.WriteString("\n")
 }
@@ -265,6 +286,11 @@ func writeVerdict(b *strings.Builder, r *VerifyResult) {
 			b.WriteString("**Verdict:** bundle valid — all checks passed (exit 0)\n")
 		}
 	case ExitValidPhaseFailures:
+		// With no recorded failure, only strict results can have set this.
+		if r.StrictResults && !hasPhaseFailures(r.Predicate) {
+			b.WriteString("**Verdict:** bundle valid; recorded validator results fail strict results (exit 1)\n")
+			return
+		}
 		b.WriteString("**Verdict:** bundle valid; recorded validator phase results show failures (exit 1, informational)\n")
 	case ExitInvalid:
 		b.WriteString("**Verdict:** bundle invalid — verification failed (exit 2)\n")
