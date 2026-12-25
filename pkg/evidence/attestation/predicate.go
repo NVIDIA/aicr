@@ -422,9 +422,30 @@ func checkStatementKeys(statement []byte) error {
 }
 
 // rejectCaseCollidingKeys returns an error when v, or any value nested in it,
-// is an object with two keys equal under strings.EqualFold. path names v in the
-// error. Keys and objects are visited in order, so the error is deterministic.
-func rejectCaseCollidingKeys(path string, v *structpb.Value) error {
+// is an object with two keys equal under strings.EqualFold. root names v in the
+// error. The decoder that produced v bounds its depth.
+func rejectCaseCollidingKeys(root string, v *structpb.Value) error {
+	c := findCaseCollision(v)
+	if c == nil {
+		return nil
+	}
+	slices.Reverse(c.path)
+	return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("%s%s: keys %q and %q differ only in case",
+		root, strings.Join(c.path, ""), c.first, c.second))
+}
+
+// caseCollision is two keys of one object that differ only in case. path holds
+// the segments leading to that object, innermost first.
+type caseCollision struct {
+	path          []string
+	first, second string
+}
+
+// findCaseCollision returns the first collision in v, or nil. Keys and objects
+// are visited in order, so the result is deterministic. Path segments are added
+// only while returning a collision: building the path on the way down would
+// cost memory in proportion to depth times size.
+func findCaseCollision(v *structpb.Value) *caseCollision {
 	switch kind := v.GetKind().(type) {
 	case *structpb.Value_StructValue:
 		fields := kind.StructValue.GetFields()
@@ -432,18 +453,19 @@ func rejectCaseCollidingKeys(path string, v *structpb.Value) error {
 		for _, key := range slices.Sorted(maps.Keys(fields)) {
 			folded := foldKey(key)
 			if other, ok := seen[folded]; ok {
-				return errors.New(errors.ErrCodeInvalidRequest,
-					fmt.Sprintf("%s: keys %q and %q differ only in case", path, other, key))
+				return &caseCollision{first: other, second: key}
 			}
 			seen[folded] = key
-			if err := rejectCaseCollidingKeys(path+"."+key, fields[key]); err != nil {
-				return err
+			if c := findCaseCollision(fields[key]); c != nil {
+				c.path = append(c.path, "."+key)
+				return c
 			}
 		}
 	case *structpb.Value_ListValue:
 		for i, item := range kind.ListValue.GetValues() {
-			if err := rejectCaseCollidingKeys(fmt.Sprintf("%s[%d]", path, i), item); err != nil {
-				return err
+			if c := findCaseCollision(item); c != nil {
+				c.path = append(c.path, fmt.Sprintf("[%d]", i))
+				return c
 			}
 		}
 	}

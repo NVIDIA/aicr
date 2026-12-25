@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -257,4 +258,30 @@ func TestMisshapenPredicateFailsBeforeAnyRegistryWrite(t *testing.T) {
 			})
 		}
 	})
+}
+
+// The diagnostic path is built only for a collision, so a deeply nested
+// statement costs memory in proportion to its size, not to depth times size.
+func TestCheckStatementKeysDeepNesting(t *testing.T) {
+	const depth = 2000
+	key := strings.Repeat("k", 100)
+	nested := func(leaf string) []byte {
+		return []byte(strings.Repeat(`{"`+key+`":[`, depth) + leaf + strings.Repeat(`]}`, depth))
+	}
+
+	var before, after runtime.MemStats
+	statement := nested(`{"a":1}`)
+	runtime.ReadMemStats(&before)
+	if err := checkStatementKeys(statement); err != nil {
+		t.Fatalf("checkStatementKeys: %v", err)
+	}
+	runtime.ReadMemStats(&after)
+	// Joining the path at every level would take over 400 MB here.
+	if used := after.TotalAlloc - before.TotalAlloc; used > 100<<20 {
+		t.Errorf("checking %d bytes allocated %d bytes", len(statement), used)
+	}
+
+	err := checkStatementKeys(nested(`{"a":1,"A":2}`))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest,
+		"statement"+strings.Repeat("."+key+"[0]", depth)+`: keys "A" and "a"`)
 }
