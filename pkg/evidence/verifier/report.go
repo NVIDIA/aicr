@@ -29,7 +29,8 @@ import (
 // predicate fields (fingerprint, phase counts, BOM info) are surfaced
 // directly — when the signature step passed, the predicate body is
 // cryptographically anchored to the Fulcio cert claims shown on the
-// Signer line.
+// Signer line. Text that can come from the bundle is rendered inert, through
+// escapeMD or codeSpan.
 func RenderMarkdown(r *VerifyResult) string {
 	if r == nil {
 		return "## Evidence verification — (no result)\n"
@@ -37,7 +38,7 @@ func RenderMarkdown(r *VerifyResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Evidence verification")
 	if r.RecipeName != "" {
-		fmt.Fprintf(&b, " — %s", r.RecipeName)
+		fmt.Fprintf(&b, " — %s", escapeMD(r.RecipeName))
 	}
 	b.WriteString("\n\n")
 
@@ -70,7 +71,7 @@ func writeStepDetails(b *strings.Builder, r *VerifyResult, status StepStatus, he
 		}
 		fmt.Fprintf(b, "- **%s**\n", s.Name)
 		for _, row := range s.SubRows {
-			fmt.Fprintf(b, "  - `%s` — %s\n", row.Key, escapeMD(row.Value))
+			fmt.Fprintf(b, "  - %s — %s\n", codeSpan(row.Key), escapeMD(row.Value))
 		}
 	}
 	if written {
@@ -113,9 +114,9 @@ func writeStrictResults(b *strings.Builder, r *VerifyResult) {
 func writeHeader(b *strings.Builder, r *VerifyResult) {
 	switch {
 	case r.Signer != nil && r.Signer.Identity != "":
-		fmt.Fprintf(b, "**Signer:** %s", r.Signer.Identity)
+		fmt.Fprintf(b, "**Signer:** %s", escapeMD(r.Signer.Identity))
 		if r.Signer.Issuer != "" {
-			fmt.Fprintf(b, " (issuer %s)", r.Signer.Issuer)
+			fmt.Fprintf(b, " (issuer %s)", escapeMD(r.Signer.Issuer))
 		}
 		if r.Signer.RekorLogIndex != nil {
 			fmt.Fprintf(b, "  •  **Rekor:** index %d", *r.Signer.RekorLogIndex)
@@ -131,10 +132,10 @@ func writeHeader(b *strings.Builder, r *VerifyResult) {
 	}
 	if r.Predicate != nil {
 		fmt.Fprintf(b, "**AICR:** %s  •  **Schema:** %s",
-			r.Predicate.AICRVersion, r.Predicate.SchemaVersion)
+			escapeMD(r.Predicate.AICRVersion), escapeMD(r.Predicate.SchemaVersion))
 	}
 	if r.BundleDigest != "" {
-		fmt.Fprintf(b, "  •  **Bundle digest:** %s", r.BundleDigest)
+		fmt.Fprintf(b, "  •  **Bundle digest:** %s", escapeMD(r.BundleDigest))
 	}
 	b.WriteString("\n\n")
 }
@@ -162,7 +163,7 @@ func writeFingerprint(b *strings.Builder, p *attestation.Predicate) {
 		return
 	}
 	verdict := fingerprintVerdict(p.CriteriaMatch)
-	fmt.Fprintf(b, "### Cluster fingerprint\n%s\n\n| Dimension | Outcome |\n|---|---|\n", verdict)
+	fmt.Fprintf(b, "### Cluster fingerprint\n%s\n\n| Dimension | Outcome |\n|---|---|\n", escapeMD(verdict))
 	for _, d := range p.CriteriaMatch.PerDimension {
 		req := d.RecipeRequires
 		got := d.FingerprintProvides
@@ -172,7 +173,8 @@ func writeFingerprint(b *strings.Builder, p *attestation.Predicate) {
 		if got == "" {
 			got = "(not captured)"
 		}
-		fmt.Fprintf(b, "| %s | %s recipe=%s snapshot=%s |\n", d.Dimension, d.Match, req, got)
+		fmt.Fprintf(b, "| %s | %s recipe=%s snapshot=%s |\n",
+			escapeMD(string(d.Dimension)), escapeMD(string(d.Match)), escapeMD(req), escapeMD(got))
 	}
 	b.WriteString("\n")
 }
@@ -267,7 +269,7 @@ func writeBOM(b *strings.Builder, p *attestation.Predicate) {
 		return
 	}
 	fmt.Fprintf(b, "### BOM\n%s %s — %d components (digest %s)\n\n",
-		p.BOM.Format, p.BOM.Version, p.BOM.ImageCount, p.BOM.Digest)
+		escapeMD(p.BOM.Format), escapeMD(p.BOM.Version), p.BOM.ImageCount, escapeMD(p.BOM.Digest))
 }
 
 // writeRedaction surfaces the minimal-bundle redaction policy so a reader
@@ -278,9 +280,9 @@ func writeRedaction(b *strings.Builder, p *attestation.Predicate) {
 		return
 	}
 	fmt.Fprintf(b, "### Redaction\nPolicy **%s** (version %s) — backing content minimized; the cryptographic binding is unaffected.\n",
-		p.Redaction.Policy, p.Redaction.Version)
+		escapeMD(p.Redaction.Policy), escapeMD(p.Redaction.Version))
 	for _, rule := range p.Redaction.Applied {
-		fmt.Fprintf(b, "- `%s`\n", rule)
+		fmt.Fprintf(b, "- %s\n", codeSpan(rule))
 	}
 	b.WriteString("\n")
 }
@@ -340,11 +342,43 @@ func writeFailureCause(b *strings.Builder, c *FailureCause) {
 	}
 }
 
-// escapeMD escapes pipe characters so table rows don't break and
-// collapses newlines because table rows are single-line.
+// flattenLines replaces line breaks with spaces, because table rows and list
+// items are single-line.
+var flattenLines = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
+
+// markdownEscaper neutralizes HTML, the inline Markdown syntax and the table
+// cell separator. It replaces in one pass, so no output is escaped twice.
+var markdownEscaper = strings.NewReplacer(
+	"&", "&amp;", "<", "&lt;", ">", "&gt;",
+	`\`, `\\`, "`", "\\`", "*", `\*`, "_", `\_`, "[", `\[`, "]", `\]`, "|", `\|`,
+)
+
+// escapeMD renders s as inert single-line Markdown text. It must not be used
+// inside a code span, where its escapes would show; see codeSpan.
 func escapeMD(s string) string {
-	s = strings.ReplaceAll(s, "\n", " ")
-	return strings.ReplaceAll(s, "|", `\|`)
+	return markdownEscaper.Replace(flattenLines.Replace(s))
+}
+
+// codeSpan renders s as a single-line code span that s cannot close: the
+// delimiter is one backtick longer than the longest run in s.
+func codeSpan(s string) string {
+	s = flattenLines.Replace(s)
+	longest, run := 0, 0
+	for _, c := range s {
+		if c != '`' {
+			run = 0
+			continue
+		}
+		run++
+		longest = max(longest, run)
+	}
+	fence := strings.Repeat("`", longest+1)
+	// A space keeps an edge backtick apart from the delimiter; Markdown drops
+	// it from the output.
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		s = " " + s + " "
+	}
+	return fence + s + fence
 }
 
 // RenderJSON serializes the VerifyResult deterministically.
