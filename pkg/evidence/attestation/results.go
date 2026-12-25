@@ -97,6 +97,7 @@ func SummarizeOutcome(o *ctrf.Outcome) OutcomeSummary {
 		Verdict:          o.Verdict,
 		PhaseResults:     make(map[Phase]PhaseResultSummary, len(o.Phases)),
 	}
+	withheld := map[string]struct{}{}
 	for _, po := range o.Phases {
 		pr := PhaseResultSummary{State: po.State, Expected: []string{}, Results: map[string]int{}}
 		for _, c := range po.Checks {
@@ -104,7 +105,11 @@ func SummarizeOutcome(o *ctrf.Outcome) OutcomeSummary {
 			if c.Result != string(outcome.Unexpected) {
 				pr.Expected = append(pr.Expected, c.Name)
 			}
-			if c.Result == string(outcome.Withheld) && !slices.Contains(s.Withheld, c.Name) {
+			if c.Result != string(outcome.Withheld) {
+				continue
+			}
+			if _, seen := withheld[c.Name]; !seen {
+				withheld[c.Name] = struct{}{}
 				s.Withheld = append(s.Withheld, c.Name)
 			}
 		}

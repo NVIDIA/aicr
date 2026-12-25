@@ -15,7 +15,9 @@
 package outcome
 
 import (
+	"strconv"
 	"testing"
+	"time"
 
 	"aicr.run/pkg/validator/ctrf"
 )
@@ -206,5 +208,67 @@ func TestObservationOnlyList(t *testing.T) {
 	}
 	if got := ObservationOnlyChecks(); len(got) != 1 || got[0] != "cluster-autoscaling" {
 		t.Errorf("ObservationOnlyChecks() = %v, want [cluster-autoscaling]", got)
+	}
+}
+
+// manyTests returns n passed tests named check-0 to check-(n-1), each reported
+// twice, so the classifier also sees every name repeat.
+func manyTests(n int) (names []string, r *ctrf.Report) {
+	names = make([]string, n)
+	tests := make([]ctrf.TestResult, 0, 2*n)
+	for i := range n {
+		names[i] = "check-" + strconv.Itoa(i)
+		tests = append(tests, test(names[i], ctrf.StatusPassed, nil))
+	}
+	tests = append(tests, tests...)
+	return names, report(tests...)
+}
+
+// TestClassifyLargeReportInLinearTime pins that classification stays linear in
+// the declared checks and the report's tests. A quadratic classifier took about
+// three seconds on these 50,000 checks, each reported twice; a linear one takes
+// under 0.1 seconds with the race detector, so the one-second budget holds.
+func TestClassifyLargeReportInLinearTime(t *testing.T) {
+	const n = 50_000
+	names, r := manyTests(n)
+	tests := []struct {
+		name     string
+		declared []string
+		want     Result
+	}{
+		{"unexpected", nil, Unexpected},
+		{"declared", names, Demonstrated},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			start := time.Now()
+			out := Classify([]PhaseInput{{Phase: "deployment", Declared: tt.declared, Report: r}})
+			if elapsed := time.Since(start); elapsed > time.Second {
+				t.Errorf("classifying %d tests took %v, want under 1s", 2*n, elapsed)
+			}
+			checks := out.Phases[0].Checks
+			if len(checks) != n || checks[0].Name != names[0] || checks[n-1].Name != names[n-1] {
+				t.Fatalf("got %d checks, want %d in report order", len(checks), n)
+			}
+			if checks[0].Result != string(tt.want) {
+				t.Errorf("result = %q, want %q", checks[0].Result, tt.want)
+			}
+		})
+	}
+}
+
+func BenchmarkClassify(b *testing.B) {
+	for _, n := range []int{20_000, 40_000, 80_000} {
+		names, r := manyTests(n)
+		b.Run("unexpected/"+strconv.Itoa(n), func(b *testing.B) {
+			for b.Loop() {
+				Classify([]PhaseInput{{Phase: "deployment", Report: r}})
+			}
+		})
+		b.Run("declared/"+strconv.Itoa(n), func(b *testing.B) {
+			for b.Loop() {
+				Classify([]PhaseInput{{Phase: "deployment", Declared: names, Report: r}})
+			}
+		})
 	}
 }

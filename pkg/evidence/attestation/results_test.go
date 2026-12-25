@@ -16,6 +16,7 @@ package attestation
 
 import (
 	"reflect"
+	"strconv"
 	"testing"
 
 	"aicr.run/pkg/validator/ctrf"
@@ -124,5 +125,20 @@ func TestSummarizeOutcomeWithheldSortedAndUnique(t *testing.T) {
 	none := outcome.Classify([]outcome.PhaseInput{{Phase: string(PhaseDeployment), Report: &ctrf.Report{}}})
 	if got := SummarizeOutcome(none).Withheld; got != nil {
 		t.Errorf("Withheld = %v, want nil when no check is withheld", got)
+	}
+}
+
+func BenchmarkSummarizeOutcomeWithheld(b *testing.B) {
+	for _, n := range []int{20_000, 40_000, 80_000} {
+		checks := make([]ctrf.CheckOutcome, n)
+		for i := range checks {
+			checks[i] = ctrf.CheckOutcome{Name: "check-" + strconv.Itoa(i), Result: string(outcome.Withheld)}
+		}
+		o := &ctrf.Outcome{Phases: []ctrf.PhaseOutcome{{Phase: string(PhaseDeployment), Checks: checks}}}
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			for b.Loop() {
+				SummarizeOutcome(o)
+			}
+		})
 	}
 }
