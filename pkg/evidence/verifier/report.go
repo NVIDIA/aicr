@@ -305,7 +305,7 @@ func writeVerdict(b *strings.Builder, r *VerifyResult) {
 		}
 	case ExitValidPhaseFailures:
 		// With no recorded failure, only strict results can have set this.
-		if r.StrictResults && !hasPhaseFailures(r.Predicate) {
+		if r.StrictResults && !r.HasPhaseFailures() {
 			b.WriteString("**Verdict:** bundle valid; recorded validator results fail strict results (exit 1)\n")
 			return
 		}

@@ -218,17 +218,7 @@ func warnStrictVerify(cmd *cli.Command, result *aicr.EvidenceVerification) {
 // strictOnlyFailure reports whether strict results alone produced verdict 1:
 // no recorded phase carries a failed or other result.
 func strictOnlyFailure(result *aicr.EvidenceVerification) bool {
-	if !result.StrictResults || len(result.StrictFindings) == 0 {
-		return false
-	}
-	if result.Predicate != nil {
-		for _, p := range result.Predicate.Phases {
-			if p.Failed > 0 || p.Other > 0 {
-				return false
-			}
-		}
-	}
-	return true
+	return result.StrictResults && len(result.StrictFindings) > 0 && !result.HasPhaseFailures()
 }
 
 // verdictError maps a verifier verdict to the coded error whose exit code the

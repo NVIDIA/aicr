@@ -157,3 +157,29 @@ func TestVerify_PredicateWithoutOtherStillVerifies(t *testing.T) {
 		t.Errorf("exit=%d predicate=%+v, want a passing 1.0.0 predicate", res.Exit, res.Predicate)
 	}
 }
+
+func TestVerifyResultHasPhaseFailures(t *testing.T) {
+	result := func(s attestation.PhaseSummary) *VerifyResult {
+		return &VerifyResult{Predicate: &attestation.Predicate{
+			Phases: map[attestation.Phase]attestation.PhaseSummary{attestation.PhaseDeployment: s},
+		}}
+	}
+	tests := []struct {
+		name   string
+		result *VerifyResult
+		want   bool
+	}{
+		{"nil result", nil, false},
+		{"nil predicate", &VerifyResult{}, false},
+		{"passed and skipped", result(attestation.PhaseSummary{Passed: 1, Skipped: 1}), false},
+		{"failed", result(attestation.PhaseSummary{Failed: 1}), true},
+		{"other", result(attestation.PhaseSummary{Other: 1}), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.result.HasPhaseFailures(); got != tt.want {
+				t.Errorf("HasPhaseFailures() = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}

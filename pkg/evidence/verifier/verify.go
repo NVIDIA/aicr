@@ -366,6 +366,14 @@ func loadUnsignedPredicate(ctx context.Context, mat *MaterializedBundle) (*attes
 	return &envelope.Predicate, envelope.PredicateType, nil
 }
 
+// HasPhaseFailures reports whether any phase in r.Predicate recorded a failed
+// or an other result. It is false when r or r.Predicate is nil. It reads the
+// recorded counts only, so a bundle can have verdict
+// ExitValidPhaseFailures without it, when strict results set that verdict.
+func (r *VerifyResult) HasPhaseFailures() bool {
+	return r != nil && hasPhaseFailures(r.Predicate)
+}
+
 // hasPhaseFailures reports whether any phase recorded a failed or an other
 // result; both block, as ctrf.IsFailingStatus defines.
 func hasPhaseFailures(pred *attestation.Predicate) bool {

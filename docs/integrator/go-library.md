@@ -2241,6 +2241,10 @@ would get `EvidenceExitValidPassed` and has findings gets
   run or did not complete.
 - `StrictResults`: true when the option was set.
 
+`result.HasPhaseFailures()` reports whether any phase recorded a failed or
+other result. With `EvidenceExitValidPhaseFailures`, false means strict results
+alone set the verdict.
+
 The SDK logs no notice about findings, so read `StrictFindings` to learn that a
 passing bundle would fail under strict results.
 
