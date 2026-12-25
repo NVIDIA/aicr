@@ -50,7 +50,7 @@ import (
 // Returns per-file mismatch rows and an error summarizing the failure;
 // both nil on success.
 func CheckInventory(ctx context.Context, mat *MaterializedBundle, expectedManifestDigest string) ([]KV, error) {
-	_, mismatches, err := checkInventoryCaptureRecipe(ctx, mat, expectedManifestDigest)
+	_, _, mismatches, err := checkInventoryCaptureRecipe(ctx, mat, expectedManifestDigest)
 	return mismatches, err
 }
 
@@ -61,7 +61,8 @@ func CheckInventory(ctx context.Context, mat *MaterializedBundle, expectedManife
 // directory is caller-owned, so a path-based reread after the inventory
 // check is a TOCTOU window (CWE-367): a writer replacing recipe.yaml between
 // the two reads would have identity checks accept bytes the manifest never
-// covered. The recipe entry is therefore read ONCE — the retained bytes are
+// covered. It also returns the verified manifest's paths, nil when the check
+// fails, so later steps need not reread manifest.json. The recipe entry is therefore read ONCE — the retained bytes are
 // the hashed bytes by construction. recipeYAML is nil when the manifest
 // carries no recipe.yaml entry or its hash/size check failed (both surface
 // in mismatches).
@@ -69,24 +70,24 @@ func checkInventoryCaptureRecipe(
 	ctx context.Context,
 	mat *MaterializedBundle,
 	expectedManifestDigest string,
-) ([]byte, []KV, error) {
+) (recipeYAML []byte, files []string, mismatches []KV, err error) {
 
 	if mat == nil || mat.BundleDir == "" {
-		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "materialized bundle is required")
+		return nil, nil, nil, errors.New(errors.ErrCodeInvalidRequest, "materialized bundle is required")
 	}
 	if expectedManifestDigest == "" {
-		return nil, nil, errors.New(errors.ErrCodeInvalidRequest,
+		return nil, nil, nil, errors.New(errors.ErrCodeInvalidRequest,
 			"expected manifest digest is required (from predicate.manifest.digest)")
 	}
 	body, err := readBoundedFile(ctx,
 		filepath.Join(mat.BundleDir, attestation.ManifestFilename),
 		"manifest.json", defaults.MaxManifestFileBytes)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	gotManifestDigest := attestation.HashBytesSHA256(body)
 	if gotManifestDigest != expectedManifestDigest {
-		return nil, []KV{{Key: attestation.ManifestFilename,
+		return nil, nil, []KV{{Key: attestation.ManifestFilename,
 				Value: "sha256 mismatch (got " + gotManifestDigest +
 					", want " + expectedManifestDigest + ")"}},
 			errors.New(errors.ErrCodeInvalidRequest,
@@ -96,21 +97,19 @@ func checkInventoryCaptureRecipe(
 
 	var manifest attestation.Manifest
 	if uErr := json.Unmarshal(body, &manifest); uErr != nil {
-		return nil, nil, errors.Wrap(errors.ErrCodeInvalidRequest, "manifest.json is not valid JSON", uErr)
+		return nil, nil, nil, errors.Wrap(errors.ErrCodeInvalidRequest, "manifest.json is not valid JSON", uErr)
 	}
 	if !isSupportedManifestSchema(manifest.SchemaVersion) {
-		return nil, nil, errors.New(errors.ErrCodeInvalidRequest,
+		return nil, nil, nil, errors.New(errors.ErrCodeInvalidRequest,
 			"unsupported manifest schemaVersion "+manifest.SchemaVersion+" (verifier supports 1.0.x)")
 	}
 	if len(manifest.Files) == 0 {
-		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "manifest.json has no files")
+		return nil, nil, nil, errors.New(errors.ErrCodeInvalidRequest, "manifest.json has no files")
 	}
 
-	var recipeYAML []byte
-	var mismatches []KV
 	for _, e := range manifest.Files {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, mismatches, abortError(ctxErr, "inventory check")
+			return nil, nil, mismatches, abortError(ctxErr, "inventory check")
 		}
 		var got string
 		var captured []byte
@@ -125,7 +124,7 @@ func checkInventoryCaptureRecipe(
 		if hashErr != nil {
 			hashErr = normalizeInventoryHashError(ctx, hashErr)
 			if isInventoryAbortError(hashErr) {
-				return nil, mismatches, hashErr
+				return nil, nil, mismatches, hashErr
 			}
 			mismatches = append(mismatches, KV{Key: e.Path, Value: hashErr.Error()})
 			continue
@@ -146,7 +145,7 @@ func checkInventoryCaptureRecipe(
 	extras, walkErr := findExtras(ctx, mat.BundleDir, manifest.Files)
 	if walkErr != nil {
 		if isInventoryAbortError(walkErr) {
-			return nil, mismatches, walkErr
+			return nil, nil, mismatches, walkErr
 		}
 		mismatches = append(mismatches, KV{Key: "walk", Value: walkErr.Error()})
 	}
@@ -155,10 +154,14 @@ func checkInventoryCaptureRecipe(
 	}
 
 	if len(mismatches) > 0 {
-		return nil, mismatches, errors.New(errors.ErrCodeInvalidRequest,
+		return nil, nil, mismatches, errors.New(errors.ErrCodeInvalidRequest,
 			"manifest inventory check failed for "+strconv.Itoa(len(mismatches))+" file(s)")
 	}
-	return recipeYAML, nil, nil
+	files = make([]string, 0, len(manifest.Files))
+	for _, e := range manifest.Files {
+		files = append(files, e.Path)
+	}
+	return recipeYAML, files, nil, nil
 }
 
 // hashAndCaptureFile is the capture variant of hashFile for the manifest's

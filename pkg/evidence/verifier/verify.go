@@ -150,7 +150,7 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 	// swap of the caller-owned file between the two steps (CWE-367).
 	// The phase reports are captured the same way, so the recount parses the
 	// bytes whose digests were checked.
-	recipeYAML, mismatches, invErr := checkInventoryCaptureRecipe(ctx, mat, pred.Manifest.Digest)
+	recipeYAML, manifestFiles, mismatches, invErr := checkInventoryCaptureRecipe(ctx, mat, pred.Manifest.Digest)
 	var reports map[attestation.Phase][]byte
 	inventoryPassed := false
 	if invErr != nil {
@@ -179,7 +179,7 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 	// Step 5 — results recount (ADR-034). Recomputes each check's result
 	// word, each phase state and the verdict from the verified bytes.
 	if inventoryPassed {
-		if stepRecountCheck(ctx, r, pred, full, recipeYAML, reports) {
+		if stepRecountCheck(ctx, r, pred, full, manifestFiles, recipeYAML, reports) {
 			r.StrictFindings = strictFindings(r.Outcome)
 		}
 	} else {
@@ -275,11 +275,12 @@ func stepRecountCheck(
 	r *VerifyResult,
 	pred *attestation.Predicate,
 	full bool,
+	manifestFiles []string,
 	recipeYAML []byte,
 	reports map[attestation.Phase][]byte,
 ) (completed bool) {
 
-	o, rows, err := recount(ctx, pred, full, recipeYAML, reports)
+	o, rows, err := recount(ctx, pred, full, manifestFiles, recipeYAML, reports)
 	if stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded) {
 		record(r, stepRecount, StepFailed, err.Error(), nil)
 		recordFailure(r, stepRecount, err)

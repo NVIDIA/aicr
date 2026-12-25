@@ -27,8 +27,8 @@ import (
 	"testing"
 	"time"
 
+	"aicr.run/pkg/defaults"
 	apperrors "aicr.run/pkg/errors"
-
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/fingerprint"
 	"aicr.run/pkg/header"
@@ -605,6 +605,108 @@ func TestBuild_PhaseSummaryCountsOther(t *testing.T) {
 			}
 			if _, has := fields["other"]; has != (tt.wantOther > 0) {
 				t.Errorf("serialized phase %s: other present = %v, want %v", body, has, tt.wantOther > 0)
+			}
+		})
+	}
+}
+
+// minimalBuildOptions is the smallest BuildOptions Build accepts, with one
+// report per phase.
+func minimalBuildOptions(dir string, phases ...validator.Phase) BuildOptions {
+	results := make([]*validator.PhaseResult, 0, len(phases))
+	for _, p := range phases {
+		results = append(results, &validator.PhaseResult{Phase: p, Status: ctrf.StatusPassed, Report: &ctrf.Report{}})
+	}
+	return BuildOptions{
+		OutputDir: dir,
+		Recipe: &recipe.RecipeResult{
+			Kind:       "RecipeResult",
+			APIVersion: header.GroupVersionV1,
+			Criteria:   &recipe.Criteria{Service: recipe.CriteriaServiceEKS},
+		},
+		RecipeYAML:   buildTestRecipeYAML,
+		SnapshotYAML: []byte("measurements: []\n"),
+		BOM:          BOMInputs{Body: []byte(`{"components":[]}`), CycloneDXVersion: "1.6"},
+		PhaseResults: results,
+	}
+}
+
+func TestBuild_ReusedOutputDirDropsStaleReports(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Build(t.Context(), minimalBuildOptions(dir, validator.PhaseDeployment, validator.PhasePerformance)); err != nil {
+		t.Fatalf("first Build: %v", err)
+	}
+	bundle, err := Build(t.Context(), minimalBuildOptions(dir, validator.PhaseDeployment))
+	if err != nil {
+		t.Fatalf("second Build: %v", err)
+	}
+
+	stale := CTRFRelPath(PhasePerformance)
+	if _, err = os.Stat(filepath.Join(bundle.SummaryDir, filepath.FromSlash(stale))); !os.IsNotExist(err) {
+		t.Errorf("Stat(%s) = %v, want not exist", stale, err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(bundle.SummaryDir, ManifestFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(manifest), stale) {
+		t.Errorf("manifest.json still lists %s:\n%s", stale, manifest)
+	}
+	if !strings.Contains(string(manifest), CTRFRelPath(PhaseDeployment)) {
+		t.Errorf("manifest.json does not list the deployment report:\n%s", manifest)
+	}
+}
+
+func TestBuild_ReportSizeLimit(t *testing.T) {
+	// withReport gives the run one report whose check message is n bytes.
+	withReport := func(dir string, n int) BuildOptions {
+		opts := minimalBuildOptions(dir, validator.PhaseDeployment)
+		opts.PhaseResults[0].Report.Results.Tests = []ctrf.TestResult{
+			{Name: "deployment-check", Status: ctrf.StatusPassed, Message: strings.Repeat("a", n)},
+		}
+		return opts
+	}
+	bundle, err := Build(t.Context(), withReport(t.TempDir(), 1))
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	info, err := os.Stat(filepath.Join(bundle.SummaryDir, filepath.FromSlash(CTRFRelPath(PhaseDeployment))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	atLimit := int(defaults.MaxAttestationFileBytes-info.Size()) + 1
+
+	tests := []struct {
+		name    string
+		message int
+		wantErr bool
+	}{
+		{"at the limit", atLimit, false},
+		{"one byte over", atLimit + 1, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			_, err := Build(t.Context(), withReport(dir, tt.message))
+			if !tt.wantErr {
+				if err != nil {
+					t.Fatalf("Build: %v", err)
+				}
+				return
+			}
+			for _, want := range []string{
+				string(PhaseDeployment),
+				strconv.FormatInt(defaults.MaxAttestationFileBytes+1, 10),
+				strconv.FormatInt(defaults.MaxAttestationFileBytes, 10),
+			} {
+				errorstest.WantError(t, err, apperrors.ErrCodeInvalidRequest, want)
+			}
+			entries, readErr := os.ReadDir(dir)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if len(entries) != 0 {
+				t.Errorf("OutputDir holds %v, want nothing written", entries)
 			}
 		})
 	}

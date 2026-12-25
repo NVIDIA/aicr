@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strconv"
 
@@ -41,18 +42,19 @@ var otherSchemaVersion = semver.MustParse("1.1.0")
 // recount recomputes the run's classified outcome (ADR-034) from the
 // manifest-verified recipe.yaml bytes and the phase report bytes
 // checkPhaseDigestsCapture hashed, and compares it with the predicate's signed
-// results. o is nil when the recipe or a report cannot be decoded.
+// results. It also names each report in manifestFiles, the verified manifest's
+// paths, whose phase the predicate has no entry for. o is nil when the recipe or a report cannot be decoded.
 //
 // With full set, for predicate schema 1.2.0 and later, every signed result is
 // compared: the requested phase set, each requested phase's status counts,
 // state, expected checks and result counts, the verdict, run.withheld when
 // present, run.failFast when it is a present false, and the outcome stamped in
-// each report. err is non-nil when any of them disagrees or a report cannot be
-// parsed, and rows name each mismatch.
+// each report. err is non-nil when any of them disagrees, a report cannot be
+// parsed or a report has no phases entry, and rows name each mismatch.
 //
 // Without full, the requested phases are the predicate's phases keys in
 // AllPhases order and only the status counts are compared, other from schema
-// 1.1.0 on. rows are then warnings and err is nil.
+// 1.1.0 on, and a report with no phases entry is still named. rows are then warnings and err is nil.
 //
 // When ctx ends first, recount returns only err, from errors.WrapCtxErr: no
 // verdict on the evidence was reached.
@@ -60,11 +62,12 @@ func recount(
 	ctx context.Context,
 	pred *attestation.Predicate,
 	full bool,
+	manifestFiles []string,
 	recipeYAML []byte,
 	reports map[attestation.Phase][]byte,
 ) (o *ctrf.Outcome, rows []KV, err error) {
 
-	o, rows, err = recountRows(ctx, pred, full, recipeYAML, reports)
+	o, rows, err = recountRows(ctx, pred, full, manifestFiles, recipeYAML, reports)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -82,6 +85,7 @@ func recountRows(
 	ctx context.Context,
 	pred *attestation.Predicate,
 	full bool,
+	manifestFiles []string,
 	recipeYAML []byte,
 	reports map[attestation.Phase][]byte,
 ) (*ctrf.Outcome, []KV, error) {
@@ -89,21 +93,21 @@ func recountRows(
 	if err := recountCtxErr(ctx); err != nil {
 		return nil, nil, err
 	}
+	rows := strayReports(pred, manifestFiles)
 	if full && pred.Run == nil {
-		return nil, []KV{{Key: "run", Value: "missing"}}, nil
+		return nil, append(rows, KV{Key: "run", Value: "missing"}), nil
 	}
 	rec, err := recipe.DecodeRecipeResult(recipeYAML, serializer.FormatYAML)
 	if err != nil {
 		if ctxErr := recountCtxErr(ctx); ctxErr != nil {
 			return nil, nil, ctxErr
 		}
-		return nil, []KV{{Key: attestation.RecipeFilename, Value: "recipe could not be decoded: " + err.Error()}}, nil
+		return nil, append(rows, KV{Key: attestation.RecipeFilename, Value: "recipe could not be decoded: " + err.Error()}), nil
 	}
 	phases := requestedPhases(pred, full)
 
-	var rows []KV
 	if full {
-		rows = phaseSetMismatches(pred)
+		rows = append(rows, phaseSetMismatches(pred)...)
 	}
 	parsed, parseRows, err := parseReports(ctx, pred, phases, reports)
 	if err != nil {
@@ -136,6 +140,25 @@ func recountRows(
 		return nil, nil, err
 	}
 	return o, rows, nil
+}
+
+// strayReports names each ctrf/<name>.json in manifestFiles whose phase the
+// predicate has no entry for. Such a report is bound by the manifest, and so
+// published with the evidence, but no signed result covers it.
+func strayReports(pred *attestation.Predicate, manifestFiles []string) []KV {
+	recorded := make(map[string]bool, len(pred.Phases))
+	for p := range pred.Phases {
+		recorded[attestation.CTRFRelPath(p)] = true
+	}
+	ctrfDir := path.Dir(attestation.CTRFRelPath(attestation.PhaseDeployment))
+	var rows []KV
+	for _, f := range manifestFiles {
+		rel := path.Clean(f)
+		if path.Dir(rel) == ctrfDir && path.Ext(rel) == ".json" && !recorded[rel] {
+			rows = append(rows, KV{Key: f, Value: "report is in the manifest, but its phase has no phases entry"})
+		}
+	}
+	return rows
 }
 
 // recountCtxErr returns an error when ctx has ended: ErrCodeCanceled when it

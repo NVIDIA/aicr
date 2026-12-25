@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"aicr.run/pkg/allocpolicy"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/fingerprint"
 	"aicr.run/pkg/measurement"
@@ -161,6 +162,11 @@ type Bundle struct {
 // bundled report before writing it, so the reports' digests cover it. The
 // predicate's schema 1.2.0 fields are SummarizeOutcome of that outcome, and
 // each phase's counts are StatusCounts of its report.
+//
+// The bundle carries only this run's reports: a ctrf directory left in
+// OutputDir by an earlier run is removed first. A report larger than
+// defaults.MaxAttestationFileBytes, which verifiers cannot read, is rejected
+// with ErrCodeInvalidRequest before anything is written.
 func Build(ctx context.Context, opts BuildOptions) (*Bundle, error) {
 	if err := validateOpts(opts); err != nil {
 		return nil, err
@@ -176,6 +182,12 @@ func Build(ctx context.Context, opts BuildOptions) (*Bundle, error) {
 	recipeName := RecipeNameFor(opts.Recipe)
 	if recipeName == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "recipe has no resolvable name")
+	}
+
+	phaseResults, runOutcome := stampOutcome(opts.Recipe, phases, opts.PhaseResults)
+	phaseReports, err := encodePhaseReports(ctx, phaseResults)
+	if err != nil {
+		return nil, err
 	}
 
 	summaryDir := filepath.Join(opts.OutputDir, SummaryBundleDirName)
@@ -212,8 +224,7 @@ func Build(ctx context.Context, opts BuildOptions) (*Bundle, error) {
 		return nil, err
 	}
 
-	phaseResults, runOutcome := stampOutcome(opts.Recipe, phases, opts.PhaseResults)
-	phaseSummaries, err := writePhaseReports(ctx, filepath.Join(summaryDir, ctrfDirName), phaseResults)
+	phaseSummaries, err := writePhaseReports(ctx, filepath.Join(summaryDir, ctrfDirName), phaseReports)
 	if err != nil {
 		return nil, err
 	}
@@ -331,14 +342,17 @@ func checkRequestedPhases(phases []validator.Phase, results []*validator.PhaseRe
 	return nil
 }
 
-// writePhaseReports writes each report in results to <dir>/<phase>.json and
-// returns each phase's StatusCounts with the digest of the bytes written. A
-// later report for a phase replaces an earlier one.
-func writePhaseReports(ctx context.Context, dir string, results []*validator.PhaseResult) (map[Phase]PhaseSummary, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create ctrf dir", err)
-	}
-	summaries := map[Phase]PhaseSummary{}
+// phaseReport is one phase's encoded report and its StatusCounts.
+type phaseReport struct {
+	body   []byte
+	counts PhaseSummary
+}
+
+// encodePhaseReports encodes each report in results as it is bundled. A later
+// report for a phase replaces an earlier one. It rejects an encoded report over
+// the size verifiers read.
+func encodePhaseReports(ctx context.Context, results []*validator.PhaseResult) (map[Phase]phaseReport, error) {
+	reports := map[Phase]phaseReport{}
 	for _, pr := range results {
 		if err := ctx.Err(); err != nil {
 			return nil, errors.Wrap(errors.ErrCodeUnavailable, "build canceled", err)
@@ -351,12 +365,37 @@ func writePhaseReports(ctx context.Context, dir string, results []*validator.Pha
 			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to marshal CTRF report", err)
 		}
 		body = append(body, '\n')
-		if err = os.WriteFile(filepath.Join(dir, string(pr.Phase)+".json"), body, 0o600); err != nil {
+		if size := int64(len(body)); size > defaults.MaxAttestationFileBytes {
+			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"CTRF report for phase %q is %d bytes, over the %d byte limit verifiers read",
+				pr.Phase, size, defaults.MaxAttestationFileBytes))
+		}
+		reports[Phase(pr.Phase)] = phaseReport{body: body, counts: StatusCounts(pr.Report)}
+	}
+	return reports, nil
+}
+
+// writePhaseReports replaces dir with one <phase>.json per report, so a report
+// an earlier run left there is not bundled, and returns each phase's counts
+// with the digest of the bytes written.
+func writePhaseReports(ctx context.Context, dir string, reports map[Phase]phaseReport) (map[Phase]PhaseSummary, error) {
+	if err := os.RemoveAll(dir); err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to clear ctrf dir", err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create ctrf dir", err)
+	}
+	summaries := map[Phase]PhaseSummary{}
+	for p, report := range reports {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Wrap(errors.ErrCodeUnavailable, "build canceled", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, string(p)+".json"), report.body, 0o600); err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to write CTRF report", err)
 		}
-		counts := StatusCounts(pr.Report)
-		counts.CTRFDigest = HashBytesSHA256(body)
-		summaries[Phase(pr.Phase)] = counts
+		counts := report.counts
+		counts.CTRFDigest = HashBytesSHA256(report.body)
+		summaries[p] = counts
 	}
 	return summaries, nil
 }

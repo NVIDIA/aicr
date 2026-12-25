@@ -600,7 +600,7 @@ func TestRecountContextEnded(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			recipeYAML, _, err := checkInventoryCaptureRecipe(t.Context(), mat, pred.Manifest.Digest)
+			recipeYAML, _, _, err := checkInventoryCaptureRecipe(t.Context(), mat, pred.Manifest.Digest)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -608,19 +608,19 @@ func TestRecountContextEnded(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if o, rows, rerr := recount(t.Context(), pred, full, recipeYAML, reports); rerr != nil || o == nil || len(rows) != 0 {
+			if o, rows, rerr := recount(t.Context(), pred, full, nil, recipeYAML, reports); rerr != nil || o == nil || len(rows) != 0 {
 				t.Fatalf("live recount = (%+v, %+v, %v), want an outcome and no rows or error", o, rows, rerr)
 			}
 
 			ctx := tt.ctx(t)
-			o, rows, err := recount(ctx, pred, full, recipeYAML, reports)
+			o, rows, err := recount(ctx, pred, full, nil, recipeYAML, reports)
 			errorstest.WantReportedCode(t, err, tt.wantCode)
 			if o != nil || rows != nil {
 				t.Errorf("outcome = %+v, rows = %+v, want neither", o, rows)
 			}
 
 			r := &VerifyResult{StrictResults: true}
-			if stepRecountCheck(ctx, r, pred, full, recipeYAML, reports) {
+			if stepRecountCheck(ctx, r, pred, full, nil, recipeYAML, reports) {
 				t.Error("stepRecountCheck reported a completed recount")
 			}
 			wantRecountStep(t, r, StepFailed)
@@ -702,7 +702,7 @@ func TestRecountUndecodableInputs(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			o, rows, err := recount(t.Context(), tt.pred, tt.full, tt.recipeYAML, tt.reports)
+			o, rows, err := recount(t.Context(), tt.pred, tt.full, nil, tt.recipeYAML, tt.reports)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("err = %v, want error %v", err, tt.wantErr)
 			}
@@ -730,7 +730,7 @@ func TestRecountOtherFromSchema110(t *testing.T) {
 		t.Run(tt.version, func(t *testing.T) {
 			pred := &attestation.Predicate{SchemaVersion: tt.version,
 				Phases: map[attestation.Phase]attestation.PhaseSummary{attestation.PhaseDeployment: {}}}
-			o, rows, err := recount(t.Context(), pred, false, recipeYAML,
+			o, rows, err := recount(t.Context(), pred, false, nil, recipeYAML,
 				map[attestation.Phase][]byte{attestation.PhaseDeployment: report})
 			if err != nil || o == nil {
 				t.Fatalf("outcome = %+v, err = %v, want an outcome and no error", o, err)
@@ -766,7 +766,7 @@ func TestRecountContextEndsMidway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recipeYAML, _, err := checkInventoryCaptureRecipe(t.Context(), mat, pred.Manifest.Digest)
+	recipeYAML, _, _, err := checkInventoryCaptureRecipe(t.Context(), mat, pred.Manifest.Digest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -777,7 +777,7 @@ func TestRecountContextEndsMidway(t *testing.T) {
 	checks := len(pred.Run.Phases) + 3
 
 	complete := &endingContext{Context: t.Context(), live: checks, end: context.Canceled}
-	if o, _, rerr := recount(complete, pred, true, recipeYAML, reports); rerr != nil || o == nil || complete.calls != checks {
+	if o, _, rerr := recount(complete, pred, true, nil, recipeYAML, reports); rerr != nil || o == nil || complete.calls != checks {
 		t.Fatalf("recount = (%+v, %v) after %d context checks, want an outcome after %d", o, rerr, complete.calls, checks)
 	}
 
@@ -794,7 +794,7 @@ func TestRecountContextEndsMidway(t *testing.T) {
 		for live := range checks {
 			t.Run(tt.name+" after "+strconv.Itoa(live)+" checks", func(t *testing.T) {
 				o, rows, err := recount(&endingContext{Context: t.Context(), live: live, end: tt.end},
-					pred, true, recipeYAML, reports)
+					pred, true, nil, recipeYAML, reports)
 				errorstest.WantReportedCode(t, err, tt.wantCode)
 				if o != nil || rows != nil {
 					t.Errorf("outcome = %+v, rows = %+v, want neither", o, rows)
@@ -802,7 +802,7 @@ func TestRecountContextEndsMidway(t *testing.T) {
 
 				r := &VerifyResult{}
 				if stepRecountCheck(&endingContext{Context: t.Context(), live: live, end: tt.end},
-					r, pred, true, recipeYAML, reports) {
+					r, pred, true, nil, recipeYAML, reports) {
 
 					t.Error("stepRecountCheck reported a completed recount")
 				}
@@ -814,10 +814,65 @@ func TestRecountContextEndsMidway(t *testing.T) {
 		}
 		t.Run(tt.name+" with an undecodable recipe", func(t *testing.T) {
 			_, rows, err := recount(&endingContext{Context: t.Context(), live: 1, end: tt.end},
-				pred, true, []byte("{"), reports)
+				pred, true, nil, []byte("{"), reports)
 			errorstest.WantReportedCode(t, err, tt.wantCode)
 			if rows != nil {
 				t.Errorf("rows = %+v, want none", rows)
+			}
+		})
+	}
+}
+
+// addBundleFile adds rel to the bundle and binds it the way rewriteBundleFile
+// does.
+func addBundleFile(t *testing.T, dir, rel string, body []byte) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, attestation.ManifestFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest attestation.Manifest
+	if err = json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Files = append(manifest.Files, attestation.ManifestFile{Path: rel})
+	if _, err = attestation.WriteManifest(dir, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	rewriteBundleFile(t, dir, rel, body)
+}
+
+func TestRecountStrayReport(t *testing.T) {
+	deploymentOnly := func(t *testing.T) string { return emitPhases(t, "all-pass", validator.PhaseDeployment) }
+	legacy := func(t *testing.T) string { return legacyBundle(t, "all-pass") }
+	tests := []struct {
+		name     string
+		bundle   func(*testing.T) string
+		stray    string
+		wantStep StepStatus
+		wantExit int
+	}{
+		{"1.2.0 unrequested phase", deploymentOnly, attestation.CTRFRelPath(attestation.PhasePerformance),
+			StepFailed, ExitInvalid},
+		{"1.2.0 unknown name", deploymentOnly, "ctrf/extra.json", StepFailed, ExitInvalid},
+		{"1.1.0 unknown name", legacy, "ctrf/extra.json", StepInformational, ExitValidPassed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := tt.bundle(t)
+			addBundleFile(t, dir, tt.stray, []byte("{}\n"))
+			result := verifyBundle(t, dir)
+			step := wantRecountStep(t, result, tt.wantStep)
+			if len(step.SubRows) != 1 || step.SubRows[0].Key != tt.stray {
+				t.Errorf("rows = %+v, want one keyed %q", step.SubRows, tt.stray)
+			}
+			if result.Exit != tt.wantExit {
+				t.Errorf("Exit = %d, want %d", result.Exit, tt.wantExit)
+			}
+			if failed := tt.wantStep == StepFailed; failed != (result.FailureCause != nil) {
+				t.Errorf("FailureCause = %+v, want present %v", result.FailureCause, failed)
+			} else if failed && result.FailureCause.Class != CauseIntegrity {
+				t.Errorf("FailureCause.Class = %s, want %s", result.FailureCause.Class, CauseIntegrity)
 			}
 		})
 	}

@@ -42,8 +42,9 @@
 //     its signed requested phase set, status counts, states, expected
 //     checks, result counts, verdict, run.withheld (when present),
 //     run.failFast (when present and false) or stamped outcomes disagree.
-//     Older evidence only has its status counts compared, and a
-//     disagreement is reported, not rejected. A recount that the context
+//     A manifest-listed ctrf/<name>.json whose phase has no predicate entry is
+//     rejected too. Older evidence only has its status counts compared, and a
+//     disagreement or such a report is reported, not rejected. A recount that the context
 //     ends reaches no verdict (exit 3). With VerifyOptions.StrictResults,
 //     results that fail the strict results rule turn a passing verdict into
 //     exit 1.
