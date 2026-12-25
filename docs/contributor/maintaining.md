@@ -982,6 +982,13 @@ threshold was not met, an optional check requires a feature the
 contributor's cluster does not have, or the run lost its connection to the
 cluster while a check was running.
 
+The CI check does not pass `--strict-results`, so an `exit: 0` bundle can still
+list `strictFindings` in the JSON output. For predicate schema `1.2.0` and later,
+signed results that disagree with the bundled reports are `exit: 2` (class
+`integrity`), not `exit: 1`; for older evidence the same disagreement is only a
+warning in the summary's "Check warnings" section, so read it. See
+[`aicr evidence verify`](../user/cli-reference.md#aicr-evidence-verify).
+
 A structured `exit: 1` is **not** the same as evidence/exempt: `exit: 1` means
 "evidence was produced and shows a partial failure"; exempt means
 "no evidence was produced."

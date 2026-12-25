@@ -508,7 +508,9 @@ aicr evidence verify "recipes/evidence/${RECIPE}/${SRC}/${DIGEST}.yaml" --format
 ```
 
 `aicr evidence verify` exits `0` when every check passes, `2` when the
-bundle is invalid or recorded validator results show failures, `5` when
+bundle is invalid, recorded validator results show failures, or, with
+[`--strict-results`](cli-reference.md#aicr-evidence-verify), the recomputed
+results fail strict results, `5` when
 verification could not complete because the bundle was not readable (a dead
 mount or an unreachable registry), and `9` when the run was aborted by the
 operator. The last two are deliberately distinct process codes: nothing was

@@ -133,6 +133,16 @@ Without it the orchestrator drops every `##AICR-IMAGE##` line, so the image is
 missing from `validatorImages` and the BOM, and the mutable-tag check never
 sees it.
 
+## Signing needs v1.6 or later for schema 1.2.0
+
+A bundle with predicate `schemaVersion: 1.2.0` must be signed, by
+`aicr evidence publish` or `aicr evidence sign`, with v1.6 or later. An older
+binary re-encodes the predicate and drops the fields it does not know, and
+[`aicr evidence verify`](../user/cli-reference.md#aicr-evidence-verify) then
+rejects the signed result as missing required fields (class `schema`). This
+matters when the signing leg builds `aicr` from a fork: update the fork before
+signing. From v1.6, both commands sign the on-disk predicate verbatim.
+
 ## The Fulcio connectivity problem
 
 Keyless signing reaches `fulcio.sigstore.dev` and `rekor.sigstore.dev`.

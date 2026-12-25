@@ -1943,6 +1943,7 @@ rest of `EvidenceOptions` stays yours, and the reasons differ:
 | Field | Why it is not derived |
 |---|---|
 | `Commit` | Names the running binary, not the document. The predicate records it as `aicrCommit`. Set it after deriving. |
+| `Phases`, `FailFast`, `FailOnError`, `StrictResults`, `ChecklistVersion` | Describe the run that produced the results, so the caller passes what it ran with. See [Signing artifacts](#signing-artifacts). |
 | `OIDCResolve` | Excluded by the spec itself. A keyless-signing identity token is a short-lived secret and must not sit in a version-controlled file, and the signing mode it selects (a KMS `SigningKey`, private Sigstore endpoints) is set per invocation; resolve it at sign time. |
 | `NoSign`, `Full`, `AllowMutableValidatorTags` | Command-line-only, for the same reason as `IgnoreTLog` and `failOnError`. All three weaken the **artifact** — `NoSign` pushes an unsigned bundle, `Full` ships unredacted payloads, `AllowMutableValidatorTags` lets the predicate name validator images that can later resolve to different code — and a checked-in file that can silently disable signing or provenance is a supply-chain downgrade no reviewer would see in a diff. |
 
@@ -2226,6 +2227,22 @@ An invalid bundle is a verdict, not an error — branch on `Exit`. The
 means "we could not check this", which is different from "we checked it
 and it failed".
 
+Set `EvidenceVerifyOptions.StrictResults` to apply
+[strict results](../user/cli-reference.md#aicr-evidence-verify): a bundle that
+would get `EvidenceExitValidPassed` and has findings gets
+`EvidenceExitValidPhaseFailures` instead, and no other verdict changes.
+`EvidenceVerification` carries three fields for this:
+
+- `Outcome`: the run's [outcome](../user/cli-reference.md#run-outcome),
+  recomputed from the bundled recipe and reports. Nil when the recount did not
+  run or could not decode them.
+- `StrictFindings`: what fails strict results, set whether or not
+  `StrictResults` is on. Empty when the results pass or the recount did not run.
+- `StrictResults`: true when the option was set.
+
+The SDK logs no notice about findings, so read `StrictFindings` to learn that a
+passing bundle would fail under strict results.
+
 Evidence signed with a KMS key (`OIDCResolve.SigningKey` on
 `EvidenceOptions` or `EvidencePublishOptions`) verifies with `Key`, a KMS
 URI or a PEM public-key path; `result.Signer` then reports issuer `key` and
@@ -2332,9 +2349,16 @@ Each CTRF report in the bundle carries the run's
 [outcome](../user/cli-reference.md#run-outcome). `EvidenceOptions.Phases`
 (`*[]Phase`) names the phases the run requested, in order. Nil or empty means
 the phases that have results, so validating only conformance does not sign a
-bundle reporting the other phases as `not-run`. Set it when a requested phase
-produced no results and the outcome should still list it. Not in v1.5.0 or
-earlier.
+bundle reporting the other phases as `not-run`. Every listed phase must have
+results, and every phase with results must be listed, or the call fails with
+`ErrCodeInvalidRequest`: a run that did not finish is not evidence. Not in
+v1.5.0 or earlier.
+
+`FailFast`, `FailOnError` and `StrictResults` (`*bool`) and `ChecklistVersion`
+(`string`) record in the predicate the settings the run used and the CNCF AI
+Conformance checklist version (`"v1.36"`) it rendered a submission for. A nil
+pointer or an empty string omits the field. They record only: none of them
+changes how the run or the emission behaves. Not in v1.5.0 or earlier.
 
 `PublishEvidence` signs and pushes a bundle that already exists on disk:
 

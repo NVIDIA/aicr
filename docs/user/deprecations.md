@@ -640,6 +640,31 @@ and stay on today's rule in v2.0.0.
 keep today's rule, including after v2.0.0, pass `--strict-results=false` (or set
 `strictResults: false`), which also silences the warning.
 
+### `aicr evidence verify` verdicts that strict results would change
+
+**Surface:** `aicr evidence verify` verdict and exit code ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+By default `aicr evidence verify` gives verdict `0` to a valid bundle that
+records no `failed` or `other` result, even if the results recomputed from its
+reports show checks that were withheld, never ran or all skipped themselves, a
+crash recorded as a skip, an unexpected result, a declared check with no result,
+or no requested phase at all. From v2.0.0,
+[strict results](cli-reference.md#aicr-evidence-verify) are the default, and
+such a bundle gets verdict `1` (process exit `2`). Evidence produced before
+predicate schema `1.2.0` is judged the same way, from its recomputed results.
+
+Through v1.x, a bundle that gets verdict `0` but would fail strict results logs
+a warning on stderr naming each finding.
+
+Unlike [`aicr validate`](#aicr-validate-passing-runs-that-strict-results-would-fail),
+there is no exemption for evidence from a `--fail-on-error=false` run: verify
+judges what the evidence demonstrates, not how its run exited.
+
+**What to do.** Pass `--strict-results` to adopt the new rule now. To keep
+today's rule, including after v2.0.0, pass `--strict-results=false`, which also
+silences the warning.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values
