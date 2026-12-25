@@ -83,9 +83,27 @@ type EvidenceOptions struct {
 	// PhaseOrder, so a caller that validated only some phases does not sign a
 	// bundle reporting the rest as not-run. A list that names a phase outside
 	// deployment, conformance and performance, or leaves out a phase with a
-	// report, is rejected with ErrCodeInvalidRequest. A repeated phase counts
-	// once, at its first occurrence.
+	// report, is rejected with ErrCodeInvalidRequest, and so is a requested
+	// phase with no report: a run that did not finish is not evidence. A
+	// repeated phase counts once, at its first occurrence.
 	Phases *[]Phase
+
+	// FailFast records in the predicate whether the run stopped at the first
+	// failed phase. Nil omits it.
+	FailFast *bool
+
+	// FailOnError records in the predicate whether failed checks failed the
+	// run. Nil omits it.
+	FailOnError *bool
+
+	// StrictResults records in the predicate whether the run applied strict
+	// results. Nil omits it.
+	StrictResults *bool
+
+	// ChecklistVersion records in the predicate the CNCF AI Conformance
+	// checklist version ("v1.36") the run rendered a submission for. Empty
+	// omits it.
+	ChecklistVersion string
 
 	// AllowMutableValidatorTags permits emission when a validator image
 	// lacks a recorded digest or platform and has a moving tag (`:edge`,
@@ -295,6 +313,13 @@ func (c *Client) EmitRecipeEvidenceWithResult(
 		Recipe:      rec.Resolved(),
 
 		AllowMutableValidatorTags: opts.AllowMutableValidatorTags,
+
+		Run: evattest.RunSettings{
+			FailFast:         opts.FailFast,
+			FailOnError:      opts.FailOnError,
+			StrictResults:    opts.StrictResults,
+			ChecklistVersion: opts.ChecklistVersion,
+		},
 
 		Snapshot:     toInternalSnapshot(snap),
 		PhaseResults: toInternalPhaseResults(results),

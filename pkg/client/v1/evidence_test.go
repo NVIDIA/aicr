@@ -925,3 +925,73 @@ func TestRunCNCFSubmission(t *testing.T) {
 		})
 	}
 }
+
+func TestEmitRecipeEvidenceRunSettings(t *testing.T) {
+	t.Parallel()
+
+	client, err := NewClient(WithRecipeSource(EmbeddedSource()), WithVersion("v-test"))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	rec, err := client.ResolveRecipe(t.Context(), RecipeRequest{
+		Service: "eks", Accelerator: "h100", OS: "ubuntu", Intent: "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipe: %v", err)
+	}
+	yes, no := true, false
+
+	tests := []struct {
+		name          string
+		opts          EvidenceOptions
+		wantRun       map[string]any
+		wantChecklist any
+	}{
+		{
+			name: "set",
+			opts: EvidenceOptions{
+				FailFast: &yes, FailOnError: &no, StrictResults: &yes, ChecklistVersion: "v1.36",
+			},
+			wantRun:       map[string]any{"failFast": true, "failOnError": false, "strictResults": true},
+			wantChecklist: "v1.36",
+		},
+		{name: "unset"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			opts := tt.opts
+			opts.OutDir = t.TempDir()
+			results := []*PhaseResult{{Phase: PhaseDeployment, Report: &ctrf.Report{}}}
+			if err := client.EmitRecipeEvidence(t.Context(), rec, &Snapshot{}, results, opts); err != nil {
+				t.Fatalf("EmitRecipeEvidence: %v", err)
+			}
+			body, err := os.ReadFile(filepath.Join(opts.OutDir, "summary-bundle", "statement.intoto.json"))
+			if err != nil {
+				t.Fatalf("read the statement: %v", err)
+			}
+			var statement struct {
+				Predicate map[string]any `json:"predicate"`
+			}
+			if err := json.Unmarshal(body, &statement); err != nil {
+				t.Fatalf("parse the statement: %v", err)
+			}
+			run, ok := statement.Predicate["run"].(map[string]any)
+			if !ok {
+				t.Fatalf("predicate run = %v, want an object", statement.Predicate["run"])
+			}
+			for _, key := range []string{"failFast", "failOnError", "strictResults"} {
+				got, present := run[key]
+				want, wantPresent := tt.wantRun[key]
+				if present != wantPresent || got != want {
+					t.Errorf("run.%s = %v (present %v), want %v (present %v)", key, got, present, want, wantPresent)
+				}
+			}
+			got, present := statement.Predicate["checklistVersion"]
+			if present != (tt.wantChecklist != nil) || got != tt.wantChecklist {
+				t.Errorf("checklistVersion = %v (present %v), want %v", got, present, tt.wantChecklist)
+			}
+		})
+	}
+}
