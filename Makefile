@@ -82,7 +82,7 @@ tools-check: ## Verifies required tools are installed and shows version comparis
 
 .PHONY: tools-check-windows
 tools-check-windows: ## Verifies the native Windows/PowerShell development prerequisites
-	@pwsh -NoProfile -ExecutionPolicy Bypass -File tools/check-tools.ps1
+	@powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/check-tools.ps1
 
 .PHONY: test-windows-tools
 test-windows-tools: ## Runs focused Pester tests for native Windows setup scripts

@@ -19,25 +19,34 @@ param(
 
 $ErrorActionPreference = "Continue"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$issues = 0
+$failures = 0
 
 function Test-Command {
     param([Parameter(Mandatory)][string]$Name)
     return $null -ne (Get-Command $Name -ErrorAction SilentlyContinue)
 }
 
+# Reads one "section: / key: value" pin from .settings.yaml, or .go-version for
+# go. It does not use yq, which may itself be missing. Returns "" when the pin
+# cannot be read.
 function Get-ExpectedPin {
-    param([Parameter(Mandatory)][string]$Expression)
+    param([Parameter(Mandatory)][string]$Pin)
 
-    if (-not (Test-Command "yq")) {
-        return $null
+    if ($Pin -eq "go") {
+        $version = "$(Get-Content (Join-Path $repoRoot ".go-version") -TotalCount 1 -ErrorAction SilentlyContinue)".Trim()
+        return $(if ($version -match '^\d+\.\d+\.\d+$') { $version } else { "" })
     }
 
-    $value = & yq -r $Expression (Join-Path $repoRoot ".settings.yaml") 2>$null
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($value) -or $value -eq "null") {
-        return $null
+    $section, $key = $Pin.Split(".")
+    $current = ""
+    foreach ($line in (Get-Content (Join-Path $repoRoot ".settings.yaml") -ErrorAction SilentlyContinue)) {
+        if ($line -match '^([a-z_]+):') {
+            $current = $Matches[1]
+        } elseif ($current -eq $section -and $line -match "^  ${key}: *['`"]?v?(\d[^'`"\s]*)") {
+            return $Matches[1]
+        }
     }
-    return $value.Trim().TrimStart("v")
+    return ""
 }
 
 function Normalize-Version {
@@ -52,35 +61,29 @@ function Normalize-Version {
     return $Value.Trim()
 }
 
+# The strategies are those of tools/check-tools: only strict_exact fails the check.
 function Compare-Version {
     param(
         [string]$Expected,
         [string]$Installed,
-        [ValidateSet("exact", "major_minor", "presence")]
+        [ValidateSet("strict_exact", "exact", "major", "major_minor", "presence")]
         [string]$Strategy = "presence"
     )
 
-    if ([string]::IsNullOrWhiteSpace($Installed)) {
-        return "missing"
-    }
-    if ([string]::IsNullOrWhiteSpace($Expected)) {
+    if ($Strategy -eq "presence") {
         return "installed"
     }
+    if ([string]::IsNullOrWhiteSpace($Expected)) {
+        return "failed"
+    }
 
-    $expectedVersion = Normalize-Version $Expected
-    $installedVersion = Normalize-Version $Installed
-    if ($Strategy -eq "exact") {
-        return $(if ($expectedVersion -eq $installedVersion) { "match" } else { "mismatch" })
+    $parts = @{ major = 1; major_minor = 2; exact = 3; strict_exact = 3 }[$Strategy]
+    $expectedVersion = (Normalize-Version $Expected).Split(".", $parts + 1) | Select-Object -First $parts
+    $installedVersion = (Normalize-Version $Installed).Split(".", $parts + 1) | Select-Object -First $parts
+    if (($expectedVersion -join ".") -eq ($installedVersion -join ".")) {
+        return "match"
     }
-    if ($Strategy -eq "major_minor") {
-        $expectedParts = $expectedVersion.Split(".")
-        $installedParts = $installedVersion.Split(".")
-        $match = $expectedParts.Count -ge 2 -and $installedParts.Count -ge 2 -and
-            $expectedParts[0] -eq $installedParts[0] -and
-            $expectedParts[1] -eq $installedParts[1]
-        return $(if ($match) { "match" } else { "mismatch" })
-    }
-    return "match"
+    return $(if ($Strategy -eq "strict_exact") { "failed" } else { "mismatch" })
 }
 
 function Write-ToolStatus {
@@ -88,34 +91,67 @@ function Write-ToolStatus {
         [Parameter(Mandatory)][string]$Tool,
         [string]$Expected = "",
         [string]$Installed = "",
-        [string]$Status = ""
+        [Parameter(Mandatory)][string]$Status
     )
 
-    if ([string]::IsNullOrWhiteSpace($Status)) {
-        $Status = "missing"
-    }
     $symbol = switch ($Status) {
         "match" { "PASS"; break }
         "installed" { "PASS"; break }
         "mismatch" { "WARN"; break }
+        "stopped" { "WARN"; break }
+        "missing" { "MISSING"; break }
         default { "FAIL"; break }
     }
     $expectedDisplay = $(if ([string]::IsNullOrWhiteSpace($Expected)) { "-" } else { $Expected })
     $installedDisplay = $(if ([string]::IsNullOrWhiteSpace($Installed)) { "-" } else { $Installed })
     "{0,-18} {1,-15} {2,-15} {3}" -f $Tool, $expectedDisplay, $installedDisplay, $symbol
 
-    if ($symbol -ne "PASS") {
-        $script:issues++
+    if ($symbol -eq "FAIL") {
+        $script:failures++
     }
 }
 
 function Get-DockerStatus {
     param([AllowNull()][string]$ServerVersion)
 
-    if ([string]::IsNullOrWhiteSpace($ServerVersion) -or $ServerVersion -match "Cannot connect|not running") {
-        return @{ Installed = "daemon stopped"; Status = "missing" }
+    if ([string]::IsNullOrWhiteSpace($ServerVersion)) {
+        return @{ Installed = "not running"; Status = "stopped" }
     }
     return @{ Installed = (Normalize-Version $ServerVersion); Status = "installed" }
+}
+
+function Get-InstalledVersion {
+    param(
+        [Parameter(Mandatory)][string]$Command,
+        [Parameter(Mandatory)][string[]]$Arguments
+    )
+
+    # The Makefile exports GOTOOLCHAIN, which would make any local Go report the
+    # pinned version.
+    $goToolchain = $env:GOTOOLCHAIN
+    try {
+        if ($Command -eq "go") {
+            $env:GOTOOLCHAIN = $null
+        }
+        return Normalize-Version ((& $Command @Arguments 2>$null) -join " ")
+    } finally {
+        $env:GOTOOLCHAIN = $goToolchain
+    }
+}
+
+# yq is the one tool whose absence fails, as in tools/check-tools. That script
+# also fails without helm, but here cluster tools belong in WSL.
+function Get-ToolChecks {
+    return @(
+        @{ Name = "git"; Args = @("--version"); Strategy = "presence" },
+        @{ Name = "go"; Args = @("version"); Strategy = "exact"; Pin = "go" },
+        @{ Name = "make"; Args = @("--version"); Strategy = "presence" },
+        @{ Name = "yq"; Args = @("--version"); Strategy = "exact"; Pin = "testing_tools.yq"; Absent = "failed" },
+        @{ Name = "golangci-lint"; Args = @("version", "--short"); Strategy = "major"; Pin = "linting.golangci_lint" },
+        @{ Name = "kind"; Args = @("version"); Strategy = "major_minor"; Pin = "testing_tools.kind" },
+        @{ Name = "kubectl"; Args = @("version", "--client"); Strategy = "major"; Pin = "testing_tools.kubectl" },
+        @{ Name = "helm"; Args = @("version", "--short"); Strategy = "strict_exact"; Pin = "testing_tools.helm" }
+    )
 }
 
 if (-not $SkipCheck) {
@@ -126,76 +162,30 @@ if (-not $SkipCheck) {
     Write-Host ("{0,-18} {1,-15} {2,-15} {3}" -f "Tool", "Expected", "Installed", "Status")
     Write-Host ("{0,-18} {1,-15} {2,-15} {3}" -f "----", "--------", "---------", "------")
 
-    if (-not (Test-Command "git")) {
-        Write-ToolStatus -Tool "git"
-    } else {
-        $installed = (& git --version 2>$null | Select-Object -First 1)
-        Write-ToolStatus -Tool "git" -Installed (Normalize-Version $installed) -Status "installed"
-    }
-
-    if (-not (Test-Command "go")) {
-        Write-ToolStatus -Tool "go"
-    } else {
-        $goVersionFile = Join-Path $repoRoot ".go-version"
-        $expected = $(if (Test-Path $goVersionFile) { (Get-Content $goVersionFile -Raw).Trim() } else { "" })
-        $installed = (& go version 2>$null)
-        $installedVersion = Normalize-Version ($installed -join " ")
-        $status = Compare-Version -Expected $expected -Installed $installedVersion -Strategy exact
-        Write-ToolStatus -Tool "go" -Expected $expected -Installed $installedVersion -Status $status
-    }
-
-    if (-not (Test-Command "make")) {
-        Write-ToolStatus -Tool "make"
-    } else {
-        $installed = (& make --version 2>$null | Select-Object -First 1)
-        Write-ToolStatus -Tool "make" -Installed (Normalize-Version $installed) -Status "installed"
-    }
-
-    if (-not (Test-Command "yq")) {
-        Write-ToolStatus -Tool "yq"
-    } else {
-        $installed = (& yq --version 2>$null)
-        $installedVersion = Normalize-Version (($installed -join " "))
-        Write-ToolStatus -Tool "yq" -Installed $installedVersion -Status "installed"
-    }
-
-    if (-not (Test-Command "docker")) {
-        Write-ToolStatus -Tool "docker"
-    } else {
-        $dockerOutput = (& docker version --format '{{.Server.Version}}' 2>$null)
-        $installed = $dockerOutput | Select-Object -First 1
-        $dockerStatus = Get-DockerStatus -ServerVersion $installed
-        Write-ToolStatus -Tool "docker" -Installed $dockerStatus.Installed -Status $dockerStatus.Status
-    }
-
-    $toolPins = @(
-        @{ Name = "golangci-lint"; Expression = ".linting.golangci_lint"; Command = "golangci-lint"; Args = @("version", "--short") },
-        @{ Name = "kind"; Expression = ".testing_tools.kind"; Command = "kind"; Args = @("version") },
-        @{ Name = "kubectl"; Expression = ".testing_tools.kubectl"; Command = "kubectl"; Args = @("version", "--client") },
-        @{ Name = "helm"; Expression = ".testing_tools.helm"; Command = "helm"; Args = @("version", "--short") }
-    )
-
-    foreach ($tool in $toolPins) {
-        if (-not (Test-Command $tool.Command)) {
-            Write-ToolStatus -Tool $tool.Name
-            continue
+    foreach ($tool in Get-ToolChecks) {
+        $expected = $(if ($tool.Pin) { Get-ExpectedPin $tool.Pin } else { "" })
+        $installed = ""
+        if ($tool.Pin -and -not $expected) {
+            $status = "failed"
+        } elseif (-not (Test-Command $tool.Name)) {
+            $status = $(if ($tool.Absent) { $tool.Absent } else { "missing" })
+        } else {
+            $installed = Get-InstalledVersion -Command $tool.Name -Arguments $tool.Args
+            $status = Compare-Version -Expected $expected -Installed $installed -Strategy $tool.Strategy
         }
-
-        $expected = Get-ExpectedPin $tool.Expression
-        $installedOutput = & $tool.Command @($tool.Args) 2>$null
-        $installed = Normalize-Version (($installedOutput -join " "))
-        $strategy = $(if ($tool.Name -eq "helm") { "exact" } else { "major_minor" })
-        $status = Compare-Version -Expected $expected -Installed $installed -Strategy $strategy
         Write-ToolStatus -Tool $tool.Name -Expected $expected -Installed $installed -Status $status
     }
 
-    Write-Host ""
-    if ($issues -gt 0) {
-        Write-Host "Windows prerequisites or version matches need attention."
-        Write-Host "Recommended: run in WSL 2 with Ubuntu and follow DEVELOPMENT.md."
-        Write-Host "For native PowerShell, install Git, Go, yq, Docker Desktop, and use a Linux environment for make/qualify."
-        exit 1
+    if (-not (Test-Command "docker")) {
+        Write-ToolStatus -Tool "docker" -Status "missing"
+    } else {
+        $server = & docker version --format '{{.Server.Version}}' 2>$null | Select-Object -First 1
+        $docker = Get-DockerStatus -ServerVersion $server
+        Write-ToolStatus -Tool "docker" -Installed $docker.Installed -Status $docker.Status
     }
 
-    Write-Host "All checked Windows prerequisites are available."
+    Write-Host ""
+    Write-Host "PASS = installed, WARN = version mismatch or not running, MISSING = not installed, FAIL = must be fixed"
+    Write-Host "Run make test, lint, build, and qualify in WSL 2 or the Dev Container. See DEVELOPMENT.md."
+    exit $(if ($failures -gt 0) { 1 } else { 0 })
 }
