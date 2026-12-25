@@ -1,7 +1,7 @@
 {
   "input": "dir",
   "predicate": {
-    "schemaVersion": "1.1.0",
+    "schemaVersion": "1.2.0",
     "attestedAt": "<attested-at>",
     "aicrVersion": "0.0.0-baseline",
     "validatorCatalogVersion": "1.0.0",
@@ -95,20 +95,67 @@
         "passed": 11,
         "failed": 0,
         "skipped": 0,
-        "ctrfDigest": "sha256:c48b0d21ca12e71e20379aeb0b7a5816256df2d787cfe5c8e4ae69cb88be2236"
+        "ctrfDigest": "sha256:c48b0d21ca12e71e20379aeb0b7a5816256df2d787cfe5c8e4ae69cb88be2236",
+        "state": "demonstrated",
+        "expected": [
+          "platform-health",
+          "gpu-operator-health",
+          "dra-support",
+          "accelerator-metrics",
+          "ai-service-metrics",
+          "gang-scheduling",
+          "pod-autoscaling",
+          "cluster-autoscaling",
+          "secure-accelerator-access",
+          "driver-runtime-management",
+          "robust-controller"
+        ],
+        "results": {
+          "demonstrated": 10,
+          "observed": 1
+        }
       },
       "deployment": {
         "passed": 3,
         "failed": 1,
         "skipped": 0,
-        "ctrfDigest": "sha256:9076d0681cfe157d9a18a0044b987debdf2f6ce7b08e96eae4aa1e765dfea2f8"
+        "ctrfDigest": "sha256:9076d0681cfe157d9a18a0044b987debdf2f6ce7b08e96eae4aa1e765dfea2f8",
+        "state": "failed",
+        "expected": [
+          "operator-health",
+          "expected-resources",
+          "gpu-operator-version",
+          "check-nvidia-smi"
+        ],
+        "results": {
+          "demonstrated": 3,
+          "failed": 1
+        }
       },
       "performance": {
         "passed": 3,
         "failed": 0,
         "skipped": 0,
-        "ctrfDigest": "sha256:68695d9020d382bd4bd02132ee712238489702f1b9a52d5b6478b4c2f2866e08"
+        "ctrfDigest": "sha256:68695d9020d382bd4bd02132ee712238489702f1b9a52d5b6478b4c2f2866e08",
+        "state": "demonstrated",
+        "expected": [
+          "nccl-all-reduce-bw",
+          "nccl-cre-all-reduce-bw",
+          "cre-training-goodput"
+        ],
+        "results": {
+          "demonstrated": 3
+        }
       }
+    },
+    "resultVocabulary": 1,
+    "run": {
+      "phases": [
+        "deployment",
+        "conformance",
+        "performance"
+      ],
+      "verdict": "failed"
     },
     "bom": {
       "format": "CycloneDX",
@@ -155,7 +202,7 @@
       "step": 3,
       "name": "predicate-parse",
       "status": "passed",
-      "detail": "predicate 1.1.0 for recipe h100-eks-ubuntu-training-kubeflow (from unsigned statement.intoto.json)"
+      "detail": "predicate 1.2.0 for recipe h100-eks-ubuntu-training-kubeflow (from unsigned statement.intoto.json)"
     },
     {
       "step": 4,

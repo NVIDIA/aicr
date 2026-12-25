@@ -1,7 +1,7 @@
 {
   "input": "dir",
   "predicate": {
-    "schemaVersion": "1.1.0",
+    "schemaVersion": "1.2.0",
     "attestedAt": "<attested-at>",
     "aicrVersion": "0.0.0-baseline",
     "validatorCatalogVersion": "1.0.0",
@@ -95,14 +95,52 @@
         "failed": 0,
         "skipped": 3,
         "other": 1,
-        "ctrfDigest": "sha256:0256dbbdcbc9f678868bf4e587b678f8298c93e246d8bea2b0c5862d978780cb"
+        "ctrfDigest": "sha256:0256dbbdcbc9f678868bf4e587b678f8298c93e246d8bea2b0c5862d978780cb",
+        "state": "indeterminate",
+        "expected": [
+          "platform-health",
+          "gpu-operator-health",
+          "dra-support",
+          "accelerator-metrics",
+          "ai-service-metrics",
+          "gang-scheduling",
+          "pod-autoscaling",
+          "cluster-autoscaling",
+          "secure-accelerator-access",
+          "driver-runtime-management",
+          "robust-controller"
+        ],
+        "results": {
+          "demonstrated": 6,
+          "indeterminate": 1,
+          "not-run": 3,
+          "observed": 1
+        }
       },
       "deployment": {
         "passed": 4,
         "failed": 0,
         "skipped": 0,
-        "ctrfDigest": "sha256:a8917801707b189f2d954bbc5b3708b2306cff36bf95a56adae308092ad8eeaf"
+        "ctrfDigest": "sha256:a8917801707b189f2d954bbc5b3708b2306cff36bf95a56adae308092ad8eeaf",
+        "state": "demonstrated",
+        "expected": [
+          "operator-health",
+          "expected-resources",
+          "gpu-operator-version",
+          "check-nvidia-smi"
+        ],
+        "results": {
+          "demonstrated": 4
+        }
       }
+    },
+    "resultVocabulary": 1,
+    "run": {
+      "phases": [
+        "deployment",
+        "conformance"
+      ],
+      "verdict": "indeterminate"
     },
     "bom": {
       "format": "CycloneDX",
@@ -149,7 +187,7 @@
       "step": 3,
       "name": "predicate-parse",
       "status": "passed",
-      "detail": "predicate 1.1.0 for recipe h100-eks-ubuntu-training-kubeflow (from unsigned statement.intoto.json)"
+      "detail": "predicate 1.2.0 for recipe h100-eks-ubuntu-training-kubeflow (from unsigned statement.intoto.json)"
     },
     {
       "step": 4,

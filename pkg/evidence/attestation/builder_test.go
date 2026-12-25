@@ -22,6 +22,7 @@ import (
 	stderrors "errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -550,22 +551,28 @@ func TestProfileSelectionString(t *testing.T) {
 	}
 }
 
-// TestBuild_PhaseSummaryCopiesOther covers issue #3709: a check that ended
+// TestBuild_PhaseSummaryCountsOther covers issue #3709: a check that ended
 // without a verdict is counted in the signed phase summary, and a phase with
-// none serializes without the field, as before schema 1.1.0.
-func TestBuild_PhaseSummaryCopiesOther(t *testing.T) {
+// none serializes without the field, as before schema 1.1.0. The counts come
+// from the report's tests, not its summary block, which these reports leave
+// zero.
+func TestBuild_PhaseSummaryCountsOther(t *testing.T) {
 	tests := []struct {
-		name      string
-		summary   ctrf.Summary
-		wantOther int
+		name       string
+		statuses   []string
+		wantPassed int
+		wantOther  int
 	}{
-		{"one other result", ctrf.Summary{Tests: 3, Passed: 2, Other: 1}, 1},
-		{"no other result", ctrf.Summary{Tests: 2, Passed: 2}, 0},
+		{"one other result", []string{ctrf.StatusPassed, ctrf.StatusPassed, ctrf.StatusOther}, 2, 1},
+		{"no other result", []string{ctrf.StatusPassed, ctrf.StatusPassed}, 2, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			report := &ctrf.Report{}
-			report.Results.Summary = tt.summary
+			for i, status := range tt.statuses {
+				report.Results.Tests = append(report.Results.Tests,
+					ctrf.TestResult{Name: "check-" + strconv.Itoa(i), Status: status})
+			}
 			bundle, err := Build(context.Background(), BuildOptions{
 				OutputDir:    t.TempDir(),
 				Recipe:       &recipe.RecipeResult{Criteria: &recipe.Criteria{Accelerator: "h100"}},
@@ -579,13 +586,14 @@ func TestBuild_PhaseSummaryCopiesOther(t *testing.T) {
 				t.Fatalf("Build: %v", err)
 			}
 			got := bundle.Predicate.Phases[PhasePerformance]
-			if got.Other != tt.wantOther || got.Passed != tt.summary.Passed {
-				t.Errorf("phase summary = %+v, want other=%d passed=%d", got, tt.wantOther, tt.summary.Passed)
+			if got.Other != tt.wantOther || got.Passed != tt.wantPassed {
+				t.Errorf("phase summary = %+v, want other=%d passed=%d", got, tt.wantOther, tt.wantPassed)
 			}
-			// A literal, not the constant: the other count is what schema
-			// 1.1.0 added, so the two must not move apart unnoticed.
-			if bundle.Predicate.SchemaVersion != "1.1.0" {
-				t.Errorf("schemaVersion = %q, want 1.1.0", bundle.Predicate.SchemaVersion)
+			// A literal, not the constant, so a schema bump is a deliberate
+			// edit here: the other count arrived in 1.1.0, and 1.2.0 counts it
+			// from the tests.
+			if bundle.Predicate.SchemaVersion != "1.2.0" {
+				t.Errorf("schemaVersion = %q, want 1.2.0", bundle.Predicate.SchemaVersion)
 			}
 			body, err := json.Marshal(bundle.Predicate.Phases[PhasePerformance])
 			if err != nil {

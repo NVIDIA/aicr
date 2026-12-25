@@ -19,7 +19,6 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sort"
 	"strings"
 
@@ -34,7 +33,6 @@ import (
 	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/catalog"
 	"aicr.run/pkg/validator/ctrf"
-	validatorv1 "aicr.run/pkg/validator/v1"
 )
 
 // EmitOptions controls a single Emit run. The same options struct is used
@@ -79,11 +77,11 @@ type EmitOptions struct {
 	Catalog *catalog.ValidatorCatalog
 
 	// Phases are the phases the run requested, in order, for the outcome each
-	// bundled report carries. Empty means the phases that have a report, so a
-	// bundle of a partial run does not sign the rest as not-run. A repeated
-	// phase counts once, at its first occurrence. Emit rejects a list that
-	// names a phase outside AllPhases, or leaves out a phase that has a report.
+	// bundled report carries and the predicate records (BuildOptions.Phases).
 	Phases []validator.Phase
+
+	// Run records the run's settings in the predicate (BuildOptions.Run).
+	Run RunSettings
 
 	// AllowMutableValidatorTags lets Emit proceed when a validator image
 	// lacks a recorded digest or platform and has a moving tag, which the
@@ -207,10 +205,8 @@ func Emit(ctx context.Context, opts EmitOptions) (*EmitResult, error) {
 	// Minimize the backing content unless the operator opted into a full
 	// bundle. Build still computes the predicate's Fingerprint and
 	// CriteriaMatch from the raw opts.Snapshot, so only the shipped snapshot
-	// and CTRF bytes are reduced.
+	// and CTRF bytes are reduced. Build stamps the outcome into the reports.
 	snapshotForBundle, phaseResults, redaction := applyRedaction(opts)
-	// Stamped here so the bundled bytes, and so their digests, include it.
-	phaseResults = stampOutcome(opts.Recipe, opts.Phases, phaseResults)
 
 	// Gate the validator provenance before any work, for the same reason the
 	// push ref is parsed above: a bundle that must not be published should
@@ -252,6 +248,8 @@ func Emit(ctx context.Context, opts EmitOptions) (*EmitResult, error) {
 		SnapshotYAML:            snapshotYAML,
 		BOM:                     BOMInputs{Body: bomBody, CycloneDXVersion: DefaultCycloneDXVersion},
 		PhaseResults:            phaseResults,
+		Phases:                  opts.Phases,
+		Run:                     opts.Run,
 		AICRVersion:             opts.AICRVersion,
 		AICRCommit:              opts.AICRCommit,
 		ValidatorCatalogVersion: CatalogVersion(opts.Catalog),
@@ -345,62 +343,6 @@ func applyRedaction(opts EmitOptions) (*snapshotter.Snapshot, []*validator.Phase
 		Version: redact.PolicyVersion,
 		Applied: applied,
 	}
-}
-
-// checkRequestedPhases rejects a non-empty requested phase list naming a phase
-// outside AllPhases, or leaving out a phase whose report the bundle carries:
-// the signed outcome would cover other phases than the bundle does.
-func checkRequestedPhases(phases []validator.Phase, results []*validator.PhaseResult) error {
-	if len(phases) == 0 {
-		return nil
-	}
-	for _, p := range phases {
-		if !slices.Contains(AllPhases, Phase(p)) {
-			return errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("requested phase %q is not a recipe evidence phase", p))
-		}
-	}
-	for _, pr := range results {
-		if pr != nil && pr.Report != nil && !slices.Contains(phases, pr.Phase) {
-			return errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("phase %q has a report but is not a requested phase", pr.Phase))
-		}
-	}
-	return nil
-}
-
-// stampOutcome returns results with the full run's classified outcome (ADR-034)
-// set at results.environment.extra.outcome of every report. An empty phases
-// means the phases that have a report, in validator.PhaseOrder. The caller's
-// results and reports are not modified.
-func stampOutcome(rec *recipe.RecipeResult, phases []validator.Phase, results []*validator.PhaseResult) []*validator.PhaseResult {
-	reports := map[validatorv1.Phase]*ctrf.Report{}
-	for _, pr := range results {
-		if pr != nil && pr.Report != nil {
-			reports[pr.Phase] = pr.Report
-		}
-	}
-	if len(phases) == 0 {
-		phases = nil // never append into the caller's backing array
-		for _, p := range validator.PhaseOrder {
-			if _, ok := reports[p]; ok {
-				phases = append(phases, p)
-			}
-		}
-	}
-	runOutcome := validatorv1.ClassifyRun(validatorv1.ToValidationInput(rec), phases, reports)
-
-	stamped := make([]*validator.PhaseResult, len(results))
-	for i, pr := range results {
-		if pr == nil || pr.Report == nil {
-			stamped[i] = pr
-			continue
-		}
-		clone := *pr
-		clone.Report = ctrf.WithOutcome(pr.Report, runOutcome)
-		stamped[i] = &clone
-	}
-	return stamped
 }
 
 // bundledReports returns the last report in results for each phase in

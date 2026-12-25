@@ -16,6 +16,7 @@ package attestation
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -50,6 +51,13 @@ type PredicateInputs struct {
 	// Profile is nil for unprofiled recipes and set for profile-bearing
 	// ones.
 	Profile *ProfilePredicate
+
+	// Results is the run's classified outcome, from SummarizeOutcome. Nil
+	// records none of the schema 1.2.0 fields, Run's included.
+	Results *OutcomeSummary
+
+	// Run is recorded with Results.
+	Run RunSettings
 }
 
 // BuildPredicate constructs the predicate body from in. The result matches
@@ -58,6 +66,10 @@ type PredicateInputs struct {
 // then platform, then digest, for deterministic field ordering. AICRCommit
 // is lowercased and dropped unless it is a 7-40 character hex SHA, so the
 // ldflags default "unknown" is never recorded.
+//
+// With in.Results set, the predicate records the outcome fields of schema
+// 1.2.0, each phase's in that phase's in.Phases entry. A phase with no entry
+// records its outcome only in run.phases.
 func BuildPredicate(in PredicateInputs) *Predicate {
 	commit := strings.ToLower(in.AICRCommit)
 	if !catalog.IsValidCommit(commit) {
@@ -76,7 +88,7 @@ func BuildPredicate(in PredicateInputs) *Predicate {
 		}
 	}
 
-	return &Predicate{
+	pred := &Predicate{
 		SchemaVersion:           PredicateSchemaVersion,
 		AttestedAt:              in.AttestedAt.UTC().Truncate(time.Second),
 		AICRVersion:             in.AICRVersion,
@@ -91,6 +103,40 @@ func BuildPredicate(in PredicateInputs) *Predicate {
 		Manifest:                in.Manifest,
 		Redaction:               in.Redaction,
 		Profile:                 in.Profile,
+	}
+	if in.Results != nil {
+		recordOutcome(pred, in.Results, in.Run)
+	}
+	return pred
+}
+
+// recordOutcome sets pred's schema 1.2.0 fields from r and run. run.phases and
+// each recorded expected and results are copies that are never nil, so an
+// empty one still serializes, as [] or {}.
+func recordOutcome(pred *Predicate, r *OutcomeSummary, run RunSettings) {
+	vocabulary := r.ResultVocabulary
+	pred.ResultVocabulary = &vocabulary
+	phases := make([]Phase, len(r.Phases))
+	copy(phases, r.Phases)
+	pred.Run = &PredicateRun{
+		Phases:        phases,
+		FailFast:      run.FailFast,
+		FailOnError:   run.FailOnError,
+		StrictResults: run.StrictResults,
+		Withheld:      slices.Clone(r.Withheld),
+		Verdict:       r.Verdict,
+	}
+	pred.ChecklistVersion = run.ChecklistVersion
+	for p, pr := range r.PhaseResults {
+		entry, ok := pred.Phases[p]
+		if !ok {
+			continue
+		}
+		expected := append([]string{}, pr.Expected...)
+		results := make(map[string]int, len(pr.Results))
+		maps.Copy(results, pr.Results)
+		entry.State, entry.Expected, entry.Results = pr.State, &expected, &results
+		pred.Phases[p] = entry
 	}
 }
 

@@ -77,6 +77,7 @@ func buildBundle(t *testing.T, status string) string {
 	default:
 		t.Fatalf("buildBundle: unsupported status %q", status)
 	}
+	report.Results.Tests = []ctrf.TestResult{{Name: "deployment-check", Status: status}}
 	phaseResults := []*validator.PhaseResult{
 		{Phase: validator.PhaseDeployment, Status: status, Report: report, Duration: time.Second},
 	}
