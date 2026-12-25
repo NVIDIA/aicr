@@ -914,7 +914,8 @@ committed pointer file and the PR description.
    `.exit` from `aicr evidence verify --format json`. A structured `exit: 3` is **not** a verdict on
    the bundle — verification never reached one. `failureCause.class:
    transient` (OS exit code 5) means the bundle was not readable (dead mount,
-   unreachable registry); re-run the check. `failureCause.class: canceled`
+   unreachable registry) or the results recount did not finish before the
+   deadline; re-run the check. `failureCause.class: canceled`
    (OS exit code 9) means the run was deliberately aborted. In neither case
    should the contributor be asked to change anything.
 3. **Signer identity is acceptable.** Open the committed pointer file under

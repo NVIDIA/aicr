@@ -46,8 +46,9 @@ const (
 	ExitInvalid            = 2
 
 	// ExitIncomplete reports that verification never reached a verdict: the
-	// bundle was not readable (dead NFS/FUSE mount, registry timeout) or the
-	// operator aborted the run. Distinct from a bundle that was read and found
+	// bundle was not readable (dead NFS/FUSE mount, registry timeout), the
+	// results recount did not finish before the deadline, or the operator
+	// aborted the run. Distinct from a bundle that was read and found
 	// invalid — a CI gate that rejects a contribution on ExitInvalid must not
 	// fire on this, because nothing was proven about the bundle either way.
 	// FailureCause.Class separates the two reasons (transient vs canceled).
@@ -155,7 +156,7 @@ const (
 	CauseSignature         = "signature"          // signature/cert/identity verification failed
 	CauseIntegrity         = "integrity"          // manifest hash-chain mismatch
 	CauseSchema            = "schema"             // predicate parse / schema / type error
-	CauseTransient         = "transient"          // storage/transport fault — bundle not readable, NOT invalid
+	CauseTransient         = "transient"          // bundle not readable or recount past its deadline, NOT invalid
 	CauseCanceled          = "canceled"           // operator aborted the run — no verdict reached
 	CauseUnknown           = "unknown"            // unclassified
 )

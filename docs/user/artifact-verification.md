@@ -512,7 +512,8 @@ bundle is invalid, recorded validator results show failures, or, with
 [`--strict-results`](cli-reference.md#aicr-evidence-verify), the recomputed
 results fail strict results, `5` when
 verification could not complete because the bundle was not readable (a dead
-mount or an unreachable registry), and `9` when the run was aborted by the
+mount or an unreachable registry) or the results recount did not finish before
+the deadline, and `9` when the run was aborted by the
 operator. The last two are deliberately distinct process codes: nothing was
 proven about the bundle in either case, so a gate must not reject the artifact.
 Retry the `5` case; a `9` means someone stopped the run on purpose. The JSON

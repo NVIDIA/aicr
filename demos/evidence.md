@@ -230,7 +230,7 @@ Exit codes:
 
 | Surface | `0` | `2` | `5` | `9` |
 |---|---|---|---|---|
-| OS exit code | Bundle valid; every check passed. | Bundle invalid OR recorded validator results show failures. | Verification could not complete — a transient storage or registry failure (unreadable bundle, unreachable or erroring registry). `failureCause.class: transient`. | Verification was aborted by the operator (`failureCause.class: canceled`). |
+| OS exit code | Bundle valid; every check passed. | Bundle invalid OR recorded validator results show failures. | Verification could not complete — a transient storage or registry failure (unreadable bundle, unreachable or erroring registry), or the results recount did not finish before the deadline. `failureCause.class: transient`. | Verification was aborted by the operator (`failureCause.class: canceled`). |
 
 The structured output's `exit` field (`VerifyResult.Exit` in the
 library, `.exit` in JSON output) carries a four-valued code so JSON
@@ -241,7 +241,8 @@ consumers can distinguish the non-zero cases:
   (cryptographic integrity intact, informational).
 * `2` — bundle invalid (signature, integrity, or predicate failure).
 * `3` — no verdict reached: a storage or registry fault stopped the
-  check (`failureCause.class: transient`, OS exit 5) or the operator
+  check or the results recount did not finish before the deadline
+  (`failureCause.class: transient`, OS exit 5), or the operator
   aborted it (`canceled`, OS exit 9). Retry the transient case; do not
   treat either as a rejection.
 
