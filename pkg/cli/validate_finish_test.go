@@ -164,13 +164,17 @@ func TestFinishValidationEvidenceRunSettings(t *testing.T) {
 		failFast, failOnError, strictResults bool
 		cncfSubmission                       bool
 		wantChecklist                        any
-		wantErr                              bool
+		wantCode                             errors.ErrorCode // empty: no error
+		wantErr                              string           // in the error
 	}{
 		{name: "settings from the config", failFast: true, failOnError: true},
-		{name: "opposite settings", strictResults: true, wantErr: true},
 		{
-			name: "cncf submission", failOnError: true, cncfSubmission: true,
-			wantChecklist: "v1.36", wantErr: true,
+			name: "opposite settings", strictResults: true,
+			wantCode: errors.ErrCodeInternal, wantErr: "validation failed under strict results",
+		},
+		{
+			name: "cncf submission", failOnError: true, cncfSubmission: true, wantChecklist: "v1.36",
+			wantCode: errors.ErrCodeInternal, wantErr: "CNCF submission not established",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -203,8 +207,12 @@ func TestFinishValidationEvidenceRunSettings(t *testing.T) {
 			}
 			err := finishValidation(t.Context(), nil, client, rec, snap, cfg,
 				passedPhaseResults(aicr.PhaseConformance), nil)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("finishValidation() error = %v, wantErr %v", err, tt.wantErr)
+			if tt.wantCode == "" {
+				if err != nil {
+					t.Fatalf("finishValidation() error = %v, want none", err)
+				}
+			} else {
+				errorstest.WantError(t, err, tt.wantCode, tt.wantErr)
 			}
 
 			data, err := os.ReadFile(filepath.Join(evidenceDir, attestation.SummaryBundleDirName, attestation.StatementFilename))
