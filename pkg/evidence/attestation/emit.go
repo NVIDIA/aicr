@@ -22,6 +22,8 @@ import (
 	"sort"
 	"strings"
 
+	"google.golang.org/protobuf/types/known/structpb"
+
 	bundleattest "aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
@@ -406,8 +408,15 @@ func signAndPush(ctx context.Context, bundle *Bundle, opts signPushOptions) (emi
 	if opts.Push == "" {
 		return emitOutcome{}, nil
 	}
+	// Resolved before the push so a predicate that cannot be signed leaves
+	// nothing in the registry.
+	var predicate *structpb.Struct
 	if !opts.NoSign {
 		if err := validateEvidenceSigningMode(opts.OIDCResolve); err != nil {
+			return emitOutcome{}, err
+		}
+		var err error
+		if predicate, err = bundlePredicateStruct(bundle); err != nil {
 			return emitOutcome{}, err
 		}
 	}
@@ -445,11 +454,11 @@ func signAndPush(ctx context.Context, bundle *Bundle, opts signPushOptions) (emi
 	}
 
 	artifactDigestHex := strings.TrimPrefix(summary.Digest, "sha256:")
-	artifactStmt, err := BuildArtifactStatement(
+	artifactStmt, err := BuildArtifactStatementFromStruct(
 		oci.TrimScheme(summary.Reference),
 		artifactDigestHex,
 		bundle.PredicateType,
-		bundle.Predicate,
+		predicate,
 	)
 	if err != nil {
 		return emitOutcome{}, err

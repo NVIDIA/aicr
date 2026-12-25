@@ -15,6 +15,7 @@
 package attestation
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -23,6 +24,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 func TestBuildPredicate_FillsConstantFields(t *testing.T) {
@@ -539,5 +543,74 @@ func TestLegacyPredicateRoundTrip(t *testing.T) {
 	}
 	if got := schema120Keys(t, body); len(got) != 0 {
 		t.Errorf("re-encoded legacy predicate carries 1.2.0 keys %v", got)
+	}
+}
+
+func TestBundlePredicateStructPreservesUnknownFields(t *testing.T) {
+	bundle, _, err := loadOnDiskBundle(context.Background(), emitBundleWithFutureField(t))
+	if err != nil {
+		t.Fatalf("loadOnDiskBundle: %v", err)
+	}
+	pred, err := bundlePredicateStruct(bundle)
+	if err != nil {
+		t.Fatalf("bundlePredicateStruct: %v", err)
+	}
+	stmt, err := BuildArtifactStatementFromStruct("ghcr.io/example/aicr-evidence",
+		strings.Repeat("a", 64), bundle.PredicateType, pred)
+	if err != nil {
+		t.Fatalf("BuildArtifactStatementFromStruct: %v", err)
+	}
+	if !strings.Contains(string(stmt), "futureField") {
+		t.Errorf("artifact statement dropped futureField: %s", stmt)
+	}
+}
+
+func TestBundlePredicateStruct(t *testing.T) {
+	built := &Predicate{SchemaVersion: PredicateSchemaVersion}
+	tests := []struct {
+		name     string
+		bundle   *Bundle
+		wantCode errors.ErrorCode
+	}{
+		{name: "no statement falls back to the predicate", bundle: &Bundle{Predicate: built}},
+		{name: "statement top-level unknown field", bundle: &Bundle{
+			StatementJSON: []byte(`{"future":1,"predicate":{"schemaVersion":"1.2.0"}}`)}},
+		{name: "nil bundle", wantCode: errors.ErrCodeInvalidRequest},
+		{name: "neither statement nor predicate", bundle: &Bundle{}, wantCode: errors.ErrCodeInvalidRequest},
+		{name: "malformed statement", bundle: &Bundle{StatementJSON: []byte("nope"), Predicate: built},
+			wantCode: errors.ErrCodeInvalidRequest},
+		{name: "statement without predicate", bundle: &Bundle{StatementJSON: []byte("{}"), Predicate: built},
+			wantCode: errors.ErrCodeInvalidRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := bundlePredicateStruct(tt.bundle)
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				return
+			}
+			if err != nil {
+				t.Fatalf("bundlePredicateStruct: %v", err)
+			}
+			if v := got.GetFields()["schemaVersion"].GetStringValue(); v != PredicateSchemaVersion {
+				t.Errorf("schemaVersion = %q, want %q", v, PredicateSchemaVersion)
+			}
+		})
+	}
+}
+
+func TestBuildPredicateCopiesRunSettings(t *testing.T) {
+	failFast, failOnError, strict := true, true, true
+	pred := BuildPredicate(PredicateInputs{
+		Results: &OutcomeSummary{},
+		Run:     RunSettings{FailFast: &failFast, FailOnError: &failOnError, StrictResults: &strict},
+	})
+	failFast, failOnError, strict = false, false, false
+	for key, got := range map[string]*bool{
+		"failFast": pred.Run.FailFast, "failOnError": pred.Run.FailOnError, "strictResults": pred.Run.StrictResults,
+	} {
+		if got == nil || !*got {
+			t.Errorf("run.%s changed with the caller's value: %v", key, got)
+		}
 	}
 }

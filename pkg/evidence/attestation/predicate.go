@@ -68,8 +68,8 @@ type PredicateInputs struct {
 // ldflags default "unknown" is never recorded.
 //
 // With in.Results set, the predicate records the outcome fields of schema
-// 1.2.0, each phase's in that phase's in.Phases entry. A phase with no entry
-// records its outcome only in run.phases.
+// 1.2.0. A phase's state, expected checks and result counts are added to its
+// in.Phases entry, so a phase without an entry is named only in run.phases.
 func BuildPredicate(in PredicateInputs) *Predicate {
 	commit := strings.ToLower(in.AICRCommit)
 	if !catalog.IsValidCommit(commit) {
@@ -110,9 +110,10 @@ func BuildPredicate(in PredicateInputs) *Predicate {
 	return pred
 }
 
-// recordOutcome sets pred's schema 1.2.0 fields from r and run. run.phases and
-// each recorded expected and results are copies that are never nil, so an
-// empty one still serializes, as [] or {}.
+// recordOutcome sets pred's schema 1.2.0 fields from r and run, copying every
+// value so pred shares no memory with them. run.phases and each recorded
+// expected and results are never nil, so an empty one still serializes, as []
+// or {}.
 func recordOutcome(pred *Predicate, r *OutcomeSummary, run RunSettings) {
 	vocabulary := r.ResultVocabulary
 	pred.ResultVocabulary = &vocabulary
@@ -120,9 +121,9 @@ func recordOutcome(pred *Predicate, r *OutcomeSummary, run RunSettings) {
 	copy(phases, r.Phases)
 	pred.Run = &PredicateRun{
 		Phases:        phases,
-		FailFast:      run.FailFast,
-		FailOnError:   run.FailOnError,
-		StrictResults: run.StrictResults,
+		FailFast:      cloneBool(run.FailFast),
+		FailOnError:   cloneBool(run.FailOnError),
+		StrictResults: cloneBool(run.StrictResults),
 		Withheld:      slices.Clone(r.Withheld),
 		Verdict:       r.Verdict,
 	}
@@ -138,6 +139,13 @@ func recordOutcome(pred *Predicate, r *OutcomeSummary, run RunSettings) {
 		entry.State, entry.Expected, entry.Results = pr.State, &expected, &results
 		pred.Phases[p] = entry
 	}
+}
+
+func cloneBool(b *bool) *bool {
+	if b == nil {
+		return nil
+	}
+	return new(*b)
 }
 
 // StatementPredicateType returns the predicate type for newly produced
@@ -271,6 +279,20 @@ func BuildStatement(recipeName, recipeSubjectDigest string, pred *Predicate) ([]
 // SubjectDigestForType then recomputes under V4 canonicalization and
 // rejects as a mismatch.
 func BuildArtifactStatement(ociRef, artifactDigest, predicateType string, pred *Predicate) ([]byte, error) {
+	if pred == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "predicate is required")
+	}
+	predicate, err := predicateAsStruct(pred)
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to convert predicate to struct", err)
+	}
+	return BuildArtifactStatementFromStruct(ociRef, artifactDigest, predicateType, predicate)
+}
+
+// BuildArtifactStatementFromStruct is BuildArtifactStatement for a predicate
+// that is already in struct form. pred is embedded as it is, so fields this
+// binary does not know are kept; an empty predicateType means PredicateTypeV4.
+func BuildArtifactStatementFromStruct(ociRef, artifactDigest, predicateType string, pred *structpb.Struct) ([]byte, error) {
 	if ociRef == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "OCI reference is required")
 	}
@@ -283,20 +305,23 @@ func BuildArtifactStatement(ociRef, artifactDigest, predicateType string, pred *
 	if pred == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "predicate is required")
 	}
-	if pred.Recipe.Name == "" || pred.Recipe.Digest == "" {
+	body, err := pred.MarshalJSON()
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to marshal predicate", err)
+	}
+	var known Predicate
+	if err = json.Unmarshal(body, &known); err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "predicate does not match the recipe-evidence shape", err)
+	}
+	if known.Recipe.Name == "" || known.Recipe.Digest == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "predicate.recipe.{name,digest} must be populated for artifact-subject statement")
 	}
 	if predicateType == "" {
-		predicateType = StatementPredicateType(pred)
+		predicateType = StatementPredicateType(&known)
 	}
 	// Producer-side coherence — same rationale as BuildStatement.
-	if err := ValidatePredicateTypeCoherence(predicateType, pred); err != nil {
+	if err = ValidatePredicateTypeCoherence(predicateType, &known); err != nil {
 		return nil, err
-	}
-
-	predicate, err := predicateAsStruct(pred)
-	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to convert predicate to struct", err)
 	}
 
 	stmt := &intoto.Statement{
@@ -308,7 +333,7 @@ func BuildArtifactStatement(ociRef, artifactDigest, predicateType string, pred *
 			},
 		},
 		PredicateType: predicateType,
-		Predicate:     predicate,
+		Predicate:     pred,
 	}
 	if vErr := stmt.Validate(); vErr != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "in-toto artifact statement failed validation", vErr)
@@ -335,4 +360,29 @@ func predicateAsStruct(pred *Predicate) (*structpb.Struct, error) {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "predicate is not valid struct JSON", err)
 	}
 	return s, nil
+}
+
+// bundlePredicateStruct returns the predicate inside b.StatementJSON verbatim,
+// so re-signing a bundle keeps fields a newer binary wrote. Without a
+// statement it converts b.Predicate.
+func bundlePredicateStruct(b *Bundle) (*structpb.Struct, error) {
+	if b == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "bundle is required")
+	}
+	if len(b.StatementJSON) == 0 {
+		if b.Predicate == nil {
+			return nil, errors.New(errors.ErrCodeInvalidRequest, "predicate is required")
+		}
+		return predicateAsStruct(b.Predicate)
+	}
+	// DiscardUnknown applies to the Statement envelope only; a Struct keeps
+	// every predicate key.
+	var stmt intoto.Statement
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(b.StatementJSON, &stmt); err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "statement is not a valid in-toto Statement", err)
+	}
+	if stmt.GetPredicate() == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "statement has no predicate")
+	}
+	return stmt.GetPredicate(), nil
 }
