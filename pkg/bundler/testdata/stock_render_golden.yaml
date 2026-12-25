@@ -5063,13 +5063,13 @@ h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   016-nvsentinel-mongodb/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvsentinel-mongodb/install.sh: f156bf542695944ccaa6e93be71410a1f935503f785d8b2fc45aea685bc78f62
   016-nvsentinel-mongodb/upstream.env: e503503ed4f2f805e628cfe1d1e83ede9bbfd138f3b638681573bd690d7b4af5
-  016-nvsentinel-mongodb/values.yaml: f8e320ecb766165cdc69209f9875cd274fddbace6b7ed73230f210c4ff80477f
+  016-nvsentinel-mongodb/values.yaml: 84699890e291e9fdce34b6da8ad579a3f18d0299be5d2267df3195022c78f9b5
   017-nvsentinel-mongodb-post/Chart.yaml: 79792bbe1b4028f34077e9ee2b992e9f25339c46ccdb36f11e02c27fca1de229
   017-nvsentinel-mongodb-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nvsentinel-mongodb-post/install.sh: d6007832a65c629901c04cc4e0098ac37122ca520280b418036a5f4888f6db45
   017-nvsentinel-mongodb-post/templates/client-certificate.yaml: 9262bfd83508a30382c87d07871b0744e43bbd37bd34e0f9666ff47f312912d9
   017-nvsentinel-mongodb-post/templates/connection.yaml: 4797542712c21ab2b8da3d786bd063d29bc1bcc3653b03ad484051a1253ac7a9
-  017-nvsentinel-mongodb-post/values.yaml: f8e320ecb766165cdc69209f9875cd274fddbace6b7ed73230f210c4ff80477f
+  017-nvsentinel-mongodb-post/values.yaml: 84699890e291e9fdce34b6da8ad579a3f18d0299be5d2267df3195022c78f9b5
   018-slinky-drainer-crds/Chart.yaml: 69af9ba1e9687c19a73ad71a0ac1bce5fb07ba922e8ef835208d56ec8d3b8057
   018-slinky-drainer-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-slinky-drainer-crds/install.sh: c6a565b0f97fe311726f0575e05a9e27d29f86150ea77f9512cba43ac4f6d34c
@@ -5106,7 +5106,7 @@ h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   README.md: 34f02a57ce3823c66dbb7e59192eab667bf82209ca85786ff14e165696843911
   UPGRADING.md: 2e5858920ec84d1bbbc50a731ed601ea2688bdf5ef36be05299f16ecf69ed6ed
   bundle-info.yaml: c5d53f057f7fd35175add3a9abb1e47350ead344eaa51d47d6e8c083483c9b86
-  checksums.txt: 31481fa7444b53be49eb761076bf24cc7d4952e71c219a355e799ebd650b48c8
+  checksums.txt: 6bad45d50df4fe792c533eb187af5ddf24e02dc47bbf291477c3489f619d1ae6
   data/overlays/stock-render-opt-in.yaml: 328e7217055d4c00c950d690a1579830a95456e9953214a1ec0803416edaaaf3
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 0a7fe8630a0129483191f3c925301927e5ba663475dd5e86f74baa3e3ceb1151
