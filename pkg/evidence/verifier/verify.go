@@ -108,6 +108,13 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 	r.Predicate = pred
 	r.PredicateType = predType
 	r.RecipeName = pred.Recipe.Name
+	full, serr := checkPredicateSchema(pred)
+	if serr != nil {
+		record(r, stepPredicate, StepFailed, serr.Error(), nil)
+		recordFailure(r, stepPredicate, serr)
+		return r, nil
+	}
+	_ = full // The results recount (ADR-034 step 5) applies only when full.
 	// Early pointer-to-predicate name check (fast fail with clear step
 	// attribution). The AUTHORITATIVE identity binding — including the
 	// profile claim, which suffix rules alone cannot secure against

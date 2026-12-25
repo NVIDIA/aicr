@@ -136,6 +136,11 @@ func TestVerify_PredicateWithoutOtherStillVerifies(t *testing.T) {
 		t.Fatalf("schemaVersion = %v, want %s", got, attestation.PredicateSchemaVersion)
 	}
 	stmt.Predicate["schemaVersion"] = "1.0.0"
+	delete(stmt.Predicate, "resultVocabulary")
+	delete(stmt.Predicate, "run")
+	delete(phase, "state")
+	delete(phase, "expected")
+	delete(phase, "results")
 	legacy, err := json.Marshal(stmt)
 	if err != nil {
 		t.Fatal(err)
