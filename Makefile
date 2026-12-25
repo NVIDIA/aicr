@@ -80,6 +80,14 @@ info: ## Prints the current project info
 tools-check: ## Verifies required tools are installed and shows version comparison
 	@bash tools/check-tools
 
+.PHONY: tools-check-windows
+tools-check-windows: ## Verifies the native Windows/PowerShell development prerequisites
+	@pwsh -NoProfile -ExecutionPolicy Bypass -File tools/check-tools.ps1
+
+.PHONY: test-windows-tools
+test-windows-tools: ## Runs focused Pester tests for native Windows setup scripts
+	@powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Import-Module Pester -ErrorAction Stop; Invoke-Pester -Path tools/tests/windows -EnableExit"
+
 .PHONY: tools-setup
 tools-setup: ## Setup development environment (installs all required tools). Use AUTO_MODE=true to skip prompts
 	@echo "Setting up development environment..."

@@ -217,6 +217,74 @@ access, and a passing local qualification does not replace those CI/UAT lanes.
 
 This table is a summary — run `make tools-check` for the full pinned set.
 
+### Windows Setup
+
+The repository's setup and qualification path is Linux-oriented: `make`, Bash,
+`tools/setup-tools`, and several test and cluster tools expect an Ubuntu-style
+environment. The recommended Windows workflow is WSL 2:
+
+1. Install WSL 2 and Ubuntu:
+
+```powershell
+wsl --install -d Ubuntu
+```
+
+2. Clone the repository inside WSL, for example under `~/src/aicr`, rather than
+   cloning it under `C:\` and invoking Linux binaries against the Windows
+   filesystem.
+3. Enter the clone and run the normal Linux setup:
+
+```bash
+make tools-setup
+make tools-check
+make test
+make qualify
+```
+
+Docker Desktop should use the WSL 2 backend and expose Docker to the Ubuntu
+distribution. Native Windows Docker Desktop does not make Bash and Make-based
+project scripts directly equivalent to Linux.
+
+An alternative is VS Code Dev Containers. From Windows, open the repository and
+select **Dev Containers: Reopen in Container**. This uses the existing
+[.devcontainer/devcontainer.json](.devcontainer/devcontainer.json), installs
+the pinned toolchain, and exposes Docker-in-Docker to the development container.
+
+For a native PowerShell prerequisite report:
+
+```powershell
+.\tools\check-tools.ps1
+```
+
+The check reports the pinned Go version and Docker daemon, plus the presence or
+version of Git, Make, yq, golangci-lint, kind, kubectl, and Helm. It is a
+diagnostic, not a replacement for `tools/setup-tools`. Optional prerequisites
+can be bootstrapped with:
+
+```powershell
+# Installs Git, Go, yq, and Docker Desktop with winget
+.\tools\setup-windows.ps1 -Install
+
+# Diagnose only
+.\tools\setup-windows.ps1
+```
+
+The native PowerShell check can be run through Make after installing `pwsh`:
+
+```powershell
+make tools-check-windows
+```
+
+The native Windows setup scripts have focused Pester tests:
+
+```powershell
+make test-windows-tools
+```
+
+Run `make test`, `make lint`, `make build`, and `make qualify` in WSL 2 or the
+Dev Container. A passing native PowerShell check does not establish that these
+Linux Make targets are available on the Windows host.
+
 ### Linux-Specific Setup
 
 On Ubuntu 24.04+ and other systems using PEP 668, system-wide pip installs are blocked. Use `pipx` for yamllint:
