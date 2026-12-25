@@ -126,8 +126,7 @@ func transientHint(step int, err error) string {
 		stderrors.Is(err, errors.New(errors.ErrCodeTimeout, ""))) {
 
 		return "the results recount did not finish before the deadline — this is not a verdict on the " +
-			"bundle's contents; retry with a longer timeout (SDK: EvidenceVerifyOptions.Timeout; " +
-			"nil keeps defaults.VerifyOperationTimeout)"
+			"bundle's contents; retry. SDK callers can raise EvidenceVerifyOptions.Timeout"
 	}
 	return "the bundle could not be read (storage or registry fault) — this is not a verdict on its contents; retry"
 }

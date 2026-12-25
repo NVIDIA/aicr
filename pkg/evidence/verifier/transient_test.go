@@ -245,8 +245,7 @@ func TestClassifyRegistryError_ServerFaultsAreNotVerdicts(t *testing.T) {
 func TestClassifyFailureRecountDeadlineHint(t *testing.T) {
 	const readHint = "the bundle could not be read (storage or registry fault) — this is not a verdict on its contents; retry"
 	const recountHint = "the results recount did not finish before the deadline — this is not a verdict on the " +
-		"bundle's contents; retry with a longer timeout (SDK: EvidenceVerifyOptions.Timeout; " +
-		"nil keeps defaults.VerifyOperationTimeout)"
+		"bundle's contents; retry. SDK callers can raise EvidenceVerifyOptions.Timeout"
 	tests := []struct {
 		name      string
 		step      int
