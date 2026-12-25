@@ -16,6 +16,7 @@ package verifier
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/Masterminds/semver/v3"
@@ -61,17 +62,39 @@ func checkPredicateSchema(pred *attestation.Predicate) (full bool, err error) {
 }
 
 // checkNoOutcome rejects a predicate that carries schema 1.2.0 fields under an
-// older schemaVersion, which would let the recount be skipped.
+// older schemaVersion, which would let the recount be skipped. The error names
+// the first such field.
 func checkNoOutcome(pred *attestation.Predicate) error {
-	carries := pred.ResultVocabulary != nil || pred.Run != nil || pred.ChecklistVersion != ""
-	for _, s := range pred.Phases {
-		carries = carries || s.State != "" || s.Expected != nil || s.Results != nil
-	}
-	if carries {
-		return errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("predicate schemaVersion %s carries fields added in 1.2.0", pred.SchemaVersion))
+	if field := firstOutcomeField(pred); field != "" {
+		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"predicate schemaVersion %s carries %s, a field added in 1.2.0", pred.SchemaVersion, field))
 	}
 	return nil
+}
+
+// firstOutcomeField returns the path of the first schema 1.2.0 field pred
+// carries, top-level fields first and then phases in name order, or "" when it
+// carries none.
+func firstOutcomeField(pred *attestation.Predicate) string {
+	switch {
+	case pred.ResultVocabulary != nil:
+		return "resultVocabulary"
+	case pred.Run != nil:
+		return "run"
+	case pred.ChecklistVersion != "":
+		return "checklistVersion"
+	}
+	for _, p := range slices.Sorted(maps.Keys(pred.Phases)) {
+		switch s := pred.Phases[p]; {
+		case s.State != "":
+			return phaseField(p, "state")
+		case s.Expected != nil:
+			return phaseField(p, "expected")
+		case s.Results != nil:
+			return phaseField(p, "results")
+		}
+	}
+	return ""
 }
 
 // checkOutcome requires the fields schema 1.2.0 added.

@@ -15,6 +15,7 @@
 package verifier
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -22,7 +23,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/baselinetest"
@@ -478,7 +482,7 @@ func TestRecountLegacy(t *testing.T) {
 	tests := []struct {
 		name        string
 		tamper      func(*testing.T, string)
-		wantRows    int
+		wantKey     string // of the single row
 		wantOutcome bool
 	}{
 		{
@@ -490,7 +494,7 @@ func TestRecountLegacy(t *testing.T) {
 					p.Phases[attestation.PhaseDeployment] = s
 				})
 			},
-			wantRows:    1,
+			wantKey:     "phases.deployment.passed",
 			wantOutcome: true,
 		},
 		{
@@ -498,7 +502,7 @@ func TestRecountLegacy(t *testing.T) {
 			tamper: func(t *testing.T, dir string) {
 				rewriteBundleFile(t, dir, attestation.CTRFRelPath(attestation.PhaseDeployment), []byte("not json"))
 			},
-			wantRows: 1,
+			wantKey: attestation.CTRFRelPath(attestation.PhaseDeployment),
 		},
 	}
 	for _, tt := range tests {
@@ -507,14 +511,132 @@ func TestRecountLegacy(t *testing.T) {
 			tt.tamper(t, dir)
 			result := verifyBundle(t, dir)
 			step := wantRecountStep(t, result, StepInformational)
-			if len(step.SubRows) != tt.wantRows {
-				t.Errorf("rows = %+v, want %d", step.SubRows, tt.wantRows)
+			if len(step.SubRows) != 1 || step.SubRows[0].Key != tt.wantKey {
+				t.Errorf("rows = %+v, want one keyed %q", step.SubRows, tt.wantKey)
 			}
 			if (result.Outcome != nil) != tt.wantOutcome {
 				t.Errorf("Outcome = %+v, want present %v", result.Outcome, tt.wantOutcome)
 			}
 			if result.Exit != legacyExits["all-pass"] || result.FailureCause != nil {
 				t.Errorf("Exit = %d, FailureCause = %+v, want %d and nil", result.Exit, result.FailureCause, legacyExits["all-pass"])
+			}
+		})
+	}
+}
+
+// TestRecountLegacyIgnoresStampedOutcome strips the outcome the frozen 1.1.0
+// fixtures carry in their reports, which real evidence from before schema 1.2.0
+// never had, and pins that the recount reaches the same result without it.
+func TestRecountLegacyIgnoresStampedOutcome(t *testing.T) {
+	for scenario, wantExit := range legacyExits {
+		t.Run(scenario, func(t *testing.T) {
+			stamped := verifyBundle(t, legacyBundle(t, scenario))
+			dir := legacyBundle(t, scenario)
+			for phase := range stampedOutcomes(t, dir, stamped.Predicate) {
+				editReport(t, dir, phase, func(r *ctrf.Report) { r.Results.Environment.Extra.Outcome = nil })
+			}
+
+			result := verifyBundle(t, dir)
+			wantRecountStep(t, result, StepPassed)
+			if result.Exit != wantExit || result.FailureCause != nil {
+				t.Errorf("Exit = %d, FailureCause = %+v, want %d and nil", result.Exit, result.FailureCause, wantExit)
+			}
+			if result.Outcome == nil {
+				t.Fatal("Outcome is nil")
+			}
+			if !reflect.DeepEqual(result.Outcome, stamped.Outcome) {
+				t.Errorf("Outcome = %+v, want %+v, the outcome recounted with the stamp", result.Outcome, stamped.Outcome)
+			}
+			for phase := range result.Predicate.Phases {
+				data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(attestation.CTRFRelPath(phase))))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(data), `"outcome"`) {
+					t.Errorf("%s still carries a stamped outcome", phase)
+				}
+			}
+		})
+	}
+}
+
+// TestRecountContextEnded pins that a recount the context ends reaches no
+// verdict: verdict 3, class canceled or transient, and no strict findings,
+// for evidence the recount would otherwise pass.
+func TestRecountContextEnded(t *testing.T) {
+	canceled := func(t *testing.T) context.Context {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		return ctx
+	}
+	expired := func(t *testing.T) context.Context {
+		ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		t.Cleanup(cancel)
+		return ctx
+	}
+	tests := []struct {
+		name      string
+		bundle    func(*testing.T) string
+		ctx       func(*testing.T) context.Context
+		wantCode  errors.ErrorCode
+		wantClass string
+	}{
+		{"1.2.0 canceled", emitted("all-pass"), canceled, errors.ErrCodeCanceled, CauseCanceled},
+		{"1.2.0 deadline", emitted("all-pass"), expired, errors.ErrCodeTimeout, CauseTransient},
+		{"1.1.0 canceled", func(t *testing.T) string { return legacyBundle(t, "all-pass") }, canceled,
+			errors.ErrCodeCanceled, CauseCanceled},
+		{"1.1.0 deadline", func(t *testing.T) string { return legacyBundle(t, "all-pass") }, expired,
+			errors.ErrCodeTimeout, CauseTransient},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mat := &MaterializedBundle{BundleDir: tt.bundle(t)}
+			pred, _, err := loadUnsignedPredicate(t.Context(), mat)
+			if err != nil {
+				t.Fatal(err)
+			}
+			full, err := checkPredicateSchema(pred)
+			if err != nil {
+				t.Fatal(err)
+			}
+			recipeYAML, _, err := checkInventoryCaptureRecipe(t.Context(), mat, pred.Manifest.Digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reports, _, err := checkPhaseDigestsCapture(t.Context(), mat, pred)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if o, rows, rerr := recount(t.Context(), pred, full, recipeYAML, reports); rerr != nil || o == nil || len(rows) != 0 {
+				t.Fatalf("live recount = (%+v, %+v, %v), want an outcome and no rows or error", o, rows, rerr)
+			}
+
+			ctx := tt.ctx(t)
+			o, rows, err := recount(ctx, pred, full, recipeYAML, reports)
+			errorstest.WantReportedCode(t, err, tt.wantCode)
+			if o != nil || rows != nil {
+				t.Errorf("outcome = %+v, rows = %+v, want neither", o, rows)
+			}
+
+			r := &VerifyResult{StrictResults: true}
+			if stepRecountCheck(ctx, r, pred, full, recipeYAML, reports) {
+				t.Error("stepRecountCheck reported a completed recount")
+			}
+			wantRecountStep(t, r, StepFailed)
+			if r.Exit != ExitIncomplete {
+				t.Errorf("Exit = %d, want %d", r.Exit, ExitIncomplete)
+			}
+			if r.FailureCause == nil || r.FailureCause.Class != tt.wantClass {
+				t.Errorf("FailureCause = %+v, want class %s", r.FailureCause, tt.wantClass)
+			}
+			if r.Outcome != nil || r.StrictFindings != nil {
+				t.Errorf("Outcome = %+v, StrictFindings = %q, want neither", r.Outcome, r.StrictFindings)
+			}
+			md := RenderMarkdown(r)
+			for _, want := range []string{"Not evaluated: the results recount did not complete.", "(exit 3)"} {
+				if !strings.Contains(md, want) {
+					t.Errorf("missing %q in:\n%s", want, md)
+				}
 			}
 		})
 	}
@@ -579,7 +701,7 @@ func TestRecountUndecodableInputs(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			o, rows, err := recount(tt.pred, tt.full, tt.recipeYAML, tt.reports)
+			o, rows, err := recount(t.Context(), tt.pred, tt.full, tt.recipeYAML, tt.reports)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("err = %v, want error %v", err, tt.wantErr)
 			}
@@ -607,7 +729,7 @@ func TestRecountOtherFromSchema110(t *testing.T) {
 		t.Run(tt.version, func(t *testing.T) {
 			pred := &attestation.Predicate{SchemaVersion: tt.version,
 				Phases: map[attestation.Phase]attestation.PhaseSummary{attestation.PhaseDeployment: {}}}
-			o, rows, err := recount(pred, false, recipeYAML,
+			o, rows, err := recount(t.Context(), pred, false, recipeYAML,
 				map[attestation.Phase][]byte{attestation.PhaseDeployment: report})
 			if err != nil || o == nil {
 				t.Fatalf("outcome = %+v, err = %v, want an outcome and no error", o, err)

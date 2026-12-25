@@ -16,6 +16,7 @@ package verifier
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -52,14 +53,21 @@ var otherSchemaVersion = semver.MustParse("1.1.0")
 // Without full, the requested phases are the predicate's phases keys in
 // AllPhases order and only the status counts are compared, other from schema
 // 1.1.0 on. rows are then warnings and err is nil.
+//
+// When ctx ends first, recount returns only err, from errors.WrapCtxErr: no
+// verdict on the evidence was reached.
 func recount(
+	ctx context.Context,
 	pred *attestation.Predicate,
 	full bool,
 	recipeYAML []byte,
 	reports map[attestation.Phase][]byte,
 ) (o *ctrf.Outcome, rows []KV, err error) {
 
-	o, rows = recountRows(pred, full, recipeYAML, reports)
+	o, rows, err = recountRows(ctx, pred, full, recipeYAML, reports)
+	if err != nil {
+		return nil, nil, err
+	}
 	if !full || len(rows) == 0 {
 		return o, rows, nil
 	}
@@ -68,19 +76,25 @@ func recount(
 			strconv.Itoa(len(rows))+" place(s)")
 }
 
+// recountRows returns the recomputed outcome and the rows naming each
+// disagreement. err is non-nil only when ctx ended.
 func recountRows(
+	ctx context.Context,
 	pred *attestation.Predicate,
 	full bool,
 	recipeYAML []byte,
 	reports map[attestation.Phase][]byte,
-) (*ctrf.Outcome, []KV) {
+) (*ctrf.Outcome, []KV, error) {
 
+	if err := recountCtxErr(ctx); err != nil {
+		return nil, nil, err
+	}
 	if full && pred.Run == nil {
-		return nil, []KV{{Key: "run", Value: "missing"}}
+		return nil, []KV{{Key: "run", Value: "missing"}}, nil
 	}
 	rec, err := recipe.DecodeRecipeResult(recipeYAML, serializer.FormatYAML)
 	if err != nil {
-		return nil, []KV{{Key: attestation.RecipeFilename, Value: "recipe could not be decoded: " + err.Error()}}
+		return nil, []KV{{Key: attestation.RecipeFilename, Value: "recipe could not be decoded: " + err.Error()}}, nil
 	}
 	phases := requestedPhases(pred, full)
 
@@ -88,15 +102,21 @@ func recountRows(
 	if full {
 		rows = phaseSetMismatches(pred)
 	}
-	parsed, parseRows := parseReports(pred, phases, reports)
+	parsed, parseRows, err := parseReports(ctx, pred, phases, reports)
+	if err != nil {
+		return nil, nil, err
+	}
 	rows = append(rows, parseRows...)
 	if len(parseRows) > 0 {
-		return nil, rows
+		return nil, rows, nil
 	}
 
 	requested := make([]validatorv1.Phase, len(phases))
 	for i, p := range phases {
 		requested[i] = validatorv1.Phase(p)
+	}
+	if err = recountCtxErr(ctx); err != nil {
+		return nil, nil, err
 	}
 	o := validatorv1.ClassifyRun(validatorv1.ToValidationInput(rec), requested, parsed)
 
@@ -104,7 +124,16 @@ func recountRows(
 	if full {
 		rows = append(rows, outcomeMismatches(pred, o, phases, parsed)...)
 	}
-	return o, rows
+	return o, rows, nil
+}
+
+// recountCtxErr returns an error when ctx has ended: ErrCodeCanceled when it
+// was canceled, ErrCodeTimeout otherwise.
+func recountCtxErr(ctx context.Context) error {
+	if ctx.Err() == nil {
+		return nil
+	}
+	return errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "results recount did not complete")
 }
 
 // requestedPhases returns the phases the run requested, in run order: the
@@ -141,16 +170,20 @@ func phaseSetMismatches(pred *attestation.Predicate) []KV {
 
 // parseReports decodes the report of each requested phase the predicate has an
 // entry for. A requested phase with no entry never reported, so it is absent
-// from the result.
+// from the result. err is non-nil only when ctx ended.
 func parseReports(
+	ctx context.Context,
 	pred *attestation.Predicate,
 	phases []attestation.Phase,
 	reports map[attestation.Phase][]byte,
-) (map[validatorv1.Phase]*ctrf.Report, []KV) {
+) (map[validatorv1.Phase]*ctrf.Report, []KV, error) {
 
 	parsed := make(map[validatorv1.Phase]*ctrf.Report, len(phases))
 	var rows []KV
 	for _, p := range phases {
+		if err := recountCtxErr(ctx); err != nil {
+			return nil, nil, err
+		}
 		if _, ok := pred.Phases[p]; !ok {
 			continue
 		}
@@ -167,7 +200,7 @@ func parseReports(
 		}
 		parsed[validatorv1.Phase(p)] = &report
 	}
-	return parsed, rows
+	return parsed, rows, nil
 }
 
 // countMismatches compares each requested phase's signed status counts with

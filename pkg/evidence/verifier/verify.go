@@ -179,8 +179,9 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 	// Step 5 — results recount (ADR-034). Recomputes each check's result
 	// word, each phase state and the verdict from the verified bytes.
 	if inventoryPassed {
-		stepRecountCheck(r, pred, full, recipeYAML, reports)
-		r.StrictFindings = strictFindings(r.Outcome)
+		if stepRecountCheck(ctx, r, pred, full, recipeYAML, reports) {
+			r.StrictFindings = strictFindings(r.Outcome)
+		}
 	} else {
 		record(r, stepRecount, StepSkipped, "not run: the manifest hash check did not pass", nil)
 	}
@@ -267,16 +268,23 @@ func stepSignatureCheck(ctx context.Context, r *VerifyResult, mat *MaterializedB
 // stepRecountCheck runs step 5, sets r.Outcome to the recomputed outcome and
 // records the step row. Schema 1.2.0 evidence that disagrees with the recount
 // fails as an integrity failure; older evidence only reports its
-// disagreements.
+// disagreements. completed is false when ctx ended before the recount
+// finished, which records a failure that reaches no verdict.
 func stepRecountCheck(
+	ctx context.Context,
 	r *VerifyResult,
 	pred *attestation.Predicate,
 	full bool,
 	recipeYAML []byte,
 	reports map[attestation.Phase][]byte,
-) {
+) (completed bool) {
 
-	o, rows, err := recount(pred, full, recipeYAML, reports)
+	o, rows, err := recount(ctx, pred, full, recipeYAML, reports)
+	if stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded) {
+		record(r, stepRecount, StepFailed, err.Error(), nil)
+		recordFailure(r, stepRecount, err)
+		return false
+	}
 	r.Outcome = o
 	switch {
 	case err != nil:
@@ -293,6 +301,7 @@ func stepRecountCheck(
 		record(r, stepRecount, StepPassed,
 			"status counts match the bundled reports; schema "+pred.SchemaVersion+" signs no outcome to compare", nil)
 	}
+	return true
 }
 
 // strictFindings renders the strict results rule's findings for o. An outcome

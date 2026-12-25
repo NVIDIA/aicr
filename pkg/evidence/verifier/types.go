@@ -207,13 +207,15 @@ type VerifyResult struct {
 
 	// Outcome is the run's classified outcome, recomputed by the results
 	// recount from the bundled recipe and phase reports, for evidence of any
-	// predicate schema version. Nil when the recount did not run, or the
-	// recipe or a report could not be decoded.
+	// predicate schema version. Nil when the recount did not run or did not
+	// complete, or the recipe or a report could not be decoded.
 	Outcome *ctrf.Outcome `json:"outcome,omitempty" yaml:"outcome,omitempty"`
 
-	// StrictFindings lists what fails strict results in Outcome, one entry
-	// per requested phase, or the reason there is no outcome to judge. Empty
-	// when the results pass or the recount did not run.
+	// StrictFindings lists what fails strict results in Outcome: one entry
+	// per failing requested phase, "run: skipped (no phases requested)" when
+	// the run requested none, or "outcome could not be recomputed" when there
+	// is no outcome to judge. Empty when the results pass, or the recount did
+	// not run or did not complete.
 	StrictFindings []string `json:"strictFindings,omitempty" yaml:"strictFindings,omitempty"`
 
 	// StrictResults records that VerifyOptions.StrictResults was set.

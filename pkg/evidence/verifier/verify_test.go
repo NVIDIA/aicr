@@ -438,6 +438,23 @@ func TestRenderMarkdown_FailedStepDetailsListsFiles(t *testing.T) {
 	}
 }
 
+// Sub-row values can quote report content, so each is escaped whatever the
+// step's status.
+func TestRenderMarkdown_StepDetailsEscapeValues(t *testing.T) {
+	const raw = "report is not valid CTRF JSON: a|b\nc"
+	const escaped = `report is not valid CTRF JSON: a\|b c`
+	for _, status := range []StepStatus{StepFailed, StepInformational} {
+		t.Run(string(status), func(t *testing.T) {
+			r := &VerifyResult{Steps: []StepResult{{Step: stepRecount, Name: "results-recount", Status: status,
+				SubRows: []KV{{Key: "ctrf/deployment.json", Value: raw}}}}}
+			md := RenderMarkdown(r)
+			if !strings.Contains(md, "`ctrf/deployment.json` — "+escaped+"\n") {
+				t.Errorf("want the escaped value %q in:\n%s", escaped, md)
+			}
+		})
+	}
+}
+
 func TestRenderMarkdown_HeaderDistinguishesFailedFromUnsigned(t *testing.T) {
 	tests := []struct {
 		name       string

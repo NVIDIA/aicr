@@ -70,7 +70,7 @@ func writeStepDetails(b *strings.Builder, r *VerifyResult, status StepStatus, he
 		}
 		fmt.Fprintf(b, "- **%s**\n", s.Name)
 		for _, row := range s.SubRows {
-			fmt.Fprintf(b, "  - `%s` — %s\n", row.Key, row.Value)
+			fmt.Fprintf(b, "  - `%s` — %s\n", row.Key, escapeMD(row.Value))
 		}
 	}
 	if written {
@@ -80,15 +80,20 @@ func writeStepDetails(b *strings.Builder, r *VerifyResult, status StepStatus, he
 
 // writeStrictResults lists the strict findings and says whether they counted
 // toward the verdict. It is omitted when there is nothing to list and strict
-// results was not requested. Without the recount an empty list means nothing
-// was judged, not that the results pass.
+// results was not requested. A recount that judged the results leaves an
+// outcome or a finding, so with neither, nothing was judged and an empty list
+// does not mean the results pass.
 func writeStrictResults(b *strings.Builder, r *VerifyResult) {
 	if !r.StrictResults && len(r.StrictFindings) == 0 {
 		return
 	}
 	b.WriteString("### Strict results\n")
-	if len(r.StrictFindings) == 0 && !recountRan(r) {
-		b.WriteString("Not evaluated: the results recount did not run.\n\n")
+	if len(r.StrictFindings) == 0 && r.Outcome == nil {
+		if recountRan(r) {
+			b.WriteString("Not evaluated: the results recount did not complete.\n\n")
+		} else {
+			b.WriteString("Not evaluated: the results recount did not run.\n\n")
+		}
 		return
 	}
 	if r.StrictResults {

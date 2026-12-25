@@ -43,9 +43,10 @@
 //     checks, result counts, verdict, run.withheld (when present),
 //     run.failFast (when present and false) or stamped outcomes disagree.
 //     Older evidence only has its status counts compared, and a
-//     disagreement is reported, not rejected. With
-//     VerifyOptions.StrictResults, results that fail the strict results rule
-//     turn a passing verdict into exit 1.
+//     disagreement is reported, not rejected. A recount that the context
+//     ends reaches no verdict (exit 3). With VerifyOptions.StrictResults,
+//     results that fail the strict results rule turn a passing verdict into
+//     exit 1.
 //  6. Render — Markdown / JSON; surfaces signer identity, fingerprint,
 //     phase counts and recomputed states, and BOM info.
 //

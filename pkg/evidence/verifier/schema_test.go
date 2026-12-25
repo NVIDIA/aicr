@@ -75,10 +75,14 @@ func TestCheckPredicateSchema(t *testing.T) {
 	phases := func(list ...attestation.Phase) *attestation.Predicate {
 		return complete(func(p *attestation.Predicate) { p.Run.Phases = list })
 	}
-	downgradeRun := legacyPredicate("1.1.0")
-	downgradeRun.Run = completePredicate().Run
-	downgradeState := legacyPredicate("1.1.0")
-	downgradeState.Phases[attestation.PhaseDeployment] = attestation.PhaseSummary{State: "passed"}
+	downgrade := func(mutate func(*attestation.Predicate)) *attestation.Predicate {
+		p := legacyPredicate("1.1.0")
+		mutate(p)
+		return p
+	}
+	downgradeEntry := func(s attestation.PhaseSummary) *attestation.Predicate {
+		return downgrade(func(p *attestation.Predicate) { p.Phases[attestation.PhaseDeployment] = s })
+	}
 
 	tests := []struct {
 		name     string
@@ -95,8 +99,29 @@ func TestCheckPredicateSchema(t *testing.T) {
 		{name: "v prefix", pred: version("v1.2.0"), wantErr: []string{"schemaVersion"}},
 		{name: "two parts", pred: version("1.2"), wantErr: []string{"schemaVersion"}},
 		{name: "major 2", pred: version("2.0.0"), wantErr: []string{"schemaVersion"}},
-		{name: "downgrade with run", pred: downgradeRun, wantErr: []string{"1.1.0"}},
-		{name: "downgrade with phase state", pred: downgradeState, wantErr: []string{"1.1.0"}},
+		{name: "downgrade with resultVocabulary",
+			pred:    downgrade(func(p *attestation.Predicate) { p.ResultVocabulary = completePredicate().ResultVocabulary }),
+			wantErr: []string{"1.1.0 carries resultVocabulary,"}},
+		{name: "downgrade with run", pred: downgrade(func(p *attestation.Predicate) { p.Run = completePredicate().Run }),
+			wantErr: []string{"1.1.0 carries run,"}},
+		{name: "downgrade with checklistVersion",
+			pred:    downgrade(func(p *attestation.Predicate) { p.ChecklistVersion = "v1.36" }),
+			wantErr: []string{"1.1.0 carries checklistVersion,"}},
+		{name: "downgrade with phase state", pred: downgradeEntry(attestation.PhaseSummary{State: "passed"}),
+			wantErr: []string{"1.1.0 carries phases.deployment.state,"}},
+		{name: "downgrade with phase expected", pred: downgradeEntry(attestation.PhaseSummary{Expected: &[]string{}}),
+			wantErr: []string{"1.1.0 carries phases.deployment.expected,"}},
+		{name: "downgrade with phase results", pred: downgradeEntry(attestation.PhaseSummary{Results: &map[string]int{}}),
+			wantErr: []string{"1.1.0 carries phases.deployment.results,"}},
+		{name: "downgrade names the first field", pred: downgrade(func(p *attestation.Predicate) {
+			p.ChecklistVersion = "v1.36"
+			p.Phases[attestation.PhaseConformance] = attestation.PhaseSummary{Results: &map[string]int{}}
+			p.Phases[attestation.PhaseDeployment] = attestation.PhaseSummary{State: "passed"}
+		}), wantErr: []string{"1.1.0 carries checklistVersion,"}},
+		{name: "downgrade names the first phase", pred: downgrade(func(p *attestation.Predicate) {
+			p.Phases[attestation.PhaseDeployment] = attestation.PhaseSummary{State: "passed"}
+			p.Phases[attestation.PhaseConformance] = attestation.PhaseSummary{Results: &map[string]int{}}
+		}), wantErr: []string{"1.1.0 carries phases.conformance.results,"}},
 		{name: "nil vocabulary", pred: complete(func(p *attestation.Predicate) { p.ResultVocabulary = nil }),
 			wantErr: []string{"resultVocabulary", "re-sign"}},
 		{name: "unknown vocabulary", pred: complete(func(p *attestation.Predicate) { *p.ResultVocabulary = 2 }),
