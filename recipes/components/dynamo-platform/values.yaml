@@ -45,6 +45,12 @@ global:
     install: false
     enabled: true
 
+# Renders recipes/components/dynamo-platform/manifests/a4x-storage-class.yaml,
+# included by the GB200 GKE inference overlay. Set to false to reuse an
+# existing Hyperdisk-backed StorageClass instead.
+a4xStorageClass:
+  create: true
+
 dynamo-operator:
   # Upgrade CRDs via the platform chart (no separate dynamo-crds 1.0 chart)
   upgradeCRD: true

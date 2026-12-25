@@ -51,6 +51,7 @@ import (
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/valuepath"
@@ -3664,29 +3665,31 @@ func TestMake_TypedEnabledToggleRejectedBelowCLI(t *testing.T) {
 	}
 }
 
-// TestMake_TypedA4xStorageClassCreateRejected verifies the bundler rejects a
+// TestMake_TypedA4xStorageClassCreateApplied verifies a
 // dynamo-platform:a4xStorageClass.create override supplied via
-// --set-json/--set-file, whether the typed path is an exact match, a parent
-// (an object override deep-merging create into chart values the same way),
-// or a child of the toggle. A typed override would write the value into
-// Helm chart values but would not affect whether the fixed a4x-compatible
-// StorageClass manifest is included in the bundle.
-func TestMake_TypedA4xStorageClassCreateRejected(t *testing.T) {
+// --set-json/--set-file reaches the component values and gates the fixed
+// a4x-compatible StorageClass manifest at render time.
+func TestMake_TypedA4xStorageClassCreateApplied(t *testing.T) {
+	const (
+		component    = "dynamo-platform"
+		manifestPath = "components/dynamo-platform/manifests/a4x-storage-class.yaml"
+	)
 	tests := []struct {
-		name  string
-		path  string
-		value any
+		name       string
+		path       string
+		value      any
+		wantCreate bool
 	}{
-		{name: "exact path", path: "a4xStorageClass.create", value: false},
-		{name: "parent path (whole object)", path: "a4xStorageClass", value: map[string]any{"create": false}},
-		{name: "child path", path: "a4xStorageClass.create.nested", value: "x"},
+		{name: "exact path false", path: "a4xStorageClass.create", value: false},
+		{name: "parent path false", path: "a4xStorageClass", value: map[string]any{"create": false}},
+		{name: "exact path true", path: "a4xStorageClass.create", value: true, wantCreate: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := config.NewConfig(
 				config.WithValueOverridesTypedPaths([]config.TypedComponentPath{
-					{Component: "dynamo-platform", Path: tt.path, Value: tt.value},
+					{Component: component, Path: tt.path, Value: tt.value},
 				}),
 			)
 			bundler, err := New(WithConfig(cfg))
@@ -3698,16 +3701,41 @@ func TestMake_TypedA4xStorageClassCreateRejected(t *testing.T) {
 				APIVersion: "aicr.run/v1",
 				Kind:       "Recipe",
 				ComponentRefs: []recipe.ComponentRef{
-					{Name: "dynamo-platform", Version: "v0.1.0", Type: "helm", Source: "https://helm.ngc.nvidia.com/nvidia"},
+					{Name: component, Version: "v0.1.0", Type: "helm",
+						Source:        "https://helm.ngc.nvidia.com/nvidia/ai-dynamo",
+						ValuesFile:    "components/dynamo-platform/values.yaml",
+						ManifestFiles: []string{manifestPath}},
 				},
 			}
 
-			_, makeErr := bundler.Make(context.Background(), recipeResult, t.TempDir())
-			if makeErr == nil {
-				t.Fatalf("expected error: typed path %q must be rejected as intersecting a4xStorageClass.create", tt.path)
+			values, err := bundler.extractComponentValues(context.Background(), recipeResult)
+			if err != nil {
+				t.Fatalf("extractComponentValues() error = %v", err)
 			}
-			if !strings.Contains(makeErr.Error(), "a4xStorageClass.create") || !strings.Contains(makeErr.Error(), "--set") {
-				t.Errorf("error %q must name the a4xStorageClass.create toggle and point to --set", makeErr.Error())
+			a4x, ok := values[component]["a4xStorageClass"].(map[string]any)
+			if !ok {
+				t.Fatalf("a4xStorageClass missing from values: %v", values[component])
+			}
+			if got, ok := a4x["create"].(bool); !ok || got != tt.wantCreate {
+				t.Errorf("a4xStorageClass.create = %v (%T), want %v", a4x["create"], a4x["create"], tt.wantCreate)
+			}
+
+			tmpl, err := recipe.GetEmbeddedFS().ReadFile(manifestPath)
+			if err != nil {
+				t.Fatalf("read manifest template: %v", err)
+			}
+			rendered, err := manifest.Render(tmpl, manifest.RenderInput{
+				ComponentName: component,
+				Values:        values[component],
+			})
+			if err != nil {
+				t.Fatalf("render manifest: %v", err)
+			}
+			if tt.wantCreate && !strings.Contains(string(rendered), "name: a4x-compatible") {
+				t.Errorf("expected StorageClass manifest for create=true, got %q", rendered)
+			}
+			if !tt.wantCreate && strings.Contains(string(rendered), "kind: StorageClass") {
+				t.Errorf("expected empty render for create=false, got %q", rendered)
 			}
 		})
 	}
@@ -5551,94 +5579,54 @@ func TestCollectComponentManifests_MissingPath(t *testing.T) {
 	})
 }
 
-func TestDynamoA4xStorageClassEnabled(t *testing.T) {
+// TestDynamoA4xStorageClassTemplateRender verifies the manifest template's
+// gate directly: absent key or true renders the StorageClass document, false
+// renders no YAML objects.
+func TestDynamoA4xStorageClassTemplateRender(t *testing.T) {
+	const (
+		component    = "dynamo-platform"
+		manifestPath = "components/dynamo-platform/manifests/a4x-storage-class.yaml"
+	)
+	tmpl, err := recipe.GetEmbeddedFS().ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("read manifest template: %v", err)
+	}
 	tests := []struct {
-		name      string
-		overrides map[string]string
-		want      bool
-		wantErr   bool
+		name       string
+		values     map[string]any
+		wantObject bool
 	}{
-		{name: "unset defaults to enabled", overrides: nil, want: true},
-		{name: "explicit true", overrides: map[string]string{dynamoA4xStorageClassCreateOverridePath: "true"}, want: true},
-		{name: "explicit false", overrides: map[string]string{dynamoA4xStorageClassCreateOverridePath: "false"}, want: false},
-		{name: "non-boolean value fails closed", overrides: map[string]string{dynamoA4xStorageClassCreateOverridePath: "maybe"}, wantErr: true},
+		{name: "absent key renders by default", values: map[string]any{}, wantObject: true},
+		{name: "create true", values: map[string]any{"a4xStorageClass": map[string]any{"create": true}}, wantObject: true},
+		{name: "create false", values: map[string]any{"a4xStorageClass": map[string]any{"create": false}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := dynamoA4xStorageClassEnabled(tt.overrides)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("error = %v, wantErr %v", err, tt.wantErr)
+			out, err := manifest.Render(tmpl, manifest.RenderInput{
+				ComponentName: component,
+				Values:        tt.values,
+			})
+			if err != nil {
+				t.Fatalf("render: %v", err)
 			}
-			if err == nil && got != tt.want {
-				t.Errorf("got %v, want %v", got, tt.want)
+			hasObject := strings.Contains(string(out), "kind: StorageClass")
+			if hasObject != tt.wantObject {
+				t.Errorf("hasObject = %v, want %v; output:\n%s", hasObject, tt.wantObject, out)
+			}
+			if tt.wantObject && !strings.Contains(string(out), "name: a4x-compatible") {
+				t.Errorf("rendered StorageClass missing name: %s", out)
 			}
 		})
 	}
 }
 
-func TestCollectComponentManifests_DynamoA4xStorageClassOptOut(t *testing.T) {
-	recipeResult := &recipe.RecipeResult{
-		ComponentRefs: []recipe.ComponentRef{
-			{
-				Name:          dynamoPlatformComponentName,
-				ManifestFiles: []string{dynamoA4xStorageClassManifestPath},
-			},
-		},
-	}
-
-	t.Run("default renders the StorageClass manifest", func(t *testing.T) {
-		bundler, err := New()
-		if err != nil {
-			t.Fatalf("New() error = %v", err)
-		}
-		contents, err := bundler.collectComponentManifests(context.Background(), recipeResult)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if _, ok := contents[dynamoPlatformComponentName][dynamoA4xStorageClassManifestPath]; !ok {
-			t.Errorf("expected %q rendered by default, got %v", dynamoA4xStorageClassManifestPath, contents)
-		}
-	})
-
-	t.Run("create=false omits the StorageClass manifest", func(t *testing.T) {
-		cfg := config.NewConfig(config.WithValueOverrides(map[string]map[string]string{
-			dynamoPlatformComponentName: {dynamoA4xStorageClassCreateOverridePath: "false"},
-		}))
-		bundler, err := New(WithConfig(cfg))
-		if err != nil {
-			t.Fatalf("New() error = %v", err)
-		}
-		contents, err := bundler.collectComponentManifests(context.Background(), recipeResult)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if _, ok := contents[dynamoPlatformComponentName][dynamoA4xStorageClassManifestPath]; ok {
-			t.Errorf("expected %q to be omitted, got %v", dynamoA4xStorageClassManifestPath, contents)
-		}
-	})
-
-	t.Run("non-boolean override fails closed", func(t *testing.T) {
-		cfg := config.NewConfig(config.WithValueOverrides(map[string]map[string]string{
-			dynamoPlatformComponentName: {dynamoA4xStorageClassCreateOverridePath: "maybe"},
-		}))
-		bundler, err := New(WithConfig(cfg))
-		if err != nil {
-			t.Fatalf("New() error = %v", err)
-		}
-		if _, err := bundler.collectComponentManifests(context.Background(), recipeResult); err == nil {
-			t.Fatal("expected error for non-boolean override")
-		} else if !strings.Contains(err.Error(), dynamoA4xStorageClassCreateOverridePath) {
-			t.Errorf("error should mention %q: %v", dynamoA4xStorageClassCreateOverridePath, err)
-		}
-	})
-}
-
-// TestExtractComponentValues_DynamoA4xStorageClassCreateNotLeakedToHelmValues
-// verifies that the bundling-time a4xStorageClass.create toggle never
-// reaches the ai-dynamo chart's rendered Helm values.
-func TestExtractComponentValues_DynamoA4xStorageClassCreateNotLeakedToHelmValues(t *testing.T) {
+// TestExtractComponentValues_DynamoA4xStorageClassCreateInHelmValues verifies
+// a4xStorageClass.create is a regular component value that reaches the
+// ai-dynamo chart values, including --set overrides.
+func TestExtractComponentValues_DynamoA4xStorageClassCreateInHelmValues(t *testing.T) {
+	const component = "dynamo-platform"
 	cfg := config.NewConfig(config.WithValueOverrides(map[string]map[string]string{
-		dynamoPlatformComponentName: {dynamoA4xStorageClassCreateOverridePath: "false"},
+		component: {"a4xStorageClass.create": "false"},
 	}))
 	bundler, err := New(WithConfig(cfg))
 	if err != nil {
@@ -5646,7 +5634,9 @@ func TestExtractComponentValues_DynamoA4xStorageClassCreateNotLeakedToHelmValues
 	}
 	recipeResult := &recipe.RecipeResult{
 		ComponentRefs: []recipe.ComponentRef{
-			{Name: dynamoPlatformComponentName, Version: "1.0.0", Type: "helm", Source: "https://helm.ngc.nvidia.com/nvidia/ai-dynamo"},
+			{Name: component, Version: "1.0.0", Type: "helm",
+				Source:     "https://helm.ngc.nvidia.com/nvidia/ai-dynamo",
+				ValuesFile: "components/dynamo-platform/values.yaml"},
 		},
 	}
 
@@ -5654,8 +5644,87 @@ func TestExtractComponentValues_DynamoA4xStorageClassCreateNotLeakedToHelmValues
 	if err != nil {
 		t.Fatalf("extractComponentValues() error = %v", err)
 	}
-	if _, ok := values[dynamoPlatformComponentName][strings.SplitN(dynamoA4xStorageClassCreateOverridePath, ".", 2)[0]]; ok {
-		t.Errorf("a4xStorageClass leaked into Helm values: %v", values[dynamoPlatformComponentName])
+	a4x, ok := values[component]["a4xStorageClass"].(map[string]any)
+	if !ok {
+		t.Fatalf("a4xStorageClass missing from Helm values: %v", values[component])
+	}
+	if got, ok := a4x["create"].(bool); !ok || got {
+		t.Errorf("a4xStorageClass.create = %v (%T), want false", a4x["create"], a4x["create"])
+	}
+}
+
+// TestMake_DynamoA4xStorageClassGate verifies --set and --set-json on
+// dynamo-platform:a4xStorageClass.create both gate the rendered StorageClass
+// folder content: present for true, omitted for false.
+func TestMake_DynamoA4xStorageClassGate(t *testing.T) {
+	const (
+		component    = "dynamo-platform"
+		manifestPath = "components/dynamo-platform/manifests/a4x-storage-class.yaml"
+	)
+	newRecipeResult := func() *recipe.RecipeResult {
+		return &recipe.RecipeResult{
+			APIVersion: "aicr.run/v1",
+			Kind:       "Recipe",
+			ComponentRefs: []recipe.ComponentRef{
+				{Name: component, Version: "1.6.2", Type: recipe.ComponentTypeHelm,
+					Source:        "https://helm.ngc.nvidia.com/nvidia/ai-dynamo",
+					ValuesFile:    "components/dynamo-platform/values.yaml",
+					ManifestFiles: []string{manifestPath}},
+			},
+		}
+	}
+	tests := []struct {
+		name   string
+		opts   []config.Option
+		wantSC bool
+	}{
+		{name: "default renders StorageClass", wantSC: true},
+		{
+			name:   "--set false omits StorageClass",
+			opts:   []config.Option{config.WithValueOverrides(map[string]map[string]string{component: {"a4xStorageClass.create": "false"}})},
+			wantSC: false,
+		},
+		{
+			name: "--set-json false omits StorageClass",
+			opts: []config.Option{config.WithValueOverridesTypedPaths([]config.TypedComponentPath{
+				{Component: component, Path: "a4xStorageClass.create", Value: false},
+			})},
+			wantSC: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bundler, err := New(WithConfig(config.NewConfig(tt.opts...)))
+			if err != nil {
+				t.Fatalf("New() error = %v", err)
+			}
+			outDir := t.TempDir()
+			if _, err := bundler.Make(context.Background(), newRecipeResult(), outDir); err != nil {
+				t.Fatalf("Make() error = %v", err)
+			}
+			var found bool
+			err = filepath.WalkDir(outDir, func(p string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				if !d.IsDir() && strings.HasSuffix(p, "a4x-storage-class.yaml") {
+					content, readErr := os.ReadFile(p)
+					if readErr != nil {
+						return readErr
+					}
+					if strings.Contains(string(content), "name: a4x-compatible") {
+						found = true
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("walk output: %v", err)
+			}
+			if found != tt.wantSC {
+				t.Errorf("StorageClass present = %v, want %v", found, tt.wantSC)
+			}
+		})
 	}
 }
 

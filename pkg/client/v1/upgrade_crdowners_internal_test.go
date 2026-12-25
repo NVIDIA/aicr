@@ -818,10 +818,10 @@ func TestBundledCRDNamesReadsTheDeployersPath(t *testing.T) {
 	}
 }
 
-// The bundler drops a component's manifest files by value, as it does
-// dynamo-platform's a4x storage class when a4xStorageClass.create is false,
-// and then writes no "-post" release for a component with a chart. Its
-// absence installs no CRD, so the check still runs.
+// A component's manifest files can render empty by value, as
+// dynamo-platform's a4x storage class does when a4xStorageClass.create is
+// false, and then no "-post" release is written for a component with a
+// chart. Its absence installs no CRD, so the check still runs.
 func TestUpgradeCheckCRDOwnersWithNoPostRelease(t *testing.T) {
 	t.Parallel()
 

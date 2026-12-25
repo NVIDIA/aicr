@@ -28,6 +28,9 @@
 # with --set dynamo-platform:a4xStorageClass.create=false, so this release
 # doesn't create or take ownership of a cluster-scoped object it doesn't
 # need.
+{{- $v := index .Values "dynamo-platform" }}
+{{- $a4xStorageClass := index $v "a4xStorageClass" }}
+{{- if or (not $a4xStorageClass) (ne (toString (index $a4xStorageClass "create")) "false") }}
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
@@ -39,3 +42,4 @@ parameters:
   type: hyperdisk-balanced
 volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
+{{- end }}
