@@ -480,19 +480,22 @@ func TestEvidenceOptionsPhasesPassThrough(t *testing.T) {
 		phases *[]Phase
 		want   []string
 	}{
-		{name: "nil lists the phases with results", want: []string{"deployment"}},
-		{name: "empty lists the phases with results", phases: &[]Phase{}, want: []string{"deployment"}},
+		{name: "nil lists the phases with results", want: []string{"deployment", "conformance"}},
+		{name: "empty lists the phases with results", phases: &[]Phase{}, want: []string{"deployment", "conformance"}},
 		{
-			name:   "requested phases",
-			phases: &[]Phase{PhaseDeployment, PhaseConformance},
-			want:   []string{"deployment", "conformance"},
+			name:   "requested phases keep their order",
+			phases: &[]Phase{PhaseConformance, PhaseDeployment},
+			want:   []string{"conformance", "deployment"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			results := []*PhaseResult{{Phase: PhaseDeployment, Report: &ctrf.Report{}}}
+			results := []*PhaseResult{
+				{Phase: PhaseDeployment, Report: &ctrf.Report{}},
+				{Phase: PhaseConformance, Report: &ctrf.Report{}},
+			}
 			if err := client.EmitRecipeEvidence(t.Context(), rec, &Snapshot{}, results,
 				EvidenceOptions{OutDir: dir, Phases: tt.phases}); err != nil {
 				t.Fatalf("EmitRecipeEvidence: %v", err)

@@ -93,20 +93,25 @@ func TestFinishValidationCombinedReportError(t *testing.T) {
 // The signed bundle's outcome must cover the --phase selection.
 func TestFinishValidationPhaseReachesEvidence(t *testing.T) {
 	for _, tt := range []struct {
-		name   string
-		phases []validator.Phase
-		want   []string
+		name    string
+		phases  []validator.Phase
+		results []*aicr.PhaseResult
+		want    []string
 	}{
 		{
-			name:   "selected phase only",
-			phases: []validator.Phase{validator.PhaseConformance},
-			want:   []string{"conformance"},
+			name:    "selected phase only",
+			phases:  []validator.Phase{validator.PhaseConformance},
+			results: passedPhaseResults(aicr.PhaseConformance),
+			want:    []string{"conformance"},
 		},
 		{
-			// Only a dropped selection tells this from the phases with results.
-			name:   "selected phase without a result",
-			phases: []validator.Phase{validator.PhaseDeployment, validator.PhaseConformance},
-			want:   []string{"deployment", "conformance"},
+			// Only a dropped selection tells this from the phases with
+			// results, which take PhaseOrder.
+			name:   "selected phases out of run order",
+			phases: []validator.Phase{validator.PhaseConformance, validator.PhaseDeployment},
+			results: append(passedPhaseResults(aicr.PhaseConformance),
+				passedPhaseResults(aicr.PhaseDeployment)...),
+			want: []string{"conformance", "deployment"},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -121,8 +126,7 @@ func TestFinishValidationPhaseReachesEvidence(t *testing.T) {
 				evidence: &recipeEvidenceConfig{OutDir: evidenceDir, AllowMutableValidatorTags: true},
 			}
 
-			err := finishValidation(t.Context(), nil, client, rec, phaseLogSnapshot(), cfg,
-				passedPhaseResults(aicr.PhaseConformance), nil)
+			err := finishValidation(t.Context(), nil, client, rec, phaseLogSnapshot(), cfg, tt.results, nil)
 			if err != nil {
 				t.Fatalf("finishValidation() error = %v", err)
 			}
