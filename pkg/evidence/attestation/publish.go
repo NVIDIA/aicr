@@ -146,7 +146,8 @@ func Publish(ctx context.Context, opts PublishOptions) error {
 // the minimal *Bundle the sign+push leg needs by reading the bundle's
 // unsigned in-toto Statement. The predicate is trusted as-is — Publish
 // signs the pre-built bundle bytes verbatim; integrity auditing is the
-// job of `aicr evidence verify`.
+// job of `aicr evidence verify`. A predicate that bundlePredicateStruct
+// rejects fails here, before anything is checked, signed or pushed.
 func loadOnDiskBundle(ctx context.Context, dir string) (*Bundle, string, error) {
 	if dir == "" {
 		return nil, "", errors.New(errors.ErrCodeInvalidRequest, "bundle directory is required")
@@ -157,6 +158,11 @@ func loadOnDiskBundle(ctx context.Context, dir string) (*Bundle, string, error) 
 	}
 	pred, predicateType, stmt, err := readBundlePredicate(ctx, summaryDir)
 	if err != nil {
+		return nil, "", err
+	}
+	// pred was decoded case-insensitively, so trust it only once the signed
+	// form of the same statement is known to have no colliding keys.
+	if _, err = bundlePredicateStruct(&Bundle{StatementJSON: stmt}); err != nil {
 		return nil, "", err
 	}
 	if pred.Recipe.Name == "" || pred.Recipe.Digest == "" {

@@ -408,11 +408,11 @@ func signAndPush(ctx context.Context, bundle *Bundle, opts signPushOptions) (emi
 	if opts.Push == "" {
 		return emitOutcome{}, nil
 	}
-	// The signing mode and the predicate body are resolved before the push, so
-	// a bad mode or an unreadable statement leaves nothing in the registry.
-	// BuildArtifactStatementFromStruct checks the predicate's shape, recipe
-	// name and digest, and predicateType coherence only after the push, since
-	// the statement it builds needs the pushed digest.
+	// The signing mode and the predicate are resolved and checked before the
+	// push, so a bad mode, an unreadable statement or a predicate that
+	// BuildArtifactStatementFromStruct would reject leaves nothing in the
+	// registry. That statement is built after the push, since it needs the
+	// pushed digest.
 	var predicate *structpb.Struct
 	if !opts.NoSign {
 		if err := validateEvidenceSigningMode(opts.OIDCResolve); err != nil {
@@ -420,6 +420,9 @@ func signAndPush(ctx context.Context, bundle *Bundle, opts signPushOptions) (emi
 		}
 		var err error
 		if predicate, err = bundlePredicateStruct(bundle); err != nil {
+			return emitOutcome{}, err
+		}
+		if _, err = checkArtifactPredicate(bundle.PredicateType, predicate); err != nil {
 			return emitOutcome{}, err
 		}
 	}
