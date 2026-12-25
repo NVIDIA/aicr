@@ -96,7 +96,7 @@ func classifyFailure(step int, err error) *FailureCause {
 		return &FailureCause{
 			Class:  CauseTransient,
 			Detail: err.Error(),
-			Hint:   "the bundle could not be read (storage or registry fault) — this is not a verdict on its contents; retry",
+			Hint:   transientHint(step, err),
 		}
 	}
 	c := &FailureCause{Detail: err.Error()}
@@ -116,6 +116,20 @@ func classifyFailure(step int, err error) *FailureCause {
 		c.Class = CauseUnknown
 	}
 	return c
+}
+
+// transientHint says what a transient fault at step interrupted. The recount
+// reads nothing, so a deadline there means it ran out of time, not that the
+// bundle was unreadable.
+func transientHint(step int, err error) string {
+	if step == stepRecount && (stderrors.Is(err, context.DeadlineExceeded) ||
+		stderrors.Is(err, errors.New(errors.ErrCodeTimeout, ""))) {
+
+		return "the results recount did not finish before the deadline — this is not a verdict on the " +
+			"bundle's contents; retry with a longer timeout (SDK: EvidenceVerifyOptions.Timeout; " +
+			"nil keeps defaults.VerifyOperationTimeout)"
+	}
+	return "the bundle could not be read (storage or registry fault) — this is not a verdict on its contents; retry"
 }
 
 // isTransientFailure reports whether err is an environmental fault worth

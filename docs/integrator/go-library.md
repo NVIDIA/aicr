@@ -2216,7 +2216,7 @@ case aicr.EvidenceExitIncomplete:
 	if result.FailureCause != nil && result.FailureCause.Class == aicr.EvidenceCauseCanceled {
 		log.Fatalf("run canceled before a verdict")
 	}
-	log.Fatalf("could not read the bundle (storage or registry fault)")
+	log.Fatalf("no verdict reached") // result.FailureCause.Hint says why
 }
 
 fmt.Print(aicr.RenderEvidenceMarkdown(result))

@@ -4617,7 +4617,7 @@ These are the values of the `exit` field in the JSON/Markdown output, mirroring 
 | 0 | Bundle valid; every check passed (or valid but **unsigned** — see pending below). |
 | 1 | Bundle valid, but recorded validator phase results show failures (informational): a phase records a `failed` check, or an `other` check that ended without a verdict (crash, timeout, an abandoned wait). Predicates from before schema `1.1.0` carry no `other` count, so only their `failed` checks count. With `--strict-results`, also a bundle whose recomputed results fail strict results. |
 | 2 | Bundle invalid. The `failureCause.class` field gives the specific reason — registry access (`registry-forbidden`/`not-found`/`registry`), `signature`, `integrity`, `schema`, or `unknown` (see Failure cause below). |
-| 3 | Verification **did not complete**, so no verdict was reached. `failureCause.class` is `transient` (the bundle was not readable — dead NFS/FUSE mount, unreachable registry) or `canceled` (the operator aborted the run). This is **not** a statement about the bundle — nothing was proven about it either way. For `transient`, retry; do not reject the artifact. |
+| 3 | Verification **did not complete**, so no verdict was reached. `failureCause.class` is `transient` (the bundle was not readable — dead NFS/FUSE mount, unreachable registry — or the results recount did not finish before the deadline; `failureCause.hint` says which) or `canceled` (the operator aborted the run). This is **not** a statement about the bundle — nothing was proven about it either way. For `transient`, retry; do not reject the artifact. |
 
 **Process exit codes:**
 
