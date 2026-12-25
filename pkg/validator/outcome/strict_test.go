@@ -86,7 +86,7 @@ func TestStrictFindings(t *testing.T) {
 				checkOutcome("zeta", Unexpected), checkOutcome("a", Demonstrated), checkOutcome("alpha", Unexpected))),
 			[]string{"deployment: demonstrated (unexpected: zeta, alpha)"}, true},
 		{"nil outcome", nil, nil, false},
-		{"empty phases", outcomeOf(), nil, true},
+		{"empty phases", outcomeOf(), []string{"run: skipped (no phases requested)"}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -103,6 +103,33 @@ func TestStrictFindings(t *testing.T) {
 			}
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("findings = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStrictFindingsNoPhases(t *testing.T) {
+	tests := []struct {
+		name string
+		in   *ctrf.Outcome
+	}{
+		{"nil phases", &ctrf.Outcome{ResultVocabulary: ResultVocabulary, Phases: nil}},
+		{"empty phases", &ctrf.Outcome{ResultVocabulary: ResultVocabulary, Phases: []ctrf.PhaseOutcome{}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			findings, ok := StrictFindings(tt.in)
+			if !ok {
+				t.Fatal("ok = false, want true")
+			}
+			if len(findings) != 1 {
+				t.Fatalf("findings = %+v, want exactly one", findings)
+			}
+			if findings[0].Phase != RunFindingPhase || findings[0].State != StateSkipped || len(findings[0].Unexpected) != 0 {
+				t.Errorf("findings[0] = %+v, want run/skipped with no unexpected", findings[0])
+			}
+			if got := findings[0].String(); got != "run: skipped (no phases requested)" {
+				t.Errorf("String() = %q, want %q", got, "run: skipped (no phases requested)")
 			}
 		})
 	}
