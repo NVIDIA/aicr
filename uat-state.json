@@ -19,7 +19,8 @@
   },
   {
     "id": "aws-h100/inference",
-    "status": "pass"
+    "status": "pass",
+    "detail": "passed on retry; the first run failed"
   },
   {
     "id": "aws-h100/training",
