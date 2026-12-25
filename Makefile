@@ -86,7 +86,7 @@ tools-check-windows: ## Verifies the native Windows/PowerShell development prere
 
 .PHONY: test-windows-tools
 test-windows-tools: ## Runs focused Pester tests for native Windows setup scripts
-	@powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$module = Get-Module -ListAvailable Pester | Sort-Object Version -Descending | Select-Object -First 1; Import-Module $$module -ErrorAction Stop; if ($$module.Version.Major -ge 5) { Invoke-Pester -Path tools/tests/windows -Exit } else { Invoke-Pester -Path tools/tests/windows -EnableExit }"
+	@powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/test-windows-tools.ps1
 
 .PHONY: tools-setup
 tools-setup: ## Setup development environment (installs all required tools). Use AUTO_MODE=true to skip prompts
