@@ -5,21 +5,23 @@ Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 #>
 
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
-$script = Join-Path $repoRoot "tools\setup-windows.ps1"
-. $script -SkipCheck
-
-function Assert-Equal {
-    param([AllowNull()]$Actual, [AllowNull()]$Expected)
-    $pester = Get-Module Pester
-    if ($pester -and $pester.Version.Major -ge 5) {
-        $Actual | Should -Be $Expected
-    } else {
-        $Actual | Should Be $Expected
-    }
-}
-
 Describe "AICR Windows setup arguments" {
+    BeforeAll {
+        $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
+        $setupScript = Join-Path $repoRoot "tools\setup-windows.ps1"
+        . $setupScript -SkipCheck
+
+        function Assert-Equal {
+            param([AllowNull()]$Actual, [AllowNull()]$Expected)
+            $pester = Get-Module Pester
+            if ($pester -and $pester.Version.Major -ge 5) {
+                $Actual | Should -Be $Expected
+            } else {
+                $Actual | Should Be $Expected
+            }
+        }
+    }
+
     It "includes Docker Desktop by default" {
         $packages = Get-WindowsBootstrapPackages -IncludeDocker
         Assert-Equal (@($packages.Name) -contains "Docker Desktop") $true

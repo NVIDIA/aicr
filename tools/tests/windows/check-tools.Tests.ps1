@@ -5,21 +5,23 @@ Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 #>
 
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
-$script = Join-Path $repoRoot "tools\check-tools.ps1"
-. $script -SkipCheck
-
-function Assert-Equal {
-    param([AllowNull()]$Actual, [AllowNull()]$Expected)
-    $pester = Get-Module Pester
-    if ($pester -and $pester.Version.Major -ge 5) {
-        $Actual | Should -Be $Expected
-    } else {
-        $Actual | Should Be $Expected
-    }
-}
-
 Describe "AICR Windows tool checks" {
+    BeforeAll {
+        $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
+        $checkScript = Join-Path $repoRoot "tools\check-tools.ps1"
+        . $checkScript -SkipCheck
+
+        function Assert-Equal {
+            param([AllowNull()]$Actual, [AllowNull()]$Expected)
+            $pester = Get-Module Pester
+            if ($pester -and $pester.Version.Major -ge 5) {
+                $Actual | Should -Be $Expected
+            } else {
+                $Actual | Should Be $Expected
+            }
+        }
+    }
+
     It "normalizes tool version strings" {
         Assert-Equal (Normalize-Version "go version go1.27.1 windows/amd64") "1.27.1"
         Assert-Equal (Normalize-Version "kind v0.31.0") "0.31.0"

@@ -29,7 +29,10 @@ if ($null -eq $module) {
 Import-Module $module -ErrorAction Stop
 
 if ($module.Version.Major -ge 5) {
-    Invoke-Pester -Path $testPath -Exit
+    $result = Invoke-Pester -Path $testPath -PassThru
+    if ($null -ne $result.FailedCount -and $result.FailedCount -gt 0) {
+        exit 1
+    }
 } else {
     Invoke-Pester -Path $testPath -EnableExit
 }
