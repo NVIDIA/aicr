@@ -17,6 +17,7 @@ package verifier
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -29,7 +30,9 @@ import (
 // predicate fields (fingerprint, phase counts, BOM info) are surfaced
 // directly — when the signature step passed, the predicate body is
 // cryptographically anchored to the Fulcio cert claims shown on the
-// Signer line.
+// Signer line. Text that can come from the bundle is rendered inert, through
+// escapeMD, escapeDetail or codeSpan, and never starts a line, where it could open a block
+// such as a code fence.
 func RenderMarkdown(r *VerifyResult) string {
 	if r == nil {
 		return "## Evidence verification — (no result)\n"
@@ -37,7 +40,7 @@ func RenderMarkdown(r *VerifyResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Evidence verification")
 	if r.RecipeName != "" {
-		fmt.Fprintf(&b, " — %s", r.RecipeName)
+		fmt.Fprintf(&b, " — %s", escapeMD(r.RecipeName))
 	}
 	b.WriteString("\n\n")
 
@@ -70,7 +73,7 @@ func writeStepDetails(b *strings.Builder, r *VerifyResult, status StepStatus, he
 		}
 		fmt.Fprintf(b, "- **%s**\n", s.Name)
 		for _, row := range s.SubRows {
-			fmt.Fprintf(b, "  - `%s` — %s\n", row.Key, escapeMD(row.Value))
+			fmt.Fprintf(b, "  - %s — %s\n", codeSpan(row.Key), escapeMD(row.Value))
 		}
 	}
 	if written {
@@ -113,9 +116,9 @@ func writeStrictResults(b *strings.Builder, r *VerifyResult) {
 func writeHeader(b *strings.Builder, r *VerifyResult) {
 	switch {
 	case r.Signer != nil && r.Signer.Identity != "":
-		fmt.Fprintf(b, "**Signer:** %s", r.Signer.Identity)
+		fmt.Fprintf(b, "**Signer:** %s", escapeMD(r.Signer.Identity))
 		if r.Signer.Issuer != "" {
-			fmt.Fprintf(b, " (issuer %s)", r.Signer.Issuer)
+			fmt.Fprintf(b, " (issuer %s)", escapeMD(r.Signer.Issuer))
 		}
 		if r.Signer.RekorLogIndex != nil {
 			fmt.Fprintf(b, "  •  **Rekor:** index %d", *r.Signer.RekorLogIndex)
@@ -131,10 +134,10 @@ func writeHeader(b *strings.Builder, r *VerifyResult) {
 	}
 	if r.Predicate != nil {
 		fmt.Fprintf(b, "**AICR:** %s  •  **Schema:** %s",
-			r.Predicate.AICRVersion, r.Predicate.SchemaVersion)
+			escapeMD(r.Predicate.AICRVersion), escapeMD(r.Predicate.SchemaVersion))
 	}
 	if r.BundleDigest != "" {
-		fmt.Fprintf(b, "  •  **Bundle digest:** %s", r.BundleDigest)
+		fmt.Fprintf(b, "  •  **Bundle digest:** %s", escapeMD(r.BundleDigest))
 	}
 	b.WriteString("\n\n")
 }
@@ -162,7 +165,7 @@ func writeFingerprint(b *strings.Builder, p *attestation.Predicate) {
 		return
 	}
 	verdict := fingerprintVerdict(p.CriteriaMatch)
-	fmt.Fprintf(b, "### Cluster fingerprint\n%s\n\n| Dimension | Outcome |\n|---|---|\n", verdict)
+	fmt.Fprintf(b, "### Cluster fingerprint\n%s\n\n| Dimension | Outcome |\n|---|---|\n", escapeMD(verdict))
 	for _, d := range p.CriteriaMatch.PerDimension {
 		req := d.RecipeRequires
 		got := d.FingerprintProvides
@@ -172,7 +175,8 @@ func writeFingerprint(b *strings.Builder, p *attestation.Predicate) {
 		if got == "" {
 			got = "(not captured)"
 		}
-		fmt.Fprintf(b, "| %s | %s recipe=%s snapshot=%s |\n", d.Dimension, d.Match, req, got)
+		fmt.Fprintf(b, "| %s | %s recipe=%s snapshot=%s |\n",
+			escapeMD(string(d.Dimension)), escapeMD(string(d.Match)), escapeMD(req), escapeMD(got))
 	}
 	b.WriteString("\n")
 }
@@ -266,8 +270,8 @@ func writeBOM(b *strings.Builder, p *attestation.Predicate) {
 	if p == nil || p.BOM.Format == "" {
 		return
 	}
-	fmt.Fprintf(b, "### BOM\n%s %s — %d components (digest %s)\n\n",
-		p.BOM.Format, p.BOM.Version, p.BOM.ImageCount, p.BOM.Digest)
+	fmt.Fprintf(b, "### BOM\nFormat: %s %s — %d components (digest %s)\n\n",
+		escapeMD(p.BOM.Format), escapeMD(p.BOM.Version), p.BOM.ImageCount, escapeMD(p.BOM.Digest))
 }
 
 // writeRedaction surfaces the minimal-bundle redaction policy so a reader
@@ -278,9 +282,9 @@ func writeRedaction(b *strings.Builder, p *attestation.Predicate) {
 		return
 	}
 	fmt.Fprintf(b, "### Redaction\nPolicy **%s** (version %s) — backing content minimized; the cryptographic binding is unaffected.\n",
-		p.Redaction.Policy, p.Redaction.Version)
+		escapeMD(p.Redaction.Policy), escapeMD(p.Redaction.Version))
 	for _, rule := range p.Redaction.Applied {
-		fmt.Fprintf(b, "- `%s`\n", rule)
+		fmt.Fprintf(b, "- %s\n", codeSpan(rule))
 	}
 	b.WriteString("\n")
 }
@@ -289,7 +293,7 @@ func writeSteps(b *strings.Builder, r *VerifyResult) {
 	b.WriteString("### Verification steps\n| # | Step | Status | Detail |\n|---|---|---|---|\n")
 	for _, s := range r.Steps {
 		fmt.Fprintf(b, "| %d | %s | %s | %s |\n",
-			s.Step, s.Name, s.Status, escapeMD(s.Detail))
+			s.Step, s.Name, s.Status, escapeDetail(s.Detail, true))
 	}
 	b.WriteString("\n")
 }
@@ -305,7 +309,7 @@ func writeVerdict(b *strings.Builder, r *VerifyResult) {
 		}
 	case ExitValidPhaseFailures:
 		// With no recorded failure, only strict results can have set this.
-		if r.StrictResults && !hasPhaseFailures(r.Predicate) {
+		if r.StrictResults && !r.HasPhaseFailures() {
 			b.WriteString("**Verdict:** bundle valid; recorded validator results fail strict results (exit 1)\n")
 			return
 		}
@@ -336,15 +340,154 @@ func writeFailureCause(b *strings.Builder, c *FailureCause) {
 		fmt.Fprintf(b, "**Hint:** %s\n", c.Hint)
 	}
 	if c.Detail != "" {
-		fmt.Fprintf(b, "\n> %s\n", escapeMD(c.Detail))
+		fmt.Fprintf(b, "\n> Detail: %s\n", escapeDetail(c.Detail, false))
 	}
 }
 
-// escapeMD escapes pipe characters so table rows don't break and
-// collapses newlines because table rows are single-line.
+// flattenLines replaces line breaks with spaces, because table rows and list
+// items are single-line.
+var flattenLines = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
+
+// markdownEscaper neutralizes HTML and inline links and images. Emphasis, code spans and brackets are left alone: they cannot
+// inject anything, and the summary is also read unrendered in a terminal. It
+// replaces in one pass, so no output is escaped twice.
+var markdownEscaper = strings.NewReplacer(
+	"&", "&amp;", "<", "&lt;", ">", "&gt;", "](", `]\(`,
+)
+
+// pipeRun matches a table cell separator with the backslashes before it.
+var pipeRun = regexp.MustCompile(`\\*\|`)
+
+// escapeMD renders s as inert single-line Markdown text. A pipe preceded by n
+// backslashes gets 2n+1, so that each stays literal and the pipe cannot end a
+// table cell. It must not be used inside a code span, where its escapes would
+// show; see codeSpan.
 func escapeMD(s string) string {
-	s = strings.ReplaceAll(s, "\n", " ")
-	return strings.ReplaceAll(s, "|", `\|`)
+	s = markdownEscaper.Replace(flattenLines.Replace(s))
+	return pipeRun.ReplaceAllStringFunc(s, func(run string) string {
+		return strings.Repeat(`\`, 2*len(run)-1) + "|"
+	})
+}
+
+// escapeDetail is escapeMD for an error or step detail, which may quote values
+// in code spans. Markdown shows entities and backslashes literally inside a
+// span, so span content is kept as it is. cell says s is a table cell, where
+// pipes are split before spans are read and so are escaped inside them too.
+//
+// Keeping content is safe only if the renderer sees the same spans, so s must
+// be the only bundle text in its block. From a backtick that touches a bare
+// URL, which GitHub's autolink can swallow, or a span in a cell holding an
+// escaped pipe, the rest of s is escaped as ordinary text.
+func escapeDetail(s string, cell bool) string {
+	s = flattenLines.Replace(s)
+	var b strings.Builder
+	done := 0 // s[:done] is already written to b
+	// s[:checked] holds no URL in the token that reaches checked, so each check
+	// reads only what follows and the whole escape stays linear.
+	checked := 0
+	closers := backtickRunEnds(s)
+	for i := 0; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		n := backtickRun(s, i)
+		before := s[:i]
+		if (len(before)-len(strings.TrimRight(before, `\`)))%2 == 1 {
+			// The backslash makes the first backtick literal.
+			i++
+			if n--; n == 0 {
+				continue
+			}
+		}
+		end := closers.after(i+n, n)
+		if end < 0 {
+			i += n
+			continue
+		}
+		// s[checked] is a backtick or the start, so no match straddles it.
+		token := s[checked:i]
+		token = strings.ToLower(token[strings.LastIndexByte(token, ' ')+1:])
+		checked = i
+		span := s[i:end]
+		if strings.Contains(token, "://") || strings.Contains(token, "www.") ||
+			(cell && strings.Contains(span, `\|`)) {
+
+			break
+		}
+		if cell {
+			span = strings.ReplaceAll(span, "|", `\|`)
+		}
+		b.WriteString(escapeMD(s[done:i]))
+		b.WriteString(span)
+		i, done = end, end
+	}
+	b.WriteString(escapeMD(s[done:]))
+	return b.String()
+}
+
+// backtickRun returns the number of consecutive backticks in s from i.
+func backtickRun(s string, i int) int {
+	n := 0
+	for i+n < len(s) && s[i+n] == '`' {
+		n++
+	}
+	return n
+}
+
+// runEnds maps a length to the ends of the backtick runs of exactly that length,
+// in order.
+type runEnds map[int][]int
+
+// backtickRunEnds indexes the backtick runs of s. Searching s for each closer
+// instead would rescan it once for every run length that has none.
+func backtickRunEnds(s string) runEnds {
+	ends := runEnds{}
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			n := backtickRun(s, i)
+			i += n - 1
+			ends[n] = append(ends[n], i+1)
+		}
+	}
+	return ends
+}
+
+// after returns the end of the first run of exactly n backticks that starts at
+// from or later, which closes a code span opened by n, or -1. It drops the
+// runs before from, so from must not decrease between calls for one n.
+func (r runEnds) after(from, n int) int {
+	q := r[n]
+	for len(q) > 0 && q[0]-n < from {
+		q = q[1:]
+	}
+	r[n] = q
+	if len(q) == 0 {
+		return -1
+	}
+	return q[0]
+}
+
+// codeSpan renders s as a single-line code span that s cannot close: the
+// delimiter is one backtick longer than the longest run in s.
+func codeSpan(s string) string {
+	s = flattenLines.Replace(s)
+	longest, run := 0, 0
+	for _, c := range s {
+		if c != '`' {
+			run = 0
+			continue
+		}
+		run++
+		longest = max(longest, run)
+	}
+	fence := strings.Repeat("`", longest+1)
+	// A space keeps an edge backtick apart from the delimiter; Markdown drops
+	// it from the output.
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		s = " " + s + " "
+	}
+	return fence + s + fence
 }
 
 // RenderJSON serializes the VerifyResult deterministically.

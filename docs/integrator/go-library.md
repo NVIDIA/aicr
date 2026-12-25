@@ -2216,7 +2216,7 @@ case aicr.EvidenceExitIncomplete:
 	if result.FailureCause != nil && result.FailureCause.Class == aicr.EvidenceCauseCanceled {
 		log.Fatalf("run canceled before a verdict")
 	}
-	log.Fatalf("could not read the bundle (storage or registry fault)")
+	log.Fatalf("no verdict reached") // result.FailureCause.Hint says why
 }
 
 fmt.Print(aicr.RenderEvidenceMarkdown(result))
@@ -2240,6 +2240,10 @@ would get `EvidenceExitValidPassed` and has findings gets
   `StrictResults` is on. Empty when the results pass, or the recount did not
   run or did not complete.
 - `StrictResults`: true when the option was set.
+
+`result.HasPhaseFailures()` reports whether any phase recorded a failed or
+other result. With `EvidenceExitValidPhaseFailures`, false means strict results
+alone set the verdict.
 
 The SDK logs no notice about findings, so read `StrictFindings` to learn that a
 passing bundle would fail under strict results.

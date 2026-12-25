@@ -63,8 +63,9 @@ Verdict codes (the "exit" field in --format json):
       or, with --strict-results, the recomputed results fail the strict rule.
   2   bundle invalid (signature, schema, or integrity failure).
   3   verification did not complete, so no verdict was reached — either the
-      bundle was not readable (failureCause.class "transient": dead mount,
-      unreachable registry) or the run was aborted ("canceled").
+      bundle was not readable or the results recount did not finish in time
+      (failureCause.class "transient": dead mount, unreachable registry,
+      deadline), or the run was aborted ("canceled").
 
 Process exit codes differ: verdicts 1 and 2 both exit 2; verdict 3 exits 5
 when transient and 9 when canceled. Branch on the JSON "exit" field to
@@ -217,17 +218,7 @@ func warnStrictVerify(cmd *cli.Command, result *aicr.EvidenceVerification) {
 // strictOnlyFailure reports whether strict results alone produced verdict 1:
 // no recorded phase carries a failed or other result.
 func strictOnlyFailure(result *aicr.EvidenceVerification) bool {
-	if !result.StrictResults || len(result.StrictFindings) == 0 {
-		return false
-	}
-	if result.Predicate != nil {
-		for _, p := range result.Predicate.Phases {
-			if p.Failed > 0 || p.Other > 0 {
-				return false
-			}
-		}
-	}
-	return true
+	return result.StrictResults && len(result.StrictFindings) > 0 && !result.HasPhaseFailures()
 }
 
 // verdictError maps a verifier verdict to the coded error whose exit code the
@@ -260,8 +251,12 @@ func verdictError(result *aicr.EvidenceVerification) error {
 		// contract is two-valued on purpose — 5 transient, 9 canceled — so a
 		// gate branches on two codes rather than tracking the full ErrCode
 		// taxonomy. Reading exit 5 back as "timeout" is the cost of that.
+		if result.FailureCause != nil && result.FailureCause.Hint != "" {
+			return errors.New(errors.ErrCodeTimeout,
+				"bundle verification could not complete: "+result.FailureCause.Hint)
+		}
 		return errors.New(errors.ErrCodeTimeout,
-			"bundle verification could not complete; the bundle was not readable (storage or registry fault)")
+			"bundle verification could not complete; no verdict was reached")
 	default:
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"bundle verification failed; see the verifier output for details")

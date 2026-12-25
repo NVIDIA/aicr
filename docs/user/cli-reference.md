@@ -4605,7 +4605,7 @@ The positional argument is auto-detected as one of:
 | `--bundle` | | string | | OCI reference override for a local-only pointer that carries no `bundle.oci`. Use a digest-pinned ref (`...@sha256:<hex>`); a tag-only ref is refused unless `--allow-unpinned-tag` is set. |
 | `--registry-plain-http` | | bool | `false` | Use HTTP for registry traffic (local-registry tests only). |
 | `--registry-insecure-tls` | | bool | `false` | Skip TLS verification for the registry (self-signed certificates). |
-| `--strict-results` | | bool | `false` | Give verdict `1` to a bundle that would otherwise get verdict `0` when its recomputed results fail strict results. Becomes the default in v2.0.0. See **Strict results** below. |
+| `--strict-results` | | bool | `false` | Give verdict `1` to a bundle that would otherwise get verdict `0` when its recomputed results fail strict results. Becomes the default in v2.0.0. See [Strict results in verify](#strict-results-in-verify). |
 | `--allow-unpinned-tag` | | bool | `false` | Accept tag-only OCI references. By default the verifier refuses unpinned refs because tags are registry-rewritable; opt in only for one-off debugging. Pointer-driven flows ignore this flag when the pointer carries a `sha256:` digest. |
 
 **Verdict codes:**
@@ -4614,10 +4614,10 @@ These are the values of the `exit` field in the JSON/Markdown output, mirroring 
 
 | Code | Meaning |
 |------|---------|
-| 0 | Bundle valid; every check passed (or valid but **unsigned** — see pending below). |
+| 0 | Bundle valid; every check passed (or valid but **unsigned** — see pending below). With `--strict-results`, a bundle with findings gets verdict `1` instead, unsigned or not ([Strict results in verify](#strict-results-in-verify)). |
 | 1 | Bundle valid, but recorded validator phase results show failures (informational): a phase records a `failed` check, or an `other` check that ended without a verdict (crash, timeout, an abandoned wait). Predicates from before schema `1.1.0` carry no `other` count, so only their `failed` checks count. With `--strict-results`, also a bundle whose recomputed results fail strict results. |
 | 2 | Bundle invalid. The `failureCause.class` field gives the specific reason — registry access (`registry-forbidden`/`not-found`/`registry`), `signature`, `integrity`, `schema`, or `unknown` (see Failure cause below). |
-| 3 | Verification **did not complete**, so no verdict was reached. `failureCause.class` is `transient` (the bundle was not readable — dead NFS/FUSE mount, unreachable registry) or `canceled` (the operator aborted the run). This is **not** a statement about the bundle — nothing was proven about it either way. For `transient`, retry; do not reject the artifact. |
+| 3 | Verification **did not complete**, so no verdict was reached. `failureCause.class` is `transient` (the bundle was not readable — dead NFS/FUSE mount, unreachable registry — or the results recount did not finish before the deadline; `failureCause.hint` says which) or `canceled` (the operator aborted the run). This is **not** a statement about the bundle — nothing was proven about it either way. For `transient`, retry; do not reject the artifact. |
 
 **Process exit codes:**
 
@@ -4641,14 +4641,7 @@ Step 3 also rejects, with class `schema`, a `schemaVersion` that is not a semant
 
 The JSON output carries the recomputed outcome as `outcome`, for evidence of any schema version. It is absent unless step 4 passes, when the recipe or a report cannot be decoded, and when verification is canceled or times out during the recount, which then ends as verdict `3`.
 
-**Strict results.** Verify applies the [strict results rule](validation.md#exit-modes) of `aicr validate` to the recomputed outcome, not to the signed fields, so it covers older evidence too. What fails the rule is listed in the JSON `strictFindings` field and in the "Strict results" section of the Markdown summary, with or without the flag.
-
-- With `--strict-results`, a bundle that would get verdict `0` and has findings gets verdict `1` (process exit `2`), including an unsigned bundle that would otherwise be pending. Verdicts `1`, `2` and `3` do not change, and the JSON output records `strictResults: true`.
-- Without the flag, a verdict `0` bundle with findings logs a warning on stderr that names the findings, `--strict-results`, v2.0.0, where strict results become the default, and `--strict-results=false`. An explicit `--strict-results=false` keeps today's rule and silences the warning.
-- Evidence from a `--fail-on-error=false` run gets no exemption, unlike `aicr validate`: verify judges what the evidence demonstrates, not how its run exited.
-- Older evidence whose outcome cannot be recomputed has the finding `outcome could not be recomputed`, so it fails under the flag.
-
-**Pending signature.** An unsigned bundle whose pointer carries no `signer` (e.g. one published with `--no-sign`, awaiting the signing leg) is **not** a `verify` failure: it verifies at exit `0` with `pending: true` in the JSON output and a "pending signature" verdict in the Markdown summary. This is a useful local check on a not-yet-signed bundle. The committed flat pending pointer is signed and relocated to its nested per-source path by the fork CI signing leg (`aicr evidence sign --relocate`); the blocking *Evidence Pointer Contract* gate (`pkg/evidence/verifier/discover.go`) requires that final signed, nested pointer. See [Publishing Recipe Evidence](../contributor/evidence-publishing.md#recommended-path-split-the-legs-sign-in-ci).
+**Pending signature.** An unsigned bundle whose pointer carries no `signer` (e.g. one published with `--no-sign`, awaiting the signing leg) is **not** a `verify` failure: it verifies at exit `0` with `pending: true` in the JSON output and a "pending signature" verdict in the Markdown summary, unless `--strict-results` is set and it has findings, which gives verdict `1` ([Strict results in verify](#strict-results-in-verify)). This is a useful local check on a not-yet-signed bundle. The committed flat pending pointer is signed and relocated to its nested per-source path by the fork CI signing leg (`aicr evidence sign --relocate`); the blocking *Evidence Pointer Contract* gate (`pkg/evidence/verifier/discover.go`) requires that final signed, nested pointer. See [Publishing Recipe Evidence](../contributor/evidence-publishing.md#recommended-path-split-the-legs-sign-in-ci).
 
 **Failure cause.** On verdict 2 or 3, the JSON output carries a structured `failureCause` object — `class` (one of `registry-forbidden`, `not-found`, `registry`, `signature`, `integrity`, `schema`, `transient`, `canceled`, `unknown`), an optional `httpStatus`, and an actionable `hint`. For example, a private fork registry returns `class: registry-forbidden`, `httpStatus: 403` with a hint to make the package public — so the reason is self-serviceable rather than a bare "invalid". The Markdown summary renders the same as **Cause**/**Hint** lines.
 
@@ -4683,6 +4676,15 @@ aicr evidence verify "recipes/evidence/${RECIPE}/${SRC}/${DIGEST}.yaml" -o resul
 See [`demos/evidence.md`](https://github.com/NVIDIA/aicr/blob/main/demos/evidence.md) for a full producer-and-consumer walkthrough.
 
 > **Stale root:** If verification fails with certificate chain errors, run `aicr trust update` to refresh the Sigstore trusted root.
+
+#### Strict results in verify
+
+Verify applies the [strict results rule](validation.md#exit-modes) of `aicr validate` to the recomputed outcome, not to the signed fields, so it covers older evidence too. What fails the rule is listed in the JSON `strictFindings` field and in the "Strict results" section of the Markdown summary, with or without the flag.
+
+- With `--strict-results`, a bundle that would get verdict `0` and has findings gets verdict `1` (process exit `2`), including an unsigned bundle that would otherwise be pending. Verdicts `1`, `2` and `3` do not change, and the JSON output records `strictResults: true`.
+- Without the flag, a verdict `0` bundle with findings logs a warning on stderr that names the findings, `--strict-results`, v2.0.0, where strict results become the default, and `--strict-results=false`. An explicit `--strict-results=false` keeps today's rule and silences the warning.
+- Evidence from a `--fail-on-error=false` run gets no exemption, unlike `aicr validate`: verify judges what the evidence demonstrates, not how its run exited.
+- Older evidence whose outcome cannot be recomputed has the finding `outcome could not be recomputed`, so it fails under the flag.
 
 ---
 
