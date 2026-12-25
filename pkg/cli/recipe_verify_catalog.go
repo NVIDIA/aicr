@@ -65,6 +65,9 @@ func runRecipeVerifyCatalogCmd(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	bundlePath := cmd.Args().First()
+	if err := rejectOutputOverInput(cmd, bundlePath); err != nil {
+		return err
+	}
 
 	client, err := embeddedClient(ctx)
 	if err != nil {

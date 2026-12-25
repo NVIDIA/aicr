@@ -206,3 +206,59 @@ func TestRecipeSubcommandOutputErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestRecipeOutputOverInputRejected asserts --output cannot destroy the file a
+// command reads, by its own name or through a link.
+func TestRecipeOutputOverInputRejected(t *testing.T) {
+	const content = "kind: [invalid\n"
+	links := map[string]func(oldname, newname string) error{
+		"same path": nil,
+		"symlink":   os.Symlink,
+		"hard link": os.Link,
+	}
+	for _, subcommand := range []string{"validate", "verify-catalog"} {
+		for name, link := range links {
+			t.Run(subcommand+" "+name, func(t *testing.T) {
+				dir := t.TempDir()
+				input := filepath.Join(dir, "input")
+				if err := os.WriteFile(input, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				output := input
+				if link != nil {
+					output = filepath.Join(dir, "link")
+					if err := link(input, output); err != nil {
+						t.Fatal(err)
+					}
+				}
+				_, err := runRecipeSubcommand(t, subcommand, "--output", output, input)
+				if !stderrors.Is(err, errors.New(errors.ErrCodeInvalidRequest, "")) || !strings.Contains(err.Error(), "is the input file") {
+					t.Errorf("error = %v, want the output rejected as the input file", err)
+				}
+				got, err := os.ReadFile(input)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != content {
+					t.Errorf("input was overwritten with %q", got)
+				}
+			})
+		}
+	}
+}
+
+func TestRecipeSubcommandsWarnOnOutputInsideData(t *testing.T) {
+	for _, args := range [][]string{{"list", "--no-health"}, {"validate"}} {
+		t.Run(args[0], func(t *testing.T) {
+			dir := emptyCatalogDir(t)
+			output := filepath.Join(dir, "report.txt")
+			logs := captureWarnings(t)
+			if _, err := runRecipeSubcommand(t, append(args, "--data", dir, "--output", output)...); err != nil {
+				t.Fatal(err)
+			}
+			if got := warnedOutputs(t, logs); len(got) != 1 || got[0] != output {
+				t.Errorf("warned outputs = %q, want %q", got, output)
+			}
+		})
+	}
+}

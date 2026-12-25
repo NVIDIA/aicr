@@ -28,6 +28,29 @@ import (
 	"aicr.run/pkg/serializer"
 )
 
+// rejectOutputOverInput rejects an --output that names the same file as input,
+// which writing the report would destroy. Files are compared by identity, so a
+// symlink or hard link to input is rejected too.
+func rejectOutputOverInput(cmd *cli.Command, input string) error {
+	output := serializerOutputPath(cmd.String(flagOutput))
+	if output == "" || input == "" {
+		return nil
+	}
+	outputInfo, err := os.Stat(output)
+	if err != nil {
+		return nil //nolint:nilerr // no existing file to overwrite; the write reports any other problem
+	}
+	inputInfo, err := os.Stat(input)
+	if err != nil {
+		return nil //nolint:nilerr // reading the input reports it
+	}
+	if os.SameFile(outputInfo, inputInfo) {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("--output %q is the input file %q; choose another path", output, input))
+	}
+	return nil
+}
+
 // writeReport writes a command's report to the --output destination, or to the
 // command's writer when --output is unset or names stdout. render produces the
 // report for a file or stdout. A ConfigMap stores data instead, and only as

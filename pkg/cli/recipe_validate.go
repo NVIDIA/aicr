@@ -84,6 +84,14 @@ Examples:
 			if format != verifyFormatText && format != verifyFormatJSON {
 				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("unknown output format %q, valid formats are: text, json", format))
 			}
+			if err = rejectOutputOverInput(cmd, cmd.Args().First()); err != nil {
+				return err
+			}
+			if output := serializerOutputPath(cmd.String(flagOutput)); output != "" {
+				if err = aicr.CheckCatalogOutputPath(dataDir, output); err != nil {
+					return err
+				}
+			}
 			var diagnostics []aicr.RecipeDiagnostic
 			if externalOnly {
 				diagnostics, err = aicr.ValidateExternalRecipeCatalogWithArtifacts(ctx, cmd.Args().First(), dataDir, cfg.RecipeArtifacts())

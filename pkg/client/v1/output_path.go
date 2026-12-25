@@ -57,14 +57,35 @@ var outputInsideCatalogNotice = deprecation.Notice{
 // The directory is the one the Client opened when it was built. A directory
 // that later replaces it at the same path is a different directory, and a
 // path inside that one is not reported.
-//
-//nolint:unparam // the error result is the v2.0.0 contract; v1.x only warns.
 func (c *Client) CheckOutputPath(path string) error {
-	if c == nil || !pathInsideDir(c.catalogDir, path) {
+	if c == nil {
+		return nil
+	}
+	return checkCatalogOutputPath(c.catalogDir, c.source.path, path)
+}
+
+// CheckCatalogOutputPath is Client.CheckOutputPath for a caller that has a
+// catalog directory but no Client, such as one reporting on
+// ValidateRecipeCatalog, whose catalog may be too broken to build a Client
+// from. An empty dataDir accepts every path, as does one that cannot be read.
+func CheckCatalogOutputPath(dataDir, path string) error {
+	if dataDir == "" {
+		return nil
+	}
+	info, err := os.Stat(dataDir)
+	if err != nil {
+		return nil //nolint:nilerr // reading the catalog reports an unreadable directory
+	}
+	return checkCatalogOutputPath(info, dataDir, path)
+}
+
+//nolint:unparam // the error result is the v2.0.0 contract; v1.x only warns.
+func checkCatalogOutputPath(catalogDir os.FileInfo, dataDir, path string) error {
+	if !pathInsideDir(catalogDir, path) {
 		return nil
 	}
 	slog.Warn("output path is inside the --data directory; files written there join the catalog and change its recorded identity",
-		"output", path, "dataDir", c.source.path)
+		"output", path, "dataDir", dataDir)
 	warnDeprecation(outputInsideCatalogNotice)
 	return nil
 }
