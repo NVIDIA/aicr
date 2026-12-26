@@ -15,6 +15,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -29,6 +30,7 @@ import (
 
 	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	evattest "aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe"
@@ -203,8 +205,8 @@ const testIdentity = `^https://github\.com/NVIDIA/aicr/\.github/workflows/catalo
 
 func TestFetch(t *testing.T) {
 	staged := newFakeStaged(t)
-	out := filepath.Join(t.TempDir(), "catalog")
-	report := filepath.Join(t.TempDir(), "report.json")
+	t.Chdir(t.TempDir())
+	out, report := "catalog", "catalog-report.json"
 	err := fetch(context.Background(), fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest,
 		identity: testIdentity, aicrVersion: "v1.6.2", out: out, report: report}, fetchDepsFor(staged))
 	if err != nil {
@@ -241,6 +243,94 @@ func TestFetchRemovesOutOnFailureAfterExtraction(t *testing.T) {
 	}
 	if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
 		t.Errorf("-out %s survived a failed fetch (stat error %v), so the next fetch refuses it", out, statErr)
+	}
+}
+
+func TestFetchRefusesAReportPath(t *testing.T) {
+	earlier := []byte(`{"contentDigest": "sha256:earlier"}` + "\n")
+	tests := []struct {
+		name         string
+		out          string
+		outExists    bool
+		danglingLink bool
+		report       func(dir string) string
+		wantMsg      func(out string) string
+	}{
+		{name: "existing report", report: func(dir string) string { return filepath.Join(dir, "report.json") },
+			wantMsg: func(string) string { return " already exists" }},
+		{name: "report under a regular file", report: func(dir string) string {
+			return filepath.Join(dir, "report.json", "report.json")
+		}, wantMsg: func(string) string { return " cannot be checked" }},
+		{name: "dangling symlink at report", danglingLink: true, report: func(dir string) string { return filepath.Join(dir, "link.json") },
+			wantMsg: func(string) string { return " already exists" }},
+		{name: "report inside out", report: func(dir string) string { return filepath.Join(dir, "catalog", "report.json") },
+			wantMsg: func(out string) string { return " is inside -out " + out }},
+		{name: "report is an existing out", outExists: true, report: func(dir string) string { return filepath.Join(dir, "catalog") },
+			wantMsg: func(out string) string { return " is inside -out " + out }},
+		{name: "report inside a relative out", out: "catalog", report: func(dir string) string {
+			return filepath.Join(dir, "catalog", "report.json")
+		}, wantMsg: func(out string) string { return " is inside -out " + out }},
+		{name: "relative report inside a relative out", out: "catalog", report: func(string) string { return "catalog/report.json" },
+			wantMsg: func(out string) string { return " is inside -out " + out }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			out := cmp.Or(tt.out, filepath.Join(dir, "catalog"))
+			if err := os.WriteFile(filepath.Join(dir, "report.json"), earlier, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tt.outExists {
+				if err := os.Mkdir(out, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			staged := false
+			deps := fetchDepsFor(newFakeStaged(t))
+			stage := deps.stage
+			deps.stage = func(ctx context.Context, o oci.RecipePullOptions) (stagedCatalog, error) {
+				staged = true
+				return stage(ctx, o)
+			}
+			deps.identify = func(context.Context, string) (string, error) {
+				return "", errors.New(errors.ErrCodeInternal, "catalog does not load")
+			}
+			report := tt.report(dir)
+			if tt.danglingLink {
+				if err := os.Symlink(filepath.Join(out, "extra.json"), report); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := fetch(context.Background(), fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest,
+				identity: testIdentity, aicrVersion: "v1.6.2", out: out, report: report}, deps)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "-report "+report+tt.wantMsg(out))
+			if staged {
+				t.Error("staged a catalog for a -report that fetch refuses")
+			}
+			if data, readErr := os.ReadFile(filepath.Join(dir, "report.json")); readErr != nil || string(data) != string(earlier) {
+				t.Errorf("existing report changed: %q, read error %v", data, readErr)
+			}
+		})
+	}
+}
+
+func TestFetchNamesOutOnACaseInsensitiveFilesystem(t *testing.T) {
+	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return true }))
+	deps := fetchDepsFor(newFakeStaged(t))
+	deps.identify = contentDigest
+	out := filepath.Join(t.TempDir(), "catalog")
+	report := filepath.Join(t.TempDir(), "r.json")
+	err := fetch(context.Background(), fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest,
+		identity: testIdentity, aicrVersion: "v1.6.2", out: out, report: report}, deps)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "-out "+out+" must be on a case-sensitive filesystem")
+	if !recipe.IsCatalogCaseInsensitive(stderrors.Unwrap(err)) {
+		t.Errorf("error = %v, want the case-insensitive refusal as its cause", err)
+	}
+	for _, path := range []string{out, report} {
+		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+			t.Errorf("%s exists after the refusal (stat error %v)", path, statErr)
+		}
 	}
 }
 

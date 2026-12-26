@@ -15,11 +15,15 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
+	stderrors "errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -30,6 +34,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	evattest "aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/lexpath"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe"
 )
@@ -97,8 +102,22 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInvalidRequest, "-aicr-version must be SemVer", err)
 	}
+	absOut, outErr := filepath.Abs(o.out)
+	absReport, reportErr := filepath.Abs(o.report)
+	if err = cmp.Or(outErr, reportErr); err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "compare -report "+o.report+" with -out "+o.out, err)
+	}
+	if lexpath.Contains(absOut, absReport) {
+		return errors.New(errors.ErrCodeInvalidRequest, "-report "+o.report+" is inside -out "+o.out)
+	}
 	if _, statErr := os.Stat(o.out); statErr == nil {
 		return errors.New(errors.ErrCodeInvalidRequest, "-out "+o.out+" already exists")
+	}
+	switch _, statErr := os.Lstat(o.report); {
+	case statErr == nil:
+		return errors.New(errors.ErrCodeInvalidRequest, "-report "+o.report+" already exists")
+	case !stderrors.Is(statErr, fs.ErrNotExist):
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "-report "+o.report+" cannot be checked", statErr)
 	}
 
 	work, err := os.MkdirTemp("", "catalog-fetch-")
@@ -150,6 +169,9 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 		return errors.Wrap(errors.ErrCodeInternal, "copy the catalog to "+o.out, err)
 	}
 	content, err := deps.identify(ctx, o.out)
+	if recipe.IsCatalogCaseInsensitive(err) {
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "-out "+o.out+" must be on a case-sensitive filesystem", err)
+	}
 	if err != nil {
 		return err
 	}
