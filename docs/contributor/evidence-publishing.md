@@ -524,7 +524,8 @@ whether a Rekor entry is required. It returns the admitting signer as a
   `nvidia` rule and then the policy's `oci` rule, and after extraction checks
   `metadata.name` against the admitting rule. With a policy or `Enforce` it
   refuses a catalog it does not admit; otherwise it records warnings and
-  `Admitted: false`. The SDK's
+  `Admitted: false`. Either way it refuses an extracted catalog that holds
+  `artifacts/inventory.yaml`. The SDK's
   `OCISource`, `Client.VerifyCatalogArtifact` (behind `verify-catalog --ref`)
   and `tools/catalog-release fetch` all call it.
 

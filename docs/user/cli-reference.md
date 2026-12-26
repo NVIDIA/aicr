@@ -1143,10 +1143,11 @@ catalog verified
 
 `content digest` reads `not recorded` when the temporary directory (`TMPDIR`)
 the OCI catalog is extracted under is on a case-insensitive filesystem; the
-record's warning says so, and is logged to stderr. `--report` writes the same record as JSON, with the keys `reference`,
-`manifestDigest`, `contentDigest`, `catalogName`, `admitted`, `rule`, `signer`
-(the admitting signer rule), `signerIdentity`, `signerIssuer`, `class`,
-`rekorLogIndex` and `warnings`; empty keys other than `admitted` are left out.
+record's warning says so, and is logged to stderr. `--report` writes the same
+record as JSON, with the keys `reference`, `manifestDigest`, `contentDigest`,
+`catalogName`, `admitted`, `rule`, `signer` (the admitting signer rule),
+`signerIdentity`, `signerIssuer`, `class`, `rekorLogIndex` and `warnings`;
+empty keys other than `admitted` are left out.
 For `--dir`, `reference` is the directory as given. A refused catalog exits
 non-zero and writes no output and no report.
 

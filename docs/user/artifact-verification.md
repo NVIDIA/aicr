@@ -586,9 +586,10 @@ spec:
 | `catalog.signers` | Required for `oci`, refused for `dir`. At least one signer, with the same kinds and checks as `evidence.signers`. |
 | `catalog.transparencyLog` | `required` (default) or `ignore`. `ignore` is refused with a `keyless` or `firstParty` signer. |
 
-**The built-in `nvidia` rule.** AICR always applies one catalog rule that no
-policy holds or changes. It admits a catalog that AICR's catalog release
-workflow signed keylessly from a release tag:
+**The built-in `nvidia` rule.** To an OCI catalog, AICR always applies one
+catalog rule that no policy holds or changes; a directory catalog is checked
+only against the policy's `dir` rules. The built-in rule admits a catalog that
+AICR's catalog release workflow signed keylessly from a release tag:
 
 - issuer `https://token.actions.githubusercontent.com`;
 - identity `^https://github\.com/NVIDIA/aicr/\.github/workflows/catalog-release\.yaml@refs/tags/v.+$`;
@@ -616,7 +617,9 @@ is admitted under this rule only.
    verifies admits the catalog.
 3. After extraction, the catalog's `registry.yaml` must declare the
    `metadata.name` the admitting rule allows: `nvidia` under the built-in rule,
-   or the rule's `match.name` under a policy rule.
+   or the rule's `match.name` under a policy rule. A catalog that holds
+   `artifacts/inventory.yaml` is refused with `INVALID_REQUEST`, with or
+   without a policy: an OCI catalog cannot supply an artifact inventory.
 
 With a policy, and always with `verify-catalog --ref`, nothing is extracted
 until a signature verifies. A catalog no rule admits, or that declares another

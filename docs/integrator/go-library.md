@@ -1029,10 +1029,11 @@ The check adds work to every `OCISource` construction, with or without a
 policy. It lists the artifact's Sigstore bundle referrers, and loads the
 Sigstore trust root when a catalog signature is attached. Referrer reads are
 capped at 32 referrers and 16 MiB in total. A registry that stalls the
-referrers call adds latency, within the construction timeout. Without a
-policy, a referrer list that cannot be read or exceeds a cap gives the "could
-not be checked" warning rather than a failure; with one, it refuses the
-catalog.
+referrers call adds latency. If the construction deadline, or a shorter
+deadline of your own context, expires during the call, construction fails with
+a timeout. Otherwise, without a policy, a referrer list that cannot be read or
+exceeds a cap gives the "could not be checked" warning rather than a failure;
+with one, it refuses the catalog.
 
 `Client.CatalogArtifactVerification()` returns the record of the check, an
 alias of `pkg/recipe/catalog.ArtifactVerification`: the manifest and content
@@ -1116,7 +1117,7 @@ A constructed Client reports what it serves:
   identity is `nil` for a directory that was not captured, and the error is
   set for a nil or closed Client.
 - **`Client.CatalogArtifactVerification()`** returns the record of the
-  signature check an `OCISource` catalog passed at construction, and `nil` for
+  signature check run on an `OCISource` catalog at construction, and `nil` for
   any other source. See [Who published an OCI catalog](#who-published-an-oci-catalog).
 - **`Client.VerifyCatalogReferences(ctx)`** checks that the catalog serves
   every values file and manifest its recipes read: each overlay's own recipe
@@ -2426,8 +2427,10 @@ log.Printf("%s admitted by %s, content %s", v.CatalogName, v.Rule, v.ContentDige
   from the catalog itself.
 
 A catalog no rule admits is `ErrCodeUnauthorized`. Options that do not validate,
-and a policy that does not load, are `ErrCodeInvalidRequest`. The method logs
-nothing: present the record's `Warnings` yourself. The Client's own recipe
+and a policy that does not load, are `ErrCodeInvalidRequest`. The record's
+`Warnings` are returned, not logged: present them yourself. The signature check
+itself can still log a warning through `slog` when it cannot resolve a `key` or
+`kms` signer. The Client's own recipe
 catalog is not consulted, so a Client built on any source can verify any
 catalog.
 
@@ -2645,8 +2648,11 @@ Per-operation caps:
   branches on — so a slow pull, which is exactly what that verdict describes,
   otherwise reports through the wrong channel. The override can only relax
   the facade ceiling; the caller's own deadline still applies.
-- `VerifyCatalogArtifact`: a fixed facade cap, with no per-call override;
-  the caller's own deadline still applies.
+- `VerifyCatalogArtifact`: a fixed facade cap, with no per-call override:
+  `defaults.OCIRecipeConstructionTimeout` for a `Ref`, the bound `OCISource`
+  construction has for the same pull and check, and
+  `defaults.VerifyOperationTimeout` for a `Dir`. The caller's own deadline
+  still applies.
 - `PublishEvidence` / `SignCatalog`: **no facade cap** — the caller's
   context governs unchanged. Keyless OIDC can block on a human
   completing a browser or device-code flow, so a fixed cap would cut
