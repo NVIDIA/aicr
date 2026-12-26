@@ -118,9 +118,7 @@ func runRecipeVerifyCatalogCmd(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	for _, warning := range record.Warnings {
-		slog.Warn(warning)
-	}
+	logCatalogWarnings(record)
 	if cmd.IsSet(flagCatalogReport) {
 		if err = writeCatalogReport(cmd.String(flagCatalogReport), record); err != nil {
 			return err
@@ -150,10 +148,14 @@ func checkVerifyCatalogFlags(cmd *cli.Command) error {
 	ref, dir := cmd.IsSet(flagCatalogRef), cmd.IsSet(flagCatalogDir)
 	if !ref && !dir {
 		for _, name := range []string{flagEvidencePolicy, flagCatalogReport} {
-			if cmd.IsSet(name) {
+			if !cmd.IsSet(name) {
+				continue
+			}
+			if cmd.NArg() > 0 {
 				return errors.New(errors.ErrCodeInvalidRequest, "--"+name+" cannot be combined with "+bundlePathArg+
 					": it applies only to --"+flagCatalogRef+" and --"+flagCatalogDir)
 			}
+			return errors.New(errors.ErrCodeInvalidRequest, "--"+name+" requires --"+flagCatalogRef+" or --"+flagCatalogDir)
 		}
 		return nil
 	}
@@ -204,6 +206,14 @@ func verifyEmbeddedCatalog(ctx context.Context, cmd *cli.Command) error {
 	fmt.Fprintf(cmd.Root().Writer, "catalog verified\n  digest:   sha256:%s\n  identity: %s\n",
 		result.Digest, result.Identity)
 	return nil
+}
+
+// logCatalogWarnings logs each warning in record once. VerifyCatalogArtifact
+// returns them without logging.
+func logCatalogWarnings(record *aicr.CatalogArtifactVerification) {
+	for _, warning := range record.Warnings {
+		slog.Warn(warning)
+	}
 }
 
 // printCatalogArtifactVerification writes the summary of an admitted catalog.

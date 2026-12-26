@@ -17,11 +17,13 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
@@ -90,6 +92,9 @@ func TestRecipeVerifyCatalogConflicts(t *testing.T) {
 			want: []string{"--policy", "<bundle-path>"}},
 		{name: "--report and a bundle path", args: []string{"--report", filepath.Join(t.TempDir(), "r.json"), bundle},
 			want: []string{"--report", "<bundle-path>"}},
+		{name: "--policy alone", args: []string{"--policy", policy}, want: []string{"--policy requires --ref or --dir"}},
+		{name: "--report alone", args: []string{"--report", filepath.Join(t.TempDir(), "r.json")},
+			want: []string{"--report requires --ref or --dir"}},
 		{name: "--ref and --dir", args: []string{"--ref", verifyCatalogPinnedRef, "--dir", dir, "--policy", policy},
 			want: []string{"--ref", "--dir"}},
 		{name: "--dir without --policy", args: []string{"--dir", dir}, want: []string{"--dir", "--policy"}},
@@ -205,6 +210,84 @@ func TestRecipeVerifyCatalogEmbedded(t *testing.T) {
 			errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
 			if strings.Contains(out, "catalog verified") {
 				t.Errorf("output = %q for a failed verification", out)
+			}
+		})
+	}
+}
+
+func TestPrintCatalogArtifactVerification(t *testing.T) {
+	tests := []struct {
+		name   string
+		record aicr.CatalogArtifactVerification
+		want   string
+	}{
+		{name: "an OCI catalog", record: aicr.CatalogArtifactVerification{
+			Rule: "partner-x (oci ghcr.io/example/catalogs/)", SignerIdentity: "https://example.com/release",
+			Class: "partner", ManifestDigest: "sha256:m", ContentDigest: "sha256:c",
+		}, want: "catalog verified\n" +
+			"  rule:            partner-x (oci ghcr.io/example/catalogs/)\n" +
+			"  signer:          https://example.com/release\n" +
+			"  class:           partner\n" +
+			"  manifest digest: sha256:m\n" +
+			"  content digest:  sha256:c\n"},
+		{name: "an OCI catalog whose content digest was not recorded", record: aicr.CatalogArtifactVerification{
+			Rule: "built-in nvidia", SignerIdentity: "https://example.com/release", Class: "first-party",
+			ManifestDigest: "sha256:m",
+		}, want: "catalog verified\n" +
+			"  rule:            built-in nvidia\n" +
+			"  signer:          https://example.com/release\n" +
+			"  class:           first-party\n" +
+			"  manifest digest: sha256:m\n" +
+			"  content digest:  not recorded\n"},
+		{name: "a directory", record: aicr.CatalogArtifactVerification{
+			Rule: "team-overlay (dir sha256:c)", ContentDigest: "sha256:c",
+		}, want: "catalog verified\n" +
+			"  rule:            team-overlay (dir sha256:c)\n" +
+			"  content digest:  sha256:c\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			printCatalogArtifactVerification(&out, &tt.record)
+			if out.String() != tt.want {
+				t.Errorf("output =\n%s\nwant\n%s", out.String(), tt.want)
+			}
+		})
+	}
+}
+
+// Each warning in the record is logged once. It swaps the default logger, so
+// it must not run in parallel.
+func TestLogCatalogWarnings(t *testing.T) {
+	tests := []struct {
+		name     string
+		warnings []string
+	}{
+		{name: "none"},
+		{name: "two", warnings: []string{"first warning", "second warning"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			logCatalogWarnings(&aicr.CatalogArtifactVerification{Warnings: tt.warnings})
+			lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+			if len(tt.warnings) == 0 {
+				if logs.Len() != 0 {
+					t.Errorf("logs = %q, want none", logs.String())
+				}
+				return
+			}
+			if len(lines) != len(tt.warnings) {
+				t.Fatalf("logged %d lines, want %d: %q", len(lines), len(tt.warnings), logs.String())
+			}
+			for i, w := range tt.warnings {
+				if !strings.Contains(lines[i], "level=WARN") || !strings.Contains(lines[i], `msg="`+w+`"`) {
+					t.Errorf("line %d = %q, want a warning %q", i, lines[i], w)
+				}
 			}
 		})
 	}
