@@ -16,24 +16,24 @@ package trustpolicy
 
 import (
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// Catalog code imports this package, so none of these may be reachable from it.
+// Catalog code imports this package, so it may reach no aicr.run package but
+// these, none of which imports another.
 func TestPackageStaysLeaf(t *testing.T) {
 	out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "aicr.run/pkg/trustpolicy").Output()
 	if err != nil {
 		t.Fatalf("go list: %v", err)
 	}
-	forbidden := []string{
-		"aicr.run/pkg/recipe", "aicr.run/pkg/bundler", "aicr.run/pkg/evidence", "aicr.run/pkg/client",
+	allowed := []string{
+		"aicr.run/pkg/trustpolicy", "aicr.run/pkg/errors", "aicr.run/pkg/header", "aicr.run/pkg/defaults",
 	}
 	for _, dep := range strings.Fields(string(out)) {
-		for _, prefix := range forbidden {
-			if strings.HasPrefix(dep, prefix) {
-				t.Errorf("pkg/trustpolicy depends on %s", dep)
-			}
+		if strings.HasPrefix(dep, "aicr.run/") && !slices.Contains(allowed, dep) {
+			t.Errorf("pkg/trustpolicy depends on %s", dep)
 		}
 	}
 }
