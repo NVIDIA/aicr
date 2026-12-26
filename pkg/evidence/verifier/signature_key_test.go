@@ -75,8 +75,14 @@ func writePublicKeyPEM(t *testing.T, kp *sign.EphemeralKeypair) string {
 func buildKeySignedBundle(t *testing.T, kp *sign.EphemeralKeypair) (string, *bundleattest.SignedAttestation) {
 	t.Helper()
 	dir := buildTestBundle(t)
-	summary := summaryDirOf(t, dir)
-	stmt, err := os.ReadFile(filepath.Join(summary, attestation.StatementFilename))
+	return dir, signSummaryWithKey(t, summaryDirOf(t, dir), kp)
+}
+
+// signSummaryWithKey signs the statement in summaryDir the way
+// buildKeySignedBundle does and writes the attestation next to it.
+func signSummaryWithKey(t *testing.T, summaryDir string, kp *sign.EphemeralKeypair) *bundleattest.SignedAttestation {
+	t.Helper()
+	stmt, err := os.ReadFile(filepath.Join(summaryDir, attestation.StatementFilename))
 	if err != nil {
 		t.Fatalf("read statement: %v", err)
 	}
@@ -84,10 +90,10 @@ func buildKeySignedBundle(t *testing.T, kp *sign.EphemeralKeypair) (string, *bun
 	if err != nil {
 		t.Fatalf("SignStatementWith: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(summary, attestation.AttestationFilename), signed.BundleJSON, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(summaryDir, attestation.AttestationFilename), signed.BundleJSON, 0o600); err != nil {
 		t.Fatalf("write signed attestation: %v", err)
 	}
-	return dir, signed
+	return signed
 }
 
 // TestVerify_KeySignedRoundTrip pins the contract between the two halves: the

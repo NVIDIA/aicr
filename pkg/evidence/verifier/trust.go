@@ -16,7 +16,10 @@ package verifier
 
 import (
 	"cmp"
+	"slices"
+	"strings"
 
+	"aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/trustpolicy"
 )
 
@@ -96,4 +99,33 @@ func (t *TrustResult) recordSigner(opts VerifyOptions, sig *SignatureResult) {
 		t.Signer = "flags: keyless issuer " + cmp.Or(opts.ExpectedIssuer, "any issuer") +
 			", identity " + cmp.Or(opts.ExpectedIdentityRegexp, "any identity")
 	}
+}
+
+// checkPredicateRules applies the legacyEvidence and registries.validatorImages
+// rules of catalog to pred. full is checkPredicateSchema's result. A nil catalog
+// applies no rule, and a predicate that records no images passes.
+func checkPredicateRules(catalog *trustpolicy.CatalogRule, pred *attestation.Predicate, full bool) error {
+	if catalog == nil {
+		return nil
+	}
+	rule := catalog.String()
+	if catalog.Evidence.LegacyEvidence == trustpolicy.LegacyEvidenceReject && !full {
+		return newPolicyRefusal(
+			"predicate schemaVersion "+pred.SchemaVersion+" is legacy evidence, and catalog rule "+rule+
+				" sets legacyEvidence: reject",
+			"produce the evidence with aicr v1.6 or later, or set legacyEvidence: accept on catalog rule "+rule)
+	}
+	prefixes := catalog.Evidence.Registries.ValidatorImages
+	if len(prefixes) == 0 {
+		return nil
+	}
+	for _, v := range pred.ValidatorImages {
+		if !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(v.Image, p) }) {
+			return newPolicyRefusal(
+				"validator image "+v.Image+" is under none of registries.validatorImages ["+
+					strings.Join(prefixes, ", ")+"] of catalog rule "+rule,
+				"add the image's registry to registries.validatorImages of catalog rule "+rule)
+		}
+	}
+	return nil
 }

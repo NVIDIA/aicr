@@ -99,7 +99,7 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 	// present, sigstore-go anchors the DSSE-wrapped Statement to a
 	// Fulcio cert + optional Rekor entry. The predicate inside that
 	// verified Statement is the cryptographically authoritative value.
-	verifiedPredicate, verifiedType, pendingSignature, _ := stepSignatureCheck(ctx, r, mat, opts, policy)
+	verifiedPredicate, verifiedType, pendingSignature, catalog := stepSignatureCheck(ctx, r, mat, opts, policy)
 
 	// Step 3 — predicate parse. Prefer the predicate the signature
 	// step produced (cryptographically anchored); fall back to the
@@ -133,6 +133,11 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 				"be the signed bundle's identity")
 		record(r, stepPredicate, StepFailed, berr.Error(), nil)
 		recordFailure(r, stepPredicate, berr)
+		return r, nil
+	}
+	if rerr := checkPredicateRules(catalog, pred, full); rerr != nil {
+		record(r, stepPredicate, StepFailed, rerr.Error(), nil)
+		recordFailure(r, stepPredicate, rerr)
 		return r, nil
 	}
 	source := "unsigned statement.intoto.json"
