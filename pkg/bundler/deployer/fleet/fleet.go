@@ -283,12 +283,12 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
 				"vendored charts are local charts, which --fleet-mode helmop cannot deploy; use --fleet-mode gitrepo")
 		}
-		_, postManifests, filterErr := g.filterEmptyManifests(ctx, g.RecipeResult.ComponentRefs)
-		if filterErr != nil {
-			return nil, filterErr
-		}
 		// Reject before writing anything, so a refused bundle leaves no
 		// half-written tree behind.
+		_, postManifests, err := g.filterEmptyManifests(ctx, g.RecipeResult.ComponentRefs)
+		if err != nil {
+			return nil, err
+		}
 		if local := localChartComponents(g.RecipeResult.ComponentRefs, g.ComponentPreManifests, postManifests); len(local) > 0 {
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("components %s need local charts (raw manifests or kustomize), which --fleet-mode helmop "+
@@ -305,17 +305,14 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	if err != nil {
 		return nil, err
 	}
-	for _, release := range plannedReleases(g.RecipeResult.ComponentRefs, preManifests, postManifests) {
-		if err := checkBundleNameLen(bundleName(g.appName(), release)); err != nil {
-			return nil, err
-		}
+	if err = g.checkBundleNameLens(g.appName(), plannedReleases(g.RecipeResult.ComponentRefs, preManifests, postManifests)); err != nil {
+		return nil, err
 	}
 
 	output := &deployer.Output{Files: make([]string, 0)}
 
-	if err := os.MkdirAll(outputDir, 0o755); err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal,
-			"failed to create output directory", err)
+	if err = os.MkdirAll(outputDir, 0o755); err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create output directory", err)
 	}
 
 	sortedRefs := deployer.SortComponentRefsByDeploymentOrder(
@@ -622,12 +619,22 @@ func valuesFilesFor(f localformat.Folder) []string {
 
 func (g *Generator) filterEmptyManifests(ctx context.Context, refs []recipe.ComponentRef) (
 	map[string]map[string][]byte, map[string]map[string][]byte, error) {
+
 	lfComponents, err := g.toLocalformatComponents(ctx, refs)
 	if err != nil {
 		return nil, nil, err
 	}
 	return localformat.FilterEmptyManifests(ctx, lfComponents,
 		g.ComponentPreManifests, g.ComponentPostManifests)
+}
+
+func (g *Generator) checkBundleNameLens(appName string, releases []string) error {
+	for _, release := range releases {
+		if err := checkBundleNameLen(bundleName(appName, release)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (g *Generator) toLocalformatComponents(

@@ -177,6 +177,7 @@ func FilterEmptyManifests(
 	preManifests map[string]map[string][]byte,
 	postManifests map[string]map[string][]byte,
 ) (map[string]map[string][]byte, map[string]map[string][]byte, error) {
+
 	pre, err := filterEmptyManifests(ctx, components, preManifests)
 	if err != nil {
 		return nil, nil, err
