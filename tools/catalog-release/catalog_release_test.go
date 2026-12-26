@@ -317,10 +317,11 @@ func TestFetchRefusesAReportPath(t *testing.T) {
 
 func TestFetchRefusesAnOutPath(t *testing.T) {
 	tests := []struct {
-		name    string
-		out     func(dir string) string
-		report  func(dir string) string
-		wantMsg func(out, report string) string
+		name         string
+		out          func(dir string) string
+		danglingLink bool
+		report       func(dir string) string
+		wantMsg      func(out, report string) string
 	}{
 		{name: "out inside report", out: func(dir string) string { return filepath.Join(dir, "r", "catalog") },
 			report:  func(dir string) string { return filepath.Join(dir, "r") },
@@ -328,11 +329,20 @@ func TestFetchRefusesAnOutPath(t *testing.T) {
 		{name: "relative out inside a relative report", out: func(string) string { return "r/catalog" },
 			report:  func(string) string { return "r" },
 			wantMsg: func(out, report string) string { return "-out " + out + " is inside -report " + report }},
+		{name: "dangling symlink at out", out: func(dir string) string { return filepath.Join(dir, "catalog") }, danglingLink: true,
+			report:  func(dir string) string { return filepath.Join(dir, "report.json") },
+			wantMsg: func(out, _ string) string { return "-out " + out + " already exists" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Chdir(dir)
+			out, report := tt.out(dir), tt.report(dir)
+			if tt.danglingLink {
+				if err := os.Symlink(filepath.Join(dir, "missing"), out); err != nil {
+					t.Fatal(err)
+				}
+			}
 			staged := false
 			deps := fetchDepsFor(newFakeStaged(t))
 			stage := deps.stage
@@ -340,12 +350,14 @@ func TestFetchRefusesAnOutPath(t *testing.T) {
 				staged = true
 				return stage(ctx, o)
 			}
-			out, report := tt.out(dir), tt.report(dir)
 			err := fetch(context.Background(), fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest,
 				identity: testIdentity, aicrVersion: "v1.6.2", out: out, report: report}, deps)
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg(out, report))
 			if staged {
 				t.Error("staged a catalog for an -out that fetch refuses")
+			}
+			if info, lstatErr := os.Lstat(out); tt.danglingLink && (lstatErr != nil || info.Mode()&os.ModeSymlink == 0) {
+				t.Errorf("symlink at -out is gone: %v", lstatErr)
 			}
 		})
 	}

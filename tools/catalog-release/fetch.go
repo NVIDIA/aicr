@@ -113,7 +113,7 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	if lexpath.Contains(absReport, absOut) {
 		return errors.New(errors.ErrCodeInvalidRequest, "-out "+o.out+" is inside -report "+o.report)
 	}
-	if _, statErr := os.Stat(o.out); statErr == nil {
+	if _, statErr := os.Lstat(o.out); statErr == nil {
 		return errors.New(errors.ErrCodeInvalidRequest, "-out "+o.out+" already exists")
 	}
 	switch _, statErr := os.Lstat(o.report); {
