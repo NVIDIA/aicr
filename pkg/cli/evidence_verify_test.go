@@ -367,6 +367,33 @@ spec:
 	}
 }
 
+func TestEvidenceVerifyEmptyPolicy(t *testing.T) {
+	bundleDir := buildCLITestBundle(t)
+
+	tests := []struct {
+		name  string
+		value string
+	}{
+		{name: "empty"},
+		{name: "whitespace", value: "  "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := evidenceVerifyCmd()
+			var out bytes.Buffer
+			cmd.Writer = &out
+
+			err := cmd.Run(t.Context(), []string{"verify", "--policy", tt.value, bundleDir})
+
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest,
+				"--policy requires a path to an EvidenceTrustPolicy file")
+			if out.Len() != 0 {
+				t.Errorf("output = %q, want none before verification", out.String())
+			}
+		})
+	}
+}
+
 func TestVerdictErrorStrict(t *testing.T) {
 	err := verdictError(&aicr.EvidenceVerification{
 		Exit:           aicr.EvidenceExitValidPhaseFailures,

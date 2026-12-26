@@ -218,11 +218,16 @@ func runEvidenceVerifyCmd(ctx context.Context, cmd *cli.Command) (err error) {
 	return verdictError(result)
 }
 
-// checkPolicyFlagConflicts refuses the signer flags that would compete with
-// --policy.
+// checkPolicyFlagConflicts refuses a --policy with no path, which would
+// otherwise verify with no signer restriction, and the signer flags that would
+// compete with it.
 func checkPolicyFlagConflicts(cmd *cli.Command) error {
-	if cmd.String(flagEvidencePolicy) == "" {
+	if !cmd.IsSet(flagEvidencePolicy) {
 		return nil
+	}
+	if strings.TrimSpace(cmd.String(flagEvidencePolicy)) == "" {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--"+flagEvidencePolicy+" requires a path to an EvidenceTrustPolicy file")
 	}
 	var flag string
 	switch {
