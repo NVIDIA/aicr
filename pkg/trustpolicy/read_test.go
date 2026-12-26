@@ -1,0 +1,355 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package trustpolicy
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sigstore/sigstore-go/pkg/sign"
+
+	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+)
+
+const (
+	testKeyPath = "keys/partner.pub"
+	testKMS     = "awskms:///arn:aws:kms:us-east-1:111122223333:key/example"
+)
+
+const examplePolicy = `kind: EvidenceTrustPolicy
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: example                      # required
+spec:
+  catalogs:                          # required, at least one
+    - match: {name: nvidia, source: embedded}
+      evidence:
+        signers:                     # required, at least one
+          - class: first-party
+            firstParty: {workflows: [uat-aws, uat-gcp], branches: [main, "release/*"]}
+          - class: partner
+            keyless:
+              issuer: https://token.actions.githubusercontent.com
+              identity: '^https://github\.com/example/validation/\.github/workflows/uat\.yaml@refs/heads/main$'
+          - class: partner
+            key: {publicKey: keys/partner.pub}
+          - class: community
+            kms: awskms:///arn:aws:kms:us-east-1:111122223333:key/example
+        transparencyLog: required    # or: ignore. Default required
+        registries:                  # optional; an empty or absent list allows any
+          evidence: [ghcr.io/example/]
+          validatorImages: [ghcr.io/nvidia/aicr-validators/]
+        legacyEvidence: accept       # or: reject. Default accept
+`
+
+const exampleJSON = `{
+  "kind": "EvidenceTrustPolicy",
+  "apiVersion": "aicr.run/v1beta1",
+  "metadata": {"name": "example"},
+  "spec": {"catalogs": [{
+    "match": {"name": "nvidia", "source": "embedded"},
+    "evidence": {
+      "signers": [
+        {"class": "first-party", "firstParty": {"workflows": ["uat-aws", "uat-gcp"], "branches": ["main", "release/*"]}},
+        {"class": "partner", "keyless": {
+          "issuer": "https://token.actions.githubusercontent.com",
+          "identity": "^https://github\\.com/example/validation/\\.github/workflows/uat\\.yaml@refs/heads/main$"}},
+        {"class": "partner", "key": {"publicKey": "keys/partner.pub"}},
+        {"class": "community", "kms": "awskms:///arn:aws:kms:us-east-1:111122223333:key/example"}
+      ],
+      "transparencyLog": "required",
+      "registries": {"evidence": ["ghcr.io/example/"], "validatorImages": ["ghcr.io/nvidia/aicr-validators/"]},
+      "legacyEvidence": "accept"
+    }
+  }]}
+}`
+
+// writeKey writes a fresh PEM public key at dir/keys/partner.pub.
+func writeKey(t *testing.T, dir string) string {
+	t.Helper()
+	kp, err := sign.NewEphemeralKeypair(nil)
+	if err != nil {
+		t.Fatalf("NewEphemeralKeypair: %v", err)
+	}
+	pemStr, err := kp.GetPublicKeyPem()
+	if err != nil {
+		t.Fatalf("GetPublicKeyPem: %v", err)
+	}
+	path := filepath.Join(dir, testKeyPath)
+	writeFile(t, path, []byte(pemStr))
+	return path
+}
+
+func writeFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+}
+
+// policyWith returns a minimal valid policy with evidence, a YAML flow
+// mapping, as its evidence rule.
+func policyWith(evidence string) string {
+	return "kind: EvidenceTrustPolicy\napiVersion: aicr.run/v1beta1\nmetadata: {name: t}\n" +
+		"spec:\n  catalogs:\n    - match: {name: nvidia, source: embedded}\n      evidence: " + evidence + "\n"
+}
+
+func signerPolicy(signer string) string { return policyWith("{signers: [" + signer + "]}") }
+
+func TestReadAccepts(t *testing.T) {
+	dir := t.TempDir()
+	absKey := writeKey(t, dir)
+
+	tests := []struct {
+		name    string
+		input   string
+		baseDir string
+		signers int
+		keyAt   int
+	}{
+		{"design example YAML", examplePolicy, dir, 4, 2},
+		{"design example JSON", exampleJSON, dir, 4, 2},
+		{"absolute publicKey ignores baseDir",
+			signerPolicy("{class: partner, key: {publicKey: " + absKey + "}}"), t.TempDir(), 1, 0},
+		{"defaults filled",
+			signerPolicy("{class: community, key: {publicKey: keys/partner.pub}}"), dir, 1, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := Read(t.Context(), "p", strings.NewReader(tt.input), tt.baseDir)
+			if err != nil {
+				t.Fatalf("Read() error = %v", err)
+			}
+			ev := p.Spec.Catalogs[0].Evidence
+			if len(ev.Signers) != tt.signers {
+				t.Fatalf("signers = %d, want %d", len(ev.Signers), tt.signers)
+			}
+			if ev.TransparencyLog != TransparencyLogRequired || ev.LegacyEvidence != LegacyEvidenceAccept {
+				t.Errorf("effective values = %q, %q", ev.TransparencyLog, ev.LegacyEvidence)
+			}
+			if ev.Signers[tt.keyAt].Key.Parsed() == nil {
+				t.Error("Parsed() = nil")
+			}
+		})
+	}
+}
+
+func TestReadKeepsExplicitValues(t *testing.T) {
+	input := policyWith("{signers: [{class: community, kms: '" + testKMS + "'}]," +
+		" transparencyLog: ignore, legacyEvidence: reject}")
+	p, err := Read(t.Context(), "p", strings.NewReader(input), "")
+	if err != nil {
+		t.Fatalf("Read() error = %v", err)
+	}
+	ev := p.Spec.Catalogs[0].Evidence
+	if ev.TransparencyLog != TransparencyLogIgnore || ev.LegacyEvidence != LegacyEvidenceReject {
+		t.Errorf("values = %q, %q, want ignore, reject", ev.TransparencyLog, ev.LegacyEvidence)
+	}
+}
+
+func TestReadRejects(t *testing.T) {
+	dir := t.TempDir()
+	writeKey(t, dir)
+	writeFile(t, filepath.Join(dir, "junk.pub"), []byte("not a key"))
+	writeFile(t, filepath.Join(dir, "big.pub"), make([]byte, defaults.MaxPublicKeyPEMBytes+1))
+
+	kms := "{class: community, kms: '" + testKMS + "'}"
+	valid := signerPolicy(kms)
+	keyless := func(issuer, identity string) string {
+		return signerPolicy("{class: partner, keyless: {issuer: '" + issuer + "', identity: '" + identity + "'}}")
+	}
+	key := func(path string) string {
+		return signerPolicy("{class: partner, key: {publicKey: '" + path + "'}}")
+	}
+	evidence := func(extra string) string { return policyWith("{signers: [" + kms + "], " + extra + "}") }
+	firstParty := "{class: first-party, firstParty: {workflows: [uat-aws], branches: [main]}}"
+	catalog := func(match string) string {
+		return strings.Replace(valid, "{name: nvidia, source: embedded}", match, 1)
+	}
+	head, rule, found := strings.Cut(valid, "    - match")
+	if !found {
+		t.Fatal("signerPolicy() has no catalog rule")
+	}
+	rule = "    - match" + rule
+
+	const (
+		signer = "spec.catalogs[0].evidence.signers[0]"
+		ev     = "spec.catalogs[0].evidence."
+	)
+
+	type rejection struct{ name, input, want string }
+	tests := []rejection{
+		{"over the cap", valid + "#" + strings.Repeat("x", int(defaults.MaxTrustPolicyBytes)), "exceeds"},
+		{"two YAML documents", valid + "---\n" + valid, "one document"},
+		{"JSON then a second value", exampleJSON + "{}", "one document"},
+		{"wrong kind", strings.Replace(valid, "kind: EvidenceTrustPolicy", "kind: RecipeResult", 1), `kind "RecipeResult"`},
+		{"apiVersion v1", strings.Replace(valid, "aicr.run/v1beta1", "aicr.run/v1", 1), `apiVersion "aicr.run/v1"`},
+		{"apiVersion empty", strings.Replace(valid, "aicr.run/v1beta1", `""`, 1), `apiVersion ""`},
+		{"apiVersion retired", strings.Replace(valid, "aicr.run/v1beta1", "aicr.run/v1alpha2", 1), "was retired in"},
+		{"unknown top-level field", valid + "extra: 1\n", "extra"},
+		{"unknown signer field", signerPolicy("{class: community, kms: 'awskms://k', tlog: x}"), "tlog"},
+		{"unknown signer field JSON", strings.Replace(exampleJSON, `"class": "community",`, `"class": "community", "tlog": 1,`, 1), "tlog"},
+		{"match digest", catalog("{name: nvidia, source: embedded, digest: x}"), "digest"},
+		{"match signer", catalog("{name: nvidia, source: embedded, signer: x}"), "signer"},
+
+		{"empty name", strings.Replace(valid, "{name: t}", `{name: ""}`, 1), "metadata.name"},
+		{"no catalogs", strings.TrimSuffix(head, "  catalogs:\n") + "  catalogs: []\n", "spec.catalogs"},
+		{"duplicate match", valid + rule, "spec.catalogs[1].match"},
+		{"match name", catalog("{name: partner-x, source: embedded}"), "spec.catalogs[0].match.name"},
+		{"match source", catalog("{name: nvidia, source: oci}"), "spec.catalogs[0].match.source"},
+
+		{"no signers", policyWith("{signers: []}"), ev + "signers"},
+		{"two signer kinds", signerPolicy("{class: community, kms: 'awskms://k', key: {publicKey: k}}"), signer + ":"},
+		{"no signer kind", signerPolicy("{class: community}"), signer + ":"},
+		{"missing class", signerPolicy("{kms: 'awskms://k'}"), signer + ".class"},
+		{"class vendor", signerPolicy("{class: vendor, kms: 'awskms://k'}"), signer + ".class"},
+		{"firstParty as partner", signerPolicy(strings.Replace(firstParty, "first-party", "partner", 1)), signer + ".class"},
+		{"invalid firstParty", policyWith("{signers: [" + kms + ", " + strings.Replace(firstParty, "uat-aws", "UAT", 1) + "]}"),
+			`spec.catalogs[0].evidence.signers[1].firstParty: workflows: "UAT"`},
+		{"keyless empty issuer", keyless("", "^a$"), signer + ".keyless.issuer"},
+		{"identity empty", keyless("i", ""), signer + ".keyless.identity"},
+		{"identity missing ^", keyless("i", "a$"), signer + ".keyless.identity"},
+		{"identity missing $", keyless("i", "^a"), signer + ".keyless.identity"},
+		{"identity not compiling", keyless("i", "^($"), signer + ".keyless.identity"},
+		{"key path empty", key(""), signer + ".key.publicKey"},
+		{"key missing", key("absent.pub"), signer + ".key.publicKey"},
+		{"key not PEM", key("junk.pub"), signer + ".key.publicKey"},
+		{"key over the cap", key("big.pub"), "exceeds"},
+		{"kms file scheme", signerPolicy("{class: community, kms: 'file:///k.pem'}"), signer + ".kms"},
+
+		{"transparencyLog optional", evidence("transparencyLog: optional"), ev + "transparencyLog"},
+		{"ignore with keyless", policyWith("{signers: [{class: partner, keyless: {issuer: i, identity: '^a$'}}], transparencyLog: ignore}"),
+			ev + "transparencyLog"},
+		{"ignore with firstParty", policyWith("{signers: [" + firstParty + "], transparencyLog: ignore}"), ev + "transparencyLog"},
+		{"legacyEvidence maybe", evidence("legacyEvidence: maybe"), ev + "legacyEvidence"},
+	}
+	run := func(name, input, want string) {
+		t.Run(name, func(t *testing.T) {
+			_, err := Read(t.Context(), "p", strings.NewReader(input), dir)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, want)
+		})
+	}
+	for _, tt := range tests {
+		run(tt.name, tt.input, tt.want)
+	}
+	for _, list := range []string{"evidence", "validatorImages"} {
+		for _, bad := range []rejection{
+			{"empty prefix", "''", "[0]"},
+			{"scheme prefix", "'oci://ghcr.io/x/'", "[0]"},
+			{"no trailing slash", "ghcr.io/x", "[0]"},
+			{"duplicate prefix", "ghcr.io/x/, ghcr.io/x/", "[1]"},
+		} {
+			run(list+" "+bad.name,
+				evidence("registries: {"+list+": ["+bad.input+"]}"),
+				ev+"registries."+list+bad.want)
+		}
+	}
+}
+
+func TestLoad(t *testing.T) {
+	dir := t.TempDir()
+	writeKey(t, dir)
+	path := filepath.Join(dir, "policy.yaml")
+	writeFile(t, path, []byte(signerPolicy("{class: partner, key: {publicKey: keys/partner.pub}}")))
+
+	p, err := Load(t.Context(), path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if p.Spec.Catalogs[0].Evidence.Signers[0].Key.Parsed() == nil {
+		t.Error("Parsed() = nil")
+	}
+
+	missing := filepath.Join(dir, "absent.yaml")
+	_, err = Load(t.Context(), missing)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, missing)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = Load(ctx, missing)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+}
+
+func TestSelectCatalog(t *testing.T) {
+	p, err := Read(t.Context(), "p", strings.NewReader(signerPolicy("{class: community, kms: 'awskms://k'}")), "")
+	if err != nil {
+		t.Fatalf("Read() error = %v", err)
+	}
+	tests := []struct {
+		name     string
+		ref      *CatalogRef
+		wantCode errors.ErrorCode
+	}{
+		{"none recorded", nil, ""},
+		{"embedded nvidia", &CatalogRef{Name: "nvidia", Source: "embedded"}, ""},
+		{"no match", &CatalogRef{Name: "other", Source: "oci"}, errors.ErrCodeNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rule, err := p.SelectCatalog(tt.ref)
+			if tt.wantCode != "" {
+				errorstest.WantError(t, err, tt.wantCode, "other (oci)")
+				return
+			}
+			if err != nil {
+				t.Fatalf("SelectCatalog() error = %v", err)
+			}
+			if rule != &p.Spec.Catalogs[0] || rule.String() != "nvidia (embedded)" {
+				t.Errorf("rule = %v", rule)
+			}
+		})
+	}
+}
+
+func TestDescribe(t *testing.T) {
+	tests := []struct {
+		name   string
+		signer EvidenceSigner
+		want   string
+	}{
+		{"firstParty any branch",
+			EvidenceSigner{Class: ClassFirstParty, SignerRule: SignerRule{FirstParty: &FirstPartyRule{
+				Workflows: []string{"uat-aws"}, Branches: []string{"*"}}}},
+			"first-party: uat-aws on any branch"},
+		{"firstParty lists",
+			EvidenceSigner{Class: ClassFirstParty, SignerRule: SignerRule{FirstParty: &FirstPartyRule{
+				Workflows: []string{"uat-aws", "uat-gcp"}, Branches: []string{"main", "release/*"}}}},
+			"first-party: uat-aws, uat-gcp on main, release/*"},
+		{"keyless",
+			EvidenceSigner{Class: ClassPartner, SignerRule: SignerRule{Keyless: &KeylessRule{Issuer: "https://i", Identity: "^a$"}}},
+			"partner: keyless https://i ^a$"},
+		{"key",
+			EvidenceSigner{Class: ClassPartner, SignerRule: SignerRule{Key: &KeyRule{PublicKey: "keys/partner.pub"}}},
+			"partner: key keys/partner.pub"},
+		{"kms",
+			EvidenceSigner{Class: ClassCommunity, SignerRule: SignerRule{KMS: "gcpkms://k"}},
+			"community: kms gcpkms://k"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.signer.Describe(); got != tt.want {
+				t.Errorf("Describe() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

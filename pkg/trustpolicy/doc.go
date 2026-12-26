@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package trustpolicy defines the EvidenceTrustPolicy format and the
-// first-party signer rule that its consumers share. It imports only leaf
-// packages so that catalog code can use it. #4607 extends it with catalog
-// signer rules.
+// Package trustpolicy defines the EvidenceTrustPolicy format, with its read
+// gate and validation, and the first-party signer rule that its consumers
+// share. It imports only leaf packages so that catalog code can use it. #4607
+// extends it with catalog signer rules.
 package trustpolicy

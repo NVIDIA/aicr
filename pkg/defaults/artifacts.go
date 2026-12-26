@@ -33,3 +33,6 @@ const (
 	ScanResultFiles      = 10000
 	ImageAssessmentBytes = 128 << 20
 )
+
+// MaxTrustPolicyBytes bounds one EvidenceTrustPolicy document.
+const MaxTrustPolicyBytes int64 = 1 << 20

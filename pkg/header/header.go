@@ -313,6 +313,11 @@ func IsSupportedArtifactBindings(kind, version string) bool {
 	return kind == "ArtifactBindings" && version == GroupVersionV1Beta1
 }
 
+// IsSupportedEvidenceTrustPolicy accepts only the ADR-034 policy contract.
+func IsSupportedEvidenceTrustPolicy(kind, version string) bool {
+	return kind == "EvidenceTrustPolicy" && version == GroupVersionV1Beta1
+}
+
 // IsSupportedImageAssessment accepts only the report aicr assess writes.
 func IsSupportedImageAssessment(kind, version string) bool {
 	return kind == "ImageAssessment" && version == GroupVersionV1Beta1
