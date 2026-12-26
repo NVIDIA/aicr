@@ -62,6 +62,8 @@
 //     chain, from a pointer file, an OCI reference, or a directory.
 //   - VerifyCatalog / SignCatalog — check or produce the Sigstore signature
 //     over this Client's recipe catalog.
+//   - VerifyCatalogArtifact — check an OCI or directory catalog against the
+//     catalog rules of a trust policy without loading it.
 //   - RecipeDigest — the canonical recipe digest an evidence predicate
 //     records, for CI gates detecting stale evidence.
 //   - EmitRecipeEvidence / PublishEvidence — build, then sign and push, a
@@ -167,6 +169,7 @@ import (
 
 	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/bundler"
+	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/bundler/bundleinfo"
 	bundlerconfig "aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/drainscope"
@@ -343,6 +346,13 @@ type clientDependencies struct {
 	// observable only from a live apiserver.
 	sweepPlan  func(context.Context, kubernetes.Interface, dynamic.Interface, sweep.Options) (*sweep.Report, error)
 	sweepApply func(context.Context, kubernetes.Interface, dynamic.Interface, *sweep.Report) error
+
+	// stageCatalog and catalogTrustedRoot are what VerifyCatalogArtifact
+	// pulls a catalog with and checks its signatures against; a nil trust
+	// root is the public-good one. They are seams because a registry and a
+	// Sigstore trust root that sign test catalogs are otherwise out of reach.
+	stageCatalog       func(context.Context, oci.RecipePullOptions) (stagedCatalogArtifact, error)
+	catalogTrustedRoot attestation.TrustedRootSource
 }
 
 func defaultClientDependencies() clientDependencies {
@@ -361,6 +371,7 @@ func defaultClientDependencies() clientDependencies {
 		scanCRDOwners:    inventory.ScanCRDOwners,
 		sweepPlan:        sweep.Plan,
 		sweepApply:       sweep.Execute,
+		stageCatalog:     stageCatalogArtifact,
 	}
 }
 

@@ -197,8 +197,8 @@ const (
 	ValidationOperationTimeout = 75 * time.Minute
 
 	// VerifyOperationTimeout is the facade-level upper bound for a single
-	// Client.VerifyBundle, Client.VerifyEvidence, Client.VerifyCatalog, or
-	// Client.RecipeDigest call.
+	// Client.VerifyBundle, Client.VerifyEvidence, Client.VerifyCatalog,
+	// Client.VerifyCatalogArtifact, or Client.RecipeDigest call.
 	//
 	// It is an UNCONDITIONAL ceiling, not a fallback for deadline-less
 	// callers: those methods always wrap the caller's context, and
@@ -212,10 +212,10 @@ const (
 	//
 	// Bundle and catalog verification are offline (locally cached or embedded
 	// Sigstore trusted root), so their own work is sub-second; the budget
-	// exists for the two paths that do reach the network — a KMS key URI in
-	// BundleVerifyOptions.Key still makes a live GetPublicKey call, and
+	// exists for the paths that do reach the network — a KMS key URI in
+	// BundleVerifyOptions.Key still makes a live GetPublicKey call,
 	// VerifyEvidence pulls an OCI artifact when its input is a pointer or a
-	// registry reference.
+	// registry reference, and VerifyCatalogArtifact pulls one for a Ref.
 	//
 	// Deliberately NOT applied to Client.PublishEvidence or
 	// Client.SignCatalog: keyless signing can block on a human completing a

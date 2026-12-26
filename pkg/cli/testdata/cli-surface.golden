@@ -238,7 +238,11 @@ flag    aicr recipe validate  --config  type=string default= required=false hidd
 flag    aicr recipe validate  --data  type=string default= required=false hidden=false env=
 flag    aicr recipe validate  --external-only  type=bool default=false required=false hidden=false env=
 flag    aicr recipe validate  --format  type=string default="text" required=false hidden=false env=
+flag    aicr recipe verify-catalog  --dir  type=string default= required=false hidden=false env=
 flag    aicr recipe verify-catalog  --identity-pattern  type=string default= required=false hidden=false env=AICR_CATALOG_IDENTITY_PATTERN
+flag    aicr recipe verify-catalog  --policy  type=string default= required=false hidden=false env=
+flag    aicr recipe verify-catalog  --ref  type=string default= required=false hidden=false env=
+flag    aicr recipe verify-catalog  --report  type=string default= required=false hidden=false env=
 flag    aicr skill  --agent  type=string default= required=true hidden=false env=
 flag    aicr skill  --force  type=bool default=false required=false hidden=false env=
 flag    aicr skill  --stdout  type=bool default=false required=false hidden=false env=

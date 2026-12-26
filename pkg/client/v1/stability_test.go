@@ -526,6 +526,7 @@ func TestStability_Verification(t *testing.T) {
 	requireSignature[func(*aicr.Client, context.Context, string, aicr.CatalogVerifyOptions) (*aicr.CatalogVerification, error)]((*aicr.Client).VerifyCatalog)
 	requireSignature[func(*aicr.Client, context.Context, aicr.RecipeDigestOptions) (string, error)]((*aicr.Client).RecipeDigest)
 	requireSignature[func(*aicr.Client) *aicr.CatalogArtifactVerification]((*aicr.Client).CatalogArtifactVerification)
+	requireSignature[func(*aicr.Client, context.Context, aicr.CatalogArtifactVerifyOptions) (*aicr.CatalogArtifactVerification, error)]((*aicr.Client).VerifyCatalogArtifact)
 
 	requireSignature[func(context.Context, aicr.BinaryAttestationVerifyOptions) (string, error)](aicr.VerifyBinaryAttestation)
 	requireSignature[func(string) error](aicr.ValidateIdentityPattern)
@@ -579,6 +580,11 @@ func TestStability_Verification(t *testing.T) {
 	_ = aicr.CatalogVerifyOptions{}.CertificateIdentityRegexp
 	_ = aicr.CatalogVerification{}.Identity
 	_ = aicr.CatalogVerification{}.Digest
+
+	var ca aicr.CatalogArtifactVerifyOptions
+	_ = ca.Ref
+	_ = ca.Dir
+	_ = ca.Policy
 
 	var rd aicr.RecipeDigestOptions
 	_ = rd.Path

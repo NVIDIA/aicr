@@ -15,9 +15,13 @@
 package aicr
 
 import (
+	"cmp"
 	"context"
+	stderrors "errors"
+	"fmt"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe"
 	recipecat "aicr.run/pkg/recipe/catalog"
 	"aicr.run/pkg/trustpolicy"
@@ -72,4 +76,110 @@ func (c *Client) buildSource(ctx context.Context, deps clientDependencies) (reci
 		c.catalogArtifact = recorder
 	}
 	return dp, nil
+}
+
+// stagedCatalogArtifact is the part of *oci.StagedRecipeArtifact
+// VerifyCatalogArtifact uses. Close removes everything staged and extracted.
+type stagedCatalogArtifact interface {
+	recipecat.StagedArtifact
+	Close() error
+}
+
+var _ stagedCatalogArtifact = (*oci.StagedRecipeArtifact)(nil)
+
+// stageCatalogArtifact is the default clientDependencies.stageCatalog. It
+// never returns a typed nil artifact.
+func stageCatalogArtifact(ctx context.Context, opts oci.RecipePullOptions) (stagedCatalogArtifact, error) {
+	staged, err := oci.StageRecipeArtifact(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return staged, nil
+}
+
+// verifyCatalogRef pulls the artifact ref names, checks it with
+// recipecat.VerifyArtifact, and removes what it pulled whatever the outcome.
+func (c *Client) verifyCatalogRef(ctx context.Context, ref string, pin catalogPin,
+	policy *trustpolicy.Policy) (v *CatalogArtifactVerification, err error) {
+
+	if c.deps == nil || c.deps.stageCatalog == nil {
+		return nil, errors.New(errors.ErrCodeInternal, "OCI catalog staging is unavailable")
+	}
+	pull := oci.RecipePullOptions{Repository: pin.repository, Selector: pin.selector}
+	if c.ociSource.tempDir != nil {
+		pull.TempDir = *c.ociSource.tempDir
+	}
+	staged, err := c.deps.stageCatalog(ctx, pull)
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeUnavailable, "stage catalog "+ref)
+	}
+	if staged == nil {
+		return nil, errors.New(errors.ErrCodeInternal, "OCI catalog staging returned no artifact")
+	}
+	defer func() {
+		if closeErr := staged.Close(); closeErr != nil {
+			v = nil
+			err = stderrors.Join(err, errors.PropagateOrWrap(closeErr, errors.ErrCodeInternal,
+				"remove the staged catalog "+ref))
+		}
+	}()
+
+	_, v, err = recipecat.VerifyArtifact(ctx, staged, recipecat.ArtifactOptions{
+		Reference:   ref,
+		Repository:  pin.repository,
+		Policy:      policy,
+		Enforce:     true,
+		TrustedRoot: c.deps.catalogTrustedRoot,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// verifyCatalogDir admits the catalog directory dir only under the policy's
+// dir rule that pins its content digest and allows its metadata.name.
+func verifyCatalogDir(ctx context.Context, dir string, policy *trustpolicy.Policy) (*CatalogArtifactVerification, error) {
+	content, err := recipecat.ContentDigest(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	rule, err := policy.CatalogRuleForDigest(content)
+	if stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")) {
+		return nil, errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
+			"no catalog rule admits catalog directory %s: evidence trust policy %s has no dir rule whose "+
+				"match.digest is its content digest %s. To fix: check that the directory holds the catalog you "+
+				"expect, then pin that digest in the match.digest of a dir catalog rule",
+			dir, cmp.Or(policy.Metadata.Name, "(unnamed)"), content))
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	// Read alone, so a tree with no registry.yaml cannot take the embedded
+	// catalog's name.
+	layered, err := recipe.NewLayeredDataProvider(nil, recipe.LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "load the catalog at "+dir)
+	}
+	name, err := recipe.ReadCatalogName(ctx, layered)
+	if err != nil {
+		return nil, err
+	}
+	if name != rule.Match.Name {
+		declared := "no metadata.name"
+		if name != "" {
+			declared = fmt.Sprintf("metadata.name %q", name)
+		}
+		return nil, errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
+			"catalog directory %s declares %s in %s, and catalog rule %s admits only %q",
+			dir, declared, recipe.RegistryFileName, rule, rule.Match.Name))
+	}
+	return &CatalogArtifactVerification{
+		Reference:     dir,
+		ContentDigest: content,
+		CatalogName:   name,
+		Admitted:      true,
+		Rule:          rule.String(),
+	}, nil
 }
