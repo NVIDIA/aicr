@@ -165,6 +165,7 @@ One-liner per field:
 | `nodeScheduling.accelerated` | Helm value paths that receive the **GPU node** selector / tolerations / taints |
 | `nodeScheduling.system.requireNodeSelector`, `nodeScheduling.accelerated.requireNodeSelector` | Fail the bundle instead of silently skipping injection when the corresponding `--system-node-selector`/`--accelerated-node-selector` flag is omitted and no overlay opts the paths out (see [below](#nodeschedulingsystem-vs-accelerated)) |
 | `nodeScheduling.system.requireNodeSelectorIfStorageClassSet`, `nodeScheduling.accelerated.requireNodeSelectorIfStorageClassSet` | Conditional counterpart to `requireNodeSelector`: same enforcement, but only once a `storageClassPaths`/`sharedStorageClassPaths` path resolves to a non-empty value (see [below](#nodeschedulingsystem-vs-accelerated)) |
+| `nodeScheduling.system.keyedTolerationPaths`, `nodeScheduling.accelerated.keyedTolerationPaths` | Paths whose toleration list the tier's keyed tolerations are added to. The tolerate-all default of an unset flag, and an explicit `*`, are never added, and a path whose values hold no list is left alone. For a workload that must not tolerate a taint by default (network-operator `nicClusterPolicy.tolerations`) |
 | `requiredValues` | Value paths a bundle must supply: non-empty once every override is applied, or declared with `--dynamic`. `aicr bundle` fails otherwise, naming the paths ([ADR-029](https://github.com/NVIDIA/aicr/blob/main/docs/design/029-bundle-required-and-secret-inputs.md); see [below](#requiredvalues-and-installtimesecretpaths)) |
 | `installTimeSecretPaths` | Value paths that carry a credential. A non-empty value from any source is rejected; `--dynamic` is the only way to supply one, and only the `helm` deployer may ([ADR-029](https://github.com/NVIDIA/aicr/blob/main/docs/design/029-bundle-required-and-secret-inputs.md)) |
 | `nodeScheduling.nodeCountPaths` | Where `--nodes` is written |
@@ -232,6 +233,20 @@ widen a restricted accelerated list. With no accelerated entries at all, the
 path receives the system list as given. The usual opt-out (`[]`) and append-mode (non-empty overlay list) rules still
 apply. `nodeSelectorPaths` must not be shared: a selector cannot mean "both
 node classes".
+
+A `keyedTolerationPaths` entry is for a workload that must keep waiting behind
+a taint unless a toleration flag names it. `tolerationPaths` cannot express that:
+when a toleration flag is unset, the CLI and API pass a keyless tolerate-all,
+and it is written to every `tolerationPaths` entry. The bundler adds only the
+keyed entries of the tier's list to a `keyedTolerationPaths` entry, after the
+entries the component's values already hold there, values file included. An
+entry the list already tolerates is skipped. A path whose values hold no list
+is left unset, so a manifest's own fallback applies; `[]` in an overlay still
+opts the path out. A registry that lists a path under both fields fails
+validation. network-operator's
+`nicClusterPolicy.tolerations` uses it: the DOCA driver replaces InfiniBand
+modules that Nodewright's tuning verifies, so it must not start on a node
+behind the runtime-required taint by default.
 
 `gpu-operator` is the exception worth knowing: its `accelerated` block is
 tolerations-only. Its operand DaemonSets have no chart/CRD nodeSelector

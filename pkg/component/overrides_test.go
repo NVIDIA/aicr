@@ -1454,12 +1454,12 @@ func TestSharedTolerationPaths(t *testing.T) {
 func TestKeyedTolerations(t *testing.T) {
 	keyed := corev1.Toleration{Key: "CriticalAddonsOnly", Operator: corev1.TolerationOpExists}
 	keyless := corev1.Toleration{Operator: corev1.TolerationOpExists}
-	got := keyedTolerations([]corev1.Toleration{keyless, keyed, keyless})
+	got := KeyedTolerations([]corev1.Toleration{keyless, keyed, keyless})
 	if want := []corev1.Toleration{keyed}; !reflect.DeepEqual(got, want) {
-		t.Errorf("keyedTolerations() = %v, want %v", got, want)
+		t.Errorf("KeyedTolerations() = %v, want %v", got, want)
 	}
-	if got := keyedTolerations(nil); got != nil {
-		t.Errorf("keyedTolerations(nil) = %v, want nil", got)
+	if got := KeyedTolerations(nil); got != nil {
+		t.Errorf("KeyedTolerations(nil) = %v, want nil", got)
 	}
 }
 

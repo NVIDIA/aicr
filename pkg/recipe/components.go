@@ -117,6 +117,11 @@ type ComponentConfig struct {
 	// Kustomize contains default Kustomize settings.
 	Kustomize KustomizeConfig `yaml:"kustomize,omitempty"`
 
+	// TestTier overrides the tier tools/component-test detects for the
+	// component (scheduling, deploy or gpu-aware). Nothing in Go reads it; the
+	// field exists so strict registry validation accepts the key.
+	TestTier string `yaml:"testTier,omitempty"`
+
 	// NodeScheduling defines paths for injecting node selectors and tolerations.
 	NodeScheduling NodeSchedulingConfig `yaml:"nodeScheduling,omitempty"`
 
@@ -541,6 +546,15 @@ type SchedulingPaths struct {
 	// TolerationPaths are paths where tolerations are injected.
 	TolerationPaths []string `yaml:"tolerationPaths,omitempty"`
 
+	// KeyedTolerationPaths are paths whose toleration list the tier's keyed
+	// entries are added to. A keyless tolerate-all entry is not added: that
+	// is what the CLI and API pass when the flag is unset, and what an
+	// explicit "*" parses to. Nothing is written where the component's values
+	// hold no list at the path. For a workload that must not tolerate a taint
+	// by default, such as a driver that waits for node tuning behind one.
+	// A path may not also be in TolerationPaths of either tier.
+	KeyedTolerationPaths []string `yaml:"keyedTolerationPaths,omitempty"`
+
 	// TaintPaths are paths where taints are injected as structured objects.
 	// Intended to be used instea of TaintStrPaths for components that need to set specific parts of taints
 	// and can't process the string format.
@@ -779,6 +793,9 @@ func loadComponentRegistryFor(provider DataProvider) (*ComponentRegistry, error)
 		if err := validateDiffAPIVersions(comp); err != nil {
 			return nil, err
 		}
+		if err := validateKeyedTolerationPaths(comp); err != nil {
+			return nil, err
+		}
 	}
 
 	if errs := registry.validateTelemetry(); len(errs) > 0 {
@@ -798,6 +815,23 @@ func loadComponentRegistryFor(provider DataProvider) (*ComponentRegistry, error)
 	}
 
 	return &registry, nil
+}
+
+// validateKeyedTolerationPaths rejects a path listed under keyedTolerationPaths
+// and under tolerationPaths of either tier. The bundler writes the tier's
+// whole list, tolerate-all default included, to a tolerationPaths entry, which
+// is what keyedTolerationPaths exists to keep off a path. It reports the
+// first such path in declaration order.
+func validateKeyedTolerationPaths(comp *ComponentConfig) error {
+	scheduling := comp.NodeScheduling
+	plain := slices.Concat(scheduling.System.TolerationPaths, scheduling.Accelerated.TolerationPaths)
+	for _, path := range slices.Concat(scheduling.System.KeyedTolerationPaths, scheduling.Accelerated.KeyedTolerationPaths) {
+		if slices.Contains(plain, path) {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("component %q: nodeScheduling path %q is listed under both tolerationPaths and keyedTolerationPaths", comp.Name, path))
+		}
+	}
+	return nil
 }
 
 // validateComponentClass rejects a class name outside ComponentClasses. An
@@ -1113,6 +1147,12 @@ func (r *ComponentRegistry) Validate() []error {
 
 			errs = append(errs, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("component %q: nodeScheduling.accelerated.requireNodeSelectorIfStorageClassSet is true but the component has no storageClassPaths or sharedStorageClassPaths to condition on", comp.Name)))
+		}
+	}
+
+	for i := range r.Components {
+		if err := validateKeyedTolerationPaths(&r.Components[i]); err != nil {
+			errs = append(errs, err)
 		}
 	}
 
@@ -1468,6 +1508,24 @@ func (c *ComponentConfig) GetAcceleratedTolerationPaths() []string {
 		return nil
 	}
 	return c.NodeScheduling.Accelerated.TolerationPaths
+}
+
+// GetSystemKeyedTolerationPaths returns the system paths whose toleration
+// list takes only keyed entries (SchedulingPaths.KeyedTolerationPaths).
+func (c *ComponentConfig) GetSystemKeyedTolerationPaths() []string {
+	if c == nil {
+		return nil
+	}
+	return c.NodeScheduling.System.KeyedTolerationPaths
+}
+
+// GetAcceleratedKeyedTolerationPaths returns the accelerated paths whose
+// toleration list takes only keyed entries (SchedulingPaths.KeyedTolerationPaths).
+func (c *ComponentConfig) GetAcceleratedKeyedTolerationPaths() []string {
+	if c == nil {
+		return nil
+	}
+	return c.NodeScheduling.Accelerated.KeyedTolerationPaths
 }
 
 // GetWorkloadSelectorPaths returns all workload selector paths for a component.

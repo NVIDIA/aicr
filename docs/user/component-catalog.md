@@ -4033,6 +4033,26 @@ Re-point any dashboard, alert or recording rule that breaks out individual links
 
 A cluster that supplies its own GPU Operator values instead of a shipped recipe does not get the pin and remains exposed to the crashloop. The pin is removed once a gpu-operator release ships an exporter that degrades instead of exiting on a refused watch.
 
+### `network-operator`: the generic GB300 fabric DaemonSets take `--accelerated-node-toleration`
+
+The generic GB300 recipe's `NicClusterPolicy` gives its fabric DaemonSets (DOCA driver, RDMA shared device plugin, NIC configuration daemon) the tolerations `nvidia.com/gpu` and `CriticalAddonsOnly`, and `--accelerated-node-toleration` did not reach them. The flag's keyed entries are now added to that list.
+
+**What changes when you re-render:**
+
+- **With no `--accelerated-node-toleration`, or with `*`,** nothing: the list stays as it was. Unlike the GPU Operator's DaemonSets, the fabric DaemonSets do not take the tolerate-all default, so they still wait for a taint the list does not name, such as Nodewright's runtime-required taint.
+- **With a flag that names taints,** those tolerations are added after the recipe's two. One the list already tolerates is not added, so `nvidia.com/gpu=present:NoSchedule` changes nothing.
+- **On a running cluster,** applying a policy whose list changed replaces the fabric DaemonSets' pods. The RDMA shared device plugin and the NIC configuration daemon are replaced at once. The DOCA driver goes through the policy's upgrade: each node with Mellanox NICs is cordoned, drained and has its driver reloaded, one node at a time by default. Schedule it like any DOCA driver upgrade.
+
+**What to do when you bump AICR:** nothing, unless your bundle command passes `--accelerated-node-toleration` with a taint key other than `nvidia.com/gpu` or `CriticalAddonsOnly`. Then expect the roll above the first time you apply the new bundle. To keep the list exactly as it was, set it yourself; a list set this way is final:
+
+```bash
+aicr bundle --recipe recipe.yaml \
+  --set-json 'networkoperator:nicClusterPolicy.tolerations=[{"key":"nvidia.com/gpu","operator":"Exists"},{"key":"CriticalAddonsOnly","operator":"Exists"}]' \
+  --output ./bundles
+```
+
+See [Schedule and tune the generic GB300 NicClusterPolicy](bundling.md#schedule-and-tune-the-generic-gb300-nicclusterpolicy).
+
 ### `nfd` and `network-operator`: custom overlays must select the NIC rule
 
 Since v1.1.0, nfd-worker no longer publishes raw `pci.*` features, so network-operator's `NodeFeatureRule` can no longer set `feature.node.kubernetes.io/pci-15b3.present`. An nfd-worker rule sets the label instead. Every upstream overlay that ships network-operator selects it.
