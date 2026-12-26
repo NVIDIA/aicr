@@ -15,9 +15,11 @@
 package verifier
 
 import (
+	"cmp"
 	"context"
 	stderrors "errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -27,8 +29,22 @@ import (
 
 	bundleattest "aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/trustpolicy"
 )
+
+// resolveKMSIdentity resolves a kms signer. A variable so tests can stand in
+// for a live provider.
+var resolveKMSIdentity = bundleattest.NewKeyVerificationIdentity
+
+// policyTrace is what a policy run learned that is reported whether or not the
+// signature was accepted.
+type policyTrace struct {
+	// catalog is the selected rule, nil when none was.
+	catalog *trustpolicy.CatalogRule
+	// warnings names the key signers that could not be resolved.
+	warnings []string
+}
 
 // policySignature is a signature a policy accepted, and the signer rule that
 // accepted it.
@@ -40,8 +56,8 @@ type policySignature struct {
 
 // verifyUnderPolicy verifies b, whose statement binds digest, against the
 // catalog rule policy selects for it, and matches the verified signer to one of
-// that rule's signers. It also returns the selected rule, nil when none was,
-// so a refusal still reports the rule that refused.
+// that rule's signers. The trace is filled on failure too, so a refusal still
+// reports the rule that refused.
 func verifyUnderPolicy(
 	ctx context.Context,
 	mat *MaterializedBundle,
@@ -49,7 +65,9 @@ func verifyUnderPolicy(
 	src bundleattest.TrustedRootSource,
 	b *bundle.Bundle,
 	digest []byte,
-) (*policySignature, *trustpolicy.CatalogRule, error) {
+) (*policySignature, policyTrace, error) {
+
+	var trace policyTrace
 
 	// Evidence records no catalog identity yet, which selects the embedded
 	// NVIDIA catalog.
@@ -59,24 +77,27 @@ func verifyUnderPolicy(
 		if se, ok := stderrors.AsType[*errors.StructuredError](err); ok {
 			msg = se.Message
 		}
-		return nil, nil, newPolicyRefusal(msg,
+		return nil, trace, newPolicyRefusal(msg,
 			"add a spec.catalogs rule that matches the catalog the evidence was produced against")
 	}
+	trace.catalog = rule
 	if err = checkEvidenceRegistry(mat.Reference, rule.Evidence.Registries.Evidence, rule.String()); err != nil {
-		return nil, rule, err
+		return nil, trace, err
 	}
 
 	keySigned, known := signedWithKey(b)
 	switch {
 	case known && keySigned && !slices.ContainsFunc(rule.Evidence.Signers, isKeySigner):
-		return nil, rule, newPolicyRefusal(
+		return nil, trace, newPolicyRefusal(
 			"the bundle is signed with a key, and catalog rule "+rule.String()+
 				" of evidence trust policy "+policy.Metadata.Name+" lists no key or kms signer",
 			"add a key or kms signer to evidence.signers of catalog rule "+rule.String()+", or sign keylessly")
 	case known && keySigned:
-		return nil, rule, errors.New(errors.ErrCodeInternal, "key signers are not implemented")
+		accepted, warnings, keyErr := verifyKeySigned(ctx, policy, rule, src, b, digest)
+		trace.warnings = warnings
+		return accepted, trace, keyErr
 	case known && !slices.ContainsFunc(rule.Evidence.Signers, isKeylessSigner):
-		return nil, rule, newPolicyRefusal(
+		return nil, trace, newPolicyRefusal(
 			"the bundle is signed with a keyless certificate, and catalog rule "+rule.String()+
 				" of evidence trust policy "+policy.Metadata.Name+" lists no keyless or firstParty signer",
 			"add a keyless or firstParty signer to evidence.signers of catalog rule "+rule.String()+
@@ -85,11 +106,11 @@ func verifyUnderPolicy(
 
 	trustedMaterial, err := src(ctx)
 	if err != nil {
-		return nil, rule, err
+		return nil, trace, err
 	}
 	v, err := verify.NewVerifier(trustedMaterial, ruleTLogPolicy(rule).VerifierOptions()...)
 	if err != nil {
-		return nil, rule, errors.Wrap(errors.ErrCodeInternal, "failed to create sigstore verifier", err)
+		return nil, trace, errors.Wrap(errors.ErrCodeInternal, "failed to create sigstore verifier", err)
 	}
 	// The signer is matched against the rule's signers below, after
 	// sigstore-go has checked the certificate chain and the transparency log.
@@ -98,17 +119,17 @@ func verifyUnderPolicy(
 		verify.WithoutIdentitiesUnsafe(),
 	))
 	if err != nil {
-		return nil, rule, sigstoreVerifyError(err)
+		return nil, trace, sigstoreVerifyError(err)
 	}
 	if result == nil || result.Signature == nil || result.Signature.Certificate == nil {
-		return nil, rule, errors.New(errors.ErrCodeUnauthorized,
+		return nil, trace, errors.New(errors.ErrCodeUnauthorized,
 			"sigstore verification returned no signing certificate")
 	}
 	cert := *result.Signature.Certificate
 
 	matched, class, err := matchKeylessSigner(policy, rule, cert)
 	if err != nil {
-		return nil, rule, err
+		return nil, trace, err
 	}
 	return &policySignature{
 		claims: &SignerClaims{
@@ -118,7 +139,97 @@ func verifyUnderPolicy(
 		},
 		signerRule: matched,
 		class:      class,
-	}, rule, nil
+	}, trace, nil
+}
+
+// verifyKeySigned verifies b against the key and kms signers of rule in
+// document order; the first that verifies wins. A signer that cannot be
+// resolved is skipped with a warning, and its error is returned when no other
+// signer verifies, because the bundle was then never checked against every key.
+func verifyKeySigned(
+	ctx context.Context,
+	policy *trustpolicy.Policy,
+	rule *trustpolicy.CatalogRule,
+	src bundleattest.TrustedRootSource,
+	b *bundle.Bundle,
+	digest []byte,
+) (*policySignature, []string, error) {
+
+	var warnings []string
+	var resolveErr, verifyErr error
+	ignoreTLog := rule.Evidence.TransparencyLog == trustpolicy.TransparencyLogIgnore
+	for j, signer := range rule.Evidence.Signers {
+		if !isKeySigner(signer) {
+			continue
+		}
+		if ctx.Err() != nil {
+			return nil, warnings, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "verify against the policy's key signers")
+		}
+		identity, err := keyIdentity(ctx, signer, src)
+		if err != nil {
+			slog.Warn("could not resolve an evidence trust policy key signer",
+				"policy", policy.Metadata.Name, "signer", j, "error", err)
+			warnings = append(warnings, fmt.Sprintf("signers[%d] %s could not be resolved", j, signer.Describe()))
+			resolveErr = cmp.Or(resolveErr, err)
+			continue
+		}
+		fingerprint, err := keyFingerprintOf(identity)
+		if err != nil {
+			return nil, warnings, err
+		}
+		trustedMaterial, err := identity.TrustedMaterial(ctx)
+		if err != nil {
+			return nil, warnings, err
+		}
+		v, err := verify.NewVerifier(trustedMaterial, ruleTLogPolicy(rule).VerifierOptions()...)
+		if err != nil {
+			return nil, warnings, errors.Wrap(errors.ErrCodeInternal, "failed to create sigstore verifier", err)
+		}
+		if _, err = v.Verify(b, verify.NewPolicy(
+			verify.WithArtifactDigest("sha256", digest),
+			identity.PolicyOption(),
+		)); err != nil {
+			verifyErr = err
+			continue
+		}
+		if ignoreTLog {
+			slog.Warn("signature verified without a transparency log — the signing time is unproven",
+				"identity", fingerprint)
+		}
+		return &policySignature{
+			claims: &SignerClaims{
+				Identity:      fingerprint,
+				Issuer:        attestation.KeySignerIssuer,
+				RekorLogIndex: verifiedRekorLogIndex(b, ignoreTLog),
+			},
+			signerRule: fmt.Sprintf("signers[%d] %s", j, signer.Describe()),
+			class:      signer.Class,
+		}, warnings, nil
+	}
+
+	if resolveErr != nil {
+		return nil, warnings, resolveErr
+	}
+	msg := "no key signer in the policy verifies this bundle: the signing key may be missing from " +
+		"evidence.signers of catalog rule " + rule.String() + " in evidence trust policy " + policy.Metadata.Name
+	if verifyErr != nil {
+		return nil, warnings, errors.Wrap(errors.ErrCodeUnauthorized, msg, sigstoreVerifyError(verifyErr))
+	}
+	return nil, warnings, errors.New(errors.ErrCodeUnauthorized, msg)
+}
+
+// keyIdentity returns the verification identity of a key or kms signer. A kms
+// signer makes a live provider call.
+func keyIdentity(
+	ctx context.Context,
+	signer trustpolicy.EvidenceSigner,
+	src bundleattest.TrustedRootSource,
+) (bundleattest.VerificationIdentity, error) {
+
+	if signer.Key != nil {
+		return bundleattest.NewPublicKeyVerificationIdentity(signer.Key.Parsed(), src)
+	}
+	return resolveKMSIdentity(ctx, signer.KMS, src)
 }
 
 // matchKeylessSigner returns the first keyless or firstParty signer of rule, in

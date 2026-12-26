@@ -69,6 +69,16 @@ func noSignerPinned(opts VerifyOptions) bool {
 	return opts.Policy == nil && opts.Key == "" && opts.ExpectedIssuer == "" && opts.ExpectedIdentityRegexp == ""
 }
 
+// ignoresTLog reports whether the run verified without requiring a
+// transparency-log entry: the selected catalog rule decides under a policy,
+// IgnoreTLog otherwise.
+func ignoresTLog(opts VerifyOptions, catalog *trustpolicy.CatalogRule) bool {
+	if opts.Policy == nil {
+		return opts.IgnoreTLog
+	}
+	return catalog != nil && catalog.Evidence.TransparencyLog == trustpolicy.TransparencyLogIgnore
+}
+
 // recordSigner records the rule that accepted sig's signer and the class it
 // grants.
 func (t *TrustResult) recordSigner(opts VerifyOptions, sig *SignatureResult) {

@@ -231,10 +231,12 @@ func stepSignatureCheck(
 ) (pred *attestation.Predicate, predType string, pending bool, catalog *trustpolicy.CatalogRule) {
 
 	r.Trust = newTrustResult(opts)
-	sig, catalog, sigErr := verifySignature(ctx, mat, opts, policy)
+	sig, trace, sigErr := verifySignature(ctx, mat, opts, policy)
+	catalog = trace.catalog
 	if catalog != nil {
 		r.Trust.Catalog = catalog.String()
 	}
+	r.Trust.Warnings = append(r.Trust.Warnings, trace.warnings...)
 
 	var claimedSigner *attestation.PointerSigner
 	if r.Pointer != nil && len(r.Pointer.Attestations) > 0 {
@@ -276,7 +278,7 @@ func stepSignatureCheck(
 		if noSignerPinned(opts) {
 			r.Trust.Warnings = append(r.Trust.Warnings, warnNoSignerPinned)
 		}
-		if ccErr := CrossCheckPointerSigner(comparableSignerClaim(claimedSigner, opts.IgnoreTLog), sig.Signer); ccErr != nil {
+		if ccErr := CrossCheckPointerSigner(comparableSignerClaim(claimedSigner, ignoresTLog(opts, catalog)), sig.Signer); ccErr != nil {
 			record(r, stepSignature, StepFailed, ccErr.Error(), nil)
 			recordFailure(r, stepSignature, ccErr)
 			return nil, "", false, catalog

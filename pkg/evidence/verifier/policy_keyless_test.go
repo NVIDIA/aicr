@@ -404,7 +404,10 @@ func TestTrustSignerFollowsPointerCrossCheck(t *testing.T) {
 			if step := signatureStep(t, r); !strings.Contains(step.Detail, "identity mismatch") {
 				t.Errorf("step 2 detail %q does not name the identity mismatch", step.Detail)
 			}
-			if r.Trust == nil || r.Trust.Signer != "" || r.Trust.Class != "" {
+			if r.Trust == nil {
+				t.Fatalf("Trust is nil")
+			}
+			if r.Trust.Signer != "" || r.Trust.Class != "" {
 				t.Errorf("Trust = %+v, want no accepted signer", r.Trust)
 			}
 			// The log warns whenever a signature verifies with no pins, so the

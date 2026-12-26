@@ -117,6 +117,9 @@ type VerifyOptions struct {
 
 	// Policy decides which signers are trusted. It names them itself, so it
 	// excludes ExpectedIssuer, ExpectedIdentityRegexp, Key and IgnoreTLog.
+	// It must come from trustpolicy.Load or trustpolicy.Read: the verifier
+	// relies on their validation, such as anchored identities and registry
+	// prefixes ending in "/".
 	Policy *trustpolicy.Policy
 
 	// StrictResults turns a valid bundle whose results fail strict results

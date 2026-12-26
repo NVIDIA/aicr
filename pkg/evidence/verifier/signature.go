@@ -40,8 +40,10 @@ import (
 )
 
 // ErrUnsignedBundle is returned by VerifySignature when no Sigstore
-// Bundle file is present in the bundle directory. Callers translate
-// this to a Skipped step row.
+// Bundle file is present in the bundle directory. Without a policy, Verify
+// records this as a Skipped step row. Under VerifyOptions.Policy an unsigned
+// bundle is refused, so a VerifySignature caller that passed one must treat
+// this as a refusal, not as a pending signature.
 var ErrUnsignedBundle = errors.New(errors.ErrCodeNotFound, "no signature attached (unsigned bundle)")
 
 // SignatureResult is what a successful VerifySignature returns.
@@ -124,12 +126,21 @@ func resolveSignerPolicy(ctx context.Context, opts VerifyOptions) (*signerPolicy
 	if err != nil {
 		return nil, err
 	}
+	fingerprint, err := keyFingerprintOf(id)
+	if err != nil {
+		return nil, err
+	}
+	p.key, p.keyFingerprint = id, fingerprint
+	return p, nil
+}
+
+// keyFingerprintOf returns the fingerprint of a key verification identity.
+func keyFingerprintOf(id bundleattest.VerificationIdentity) (string, error) {
 	fp, ok := id.(interface{ KeyFingerprint() string })
 	if !ok || fp.KeyFingerprint() == "" {
-		return nil, errors.New(errors.ErrCodeInternal, "key verification identity carries no key fingerprint")
+		return "", errors.New(errors.ErrCodeInternal, "key verification identity carries no key fingerprint")
 	}
-	p.key, p.keyFingerprint = id, fp.KeyFingerprint()
-	return p, nil
+	return fp.KeyFingerprint(), nil
 }
 
 // checkPolicyExclusions refuses the options that would compete with a policy.
@@ -191,23 +202,25 @@ func VerifySignature(ctx context.Context, mat *MaterializedBundle, opts VerifyOp
 }
 
 // verifySignature is VerifySignature with the signer options resolved. It also
-// returns the catalog rule opts.Policy selected, nil when none was, including
-// when the policy then refused the bundle.
+// returns the trace of a run under opts.Policy, filled even when the policy
+// then refused the bundle.
 func verifySignature(
 	ctx context.Context,
 	mat *MaterializedBundle,
 	opts VerifyOptions,
 	sp *signerPolicy,
-) (*SignatureResult, *trustpolicy.CatalogRule, error) {
+) (*SignatureResult, policyTrace, error) {
+
+	var none policyTrace
 
 	if err := ctx.Err(); err != nil {
 		// An operator abort must not be reported as a timeout: ErrCodeTimeout
 		// is the retryable/transient bucket, and a deliberate Ctrl-C is not
 		// something a CI gate should re-run.
 		if stderrors.Is(err, context.Canceled) {
-			return nil, nil, errors.Wrap(errors.ErrCodeCanceled, "canceled before signature verify", err)
+			return nil, none, errors.Wrap(errors.ErrCodeCanceled, "canceled before signature verify", err)
 		}
-		return nil, nil, errors.Wrap(errors.ErrCodeTimeout, "timed out before signature verify", err)
+		return nil, none, errors.Wrap(errors.ErrCodeTimeout, "timed out before signature verify", err)
 	}
 
 	sigPath := filepath.Join(mat.BundleDir, attestation.AttestationFilename)
@@ -219,10 +232,10 @@ func verifySignature(
 		info, statErr = os.Stat(sigPath)
 		return nil
 	}); bErr != nil {
-		return nil, nil, bErr
+		return nil, none, bErr
 	}
 	if statErr != nil && os.IsNotExist(statErr) {
-		return nil, nil, ErrUnsignedBundle
+		return nil, none, ErrUnsignedBundle
 	}
 	if statErr != nil {
 		// A mount that cannot answer has not told us whether the bundle is
@@ -230,48 +243,48 @@ func verifySignature(
 		// to the step class — "signature" — so a storage fault read as
 		// "this bundle's signature failed verification".
 		if boundedio.IsStorageFault(statErr) {
-			return nil, nil, errors.Wrap(errors.ErrCodeUnavailable,
+			return nil, none, errors.Wrap(errors.ErrCodeUnavailable,
 				"could not read signature file (storage fault)", statErr)
 		}
-		return nil, nil, errors.Wrap(errors.ErrCodeInternal, "failed to stat signature file", statErr)
+		return nil, none, errors.Wrap(errors.ErrCodeInternal, "failed to stat signature file", statErr)
 	}
 	if info.Size() > defaults.MaxSigstoreBundleSize {
-		return nil, nil, errors.New(errors.ErrCodeInvalidRequest,
+		return nil, none, errors.New(errors.ErrCodeInvalidRequest,
 			"signature file exceeds maximum size — refusing to parse")
 	}
 
 	sigBundle, parseErr := loadSigstoreBundle(ctx, sigPath)
 	if parseErr != nil {
-		return nil, nil, parseErr
+		return nil, none, parseErr
 	}
 
 	stmtBytes, payloadErr := extractStatementBytes(sigBundle)
 	if payloadErr != nil {
-		return nil, nil, payloadErr
+		return nil, none, payloadErr
 	}
 
 	subjectHex, predicateType, predicate, parseStmtErr := parseStatement(stmtBytes)
 	if parseStmtErr != nil {
-		return nil, nil, parseStmtErr
+		return nil, none, parseStmtErr
 	}
 	digestBytes, decodeErr := hex.DecodeString(subjectHex)
 	if decodeErr != nil {
-		return nil, nil, errors.Wrap(errors.ErrCodeInvalidRequest,
+		return nil, none, errors.Wrap(errors.ErrCodeInvalidRequest,
 			"signed statement subject digest is not valid hex", decodeErr)
 	}
 	if mat.Digest != "" {
 		want := strings.TrimPrefix(mat.Digest, "sha256:")
 		if want != subjectHex {
-			return nil, nil, errors.New(errors.ErrCodeInvalidRequest,
+			return nil, none, errors.New(errors.ErrCodeInvalidRequest,
 				"signed subject digest ("+subjectHex+
 					") does not match pulled artifact digest ("+want+")")
 		}
 	}
 
 	if opts.Policy != nil {
-		accepted, rule, err := verifyUnderPolicy(ctx, mat, opts.Policy, sp.src, sigBundle, digestBytes)
+		accepted, trace, err := verifyUnderPolicy(ctx, mat, opts.Policy, sp.src, sigBundle, digestBytes)
 		if err != nil {
-			return nil, rule, err
+			return nil, trace, err
 		}
 		return &SignatureResult{
 			Signer:        accepted.claims,
@@ -279,14 +292,14 @@ func verifySignature(
 			PredicateType: predicateType,
 			SignerRule:    accepted.signerRule,
 			Class:         accepted.class,
-		}, rule, nil
+		}, trace, nil
 	}
 
 	claims, err := verifyUnderFlags(ctx, opts, sp, sigBundle, digestBytes)
 	if err != nil {
-		return nil, nil, err
+		return nil, none, err
 	}
-	return &SignatureResult{Signer: claims, Predicate: predicate, PredicateType: predicateType}, nil, nil
+	return &SignatureResult{Signer: claims, Predicate: predicate, PredicateType: predicateType}, none, nil
 }
 
 // verifyUnderFlags verifies b, whose statement binds digest, against the
