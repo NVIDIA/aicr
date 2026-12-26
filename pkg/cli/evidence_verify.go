@@ -53,6 +53,10 @@ Input is auto-detected as one of:
   oci        ghcr.io/owner/aicr-evidence@sha256:abc... or oci://...
   directory  ./out/summary-bundle/ (or a parent containing it).
 
+--policy <file> judges the signer against an EvidenceTrustPolicy; a signer or
+bundle the policy does not admit is verdict 2 with failureCause.class "policy",
+and an unsigned bundle is refused.
+
 The rendered output goes to stdout by default; -o writes it to a file
 instead. -t selects the format (text = Markdown, json = structured).
 
@@ -61,7 +65,7 @@ Verdict codes (the "exit" field in --format json):
   0   bundle valid; every check passed.
   1   bundle valid; recorded validator results show failures (informational),
       or, with --strict-results, the recomputed results fail the strict rule.
-  2   bundle invalid (signature, schema, or integrity failure).
+  2   bundle invalid (signature, policy, schema, or integrity failure).
   3   verification did not complete, so no verdict was reached — either the
       bundle was not readable or the results recount did not finish in time
       (failureCause.class "transient": dead mount, unreachable registry,
@@ -117,6 +121,12 @@ tell 1 from 2.
 				Category: catEvidence,
 			},
 			&cli.StringFlag{
+				Name: flagEvidencePolicy,
+				Usage: "Verify against an EvidenceTrustPolicy file that names who may sign evidence, by catalog. " +
+					"Not valid with --expected-issuer, --expected-identity-regexp, --key or --insecure-ignore-tlog.",
+				Category: catEvidence,
+			},
+			&cli.StringFlag{
 				Name:     "bundle",
 				Usage:    "OCI reference override when the pointer carries no bundle.oci.",
 				Category: catEvidence,
@@ -153,12 +163,15 @@ func runEvidenceVerifyCmd(ctx context.Context, cmd *cli.Command) (err error) {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"input is required: aicr evidence verify <pointer|oci-ref|directory>")
 	}
-	if flagErr := validateSingleValueFlags(cmd, flagVerifyKey, flagTrustRoot); flagErr != nil {
+	if flagErr := validateSingleValueFlags(cmd, flagVerifyKey, flagTrustRoot, flagEvidencePolicy); flagErr != nil {
 		return flagErr
 	}
 	format := cmd.String(flagFormat)
 	if format != evidenceVerifyFormatText && format != evidenceVerifyFormatJSON {
 		return errors.New(errors.ErrCodeInvalidRequest, "invalid --format: must be text or json")
+	}
+	if conflictErr := checkPolicyFlagConflicts(cmd); conflictErr != nil {
+		return conflictErr
 	}
 
 	client, clientErr := embeddedClient(ctx)
@@ -175,6 +188,7 @@ func runEvidenceVerifyCmd(ctx context.Context, cmd *cli.Command) (err error) {
 		Key:                    cmd.String(flagVerifyKey),
 		TrustRoot:              cmd.String(flagTrustRoot),
 		IgnoreTLog:             cmd.Bool(flagInsecureIgnoreTLog),
+		Policy:                 cmd.String(flagEvidencePolicy),
 		PlainHTTP:              cmd.Bool("registry-plain-http"),
 		InsecureTLS:            cmd.Bool("registry-insecure-tls"),
 		AllowUnpinnedTag:       cmd.Bool("allow-unpinned-tag"),
@@ -202,6 +216,29 @@ func runEvidenceVerifyCmd(ctx context.Context, cmd *cli.Command) (err error) {
 	warnStrictVerify(cmd, result)
 
 	return verdictError(result)
+}
+
+// checkPolicyFlagConflicts refuses the signer flags that would compete with
+// --policy.
+func checkPolicyFlagConflicts(cmd *cli.Command) error {
+	if cmd.String(flagEvidencePolicy) == "" {
+		return nil
+	}
+	var flag string
+	switch {
+	case cmd.String("expected-issuer") != "":
+		flag = "expected-issuer"
+	case cmd.String("expected-identity-regexp") != "":
+		flag = "expected-identity-regexp"
+	case cmd.String(flagVerifyKey) != "":
+		flag = flagVerifyKey
+	case cmd.Bool(flagInsecureIgnoreTLog):
+		flag = flagInsecureIgnoreTLog
+	default:
+		return nil
+	}
+	return errors.New(errors.ErrCodeInvalidRequest,
+		"--"+flagEvidencePolicy+" cannot be combined with --"+flag+": the policy names the signers")
 }
 
 // warnStrictVerify warns that a bundle which verifies cleanly would fail under

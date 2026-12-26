@@ -24,6 +24,8 @@ import (
 
 	"aicr.run/pkg/bundler/checksum"
 	aicr "aicr.run/pkg/client/v1"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/validator/ctrf"
 )
 
@@ -411,6 +413,71 @@ func TestVerifyEvidenceStrictResults(t *testing.T) {
 			}
 		})
 	}
+}
+
+// trustPolicyYAML admits only AICR's own UAT workflow, so no test bundle
+// passes it.
+const trustPolicyYAML = `kind: EvidenceTrustPolicy
+apiVersion: aicr.run/v1beta1
+metadata: {name: test-policy}
+spec:
+  catalogs:
+    - match: {name: nvidia, source: embedded}
+      evidence:
+        signers:
+          - class: first-party
+            firstParty: {workflows: [uat-aws], branches: ["*"]}
+`
+
+func TestVerifyEvidencePolicy(t *testing.T) {
+	t.Parallel()
+
+	client := newVerifyClient(t)
+	rec, err := client.ResolveRecipe(t.Context(), aicr.RecipeRequest{
+		Service: "eks", Accelerator: "h100", OS: "ubuntu", Intent: "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipe: %v", err)
+	}
+	dir := t.TempDir()
+	results := []*aicr.PhaseResult{{Phase: aicr.PhaseDeployment, Report: &ctrf.Report{}}}
+	if err := client.EmitRecipeEvidence(t.Context(), rec, &aicr.Snapshot{}, results,
+		aicr.EvidenceOptions{OutDir: dir}); err != nil {
+		t.Fatalf("EmitRecipeEvidence: %v", err)
+	}
+	bundle := filepath.Join(dir, "summary-bundle")
+	policy := filepath.Join(t.TempDir(), "policy.yaml")
+	if err := os.WriteFile(policy, []byte(trustPolicyYAML), 0o600); err != nil {
+		t.Fatalf("write policy: %v", err)
+	}
+
+	t.Run("missing policy file", func(t *testing.T) {
+		t.Parallel()
+		got, err := client.VerifyEvidence(t.Context(), aicr.EvidenceVerifyOptions{
+			Input: bundle, Policy: filepath.Join(t.TempDir(), "absent.yaml"),
+		})
+		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+		if got != nil {
+			t.Errorf("result = %+v, want nil", got)
+		}
+	})
+
+	t.Run("unsigned bundle is refused", func(t *testing.T) {
+		t.Parallel()
+		got, err := client.VerifyEvidence(t.Context(), aicr.EvidenceVerifyOptions{Input: bundle, Policy: policy})
+		if err != nil {
+			t.Fatalf("VerifyEvidence: %v", err)
+		}
+		if got.Exit != aicr.EvidenceExitInvalid {
+			t.Errorf("Exit = %d, want %d", got.Exit, aicr.EvidenceExitInvalid)
+		}
+		if got.Trust == nil || got.Trust.Source != "policy" {
+			t.Errorf("Trust = %+v, want source policy", got.Trust)
+		}
+		if got.FailureCause == nil || got.FailureCause.Class != "policy" {
+			t.Errorf("FailureCause = %+v, want class policy", got.FailureCause)
+		}
+	})
 }
 
 // TestRecipeDigest_IsDeterministicHex verifies the digest is produced against
