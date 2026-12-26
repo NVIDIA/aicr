@@ -19,8 +19,9 @@
   },
   {
     "id": "aws-h100/inference",
-    "status": "pass",
-    "detail": "passed on retry; the first run failed"
+    "status": "fail",
+    "detail": "install (apply) failed",
+    "signal": "ambiguous"
   },
   {
     "id": "aws-h100/training",
