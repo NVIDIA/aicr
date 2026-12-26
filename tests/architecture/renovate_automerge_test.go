@@ -147,10 +147,11 @@ var (
 // when it builds a branch (lib/workers/repository/updates/generate.ts). So the
 // only safe place for automerge: true is a direct key of a packageRules entry
 // above the digest rule, not a nested object such as group, and every preset
-// it extends must be one in reviewedPresets. A scan rather than a parse, as
-// in kustomizeRules: it relies on packageRules opening on its own
-// "  packageRules: [" line and closing on a "  ]," line, and on the digest
-// rule having one key per line. Any other layout fails rather than passes.
+// it extends must be one in reviewedPresets. A scan rather than a parse,
+// because this module has no JSON5 decoder: it relies on packageRules opening
+// on its own "  packageRules: [" line and closing on a "  ]," line, and on the
+// digest rule having one key per line. Any other layout fails rather than
+// passes.
 func digestAutomergeProblem(renovateCfg string) string {
 	text := stripJSON5Comments(renovateCfg)
 	lines := strings.Split(text, "\n")
