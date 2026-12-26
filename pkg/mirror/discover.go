@@ -389,9 +389,20 @@ func (l *Lister) DiscoverComponent(
 			if err := gctx.Err(); err != nil {
 				return nil, err
 			}
+			content, readErr := recipe.GetManifestContentWithContext(gctx, dp, mPath)
+			if readErr != nil {
+				if gctx.Err() != nil {
+					return nil, gctx.Err()
+				}
+				slog.Warn("failed to read manifest",
+					logKeyComponent, compRef.Name, "path", mPath, "error", readErr)
+				ci.Warnings = append(ci.Warnings,
+					fmt.Sprintf("manifest read failed %s: %v", mPath, readErr))
+				continue
+			}
 			var manifestErr error
 			allImages, manifestErr = extractManifestImages(
-				gctx, dp, allImages, &ci, compRef.Name, mPath, driverTarget, driverNotes,
+				gctx, content, allImages, &ci, compRef.Name, mPath, driverTarget, driverNotes,
 			)
 			if manifestErr != nil {
 				return nil, manifestErr
@@ -431,16 +442,15 @@ func (l *Lister) DiscoverComponent(
 	}, nil
 }
 
-// extractManifestImages reads a manifest file from the supplied DataProvider
-// and appends extracted images to the accumulator. Read and general parse
+// extractManifestImages appends the images extracted from content, the
+// manifest file at mPath, to the accumulator. General parse
 // failures are recorded as warnings, as are driver images whose tag cannot be
 // resolved for the recipe's node OS; invalid structured image descriptors are
 // returned as errors so discovery cannot succeed with a known-incomplete image
-// set. A nil provider falls back to the package-global embedded provider inside
-// recipe.GetManifestContentWithContext.
+// set.
 func extractManifestImages(
 	ctx context.Context,
-	dp recipe.DataProvider,
+	content []byte,
 	acc []string,
 	ci *ComponentImages,
 	compName, mPath string,
@@ -448,17 +458,6 @@ func extractManifestImages(
 	driverNotes []string,
 ) ([]string, error) {
 
-	content, readErr := recipe.GetManifestContentWithContext(ctx, dp, mPath)
-	if readErr != nil {
-		if ctx.Err() != nil {
-			return acc, ctx.Err()
-		}
-		slog.Warn("failed to read manifest",
-			logKeyComponent, compName, "path", mPath, "error", readErr)
-		ci.Warnings = append(ci.Warnings,
-			fmt.Sprintf("manifest read failed %s: %v", mPath, readErr))
-		return acc, nil
-	}
 	set, extractErr := bom.ExtractImageSetFromYAML(content)
 	if extractErr != nil {
 		if bom.IsInvalidStructuredImageDescriptor(extractErr) {
@@ -473,7 +472,8 @@ func extractManifestImages(
 				map[string]any{"component": compName, "manifest": mPath},
 			)
 		}
-		slog.Warn("manifest image extraction failed",
+		// The warning's record carries ctx, discovery's context.
+		slog.WarnContext(ctx, "manifest image extraction failed",
 			"component", compName, "path", mPath, "error", extractErr)
 		ci.Warnings = append(ci.Warnings,
 			fmt.Sprintf("manifest image extraction failed %s: %v", mPath, extractErr))

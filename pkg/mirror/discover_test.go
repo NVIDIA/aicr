@@ -961,7 +961,7 @@ func TestDiscoverRejectsNullOperatorImageNameOverride(t *testing.T) {
 }
 
 // inMemoryDataProvider is a minimal recipe.DataProvider backed by an
-// in-memory map[path]content. Only ReadFile is exercised by extractManifestImages;
+// in-memory map[path]content. Only ReadFile is exercised by discovery's reads.
 // WalkDir and Source are implemented to satisfy the interface.
 type inMemoryDataProvider struct {
 	files    map[string][]byte
@@ -989,7 +989,7 @@ func (p *inMemoryDataProvider) WalkDir(ctx context.Context, _ string, _ fs.WalkD
 func (p *inMemoryDataProvider) Source(path string) string { return "inmem:" + path }
 
 // TestDiscover_HonorsRecipeBoundDataProviderForManifests pins the invariant
-// that extractManifestImages reads ManifestFiles through the recipe-bound
+// that DiscoverComponent reads ManifestFiles through the recipe-bound
 // DataProvider. Without the binding, mirror would silently fall back to the
 // package-global embedded provider — making `aicr mirror --data <dir>`
 // inconsistent with `aicr bundle --data <dir>` for overlay-shadowed manifests.
@@ -1151,7 +1151,7 @@ spec:
 }
 
 // TestDiscover_NilDataProviderFallsBackToEmbedded confirms the back-compat
-// path: when a RecipeResult has no bound provider, extractManifestImages must
+// path. When a RecipeResult has no bound provider, DiscoverComponent must
 // still resolve manifest paths via the package-global embedded provider
 // (recipe.GetManifestContentWithContext treats a nil dp as embedded fallback).
 
@@ -1212,7 +1212,7 @@ func TestDiscover_RegistryFailureWithoutOverridesIsNotFatal(t *testing.T) {
 }
 
 // TestDiscover_NilDataProviderFallsBackToEmbedded confirms the back-compat
-// path: when a RecipeResult has no bound provider, extractManifestImages must
+// path. When a RecipeResult has no bound provider, DiscoverComponent must
 // still resolve manifest paths via the package-global embedded provider
 // (recipe.GetManifestContentWithContext treats a nil dp as embedded fallback).
 // We use a real embedded manifest path to keep the test hermetic.
