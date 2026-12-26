@@ -26,7 +26,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/evidence/attestation"
-	"aicr.run/pkg/evidence/internal/boundedio"
+	"aicr.run/pkg/internal/boundedio"
 )
 
 // CheckInventory verifies the bundle's integrity chain:

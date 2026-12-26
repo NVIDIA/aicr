@@ -21,7 +21,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
 	"aicr.run/pkg/errors"
-	"aicr.run/pkg/evidence/internal/boundedio"
+	"aicr.run/pkg/internal/boundedio"
 )
 
 // recordFailure sets the exit code and the failure cause together, so the two
