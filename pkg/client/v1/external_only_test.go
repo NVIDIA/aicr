@@ -20,7 +20,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,6 +28,7 @@ import (
 	appconfig "aicr.run/pkg/config"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
+	"aicr.run/pkg/deprecation/deprecationtest"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
@@ -395,25 +395,7 @@ func TestClientFailsOnCaptureErrorThatIsNotARefusal(t *testing.T) {
 // TestCatalogNoticeAnchors keeps each warning's link on its deprecations.md
 // entry when the heading changes.
 func TestCatalogNoticeAnchors(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "user", "deprecations.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	drop := regexp.MustCompile(`[^a-z0-9 _-]`)
-	removal := regexp.MustCompile(`\*\*Removed in:\*\* (\S+)`)
-	// removedIn maps each entry's anchor to the release its header names.
-	removedIn := map[string]string{}
-	slug := ""
-	for _, line := range strings.Split(string(data), "\n") {
-		if heading, ok := strings.CutPrefix(line, "### "); ok {
-			slug = strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")
-			removedIn[slug] = ""
-			continue
-		}
-		if m := removal.FindStringSubmatch(line); m != nil && slug != "" && removedIn[slug] == "" {
-			removedIn[slug] = m[1]
-		}
-	}
+	removedIn := deprecationtest.Entries(t)
 	for _, notice := range []deprecation.Notice{uncapturedCatalogNotice, outputInsideCatalogNotice, catalogMismatchNotice} {
 		release, ok := removedIn[notice.Anchor]
 		if !ok {
