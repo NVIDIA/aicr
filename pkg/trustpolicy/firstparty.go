@@ -28,6 +28,11 @@ import (
 // first-party evidence.
 const FirstPartyIssuer = "https://token.actions.githubusercontent.com"
 
+// FirstPartySourceRepository is the source repository of a first-party run, as
+// the Fulcio Source Repository URI certificate extension
+// (1.3.6.1.4.1.57264.1.12) records it.
+const FirstPartySourceRepository = "https://github.com/NVIDIA/aicr"
+
 const (
 	firstPartyPrefix = `^https://github\.com/NVIDIA/aicr/\.github/workflows/`
 	firstPartyRef    = `\.yaml@refs/heads/`
@@ -43,6 +48,11 @@ var workflowName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 type KeylessRule struct {
 	Issuer   string `json:"issuer" yaml:"issuer"`
 	Identity string `json:"identity" yaml:"identity"`
+
+	// SourceRepository, when set, must equal the signing certificate's Source
+	// Repository URI extension exactly. Only FirstParty sets it; a policy
+	// document cannot.
+	SourceRepository string `json:"-" yaml:"-"`
 }
 
 // FirstPartyRule names the NVIDIA/aicr workflows, and the branches they run
@@ -57,6 +67,10 @@ type FirstPartyRule struct {
 // extension. A branch is a literal name, a prefix ending in "*", or "*" alone
 // for every branch. It returns ErrCodeInvalidRequest for an empty list, a
 // duplicate entry, or a malformed name.
+//
+// As defense in depth for reusable workflows, the rule also requires the
+// run's source repository to be NVIDIA/aicr: its SourceRepository is
+// FirstPartySourceRepository.
 func FirstParty(workflows, branches []string) (KeylessRule, error) {
 	workflowPart, err := alternation("workflows", workflows, func(name string) (string, error) {
 		if !workflowName.MatchString(name) {
@@ -79,8 +93,9 @@ func FirstParty(workflows, branches []string) (KeylessRule, error) {
 		return KeylessRule{}, err
 	}
 	return KeylessRule{
-		Issuer:   FirstPartyIssuer,
-		Identity: firstPartyPrefix + workflowPart + firstPartyRef + branchPart + "$",
+		Issuer:           FirstPartyIssuer,
+		Identity:         firstPartyPrefix + workflowPart + firstPartyRef + branchPart + "$",
+		SourceRepository: FirstPartySourceRepository,
 	}, nil
 }
 

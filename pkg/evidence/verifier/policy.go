@@ -254,7 +254,8 @@ func matchKeylessSigner(policy *trustpolicy.Policy, rule *trustpolicy.CatalogRul
 		}
 	}
 	return "", "", newPolicyRefusal(
-		"signer "+cert.SubjectAlternativeName+" (issuer "+cert.Issuer+") matches no signer rule of catalog rule "+
+		"signer "+cert.SubjectAlternativeName+" (issuer "+cert.Issuer+
+			", source repository "+cmp.Or(cert.SourceRepositoryURI, "none")+") matches no signer rule of catalog rule "+
 			rule.String()+" in evidence trust policy "+policy.Metadata.Name,
 		"add a signer for this identity and issuer to evidence.signers of catalog rule "+rule.String()+
 			", or have the evidence signed by a signer the rule lists")
@@ -274,8 +275,24 @@ func certificateIdentity(signer trustpolicy.EvidenceSigner) (id verify.Certifica
 	default:
 		return id, false, nil
 	}
-	id, err = verify.NewShortCertificateIdentity(rule.Issuer, "", "", rule.Identity)
+	id, err = keylessIdentity(rule)
 	return id, true, err
+}
+
+// keylessIdentity returns the certificate identity rule admits. An empty
+// rule.SourceRepository leaves the certificate's source repository unchecked,
+// as sigstore-go compares only the extensions that are set.
+func keylessIdentity(rule trustpolicy.KeylessRule) (verify.CertificateIdentity, error) {
+	san, err := verify.NewSANMatcher("", rule.Identity)
+	if err != nil {
+		return verify.CertificateIdentity{}, err
+	}
+	issuer, err := verify.NewIssuerMatcher(rule.Issuer, "")
+	if err != nil {
+		return verify.CertificateIdentity{}, err
+	}
+	return verify.NewCertificateIdentity(san, issuer,
+		certificate.Extensions{SourceRepositoryURI: rule.SourceRepository})
 }
 
 func isKeylessSigner(s trustpolicy.EvidenceSigner) bool {

@@ -15,6 +15,7 @@
 package verifier
 
 import (
+	"cmp"
 	stderrors "errors"
 	"reflect"
 	"slices"
@@ -105,50 +106,62 @@ func wantFailureClass(t *testing.T, res *VerifyResult, class string) {
 }
 
 func TestPolicyKeyless(t *testing.T) {
+	partnerTrust := &TrustResult{Source: "policy", Policy: "keyless-policy", Catalog: "nvidia (embedded)",
+		Signer: "signers[1] partner: keyless " + trustpolicy.FirstPartyIssuer +
+			` ^https://github\.com/example/v/\.github/workflows/uat\.yaml@refs/heads/main$`,
+		Class: "partner"}
 	tests := []struct {
-		name     string
-		policy   string
-		identity string
-		issuer   string
+		name   string
+		policy string
+		cert   keylessCert
 		// wantTrust is the whole trust record of an accepted signer; nil means
 		// the policy refuses the signer.
 		wantTrust *TrustResult
 	}{
 		{
-			name:     "first-party workflow",
-			policy:   keylessPolicyYAML,
-			identity: firstPartySAN,
-			issuer:   trustpolicy.FirstPartyIssuer,
+			name:   "first-party workflow",
+			policy: keylessPolicyYAML,
+			cert:   firstPartyCert(),
 			wantTrust: &TrustResult{Source: "policy", Policy: "keyless-policy", Catalog: "nvidia (embedded)",
 				Signer: "signers[0] first-party: uat-aws on any branch", Class: "first-party"},
 		},
 		{
-			name:     "partner workflow",
-			policy:   keylessPolicyYAML,
-			identity: partnerSAN,
-			issuer:   trustpolicy.FirstPartyIssuer,
-			wantTrust: &TrustResult{Source: "policy", Policy: "keyless-policy", Catalog: "nvidia (embedded)",
-				Signer: "signers[1] partner: keyless " + trustpolicy.FirstPartyIssuer +
-					` ^https://github\.com/example/v/\.github/workflows/uat\.yaml@refs/heads/main$`,
-				Class: "partner"},
+			name:   "first-party workflow from another source repository",
+			policy: keylessPolicyYAML,
+			cert:   keylessCert{identity: firstPartySAN, issuer: trustpolicy.FirstPartyIssuer, sourceRepository: forkRepository},
 		},
 		{
-			name:     "workflow no rule names",
-			policy:   keylessPolicyYAML,
-			identity: "https://github.com/NVIDIA/aicr/.github/workflows/uat-gcp.yaml@refs/heads/main",
-			issuer:   trustpolicy.FirstPartyIssuer,
+			name:   "first-party workflow without a source repository",
+			policy: keylessPolicyYAML,
+			cert:   keylessCert{identity: firstPartySAN, issuer: trustpolicy.FirstPartyIssuer},
 		},
 		{
-			name:     "first-party workflow from another issuer",
-			policy:   keylessPolicyYAML,
-			identity: firstPartySAN,
-			issuer:   googleIssuer,
+			name:      "partner workflow",
+			policy:    keylessPolicyYAML,
+			cert:      keylessCert{identity: partnerSAN, issuer: trustpolicy.FirstPartyIssuer},
+			wantTrust: partnerTrust,
 		},
 		{
-			name:     "the first of two matching rules wins",
-			policy:   overlappingPolicyYAML,
-			identity: firstPartySAN,
-			issuer:   trustpolicy.FirstPartyIssuer,
+			name:      "partner workflow from any source repository",
+			policy:    keylessPolicyYAML,
+			cert:      keylessCert{identity: partnerSAN, issuer: trustpolicy.FirstPartyIssuer, sourceRepository: forkRepository},
+			wantTrust: partnerTrust,
+		},
+		{
+			name:   "workflow no rule names",
+			policy: keylessPolicyYAML,
+			cert: keylessCert{identity: "https://github.com/NVIDIA/aicr/.github/workflows/uat-gcp.yaml@refs/heads/main",
+				issuer: trustpolicy.FirstPartyIssuer, sourceRepository: aicrRepository},
+		},
+		{
+			name:   "first-party workflow from another issuer",
+			policy: keylessPolicyYAML,
+			cert:   keylessCert{identity: firstPartySAN, issuer: googleIssuer, sourceRepository: aicrRepository},
+		},
+		{
+			name:   "the first of two matching rules wins",
+			policy: overlappingPolicyYAML,
+			cert:   firstPartyCert(),
 			wantTrust: &TrustResult{Source: "policy", Policy: "overlapping-policy", Catalog: "nvidia (embedded)",
 				Signer: "signers[0] partner: keyless " + trustpolicy.FirstPartyIssuer +
 					` ^https://github\.com/NVIDIA/aicr/\.github/workflows/.+$`,
@@ -160,7 +173,7 @@ func TestPolicyKeyless(t *testing.T) {
 			vs := newVirtualSigstore(t)
 			policy := readPolicy(t, tt.policy)
 			res, err := Verify(t.Context(), VerifyOptions{
-				Input:       summaryDirOf(t, buildKeylessSignedBundle(t, vs, keylessCert{identity: tt.identity, issuer: tt.issuer, sourceRepository: aicrRepository})),
+				Input:       summaryDirOf(t, buildKeylessSignedBundle(t, vs, tt.cert)),
 				Policy:      policy,
 				trustedRoot: virtualRoot(vs),
 			})
@@ -175,7 +188,10 @@ func TestPolicyKeyless(t *testing.T) {
 				if !reflect.DeepEqual(res.Trust, want) {
 					t.Errorf("Trust = %+v, want %+v", res.Trust, want)
 				}
-				for _, part := range []string{"matches no signer rule", tt.identity, tt.issuer} {
+				for _, part := range []string{
+					"matches no signer rule", tt.cert.identity, tt.cert.issuer,
+					"source repository " + cmp.Or(tt.cert.sourceRepository, "none"),
+				} {
 					if !strings.Contains(step.Detail, part) {
 						t.Errorf("step 2 detail %q does not contain %q", step.Detail, part)
 					}
@@ -193,12 +209,12 @@ func TestPolicyKeyless(t *testing.T) {
 			if !reflect.DeepEqual(res.Trust, tt.wantTrust) {
 				t.Errorf("Trust = %+v, want %+v", res.Trust, tt.wantTrust)
 			}
-			wantDetail := "signer " + tt.identity + " (issuer " + tt.issuer + "), class " + tt.wantTrust.Class
+			wantDetail := "signer " + tt.cert.identity + " (issuer " + tt.cert.issuer + "), class " + tt.wantTrust.Class
 			if step.Status != StepPassed || step.Detail != wantDetail {
 				t.Errorf("step 2 = %s %q, want %s %q", step.Status, step.Detail, StepPassed, wantDetail)
 			}
-			if res.Signer == nil || res.Signer.Identity != tt.identity || res.Signer.Issuer != tt.issuer {
-				t.Errorf("Signer = %+v, want %s (issuer %s)", res.Signer, tt.identity, tt.issuer)
+			if res.Signer == nil || res.Signer.Identity != tt.cert.identity || res.Signer.Issuer != tt.cert.issuer {
+				t.Errorf("Signer = %+v, want %s (issuer %s)", res.Signer, tt.cert.identity, tt.cert.issuer)
 			}
 		})
 	}

@@ -59,6 +59,36 @@ func TestFirstPartyLanePins(t *testing.T) {
 	}
 }
 
+// TestFirstPartySourceRepository pins that every first-party rule also
+// requires the run's source repository to be NVIDIA/aicr, as defense in depth
+// for reusable workflows.
+func TestFirstPartySourceRepository(t *testing.T) {
+	// The value the v1.5.0 release certificate records.
+	if FirstPartySourceRepository != "https://github.com/NVIDIA/aicr" {
+		t.Errorf("FirstPartySourceRepository = %q, want %q", FirstPartySourceRepository, "https://github.com/NVIDIA/aicr")
+	}
+	tests := []struct {
+		name      string
+		workflows []string
+		branches  []string
+	}{
+		{"one workflow on any branch", []string{"uat-aws"}, []string{"*"}},
+		{"one workflow on a literal branch", []string{"uat-gcp"}, []string{"main"}},
+		{"every lane on several branches", lanes(), []string{"main", "release/*"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rule, err := FirstParty(tt.workflows, tt.branches)
+			if err != nil {
+				t.Fatalf("FirstParty() error = %v", err)
+			}
+			if rule.SourceRepository != FirstPartySourceRepository {
+				t.Errorf("SourceRepository = %q, want %q", rule.SourceRepository, FirstPartySourceRepository)
+			}
+		})
+	}
+}
+
 func TestFirstPartyRejects(t *testing.T) {
 	workflow := []string{"uat-aws"}
 	branch := []string{"main"}

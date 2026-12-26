@@ -294,7 +294,10 @@ func keylessProtoBundle(
 func TestKeylessFixtureUnderFlags(t *testing.T) {
 	const identity = "https://github.com/example/v/.github/workflows/uat.yaml@refs/heads/main"
 	vs := newVirtualSigstore(t)
-	input := summaryDirOf(t, buildKeylessSignedBundle(t, vs, keylessCert{identity: identity, issuer: trustpolicy.FirstPartyIssuer}))
+	// The flags pin the issuer and identity only, so the source repository
+	// does not matter to them.
+	input := summaryDirOf(t, buildKeylessSignedBundle(t, vs,
+		keylessCert{identity: identity, issuer: trustpolicy.FirstPartyIssuer, sourceRepository: forkRepository}))
 
 	tests := []struct {
 		name      string
@@ -305,7 +308,7 @@ func TestKeylessFixtureUnderFlags(t *testing.T) {
 		wantTrust *TrustResult
 	}{
 		{
-			name:     "pins that admit the signer",
+			name:     "pins that admit the signer from any source repository",
 			issuer:   trustpolicy.FirstPartyIssuer,
 			identity: `^https://github\.com/example/v/\.github/workflows/uat\.yaml@refs/heads/main$`,
 			wantExit: ExitValidPassed,

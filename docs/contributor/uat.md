@@ -375,9 +375,12 @@ The `uat-aws`, `uat-gcp`, `uat-azure` and `uat-kind` pipelines set
   [EvidenceTrustPolicy](../user/artifact-verification.md#evidence-trust-policy)
   (`branches: ["*"]`, `transparencyLog: required`, `legacyEvidence: reject`) and
   passes it with `--policy`.
-- When absent, which is a release cell on a binary before v1.6.0, it passes the
-  equivalent `--expected-issuer` and `--expected-identity-regexp`. Delete this
-  fallback once no scheduled release cell runs below v1.6.0.
+- When absent, which is a release cell on a binary before v1.6.0, it passes
+  `--expected-issuer` and `--expected-identity-regexp` with the same issuer and
+  identity. These flags cannot pin the source repository the first-party rule
+  also requires. They are acceptable here because a release cell only verifies
+  the bundle its own run produced. Delete this fallback once no scheduled
+  release cell runs below v1.6.0.
 
 An invalid workflow name is an error, as is setting `EVIDENCE_SIGNER_WORKFLOW`
 together with `EXPECTED_ISSUER` or `EXPECTED_IDENTITY_REGEXP`.

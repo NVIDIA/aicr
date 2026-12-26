@@ -497,10 +497,15 @@ validation, catalog selection (`SelectCatalog`) and rule types, including
 signer rules.
 
 `trustpolicy.FirstParty(workflows, branches)` builds the keyless rule for AICR's
-own GitHub Actions workflows: the issuer and an anchored identity regexp.
-`FirstParty([]string{"uat-aws"}, []string{"*"})` yields exactly the regexp the
-UAT lanes pinned before. The classifier, ingest, publish and allowlist paths
-still carry their own copies of the first-party identity;
+own GitHub Actions workflows. It pins the issuer, the workflow identity (an
+anchored regexp) and the source repository: as defense in depth for reusable
+workflows, the rule's `SourceRepository` requires the certificate's Source
+Repository URI extension to equal `trustpolicy.FirstPartySourceRepository`
+(`https://github.com/NVIDIA/aicr`). A `keyless` signer in a policy document
+cannot set a source repository. `FirstParty([]string{"uat-aws"}, []string{"*"})`
+yields exactly the identity regexp the UAT lanes pinned before. The classifier,
+ingest, publish and allowlist paths still carry their own copies of the
+first-party identity;
 [#3924](https://github.com/NVIDIA/aicr/issues/3924) moves them onto
 `FirstParty`.
 
