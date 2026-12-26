@@ -38,7 +38,10 @@ Describe "AICR Windows setup" {
         # System32, so that is left out too. The stand-in winget records its
         # arguments and installs nothing.
         function Invoke-Setup {
-            param([string[]]$Arguments, [hashtable]$Commands = @{}, [int]$WingetExit = 0)
+            param(
+                [string[]]$Arguments, [hashtable]$Commands = @{}, [int]$WingetExit = 0,
+                [string]$Script = $setupScript
+            )
 
             $bin = Join-Path $TestDrive ([guid]::NewGuid())
             New-Item -ItemType Directory $bin | Out-Null
@@ -55,7 +58,7 @@ Describe "AICR Windows setup" {
                 if ((Get-Command winget).Source -ne (Join-Path $bin "winget.cmd")) {
                     throw "the stand-in winget is not first on PATH"
                 }
-                $output = & $powershell -NoProfile -ExecutionPolicy Bypass -File $setupScript @Arguments
+                $output = & $powershell -NoProfile -ExecutionPolicy Bypass -File $Script @Arguments
                 $exitCode = $LASTEXITCODE
             } finally {
                 $env:Path = $oldPath
@@ -125,6 +128,26 @@ Describe "AICR Windows setup" {
         $result = Invoke-Setup -Arguments "-Install", "-SkipCheck", "-SkipDocker" -WingetExit 1
         Assert-Equal $result.ExitCode 1
         Assert-Equal ($result.Output.Contains("could not install: Git, Go $goPin, yq $yqPin.")) $true
+    }
+
+    It "stops -Install unless .settings.yaml has exactly one yq pin" {
+        $copy = Join-Path $TestDrive "two-yq"
+        New-Item -ItemType Directory -Path (Join-Path $copy "tools") | Out-Null
+        Copy-Item $setupScript (Join-Path $copy "tools")
+        Copy-Item (Join-Path $repoRoot ".go-version") $copy
+        $settings = Get-Content (Join-Path $repoRoot ".settings.yaml")
+        $yqLine = $settings -match "^  yq:"
+        $run = @{ Arguments = "-Install", "-SkipCheck"; Script = (Join-Path $copy "tools\setup-windows.ps1") }
+
+        Set-Content (Join-Path $copy ".settings.yaml") $settings
+        $result = Invoke-Setup @run
+        Assert-Equal $result.Calls.Count 4
+        Assert-Equal $result.ExitCode 0
+
+        Set-Content (Join-Path $copy ".settings.yaml") ($settings + $yqLine)
+        $result = Invoke-Setup @run
+        Assert-Equal $result.Calls.Count 0
+        Assert-Equal $result.ExitCode 1
     }
 
     It "installs nothing without -Install and returns the check's exit code" {

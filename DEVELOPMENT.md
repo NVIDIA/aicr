@@ -264,12 +264,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\check-tools.ps1
 ```
 
 The check compares Go, yq, golangci-lint, kind, kubectl, and Helm with the
-repository's pins, using the same version rules as `make tools-check`, and
-reports whether Git, Make, and Docker are available. It fails when yq is
-missing, when a pin cannot be read, or when an installed Helm is not the pinned
-version. Every other missing or mismatched tool is only reported, so a host with
-Git, Go, yq, and Docker Desktop passes. It is a diagnostic, not a replacement
-for `tools/setup-tools`.
+repository's pins, using the same version rules as `make tools-check` for all
+but yq. It compares yq's exact version, while `make tools-check` only requires
+yq to run. It also reports whether Git, Make, and Docker are available. It fails
+when yq is missing, when a pin cannot be read, or when an installed Helm is not
+the pinned version. Every other missing or mismatched tool is only reported, so
+a host with Git, Go, yq, and Docker Desktop passes. It is a diagnostic, not a
+replacement for `tools/setup-tools`.
 
 To install the prerequisites with winget:
 

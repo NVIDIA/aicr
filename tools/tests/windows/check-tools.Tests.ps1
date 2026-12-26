@@ -186,6 +186,18 @@ Describe "AICR Windows tool checks" {
         Assert-Equal $result.ExitCode 1
     }
 
+    It "exits 1 when .go-version is malformed" {
+        $copy = Join-Path $TestDrive "malformed-go"
+        New-Item -ItemType Directory -Path (Join-Path $copy "tools") | Out-Null
+        Copy-Item $checkScript (Join-Path $copy "tools")
+        Copy-Item (Join-Path $repoRoot ".settings.yaml") $copy
+        Set-Content (Join-Path $copy ".go-version") "1.27"
+        $result = Invoke-Check (Get-RecommendedHost) -Script (Join-Path $copy "tools\check-tools.ps1")
+        Assert-Equal $result.Rows["go"] "FAIL"
+        Assert-Equal $result.Rows["yq"] "PASS"
+        Assert-Equal $result.ExitCode 1
+    }
+
     It "ignores GOTOOLCHAIN in the go row and restores it" {
         $bin = Join-Path $TestDrive "gotoolchain"
         New-Item -ItemType Directory -Path $bin | Out-Null
