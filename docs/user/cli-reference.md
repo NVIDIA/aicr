@@ -1037,26 +1037,64 @@ block is present only for leaf overlays — non-leaf overlays omit it.
 ### aicr recipe verify-catalog
 
 Verify the embedded recipe catalog (`registry.yaml` + `validators/catalog.yaml`)
-against its Sigstore bundle. The bundle is distributed as `recipe-catalog.sigstore.json`
+against its Sigstore bundle, or an OCI or directory catalog against a trust
+policy. The embedded catalog's bundle is distributed as `recipe-catalog.sigstore.json`
 release asset alongside each tagged `aicr` binary.
 
-`aicr recipe verify-catalog` recomputes a deterministic SHA-256 over the embedded
-catalog content using a length-prefixed encoding of the two raw files, then
-verifies the digest against the Sigstore bundle, pinned to the identity of the
-AICR release workflow (`on-tag.yaml`) in `NVIDIA/aicr`.
+With `<bundle-path>`, `aicr recipe verify-catalog` recomputes a deterministic
+SHA-256 over the embedded catalog content using a length-prefixed encoding of
+the two raw files, then verifies the digest against the Sigstore bundle, pinned
+to the identity of the AICR release workflow (`on-tag.yaml`) in `NVIDIA/aicr`.
+
+With `--ref` or `--dir`, it verifies a third-party catalog instead of the
+embedded one, and loads nothing:
+
+- `--ref` pulls a digest-pinned OCI catalog artifact and admits it only when a
+  catalog signature attached to it verifies against the built-in `nvidia` rule
+  or a `--policy` `oci` catalog rule for its repository. Without `--policy`,
+  only the built-in rule applies, so a catalog that AICR's catalog release
+  workflow did not sign is refused.
+- `--dir` admits a local catalog directory only when a `--policy` `dir` catalog
+  rule pins its content digest. The directory is read alone, without the
+  embedded catalog under it. Its content digest cannot be computed on a
+  case-insensitive filesystem, such as the macOS default, so there the
+  directory is refused.
+
+Either way, the catalog's `registry.yaml` must declare the `metadata.name` the
+admitting rule allows. See
+[Catalog rules](artifact-verification.md#catalog-rules) for the rule format and
+the checks.
+
 Exit code is 0 on success, non-zero on any verification failure.
 
 **Synopsis:**
 
 ```text
 aicr recipe verify-catalog <bundle-path> [flags]
+aicr recipe verify-catalog --ref <oci-ref> [--policy <file>] [--report <file>]
+aicr recipe verify-catalog --dir <path> --policy <file> [--report <file>]
 ```
 
 **Flags:**
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--identity-pattern` | string | | Override the AICR release workflow certificate identity regexp. Must *begin with* `https://github.com/NVIDIA/aicr/` (a leading `^` is allowed; `github\.com` also accepted) and must not use top-level alternation, so the pattern stays confined to the repository. Put any alternatives after the prefix, e.g. `.../aicr/\.github/workflows/(on-tag\|release)\.yaml@.*`. Also reads `AICR_CATALOG_IDENTITY_PATTERN`. |
+| `--identity-pattern` | string | | Override the AICR release workflow certificate identity regexp. Must *begin with* `https://github.com/NVIDIA/aicr/` (a leading `^` is allowed; `github\.com` also accepted) and must not use top-level alternation, so the pattern stays confined to the repository. Put any alternatives after the prefix, e.g. `.../aicr/\.github/workflows/(on-tag\|release)\.yaml@.*`. Also reads `AICR_CATALOG_IDENTITY_PATTERN`. Applies only to `<bundle-path>`. |
+| `--ref` | string | | Verify a digest-pinned OCI catalog artifact (`registry/repo@sha256:<hex>`, `oci://` allowed) instead of the embedded catalog's bundle. A tag is refused, alone or beside the digest. |
+| `--dir` | string | | Verify a local catalog directory against a `--policy` `dir` rule that pins its content digest. Requires `--policy`. |
+| `--policy` | string | | [EvidenceTrustPolicy](artifact-verification.md#evidence-trust-policy) file with catalog rules; the built-in `nvidia` rule always applies. Applies only to `--ref` and `--dir`. |
+| `--report` | string | | Write the verification record as JSON to this file. Applies only to `--ref` and `--dir`. |
+
+These combinations are refused with `INVALID_REQUEST` before anything is read:
+
+- `<bundle-path>` with `--ref` or `--dir`;
+- `--identity-pattern`, or a non-empty `AICR_CATALOG_IDENTITY_PATTERN`, with
+  `--ref` or `--dir`;
+- `--policy` or `--report` without `--ref` or `--dir`;
+- `--ref` with `--dir`;
+- `--dir` without `--policy`;
+- an empty value for `--ref`, `--dir`, `--policy` or `--report`, or any of
+  them given twice.
 
 **Examples:**
 
@@ -1066,18 +1104,51 @@ curl -Lo recipe-catalog.sigstore.json \
   https://github.com/NVIDIA/aicr/releases/download/vX.Y.Z/recipe-catalog.sigstore.json
 
 aicr recipe verify-catalog recipe-catalog.sigstore.json
+
+# Verify a third-party OCI catalog, pinned by digest, against a trust policy.
+DIGEST="sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"  # replace with the catalog's manifest digest
+aicr recipe verify-catalog --ref "ghcr.io/example/catalogs/partner-x@${DIGEST}" \
+  --policy catalog-policy.yaml --report catalog-report.json
+
+# Verify a local catalog directory against the dir rule that pins its digest.
+aicr recipe verify-catalog --dir ./team-overlay --policy catalog-policy.yaml
 ```
 
 **Output:**
 
-On success, prints the verified content digest and the Fulcio certificate
-identity (the GitHub Actions workflow that signed the release):
+With `<bundle-path>`, on success, prints the verified content digest and the
+Fulcio certificate identity (the GitHub Actions workflow that signed the
+release):
 
 ```text
 catalog verified
   digest:   sha256:<hex>
   identity: https://github.com/NVIDIA/aicr/.github/workflows/on-tag.yaml@refs/tags/vX.Y.Z
 ```
+
+With `--ref` or `--dir`, on success, prints the rule that admitted the catalog,
+the signer's certificate identity or key fingerprint, the class the rule grants,
+and the digests. `rule` is `built-in nvidia`, `<name> (oci <repository>)` or
+`<name> (dir <digest>)`. A `--dir` run has no signer, class or manifest digest,
+so those lines are left out:
+
+```text
+catalog verified
+  rule:            partner-x (oci ghcr.io/example/catalogs/)
+  signer:          https://github.com/example/catalog/.github/workflows/release.yaml@refs/tags/v1.0.0
+  class:           partner
+  manifest digest: sha256:<hex>
+  content digest:  sha256:<hex>
+```
+
+`content digest` reads `not recorded` when the temporary directory (`TMPDIR`)
+the OCI catalog is extracted under is on a case-insensitive filesystem; the
+record's warning says so, and is logged to stderr. `--report` writes the same record as JSON, with the keys `reference`,
+`manifestDigest`, `contentDigest`, `catalogName`, `admitted`, `rule`, `signer`
+(the admitting signer rule), `signerIdentity`, `signerIssuer`, `class`,
+`rekorLogIndex` and `warnings`; empty keys other than `admitted` are left out.
+For `--dir`, `reference` is the directory as given. A refused catalog exits
+non-zero and writes no output and no report.
 
 ---
 
