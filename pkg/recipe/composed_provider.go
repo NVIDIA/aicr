@@ -237,6 +237,22 @@ func NewComposedDataProvider(ctx context.Context, inputs []CatalogInput) (*Compo
 	return p, nil
 }
 
+// ReadCatalogName returns the metadata.name the registry.yaml of provider
+// declares, or "" when it declares none. A registry that cannot be read or is
+// not a ComponentRegistry is ErrCodeInvalidRequest, unless the read failed with
+// a code of its own. The name is returned as declared; ValidateCatalogName
+// checks its grammar.
+func ReadCatalogName(ctx context.Context, provider DataProvider) (string, error) {
+	if provider == nil {
+		return "", aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "a catalog provider is required to read its name")
+	}
+	reg, err := readCatalogRegistry(ctx, provider, provider.Source(registryFileName))
+	if err != nil {
+		return "", err
+	}
+	return reg.Metadata.Name, nil
+}
+
 func readCatalogRegistry(ctx context.Context, dp DataProvider, label string) (*ComponentRegistry, error) {
 	data, err := dp.ReadFile(ctx, registryFileName)
 	if err != nil {

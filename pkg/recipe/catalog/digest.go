@@ -87,3 +87,36 @@ func ComputeDigest(ctx context.Context, provider recipe.DataProvider) (attestati
 		},
 	}, nil
 }
+
+// ContentDigest returns the standalone catalog identity of the catalog tree at
+// dir: the digest a recipe resolved from it with --data dir --external-only
+// records.
+func ContentDigest(ctx context.Context, dir string) (string, error) {
+	layered, err := openExternalOnly(dir)
+	if err != nil {
+		return "", err
+	}
+	return contentDigest(ctx, layered)
+}
+
+// openExternalOnly opens the catalog tree at dir alone, without the embedded
+// catalog under it.
+func openExternalOnly(dir string) (*recipe.LayeredDataProvider, error) {
+	layered, err := recipe.NewLayeredDataProvider(nil, recipe.LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "load the catalog at "+dir)
+	}
+	return layered, nil
+}
+
+func contentDigest(ctx context.Context, layered *recipe.LayeredDataProvider) (string, error) {
+	snapshot, err := recipe.NewCatalogSnapshot(ctx, layered)
+	if err != nil {
+		return "", errors.PropagateOrWrap(err, errors.ErrCodeInternal, "capture the catalog")
+	}
+	identity, err := snapshot.CatalogIdentity()
+	if err != nil {
+		return "", errors.PropagateOrWrap(err, errors.ErrCodeInternal, "identify the catalog")
+	}
+	return identity.Digest, nil
+}

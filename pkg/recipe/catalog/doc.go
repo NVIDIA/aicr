@@ -26,4 +26,10 @@
 // Verify recomputes the same digest and calls
 // verifier.VerifyBinaryAttestation so the consumer gets the same identity-
 // pinned verification path used for binary attestations.
+//
+// VerifyArtifact checks a catalog published as an OCI artifact before
+// extracting it: a catalog statement attached as a referrer must verify
+// against the built-in nvidia rule or the caller's trust policy rule for the
+// artifact's repository, and the extracted catalog must declare the name that
+// rule admits. ContentDigest is the extracted tree's standalone identity.
 package catalog

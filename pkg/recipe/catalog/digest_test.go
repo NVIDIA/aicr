@@ -17,6 +17,8 @@ package catalog_test
 import (
 	"context"
 	"io/fs"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"aicr.run/pkg/errors"
@@ -24,6 +26,7 @@ import (
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/catalog"
+	"aicr.run/pkg/recipe/providertest"
 )
 
 // stubProvider is an in-memory recipe.DataProvider used for testing
@@ -159,4 +162,33 @@ func TestComputeDigest_SubjectShape(t *testing.T) {
 			t.Errorf("missing expected dependency URI: %q", uri)
 		}
 	}
+}
+
+// The content digest is the standalone identity of a catalog tree: the same
+// tree always gives the same digest, and a changed file another.
+func TestContentDigest(t *testing.T) {
+	// The tree is read external-only, which NewCatalogSnapshot refuses on a
+	// case-insensitive filesystem, so the probe reports a case-sensitive one on
+	// every host.
+	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return false }))
+	tree := map[string][]byte{recipe.RegistryFileName: []byte(providertest.EmptyRegistryYAML)}
+	dir := providertest.WriteDir(t, tree)
+
+	first, err := catalog.ContentDigest(t.Context(), dir)
+	if err != nil || !strings.HasPrefix(first, "sha256:") {
+		t.Fatalf("ContentDigest = %q, %v; want sha256:<hex>", first, err)
+	}
+	if again, againErr := catalog.ContentDigest(t.Context(), dir); again != first || againErr != nil {
+		t.Errorf("second ContentDigest = %q, %v; want %q", again, againErr, first)
+	}
+	tree["overlays/extra.yaml"] = []byte("kind: RecipeMetadata\n")
+	if changed, changedErr := catalog.ContentDigest(t.Context(), providertest.WriteDir(t, tree)); changed == first || changedErr != nil {
+		t.Errorf("ContentDigest of a changed tree = %q, %v; want a digest other than %q", changed, changedErr, first)
+	}
+	repo, err := catalog.ContentDigest(t.Context(), filepath.Join("..", "..", "..", "recipes"))
+	if err != nil || !strings.HasPrefix(repo, "sha256:") {
+		t.Errorf("ContentDigest of the catalog tree = %q, %v; want sha256:<hex>", repo, err)
+	}
+	_, err = catalog.ContentDigest(t.Context(), filepath.Join(t.TempDir(), "missing"))
+	errorstest.WantReportedCode(t, err, errors.ErrCodeNotFound)
 }
