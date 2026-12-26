@@ -17,6 +17,7 @@ package trustpolicy
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
@@ -30,6 +31,7 @@ import (
 	"unicode"
 
 	"github.com/sigstore/sigstore/pkg/cryptoutils"
+	"github.com/sigstore/sigstore/pkg/signature"
 	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/defaults"
@@ -275,9 +277,8 @@ func (p *Policy) readKeys(ctx context.Context, name, baseDir string) error {
 			if !filepath.IsAbs(path) {
 				path = filepath.Join(baseDir, path)
 			}
-			if err := signer.Key.read(path); err != nil {
-				return errors.Wrap(errors.ErrCodeInvalidRequest,
-					fmt.Sprintf("evidence trust policy %s: %s", name, field), err)
+			if err := signer.Key.read(field, path); err != nil {
+				return errors.Wrap(errors.ErrCodeInvalidRequest, "evidence trust policy "+name, err)
 			}
 		}
 	}
@@ -285,25 +286,32 @@ func (p *Policy) readKeys(ctx context.Context, name, baseDir string) error {
 }
 
 // read parses the PEM public key at path, reading at most
-// defaults.MaxPublicKeyPEMBytes.
-func (k *KeyRule) read(path string) error {
+// defaults.MaxPublicKeyPEMBytes. It refuses a key that parses but that no
+// signature verifier accepts, such as X25519, which verification would
+// otherwise reject only once a bundle reaches this signer. field names
+// PublicKey in errors.
+func (k *KeyRule) read(field, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return errors.Wrap(errors.ErrCodeInvalidRequest, "open public key file", err)
+		return refuse(field, "%v", err)
 	}
 	defer func() { _ = f.Close() }()
 
 	data, err := io.ReadAll(io.LimitReader(f, defaults.MaxPublicKeyPEMBytes+1))
 	if err != nil {
-		return errors.Wrap(errors.ErrCodeInvalidRequest, "read public key file "+path, err)
+		return refuse(field, "read %s: %v", path, err)
 	}
 	if int64(len(data)) > defaults.MaxPublicKeyPEMBytes {
-		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"public key file %s exceeds %d bytes", path, defaults.MaxPublicKeyPEMBytes))
+		return refuse(field, "%s exceeds %d bytes", path, defaults.MaxPublicKeyPEMBytes)
 	}
-	k.pub, err = cryptoutils.UnmarshalPEMToPublicKey(data)
+	pub, err := cryptoutils.UnmarshalPEMToPublicKey(data)
 	if err != nil {
-		return errors.Wrap(errors.ErrCodeInvalidRequest, "parse PEM public key "+path, err)
+		return refuse(field, "%s is not a PEM public key: %v", path, err)
 	}
+	// The hash matches the one verification loads the key with.
+	if _, err = signature.LoadVerifier(pub, crypto.SHA256); err != nil {
+		return refuse(field, "%s cannot verify signatures: %v", path, err)
+	}
+	k.pub = pub
 	return nil
 }

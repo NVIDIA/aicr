@@ -16,6 +16,12 @@ package trustpolicy
 
 import (
 	"context"
+	"crypto"
+	"crypto/ecdh"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,6 +103,16 @@ func writeKey(t *testing.T, dir string) string {
 	return path
 }
 
+// writePublicKey writes pub as a PEM public key at path.
+func writePublicKey(t *testing.T, path string, pub crypto.PublicKey) {
+	t.Helper()
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		t.Fatalf("MarshalPKIXPublicKey: %v", err)
+	}
+	writeFile(t, path, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+}
+
 func writeFile(t *testing.T, path string, data []byte) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -127,6 +143,11 @@ func flowPolicy(extra string) string {
 func TestReadAccepts(t *testing.T) {
 	dir := t.TempDir()
 	absKey := writeKey(t, dir)
+	edPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("ed25519.GenerateKey: %v", err)
+	}
+	writePublicKey(t, filepath.Join(dir, "keys/ed25519.pub"), edPub)
 
 	tests := []struct {
 		name    string
@@ -146,6 +167,7 @@ func TestReadAccepts(t *testing.T) {
 		{"tab-indented JSON", strings.ReplaceAll(exampleJSON, "  ", "\t") + "\n", dir, 4, 2},
 		{"JSON with escaped slashes", strings.ReplaceAll(exampleJSON, "https://", `https:\/\/`), dir, 4, 2},
 		{"YAML flow mapping document", flowPolicy(""), dir, 1, 0},
+		{"Ed25519 key", signerPolicy("{class: partner, key: {publicKey: keys/ed25519.pub}}"), dir, 1, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -197,6 +219,11 @@ func TestReadRejects(t *testing.T) {
 	writeKey(t, dir)
 	writeFile(t, filepath.Join(dir, "junk.pub"), []byte("not a key"))
 	writeFile(t, filepath.Join(dir, "big.pub"), make([]byte, defaults.MaxPublicKeyPEMBytes+1))
+	x25519, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("X25519 GenerateKey: %v", err)
+	}
+	writePublicKey(t, filepath.Join(dir, "x25519.pub"), x25519.PublicKey())
 
 	kms := "{class: community, kms: '" + testKMS + "'}"
 	valid := signerPolicy(kms)
@@ -274,9 +301,11 @@ func TestReadRejects(t *testing.T) {
 		{"identity escaped end", keyless("i", `^https://x/a\$`), signer + ".keyless.identity"},
 		{"identity multi-line anchors", keyless("i", "(?m)^https://x/a$"), signer + ".keyless.identity"},
 		{"key path empty", key(""), signer + ".key.publicKey"},
-		{"key missing", key("absent.pub"), signer + ".key.publicKey"},
-		{"key not PEM", key("junk.pub"), signer + ".key.publicKey"},
-		{"key over the cap", key("big.pub"), "exceeds"},
+		{"key missing", key("absent.pub"), signer + ".key.publicKey: open " + filepath.Join(dir, "absent.pub")},
+		{"key not PEM", key("junk.pub"), signer + ".key.publicKey: " + filepath.Join(dir, "junk.pub") + " is not a PEM public key"},
+		{"key over the cap", key("big.pub"), signer + ".key.publicKey: " + filepath.Join(dir, "big.pub") + " exceeds"},
+		{"key that cannot verify", key("x25519.pub"),
+			signer + ".key.publicKey: " + filepath.Join(dir, "x25519.pub") + " cannot verify signatures"},
 		{"kms file scheme", signerPolicy("{class: community, kms: 'file:///k.pem'}"), signer + ".kms"},
 
 		{"transparencyLog optional", evidence("transparencyLog: optional"), ev + "transparencyLog"},
@@ -289,6 +318,12 @@ func TestReadRejects(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := Read(t.Context(), "p", strings.NewReader(input), dir)
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, want)
+			if err == nil {
+				return
+			}
+			if n := strings.Count(err.Error(), "["+string(errors.ErrCodeInvalidRequest)+"]"); n != 1 {
+				t.Errorf("error %q carries its code %d times, want once", err, n)
+			}
 		})
 	}
 	for _, tt := range tests {
