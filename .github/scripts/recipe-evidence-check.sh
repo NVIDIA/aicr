@@ -796,7 +796,8 @@ while IFS= read -r slug; do
           ;;
         3)
           # Verification could not complete — the bundle was not readable
-          # (dead mount, unreachable registry). Distinct from exit 2: nothing
+          # (dead mount, unreachable registry) or the results recount did not
+          # finish before the deadline. Distinct from exit 2: nothing
           # was proven about the bundle, so this reports as an infrastructure
           # condition rather than ":x: invalid", which would read to a
           # contributor as "your evidence is bad".

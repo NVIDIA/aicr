@@ -837,6 +837,40 @@ func TestCTRFAllowlistsExtra(t *testing.T) {
 	}
 }
 
+// TestRedactKeepsOrchestratorReasonCodes checks that the reason codes the
+// orchestrator records itself survive minimal redaction, under policy v18.
+func TestRedactKeepsOrchestratorReasonCodes(t *testing.T) {
+	tests := []struct {
+		name  string
+		key   string
+		value string
+		keep  bool
+	}{
+		{"fail fast", ctrf.ExtraKeySkipReason, ctrf.SkipReasonFailFast, true},
+		{"canceled", ctrf.ExtraKeySkipReason, ctrf.SkipReasonCanceled, true},
+		{"timed out", ctrf.ExtraKeySkipReason, ctrf.SkipReasonTimedOut, true},
+		{"no cluster", ctrf.ExtraKeySkipReason, ctrf.SkipReasonNoCluster, true},
+		{"crashed", ctrf.ExtraKeySkipReason, ctrf.SkipReasonCrashed, true},
+		{"unattributed", ctrf.ExtraKeySkipReason, ctrf.SkipReasonUnattributed, true},
+		{"not applicable", ctrf.ExtraKeySkipReason, ctrf.SkipReasonNotApplicable, true},
+		{"unsupported", ctrf.ExtraKeySkipReason, ctrf.SkipReasonUnsupported, true},
+		{"deadline exceeded", ctrf.ExtraKeyFailReason, ctrf.FailReasonDeadlineExceeded, true},
+		{"unlisted fail reason", ctrf.ExtraKeyFailReason, "anything-else", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, _ := redact.CTRF(reportWithExtra(map[string]string{tt.key: tt.value}))
+			got, ok := out.Results.Tests[0].Extra[tt.key]
+			if ok != tt.keep || (tt.keep && got != tt.value) {
+				t.Errorf("redacted %s = %q (present %v), want %q (present %v)", tt.key, got, ok, tt.value, tt.keep)
+			}
+		})
+	}
+	if redact.PolicyVersion != "v18" {
+		t.Errorf("PolicyVersion = %q, want v18", redact.PolicyVersion)
+	}
+}
+
 // TestCTRFKeepsEveryGPUAllocationPolicy checks that every pkg/validator/v1 GPU
 // allocation policy survives redaction as configuredPolicy.
 func TestCTRFKeepsEveryGPUAllocationPolicy(t *testing.T) {

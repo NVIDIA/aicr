@@ -241,3 +241,34 @@ func TestClassifyRegistryError_ServerFaultsAreNotVerdicts(t *testing.T) {
 		})
 	}
 }
+
+func TestClassifyFailureRecountDeadlineHint(t *testing.T) {
+	const readHint = "the bundle could not be read (storage or registry fault) — this is not a verdict on its contents; retry"
+	const recountHint = "the results recount did not finish before the deadline — this is not a verdict on the " +
+		"bundle's contents; retry. SDK callers can raise EvidenceVerifyOptions.Timeout"
+	tests := []struct {
+		name      string
+		step      int
+		err       error
+		wantClass string
+		wantHint  string
+	}{
+		{"recount deadline", stepRecount,
+			errors.Wrap(errors.ErrCodeTimeout, "results recount did not complete", context.DeadlineExceeded),
+			CauseTransient, recountHint},
+		{"recount bare deadline", stepRecount, context.DeadlineExceeded, CauseTransient, recountHint},
+		{"recount timeout code", stepRecount, errors.New(errors.ErrCodeTimeout, "late"), CauseTransient, recountHint},
+		{"recount unavailable", stepRecount, errors.New(errors.ErrCodeUnavailable, "mount"), CauseTransient, readHint},
+		{"read deadline", stepInventory, context.DeadlineExceeded, CauseTransient, readHint},
+		{"recount canceled", stepRecount, errors.New(errors.ErrCodeCanceled, "stop"), CauseCanceled,
+			"verification was aborted by the operator — no verdict was reached"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := classifyFailure(tt.step, tt.err)
+			if got.Class != tt.wantClass || got.Hint != tt.wantHint {
+				t.Errorf("class = %q, hint = %q; want %q, %q", got.Class, got.Hint, tt.wantClass, tt.wantHint)
+			}
+		})
+	}
+}

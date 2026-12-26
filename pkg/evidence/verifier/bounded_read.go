@@ -17,7 +17,7 @@ package verifier
 import (
 	"context"
 
-	"aicr.run/pkg/evidence/internal/boundedio"
+	"aicr.run/pkg/internal/boundedio"
 )
 
 // readBoundedFile reads path into memory, capped at max bytes and bounded by
@@ -29,7 +29,7 @@ import (
 // context bound is what keeps `aicr evidence verify` from hanging forever on a
 // dead NFS/FUSE mount: a size cap bounds bytes, not time, and a bare os.Open
 // against a wedged mount blocks in the syscall indefinitely. See
-// pkg/evidence/internal/boundedio for why that requires a real cancellation
+// pkg/internal/boundedio for why that requires a real cancellation
 // boundary rather than a ctx.Err() check between chunks.
 func readBoundedFile(ctx context.Context, path, label string, max int64) ([]byte, error) {
 	return boundedio.ReadFile(ctx, path, label, max)

@@ -22,7 +22,7 @@ import (
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/validator/ctrf"
-	v1 "aicr.run/pkg/validator/v1"
+	"aicr.run/pkg/validator/outcome"
 )
 
 // RequirementStatus is the aggregate verdict of one checklist requirement,
@@ -59,7 +59,7 @@ const (
 
 	// extraKeyResultSchema is the result-contract version the validator
 	// image stamped on the result; it tells the Reason of an unmarked pass
-	// of a check known to be observation-only (v1.IsObservationOnlyCheck).
+	// of a check known to be observation-only (outcome.IsObservationOnly).
 	extraKeyResultSchema = ctrf.ExtraKeyResultSchema
 
 	// extraValueTrue is the published form of a true boolean extra.
@@ -129,7 +129,7 @@ type CheckResult struct {
 	// observation-only marker (extra.observationOnly): the check recorded
 	// what it saw and drove no behavioral test, so its pass demonstrates
 	// nothing. It is also true, with Reason saying so, for every unmarked
-	// pass of a check known to be observation-only (v1.IsObservationOnlyCheck),
+	// pass of a check known to be observation-only (outcome.IsObservationOnly),
 	// whatever its result-contract stamp (extra.resultSchema) says: the stamp
 	// only decides whether Reason reports an image that predates the marker
 	// or a log rotated past the stamp, or a marker that went missing. Always
@@ -548,7 +548,7 @@ func evaluatePath(path []string, byName map[string]CheckResult) (RequirementStat
 // the order failed, then any non-passed status, then passed. A passed
 // result marked observation-only marks the fold: one observation among the
 // passes keeps the check from demonstrating anything. So does any passed
-// result of a check known to be observation-only (v1.IsObservationOnlyCheck)
+// result of a check known to be observation-only (outcome.IsObservationOnly)
 // that lacks the marker: whether the image predates the marker, dropped the
 // marker line, or speaks a contract version this reader does not know, its
 // pass is never read as a demonstration, and the Reason says which (#3703).
@@ -562,12 +562,10 @@ func checkResult(name string, tests []ctrf.TestResult) CheckResult {
 	for _, t := range tests {
 		switch t.Status {
 		case ctrf.StatusPassed:
-			switch {
-			case t.Extra[extraKeyObservationOnly] == extraValueTrue:
+			if r, _ := outcome.ClassifyTest(t); r == outcome.Observed {
 				c.ObservationOnly = true
-			case v1.IsObservationOnlyCheck(name):
-				c.ObservationOnly = true
-				if c.Status == ctrf.StatusPassed {
+				// Only an unmarked observation is a contract mismatch to explain.
+				if t.Extra[extraKeyObservationOnly] != extraValueTrue && c.Status == ctrf.StatusPassed {
 					c.Reason = observationOnlyReason(t.Extra[extraKeyResultSchema])
 				}
 			}

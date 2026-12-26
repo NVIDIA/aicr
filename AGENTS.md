@@ -122,7 +122,7 @@ workspace paths. Use local file paths only when explicitly requested.
 | `pkg/validator` | Constraint evaluation | Yes |
 | `pkg/chainsaw` | In-process Chainsaw Test executor (assert/error only) + read-only allowlist; no external chainsaw binary | Yes |
 | `pkg/errors` | Structured error handling with codes | Yes |
-| `pkg/manifest` | Shared Helm-compatible manifest rendering, and the shared reader of rendered manifests into objects | Yes |
+| `pkg/manifest` | Shared Helm-compatible manifest rendering, the shared reader of rendered manifests into objects, and a parse-tree reader of a template's structure (`TemplateShape`) | Yes |
 | `pkg/upgrade` | ADR-021 component upgrade transition records: schema, fail-closed loader, well-formedness rules | Yes |
 | `pkg/inventory` | Installed component inventory read from a live cluster (Helm release records, Argo CD Applications) and the advisory at-risk scan, for `upgrade-check --from cluster` | Yes |
 | `pkg/evidence` | Conformance evidence capture and formatting | Yes |

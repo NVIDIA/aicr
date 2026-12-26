@@ -26,7 +26,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/evidence/attestation"
-	"aicr.run/pkg/evidence/internal/boundedio"
+	"aicr.run/pkg/internal/boundedio"
 )
 
 // CheckInventory verifies the bundle's integrity chain:
@@ -50,7 +50,7 @@ import (
 // Returns per-file mismatch rows and an error summarizing the failure;
 // both nil on success.
 func CheckInventory(ctx context.Context, mat *MaterializedBundle, expectedManifestDigest string) ([]KV, error) {
-	_, mismatches, err := checkInventoryCaptureRecipe(ctx, mat, expectedManifestDigest)
+	_, _, mismatches, err := checkInventoryCaptureRecipe(ctx, mat, expectedManifestDigest)
 	return mismatches, err
 }
 
@@ -61,7 +61,8 @@ func CheckInventory(ctx context.Context, mat *MaterializedBundle, expectedManife
 // directory is caller-owned, so a path-based reread after the inventory
 // check is a TOCTOU window (CWE-367): a writer replacing recipe.yaml between
 // the two reads would have identity checks accept bytes the manifest never
-// covered. The recipe entry is therefore read ONCE — the retained bytes are
+// covered. It also returns the verified manifest's paths, nil when the check
+// fails, so later steps need not reread manifest.json. The recipe entry is therefore read ONCE — the retained bytes are
 // the hashed bytes by construction. recipeYAML is nil when the manifest
 // carries no recipe.yaml entry or its hash/size check failed (both surface
 // in mismatches).
@@ -69,24 +70,24 @@ func checkInventoryCaptureRecipe(
 	ctx context.Context,
 	mat *MaterializedBundle,
 	expectedManifestDigest string,
-) ([]byte, []KV, error) {
+) (recipeYAML []byte, files []string, mismatches []KV, err error) {
 
 	if mat == nil || mat.BundleDir == "" {
-		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "materialized bundle is required")
+		return nil, nil, nil, errors.New(errors.ErrCodeInvalidRequest, "materialized bundle is required")
 	}
 	if expectedManifestDigest == "" {
-		return nil, nil, errors.New(errors.ErrCodeInvalidRequest,
+		return nil, nil, nil, errors.New(errors.ErrCodeInvalidRequest,
 			"expected manifest digest is required (from predicate.manifest.digest)")
 	}
 	body, err := readBoundedFile(ctx,
 		filepath.Join(mat.BundleDir, attestation.ManifestFilename),
 		"manifest.json", defaults.MaxManifestFileBytes)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	gotManifestDigest := attestation.HashBytesSHA256(body)
 	if gotManifestDigest != expectedManifestDigest {
-		return nil, []KV{{Key: attestation.ManifestFilename,
+		return nil, nil, []KV{{Key: attestation.ManifestFilename,
 				Value: "sha256 mismatch (got " + gotManifestDigest +
 					", want " + expectedManifestDigest + ")"}},
 			errors.New(errors.ErrCodeInvalidRequest,
@@ -96,21 +97,19 @@ func checkInventoryCaptureRecipe(
 
 	var manifest attestation.Manifest
 	if uErr := json.Unmarshal(body, &manifest); uErr != nil {
-		return nil, nil, errors.Wrap(errors.ErrCodeInvalidRequest, "manifest.json is not valid JSON", uErr)
+		return nil, nil, nil, errors.Wrap(errors.ErrCodeInvalidRequest, "manifest.json is not valid JSON", uErr)
 	}
 	if !isSupportedManifestSchema(manifest.SchemaVersion) {
-		return nil, nil, errors.New(errors.ErrCodeInvalidRequest,
+		return nil, nil, nil, errors.New(errors.ErrCodeInvalidRequest,
 			"unsupported manifest schemaVersion "+manifest.SchemaVersion+" (verifier supports 1.0.x)")
 	}
 	if len(manifest.Files) == 0 {
-		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "manifest.json has no files")
+		return nil, nil, nil, errors.New(errors.ErrCodeInvalidRequest, "manifest.json has no files")
 	}
 
-	var recipeYAML []byte
-	var mismatches []KV
 	for _, e := range manifest.Files {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, mismatches, abortError(ctxErr, "inventory check")
+			return nil, nil, mismatches, abortError(ctxErr, "inventory check")
 		}
 		var got string
 		var captured []byte
@@ -125,7 +124,7 @@ func checkInventoryCaptureRecipe(
 		if hashErr != nil {
 			hashErr = normalizeInventoryHashError(ctx, hashErr)
 			if isInventoryAbortError(hashErr) {
-				return nil, mismatches, hashErr
+				return nil, nil, mismatches, hashErr
 			}
 			mismatches = append(mismatches, KV{Key: e.Path, Value: hashErr.Error()})
 			continue
@@ -146,7 +145,7 @@ func checkInventoryCaptureRecipe(
 	extras, walkErr := findExtras(ctx, mat.BundleDir, manifest.Files)
 	if walkErr != nil {
 		if isInventoryAbortError(walkErr) {
-			return nil, mismatches, walkErr
+			return nil, nil, mismatches, walkErr
 		}
 		mismatches = append(mismatches, KV{Key: "walk", Value: walkErr.Error()})
 	}
@@ -155,10 +154,14 @@ func checkInventoryCaptureRecipe(
 	}
 
 	if len(mismatches) > 0 {
-		return nil, mismatches, errors.New(errors.ErrCodeInvalidRequest,
+		return nil, nil, mismatches, errors.New(errors.ErrCodeInvalidRequest,
 			"manifest inventory check failed for "+strconv.Itoa(len(mismatches))+" file(s)")
 	}
-	return recipeYAML, nil, nil
+	files = make([]string, 0, len(manifest.Files))
+	for _, e := range manifest.Files {
+		files = append(files, e.Path)
+	}
+	return recipeYAML, files, nil, nil
 }
 
 // hashAndCaptureFile is the capture variant of hashFile for the manifest's
@@ -246,11 +249,28 @@ func CheckPhaseDigestsContext(
 	pred *attestation.Predicate,
 ) ([]KV, error) {
 
+	_, mismatches, err := checkPhaseDigestsCapture(ctx, mat, pred)
+	return mismatches, err
+}
+
+// checkPhaseDigestsCapture is CheckPhaseDigestsContext plus report capture: on
+// success it returns, for every phase the predicate names, the exact bytes
+// whose sha256 matched the phase's ctrfDigest. The results recount parses
+// those bytes, never a path reread, so a writer swapping a report in the
+// caller-owned bundle directory between the two steps cannot have the
+// recount read bytes the digest check never covered (CWE-367). reports is
+// nil whenever the check fails.
+func checkPhaseDigestsCapture(
+	ctx context.Context,
+	mat *MaterializedBundle,
+	pred *attestation.Predicate,
+) (reports map[attestation.Phase][]byte, mismatches []KV, err error) {
+
 	if mat == nil || mat.BundleDir == "" {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, "materialized bundle is required")
+		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "materialized bundle is required")
 	}
 	if pred == nil {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, "predicate is required")
+		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, "predicate is required")
 	}
 
 	allowed := make(map[attestation.Phase]struct{}, len(attestation.AllPhases))
@@ -258,7 +278,7 @@ func CheckPhaseDigestsContext(
 		allowed[p] = struct{}{}
 	}
 
-	var mismatches []KV
+	reports = make(map[attestation.Phase][]byte, len(pred.Phases))
 	// Iterate the predicate's own phases so an entry with an unknown/misspelled
 	// key cannot slip through unverified — that would leave a signed CTRFDigest
 	// claim unchecked and defeat the fail-closed guarantee.
@@ -283,7 +303,7 @@ func CheckPhaseDigestsContext(
 			// mount into "this bundle's phase digests are wrong" — the exact
 			// mis-diagnosis this bounding work exists to prevent.
 			if isInventoryAbortError(err) {
-				return mismatches, err
+				return nil, mismatches, err
 			}
 			mismatches = append(mismatches, KV{Key: rel, Value: err.Error()})
 			continue
@@ -292,14 +312,16 @@ func CheckPhaseDigestsContext(
 		if got != ps.CTRFDigest {
 			mismatches = append(mismatches, KV{Key: rel,
 				Value: "ctrfDigest mismatch (got " + got + ", want " + ps.CTRFDigest + ")"})
+			continue
 		}
+		reports[p] = body
 	}
 
 	if len(mismatches) > 0 {
-		return mismatches, errors.New(errors.ErrCodeInvalidRequest,
+		return nil, mismatches, errors.New(errors.ErrCodeInvalidRequest,
 			"phase report digest check failed for "+strconv.Itoa(len(mismatches))+" phase(s)")
 	}
-	return nil, nil
+	return reports, nil, nil
 }
 
 func hashFile(ctx context.Context, bundleDir, rel string, expectedSize int64) (string, error) {

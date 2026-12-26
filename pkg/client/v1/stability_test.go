@@ -491,6 +491,7 @@ func TestStability_HealthAndEvidence(t *testing.T) {
 
 	requireSignature[func(*aicr.Client, context.Context, *aicr.Criteria) (*health.Report, error)]((*aicr.Client).ComputeHealth)
 	requireSignature[func(*aicr.Client, []*aicr.PhaseResult) *ctrf.Report]((*aicr.Client).MergeReports)
+	requireSignature[func(*aicr.Client, *aicr.RecipeResult, []aicr.Phase, []*aicr.PhaseResult) (*ctrf.Report, error)]((*aicr.Client).CombinedReport)
 	requireSignature[func(*aicr.Client, context.Context, *aicr.RecipeResult, *aicr.Snapshot, []*aicr.PhaseResult, aicr.EvidenceOptions) error]((*aicr.Client).EmitRecipeEvidence)
 	requireSignature[func(*aicr.Client, context.Context, *aicr.RecipeResult, *aicr.Snapshot, []*aicr.PhaseResult, aicr.EvidenceOptions) (*aicr.EvidenceEmission, error)]((*aicr.Client).EmitRecipeEvidenceWithResult)
 	requireSignature[func(*aicr.Client, context.Context, *ctrf.Report, string) error]((*aicr.Client).RenderCNCFEvidence)
@@ -589,6 +590,7 @@ func TestStability_Verification(t *testing.T) {
 	const (
 		_ string = aicr.TrustedIdentityPattern
 		_ string = aicr.EvidenceCauseCanceled
+		_ string = aicr.EvidenceCausePolicy
 		_ int    = aicr.EvidenceExitValidPassed
 		_ int    = aicr.EvidenceExitValidPhaseFailures
 		_ int    = aicr.EvidenceExitInvalid
@@ -678,6 +680,9 @@ func TestStability_Config(t *testing.T) {
 	_ = vi.SnapshotPath
 	_ = vi.FailOnError
 	requireType[*bool](aicr.ValidateInputOptions{}.FailOnError)
+	_ = vi.StrictResults
+	requireType[*bool](aicr.ValidateInputOptions{}.StrictResults)
+	requireType[func(*ctrf.Report) error](aicr.StrictResultsError)
 
 	// CNCFEvidenceOptions pinned the same way as its SnapshotOutputOptions
 	// sibling (TestStability_Bundle's aicr.BundleInputOptions block): field

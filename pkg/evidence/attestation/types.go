@@ -77,8 +77,11 @@ const (
 	PredicateTypeV4 = "https://" + header.Domain + "/recipe-evidence/v4"
 
 	// PredicateSchemaVersion is the recipe-evidence predicate schema version.
-	// 1.1.0 added PhaseSummary.Other; verifiers accept 1.0.0 predicates too.
-	PredicateSchemaVersion = "1.1.0"
+	// 1.1.0 added PhaseSummary.Other. 1.2.0 added the run's classified outcome
+	// (ADR-034): Predicate.ResultVocabulary, Run and ChecklistVersion, and each
+	// phase's State, Expected and Results. Verifiers accept earlier versions
+	// too.
+	PredicateSchemaVersion = "1.2.0"
 
 	// PointerSchemaVersion is the on-disk pointer file schema version.
 	PointerSchemaVersion = "1.0.0"
@@ -177,8 +180,19 @@ type Predicate struct {
 	Fingerprint             fingerprint.Fingerprint `json:"fingerprint" yaml:"fingerprint"`
 	CriteriaMatch           fingerprint.MatchResult `json:"criteriaMatch" yaml:"criteriaMatch"`
 	Phases                  map[Phase]PhaseSummary  `json:"phases" yaml:"phases"`
-	BOM                     BOMRef                  `json:"bom" yaml:"bom"`
-	Manifest                ManifestRef             `json:"manifest" yaml:"manifest"`
+
+	// ResultVocabulary is the classifier rules version the outcome was
+	// classified under (outcome.ResultVocabulary). It, Run and ChecklistVersion
+	// are absent from a predicate older than schema 1.2.0.
+	ResultVocabulary *int          `json:"resultVocabulary,omitempty" yaml:"resultVocabulary,omitempty"`
+	Run              *PredicateRun `json:"run,omitempty" yaml:"run,omitempty"`
+
+	// ChecklistVersion is the CNCF AI Conformance checklist version the run
+	// rendered a submission for, and empty when it rendered none.
+	ChecklistVersion string `json:"checklistVersion,omitempty" yaml:"checklistVersion,omitempty"`
+
+	BOM      BOMRef      `json:"bom" yaml:"bom"`
+	Manifest ManifestRef `json:"manifest" yaml:"manifest"`
 
 	// Redaction records the policy that scrubbed the bundle's backing
 	// content (snapshot allowlist, CTRF stdout/message omission). It is
@@ -255,17 +269,45 @@ type ValidatorImage struct {
 // in the bundle, providing a hash-based binding from the signed
 // predicate to the unsigned but pre-committed phase report.
 //
+// Passed, Failed, Skipped and Other count the report's tests by CTRF status
+// (see StatusCounts). Before schema 1.2.0 they were copied from the report's
+// summary block.
+//
 // Other counts checks that ended without a verdict (CTRF status "other":
 // crash, timeout, an abandoned wait), which block like Failed. It is omitted
 // when zero, so a predicate with none serializes as it did before schema
 // 1.1.0; a predicate from before 1.1.0 decodes with Other zero, which says
 // nothing about whether such checks occurred.
+//
+// State, Expected and Results, added in schema 1.2.0, are the phase's state,
+// its declared checks, and its count per result word in the run's classified
+// outcome (see PhaseResultSummary). Expected and Results are pointers so an
+// empty list or map still serializes, as [] and {}, while a predicate older
+// than 1.2.0 decodes and re-encodes without them.
 type PhaseSummary struct {
 	Passed     int    `json:"passed" yaml:"passed"`
 	Failed     int    `json:"failed" yaml:"failed"`
 	Skipped    int    `json:"skipped" yaml:"skipped"`
 	Other      int    `json:"other,omitempty" yaml:"other,omitempty"`
 	CTRFDigest string `json:"ctrfDigest" yaml:"ctrfDigest"`
+
+	State    string          `json:"state,omitempty" yaml:"state,omitempty"`
+	Expected *[]string       `json:"expected,omitempty" yaml:"expected,omitempty"`
+	Results  *map[string]int `json:"results,omitempty" yaml:"results,omitempty"`
+}
+
+// PredicateRun is the run-level part of the classified outcome, added in
+// predicate schema 1.2.0. Phases are the requested phases, deduplicated, in
+// run order. Withheld names the checks classified withheld, sorted (see
+// OutcomeSummary). FailFast, FailOnError and StrictResults are the run's
+// settings, omitted when the caller did not give them.
+type PredicateRun struct {
+	Phases        []Phase  `json:"phases" yaml:"phases"`
+	FailFast      *bool    `json:"failFast,omitempty" yaml:"failFast,omitempty"`
+	FailOnError   *bool    `json:"failOnError,omitempty" yaml:"failOnError,omitempty"`
+	StrictResults *bool    `json:"strictResults,omitempty" yaml:"strictResults,omitempty"`
+	Withheld      []string `json:"withheld,omitempty" yaml:"withheld,omitempty"`
+	Verdict       string   `json:"verdict" yaml:"verdict"`
 }
 
 // BOMRef records the CycloneDX BOM bundled alongside the predicate.

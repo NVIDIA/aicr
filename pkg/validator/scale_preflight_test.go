@@ -187,6 +187,12 @@ func TestValidatePhasesScaleNoClusterReportsSkipped(t *testing.T) {
 		if tc.Status != ctrf.StatusSkipped {
 			t.Errorf("%s status = %s, want skipped (never passed)", tc.Name, tc.Status)
 		}
+		if got := tc.Extra[ctrf.ExtraKeySkipReason]; got != ctrf.SkipReasonNoCluster {
+			t.Errorf("%s skipReason = %q, want %q", tc.Name, got, ctrf.SkipReasonNoCluster)
+		}
+		if tc.Message != "skipped - no-cluster mode" {
+			t.Errorf("%s message = %q, want the no-cluster message", tc.Name, tc.Message)
+		}
 	}
 }
 

@@ -245,12 +245,13 @@ func writeLocalHelmFolder(
 	// writeVendoredHelmFolder.
 	installData := struct {
 		Name                 string
+		Component            string
 		Namespace            string
 		CreateNamespace      bool
 		OwnsCRDs             bool
 		ClusterValuesFile    string
 		RequiredDynamicPaths []string
-	}{name, c.Namespace, effectiveCreateNamespace, false, clusterValuesFrom, nil}
+	}{name, parent, c.Namespace, effectiveCreateNamespace, false, clusterValuesFrom, nil}
 	if err = renderTemplateToFile(localHelmInstallTmpl, installData, folderDir, "install.sh", 0o755); err != nil {
 		return Folder{}, err
 	}

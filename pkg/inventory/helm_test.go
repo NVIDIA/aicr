@@ -41,6 +41,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/header"
 )
 
 // undecodablePayload fails decodeRelease at its first step. Superseded
@@ -132,6 +133,20 @@ func helmConfigMap(namespace, release string, revision int, status, payload stri
 	}
 }
 
+// labeledSecret and labeledConfigMap set AICR's component label on a storage
+// object, the way an install script running Helm 3.13 or later does.
+func labeledSecret(secret *corev1.Secret, component string) *corev1.Secret {
+	secret.Labels[header.LabelComponent] = component
+
+	return secret
+}
+
+func labeledConfigMap(configMap *corev1.ConfigMap, component string) *corev1.ConfigMap {
+	configMap.Labels[header.LabelComponent] = component
+
+	return configMap
+}
+
 func TestHelmReleases(t *testing.T) {
 	gpuOperator := releasePayload(t, "gpu-operator", "gpu-operator", "deployed", "gpu-operator", "v25.3.3", 1)
 	networkOperator := releasePayload(t, "network-operator", "nvidia-network-operator", "deployed",
@@ -147,6 +162,10 @@ func TestHelmReleases(t *testing.T) {
 		ChartVersion: "v25.3.3",
 		AppVersion:   "25.3.3",
 	}
+	wantGPUOperatorLabeled := wantGPUOperator
+	wantGPUOperatorLabeled.ComponentLabel = "gpu-operator"
+	wantGPUOperatorLabelMismatch := wantGPUOperator
+	wantGPUOperatorLabelMismatch.ComponentLabel = "cert-manager"
 	wantNetworkOperator := installedRelease{
 		Source:       sourceHelm,
 		Name:         "network-operator",
@@ -189,6 +208,28 @@ func TestHelmReleases(t *testing.T) {
 			name:        "single release",
 			objects:     []runtime.Object{helmSecret("gpu-operator", "gpu-operator", 1, "deployed", gpuOperator)},
 			want:        []installedRelease{wantGPUOperator},
+			wantRecords: 1,
+		},
+		{
+			// The label is read from the Secret's own metadata, so it
+			// arrives on the release even though the payload never
+			// carries it.
+			name: "component label rides the Secret driver record",
+			objects: []runtime.Object{
+				labeledSecret(helmSecret("gpu-operator", "gpu-operator", 1, "deployed", gpuOperator), "gpu-operator"),
+			},
+			want:        []installedRelease{wantGPUOperatorLabeled},
+			wantRecords: 1,
+		},
+		{
+			// Same for the ConfigMap driver, and a value naming another
+			// component is surfaced as written: the mapping decides
+			// whether it counts, never this reader.
+			name: "component label rides the ConfigMap driver record",
+			objects: []runtime.Object{
+				labeledConfigMap(helmConfigMap("gpu-operator", "gpu-operator", 1, "deployed", gpuOperator), "cert-manager"),
+			},
+			want:        []installedRelease{wantGPUOperatorLabelMismatch},
 			wantRecords: 1,
 		},
 		{

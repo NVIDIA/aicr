@@ -613,9 +613,9 @@ type ValidateSettings struct {
 // The section is not served by this method alone, which the per-section table
 // in docs/integrator/go-library.md records:
 //
-//   - FailOnError, RecipePath and SnapshotPath are consumed by the CALLER, not
-//     by ValidateState, so a caller still needs them projected to apply its
-//     own flag-over-config precedence — just not on this type.
+//   - FailOnError, StrictResults, RecipePath and SnapshotPath are consumed by
+//     the CALLER, not by ValidateState, so a caller still needs them projected
+//     to apply its own flag-over-config precedence — just not on this type.
 //     ValidateInputOptions carries them.
 //   - EvidenceAttestation configures the recipe-evidence bundle.
 //     EvidenceAttestationOptions derives it; it is not folded in here because
@@ -703,12 +703,12 @@ func (c *Config) ValidateSettings() (ValidateSettings, bool, error) {
 }
 
 // ValidateInputOptions carries the spec.validate fields the CALLER consumes
-// rather than the validator: which recipe and snapshot to validate, and
-// whether a failed check should fail the caller.
+// rather than the validator: which recipe and snapshot to validate, whether a
+// failed check should fail the caller, and whether strict results apply.
 //
 // Separate from ValidateSettings on purpose. ValidateState takes an
 // already-resolved recipe and snapshot, and it reports check results without
-// acting on them — so these three on ValidateSettings would be surface the
+// acting on them — so these four on ValidateSettings would be surface the
 // validator never reads. The CLI needs them to apply flag-over-config
 // precedence, which is why they are derived at all.
 type ValidateInputOptions struct {
@@ -719,12 +719,17 @@ type ValidateInputOptions struct {
 	// "config said nothing" stays distinct from an explicit false, letting the
 	// caller's own default apply.
 	FailOnError *bool
+
+	// StrictResults asks the CALLER to apply StrictResultsError to the
+	// combined report. Nil means config said nothing.
+	StrictResults *bool
 }
 
-// ValidateInputOptions derives spec.validate.input and
-// spec.validate.execution.failOnError — the three spec.validate fields a
-// caller (not the validator) consumes, so a caller applying its own
-// flag-over-config precedence does not need Unwrap() to read them.
+// ValidateInputOptions derives spec.validate.input,
+// spec.validate.execution.failOnError and .strictResults — the four
+// spec.validate fields a caller (not the validator) consumes, so a caller
+// applying its own flag-over-config precedence does not need Unwrap() to read
+// them.
 //
 // Returns the zero value for a nil Config or an absent spec.validate, and an
 // error when the section is present but malformed.
@@ -738,9 +743,10 @@ func (c *Config) ValidateInputOptions() (ValidateInputOptions, error) {
 		return ValidateInputOptions{}, err
 	}
 	return ValidateInputOptions{
-		RecipePath:   resolved.RecipePath,
-		SnapshotPath: resolved.SnapshotPath,
-		FailOnError:  resolved.FailOnError,
+		RecipePath:    resolved.RecipePath,
+		SnapshotPath:  resolved.SnapshotPath,
+		FailOnError:   resolved.FailOnError,
+		StrictResults: resolved.StrictResults,
 	}, nil
 }
 
@@ -768,12 +774,16 @@ func (c *Config) ValidateInputOptions() (ValidateInputOptions, error) {
 //     file, and the signing mode it selects (a KMS SigningKey, private
 //     Sigstore endpoints) is set per invocation. The caller resolves it at
 //     sign time.
-//   - NoSign and Full are command-line-only, for the same reason FailOnError
-//     and IgnoreTLog are. Both weaken the ARTIFACT: NoSign pushes an unsigned
-//     bundle, Full ships unredacted payloads. A checked-in file that can
-//     quietly turn off signing is a supply-chain downgrade no reviewer would
-//     see in a diff, so adding spec fields for them would close a "gap" that
-//     is actually a control.
+//   - Phases is the phases the run requested, which the evidence section
+//     does not carry: spec.validate.execution.phases (ValidateSettings.Phases)
+//     or the caller's own selection decides them. Set it after deriving.
+//   - NoSign, Full and AllowMutableValidatorTags are command-line-only, for
+//     the same reason FailOnError and IgnoreTLog are. All weaken the ARTIFACT:
+//     NoSign pushes an unsigned bundle, Full ships unredacted payloads, and
+//     AllowMutableValidatorTags attests a validator image by a tag that can
+//     move. A checked-in file that can quietly turn off signing is a
+//     supply-chain downgrade no reviewer would see in a diff, so adding spec
+//     fields for them would close a "gap" that is actually a control.
 //
 // # Why plainHTTP and insecureTLS project anyway
 //

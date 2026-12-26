@@ -133,6 +133,46 @@ Without it the orchestrator drops every `##AICR-IMAGE##` line, so the image is
 missing from `validatorImages` and the BOM, and the mutable-tag check never
 sees it.
 
+## Predicate schema 1.2.0 fields
+
+Predicate `schemaVersion: 1.2.0` adds the run's classified outcome, the
+[run outcome](../user/cli-reference.md#run-outcome) of `aicr validate`
+projected onto these fields. The per-phase fields are required on each phase
+that `run.phases` names.
+[`aicr evidence verify`](../user/cli-reference.md#aicr-evidence-verify) rejects,
+with class `schema`, a predicate that is missing a required field, and a
+predicate older than `1.2.0` that carries any of these fields.
+
+| Field | Required | Meaning |
+|-------|----------|---------|
+| `resultVocabulary` | Yes | Version of the classifier rules the outcome was classified under. `aicr` writes `1`, and verify rejects a value it does not know. |
+| `run.phases` | Yes | The requested phases, in run order. May be empty. An unknown or repeated phase is rejected, and the list must name the same phases as the `phases` keys. |
+| `run.failFast` | No | The run's fail-fast setting. Omitted when the producer did not give it. A `false` beside a check that was not run because of fail-fast is rejected. |
+| `run.failOnError` | No | The run's fail-on-error setting, recorded as given. Omitted when the producer did not give it. |
+| `run.strictResults` | No | The run's strict-results setting, recorded as given. Omitted when the producer did not give it. |
+| `run.withheld` | No | Names of the checks classified `withheld` in any phase, sorted and unique. Omitted when there are none. |
+| `run.verdict` | Yes | The highest-precedence state among the requested phases (`failed`, then `indeterminate`, `incomplete`, `demonstrated`, `observed`, `skipped`); `skipped` when no phase was requested. |
+| `checklistVersion` | No | CNCF AI Conformance checklist version the run rendered a submission for, recorded as given. Omitted when the run rendered none. |
+| `phases.<phase>.state` | Yes | The phase's state. |
+| `phases.<phase>.expected` | Yes | The phase's declared checks, in recipe order; `[]` when it declares none. |
+| `phases.<phase>.results` | Yes | The phase's count of checks per result word, unexpected results included, listing only nonzero counts; `{}` when it has none. |
+
+The verifier recomputes `run.verdict`, `run.withheld` when present, and each
+phase's `state`, `expected` and `results` from the bundled `recipe.yaml` and
+`ctrf/<phase>.json` reports, and rejects any disagreement with class
+`integrity`. `failOnError`, `strictResults` and `checklistVersion` are recorded
+as given, because the reports hold nothing to check them against.
+
+## Signing needs v1.6 or later for schema 1.2.0
+
+A bundle with predicate `schemaVersion: 1.2.0` must be signed, by
+`aicr evidence publish` or `aicr evidence sign`, with v1.6 or later. An older
+binary re-encodes the predicate and drops the fields it does not know, and
+[`aicr evidence verify`](../user/cli-reference.md#aicr-evidence-verify) then
+rejects the signed result as missing required fields (class `schema`). This
+matters when the signing leg builds `aicr` from a fork: update the fork before
+signing. From v1.6, both commands sign the on-disk predicate verbatim.
+
 ## The Fulcio connectivity problem
 
 Keyless signing reaches `fulcio.sigstore.dev` and `rekor.sigstore.dev`.
@@ -445,6 +485,29 @@ both digests by name and what was compared.
 - If `aicr bundle` fails, or its `recipe.yaml` cannot be digested, the gate logs a warning with the tail of the error output and compares the overlay digest only.
 - If an unprofiled pointer's overlay digest cannot be computed but the bundle digest can, the row is compared against the bundle digest only. Only a stale cell says so; a match cell names the digest that matched. A profiled pointer whose overlay digest fails builds no bundle, because its profile cannot be recognized as the default, so its row reads "could not compute current digest".
 - A lane that bundles with settings that change `recipe.yaml` (for example `--dra-eviction-node-label`) can still read as stale. A bundle-digest match proves currentness only for the default bundle, and an overlay-digest match says only that the evidence matches the hydrated overlay.
+
+## Trust policy package
+
+`pkg/trustpolicy` holds the
+[EvidenceTrustPolicy](../user/artifact-verification.md#evidence-trust-policy)
+format behind `aicr evidence verify --policy`: its read gate (`Load`, `Read`),
+validation, catalog selection (`SelectCatalog`) and rule types, including
+`SignerRule`. It imports only leaf packages, so that
+[#4607](https://github.com/NVIDIA/aicr/issues/4607) can use it for catalog
+signer rules.
+
+`trustpolicy.FirstParty(workflows, branches)` builds the keyless rule for AICR's
+own GitHub Actions workflows. It pins the issuer, the workflow identity (an
+anchored regexp) and the source repository: as defense in depth for reusable
+workflows, the rule's `SourceRepository` requires the certificate's Source
+Repository URI extension to equal `trustpolicy.FirstPartySourceRepository`
+(`https://github.com/NVIDIA/aicr`). A `keyless` signer in a policy document
+cannot set a source repository. `FirstParty([]string{"uat-aws"}, []string{"*"})`
+yields exactly the identity regexp the UAT lanes pinned before. The classifier,
+ingest, publish and allowlist paths still carry their own copies of the
+first-party identity;
+[#3924](https://github.com/NVIDIA/aicr/issues/3924) moves them onto
+`FirstParty`.
 
 ## See also
 

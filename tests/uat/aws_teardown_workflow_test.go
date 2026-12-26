@@ -35,7 +35,12 @@ func TestAWSDestroyRetrySweepsOrphanNodeGroups(t *testing.T) {
 	if !ok {
 		t.Fatalf("%s: missing job %q", awsWorkflow, awsJob)
 	}
-	run := uniqueStepNamed(t, job.Steps, "Destroy Cluster").Run
+	// Comments are stripped first, so a commented-out call does not count.
+	lines, err := executableShellLines(uniqueStepNamed(t, job.Steps, "Destroy Cluster").Run)
+	if err != nil {
+		t.Fatalf("Destroy Cluster: %v", err)
+	}
+	run := strings.Join(lines, "\n")
 
 	const (
 		call      = `./.github/scripts/uat-aws-cleanup-nodegroups.sh "${DEPLOYMENT_ID}" || true`

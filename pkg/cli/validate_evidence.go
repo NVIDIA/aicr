@@ -120,6 +120,15 @@ func evidenceConfigForRunMode(noCluster bool, cfg *recipeEvidenceConfig) *recipe
 	return cfg
 }
 
+// evidenceRunSettings are the effective settings of the validate run, which
+// its evidence records.
+type evidenceRunSettings struct {
+	failFast, failOnError, strictResults bool
+
+	// checklistVersion is empty when the run rendered no CNCF submission.
+	checklistVersion string
+}
+
 // emitRecipeEvidence is the CLI shim over Client.EmitRecipeEvidenceWithResult,
 // returning what was pushed so runValidation can write --image-refs. The
 // catalog load, facade→internal PhaseResult conversion, and attestation.Emit
@@ -133,7 +142,9 @@ func emitRecipeEvidence(
 	rec *aicr.RecipeResult,
 	snap *aicr.Snapshot,
 	results []*aicr.PhaseResult,
+	phases []aicr.Phase,
 	cfg *recipeEvidenceConfig,
+	run evidenceRunSettings,
 ) (*aicr.EvidenceEmission, error) {
 
 	// Signing happens only when --push is set without --no-sign (see
@@ -156,10 +167,16 @@ func emitRecipeEvidence(
 		InsecureTLS: cfg.InsecureTLS,
 		NoSign:      cfg.NoSign,
 		Full:        cfg.Full,
+		Phases:      &phases,
 		Commit:      commit,
 
 		AllowMutableValidatorTags: cfg.AllowMutableValidatorTags,
 
 		OIDCResolve: cfg.OIDCResolve,
+
+		FailFast:         &run.failFast,
+		FailOnError:      &run.failOnError,
+		StrictResults:    &run.strictResults,
+		ChecklistVersion: run.checklistVersion,
 	})
 }

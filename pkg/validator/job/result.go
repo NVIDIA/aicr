@@ -48,6 +48,10 @@ const (
 	// even though no container status survives to report it.
 	validatorExitFailed int32 = 1
 
+	// validatorExitSkipped is the container exit code that ctrf maps to
+	// StatusSkipped.
+	validatorExitSkipped int32 = 2
+
 	// containerReasonOOMKilled and podReasonEvicted are the kubelet's
 	// terminated-container and pod status reasons for an OOM kill and an
 	// eviction.
@@ -94,7 +98,11 @@ func (d *Deployer) ExtractResult(ctx context.Context) *ctrf.ValidatorResult {
 			p, _ := lookup()
 			return p
 		}
-		result.ExitCode, result.TerminationMsg = d.missingPodOutcome(ctx, err, termPod)
+		var failReason string
+		result.ExitCode, result.TerminationMsg, failReason = d.missingPodOutcome(ctx, err, termPod)
+		if failReason != "" {
+			setExtra(result, ctrf.ExtraKeyFailReason, failReason)
+		}
 		d.extractedPod, d.extractedPodErr = lookup()
 		if d.extractedPod != nil {
 			d.recordValidatorImage(d.extractedPod, result)
@@ -135,8 +143,33 @@ func (d *Deployer) ExtractResult(ctx context.Context) *ctrf.ValidatorResult {
 		result.TerminationMsg = "container still running after wait completed"
 	}
 
-	d.captureValidatorOutput(ctx, jobPod.Name, result)
+	stamped := d.captureValidatorOutput(ctx, jobPod.Name, result)
+	recordUnexplainedSkip(result, stamped)
 	return result
+}
+
+// recordUnexplainedSkip records why an exit 2 with no termination message is
+// not a deliberate skip (ADR-034, crash classification): validators.Run writes
+// one for every deliberate skip, so such an exit is a crash when the result
+// carries the runner's stamp, and unattributed when it does not. The code
+// replaces any skipReason the check printed. The CTRF status stays skipped.
+func recordUnexplainedSkip(result *ctrf.ValidatorResult, stamped bool) {
+	if !result.FromContainer || result.ExitCode != validatorExitSkipped || strings.TrimSpace(result.TerminationMsg) != "" {
+		return
+	}
+	code := ctrf.SkipReasonUnattributed
+	if stamped {
+		code = ctrf.SkipReasonCrashed
+	}
+	setExtra(result, ctrf.ExtraKeySkipReason, code)
+}
+
+// setExtra sets one of result's Extra values, creating the map.
+func setExtra(result *ctrf.ValidatorResult, key, value string) {
+	if result.Extra == nil {
+		result.Extra = make(map[string]string, 1)
+	}
+	result.Extra[key] = value
 }
 
 // captureValidatorOutput reads the validator container's stdout into result
@@ -154,7 +187,10 @@ func (d *Deployer) ExtractResult(ctx context.Context) *ctrf.ValidatorResult {
 // rule decides whether the stamp's ValidationInput version is recorded. In a
 // validator built on validators.Run, relayed output cannot supply that stamp,
 // and processes the check starts do not inherit the nonce.
-func (d *Deployer) captureValidatorOutput(ctx context.Context, podName string, result *ctrf.ValidatorResult) {
+//
+// It reports whether the output carried the runner's stamp with the Job's
+// nonce.
+func (d *Deployer) captureValidatorOutput(ctx context.Context, podName string, result *ctrf.ValidatorResult) (stamped bool) {
 	logs, attempts, logErr := d.readValidatorLogs(ctx, podName)
 	switch {
 	case logErr != nil && result.ExitCode == 0:
@@ -168,7 +204,8 @@ func (d *Deployer) captureValidatorOutput(ctx context.Context, podName string, r
 		var s sentinels
 		s, result.Stdout = processValidatorLogs(logs)
 		result.Extra, result.RuntimeProvenance = s.extra, s.prov
-		if !ctrf.TrustsReportedImages(s.schema) || d.resultNonce == "" || s.nonce != d.resultNonce {
+		stamped = ctrf.TrustsReportedImages(s.schema) && d.resultNonce != "" && s.nonce == d.resultNonce
+		if !stamped {
 			if len(s.images) > 0 || s.platform != "" {
 				// Quoted and capped, since an unstamped log can take the
 				// stamp from relayed text.
@@ -190,6 +227,7 @@ func (d *Deployer) captureValidatorOutput(ctx context.Context, podName string, r
 		}
 		result.Images = append(result.Images, reported...)
 	}
+	return stamped
 }
 
 // parseInputVersion returns the ValidationInput version a stamp reports, and
@@ -288,7 +326,11 @@ func (d *Deployer) readValidatorLogs(ctx context.Context, podName string) (logs 
 //
 // Both branches remain blocking (ctrf.IsFailingStatus covers failed and other), so
 // this changes only diagnostic fidelity, never whether the phase fails.
-func (d *Deployer) missingPodOutcome(ctx context.Context, findErr error, termPod func() *corev1.Pod) (exitCode int32, msg string) {
+//
+// failReason is ctrf.FailReasonDeadlineExceeded for a Job that outlived its
+// deadline: the check reached no verdict of its own, which the result
+// classifier reads as indeterminate while the status stays failed.
+func (d *Deployer) missingPodOutcome(ctx context.Context, findErr error, termPod func() *corev1.Pod) (exitCode int32, msg, failReason string) {
 	notFound := fmt.Sprintf("pod not found for Job %s: %v", d.jobName, findErr)
 
 	// Only a CONFIRMED absence licenses a Job-condition diagnosis.
@@ -300,12 +342,12 @@ func (d *Deployer) missingPodOutcome(ctx context.Context, findErr error, termPod
 	// exactly the failure mode the repo's fail-closed lookup rule forbids. An
 	// unestablished absence stays inconclusive.
 	if !stderrors.Is(findErr, errors.New(errors.ErrCodeNotFound, "")) {
-		return -1, notFound
+		return -1, notFound, ""
 	}
 
 	job, cond, ok := d.jobFailedCondition(ctx)
 	if !ok {
-		return -1, notFound
+		return -1, notFound, ""
 	}
 
 	detail := strings.TrimSpace(cond.Message)
@@ -329,7 +371,7 @@ func (d *Deployer) missingPodOutcome(ctx context.Context, findErr error, termPod
 				"validator Job did not complete within its %s Job deadline (check budget %s) (Job condition Failed/%s: %s); check reported: %s",
 				enforcedDeadline(job, d.config.Entry.Timeout), truncateToSeconds(effectiveTimeout(d.config.Entry.Timeout)),
 				cond.Reason, detail, reported),
-				defaults.ValidatorMaxTerminationMsgBytes)
+				defaults.ValidatorMaxTerminationMsgBytes), ctrf.FailReasonDeadlineExceeded
 		}
 
 		// States the observed fact — no pod remains — rather than naming a
@@ -341,12 +383,12 @@ func (d *Deployer) missingPodOutcome(ctx context.Context, findErr error, termPod
 			"validator Job did not complete within its %s Job deadline (check budget %s); no pod remains for it, so its logs are unavailable (Job condition Failed/%s: %s)",
 			enforcedDeadline(job, d.config.Entry.Timeout), truncateToSeconds(effectiveTimeout(d.config.Entry.Timeout)),
 			cond.Reason, detail),
-			defaults.ValidatorMaxTerminationMsgBytes)
+			defaults.ValidatorMaxTerminationMsgBytes), ctrf.FailReasonDeadlineExceeded
 	}
 
 	return -1, boundTerminationMsg(fmt.Sprintf("Job %s failed (%s): %s; pod not found: %v",
 		d.jobName, cond.Reason, detail, findErr),
-		defaults.ValidatorMaxTerminationMsgBytes)
+		defaults.ValidatorMaxTerminationMsgBytes), ""
 }
 
 // reportedTermination returns the exit code and termination message of
@@ -480,7 +522,7 @@ func processValidatorLogs(logs string) (s sentinels, stdout []string) {
 // and skipped without discarding earlier payloads. ctrf.ExtraKeyResultSchema,
 // ctrf.ExtraKeyResultNonce and ctrf.ExtraKeyInputVersion are read only from
 // the first Extra line that parses, and the last two are dropped from every
-// line.
+// line, as is ctrf.ExtraKeyFailReason, which only the orchestrator records.
 func parseSentinels(logs string) (cleaned string, s sentinels) {
 	if !slices.ContainsFunc(sentinelPrefixes, func(p string) bool { return strings.Contains(logs, p) }) {
 		return logs, sentinels{}
@@ -504,6 +546,7 @@ func parseSentinels(logs string) (cleaned string, s sentinels) {
 			delete(parsed, ctrf.ExtraKeyResultSchema)
 			delete(parsed, ctrf.ExtraKeyResultNonce)
 			delete(parsed, ctrf.ExtraKeyInputVersion)
+			delete(parsed, ctrf.ExtraKeyFailReason)
 			if len(parsed) > 0 {
 				if s.extra == nil {
 					s.extra = make(map[string]string, len(parsed))
@@ -623,7 +666,8 @@ func (d *Deployer) HandleTimeout(ctx context.Context, waitCause error) *ctrf.Val
 	// hitting the timeout still yields structured evidence, and a container
 	// that did finish with exit 0 while the wait failed is credited only from
 	// output that was read, as on the normal path.
-	d.captureValidatorOutput(ctx, jobPod.Name, result)
+	stamped := d.captureValidatorOutput(ctx, jobPod.Name, result)
+	recordUnexplainedSkip(result, stamped)
 
 	return result
 }

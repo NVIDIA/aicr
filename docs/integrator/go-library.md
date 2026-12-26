@@ -432,7 +432,8 @@ the unexported internal recipe state is required for constraint
 evaluation.
 
 To restrict the run to specific phases, pass `WithValidationPhases` in
-the order you want them executed:
+the order you want them executed. A repeated phase runs once, at its first
+position:
 
 ```go
 results, err := client.ValidateState(ctx, result, snap,
@@ -618,7 +619,33 @@ returns nil without contacting the cluster when no name is set or
 
 `MergeReports(results)` merges the per-phase CTRF reports from a
 `ValidateState` run into one `*ctrf.Report` (`pkg/validator/ctrf`) stamped
-with the Client's version, the same combined document `aicr validate` writes.
+with the Client's version.
+
+`CombinedReport(recipe, phases, results)` is `MergeReports` with the run's
+[outcome](../user/cli-reference.md#run-outcome) set at
+`results.environment.extra.outcome`, the combined document `aicr validate`
+writes. It classifies the run against the checks `recipe` declares. `phases`
+are the phases the run requested, in order; empty means deployment, conformance
+and performance, so pass the ones you ran, or the others read as `not-run`. A
+nil or unresolved recipe fails with `ErrCodeInvalidRequest`. A repeated phase
+is listed once, at its first position. Not in v1.5.0 or earlier.
+
+`StrictResultsError(report)` applies
+[strict results](../user/validation.md#exit-modes) to a `CombinedReport`
+document. It returns nil when the run passes, `ErrCodeInternal` naming each
+failing phase when it does not, and `ErrCodeInvalidRequest` when the report is
+nil or carries no outcome, as `MergeReports` output does not. The SDK never
+applies it on its own. Not in v1.5.0 or earlier.
+
+```go
+report, err := client.CombinedReport(rec, phases, results)
+if err != nil {
+    return err
+}
+if err := aicr.StrictResultsError(report); err != nil {
+    return err
+}
+```
 
 ### CNCF AI Conformance evidence
 
@@ -1178,13 +1205,16 @@ if report.FailsRun() {
   reported in its section rather than returned as an error, unless the
   caller's own context ended, which returns `ErrCodeCanceled` or
   `ErrCodeTimeout`.
-- A Helm-sourced cluster read that reports an unstamped ordinary removal
+- A Helm-sourced cluster read that reports an ordinary removal with no
+  stamp and, under the `helm` deployer, no matching component label
   warns once per run through the process `slog` logger, with `components`,
   `reason`, and `remedy` attributes naming the components whose ownership
-  the read cannot establish from a stamp; an Argo CD read never warns.
+  the read cannot establish from a stamp or, under `helm`, AICR's
+  component label on the selected deployed record (a label on a failed,
+  pending or passed-over record does not count); an Argo CD read never warns.
   A removed row carrying `unreadable` or `dual-driver` unproven records
-  is left out of the warning, and nothing logs when no other unstamped
-  removal remains. Absence of a warning does not establish that AICR
+  is left out of the warning, and nothing logs when no other removal that
+  needs a name remains. Absence of a warning does not establish that AICR
   installed the release. There is no report field for that set, so a
   caller whose default handler drops WARN records loses it; treat log
   output as cluster metadata.
@@ -1557,7 +1587,7 @@ derive step rather than the load step.
 | `BundleOptions()` | `spec.bundle.deployment` + `spec.bundle.scheduling` + `spec.bundle.runtimeMetrics` + `spec.bundle.attestation` |
 | `BundleInputOptions()` | `spec.bundle.input` + `.output` + `.registry` |
 | `ValidateSettings()` | `spec.validate.agent` + `.execution` |
-| `ValidateInputOptions()` | `spec.validate.input` + `.execution.failOnError` |
+| `ValidateInputOptions()` | `spec.validate.input` + `.execution.failOnError` + `.execution.strictResults` |
 | `EvidenceAttestationOptions()` | `spec.validate.evidence.attestation` |
 | `CNCFEvidenceOptions()` | `spec.validate.evidence.cncf` |
 | `SnapshotAgentConfig()` | `spec.snapshot.agent` + `.execution` (**not** `.output`) |
@@ -1840,7 +1870,7 @@ The rest of the section has other homes, and knowing which saves a search:
 | Field | Home |
 |---|---|
 | `spec.validate.agent.image`, `.jobName`, `.serviceAccountName`, `.requireGpu` | Still on `ValidateSettings()` (`Image`, `JobName`, `ServiceAccountName`, `RequireGPU`), but not passed to `ValidateState`: they configure the snapshot-capture agent, not the validator Jobs, so a `ValidateState` option here would have nothing to translate into. The CLI reads them directly to build the agent Job. `.validatorServiceAccountName` is not in this row; it reaches `ValidateState` through `WithValidatorServiceAccountName`. |
-| `spec.validate.input.recipe`, `.snapshot`, `spec.validate.execution.failOnError` | `ValidateInputOptions()`, which targets the CALLER rather than `ValidateState` — see below. |
+| `spec.validate.input.recipe`, `.snapshot`, `spec.validate.execution.failOnError`, `.strictResults` | `ValidateInputOptions()`, which targets the CALLER rather than `ValidateState` — see below. |
 | `spec.validate.evidence.attestation` | `EvidenceAttestationOptions()`, which targets `EmitRecipeEvidence` rather than `ValidateState` — see below. |
 | `spec.validate.evidence.cncf` | `CNCFEvidenceOptions()`, which the caller reads and carries into `RenderCNCFEvidenceWithResult` after `ValidateState`. See below. |
 
@@ -1851,9 +1881,10 @@ One inversion worth knowing: config says `noCleanup`, the field says
 ### What `ValidateInputOptions()` does and does not carry
 
 `ValidateState` takes an already-resolved recipe and snapshot and reports
-check results without acting on them, so the three `spec.validate` fields a
-CALLER needs — which recipe and snapshot to validate, and whether a failed
-check should fail the caller — have no home on `ValidateSettings()`.
+check results without acting on them, so the four `spec.validate` fields a
+CALLER needs — which recipe and snapshot to validate, whether a failed check
+should fail the caller, and whether strict results apply — have no home on
+`ValidateSettings()`.
 `ValidateInputOptions()` carries them instead, so a caller applying its own
 flag-over-config precedence does not need `Unwrap()` to read them:
 
@@ -1870,8 +1901,9 @@ rec, err := client.LoadRecipe(ctx, input.RecipePath, "")
 | `RecipePath` | `spec.validate.input.recipe` |
 | `SnapshotPath` | `spec.validate.input.snapshot` |
 | `FailOnError` | `spec.validate.execution.failOnError` — a pointer so "config said nothing" stays distinct from an explicit `false`, letting the caller's own default apply, the same pattern the CLI's `--fail-on-error` flag uses to win over a configured value |
+| `StrictResults` | `spec.validate.execution.strictResults` — a pointer, nil when config said nothing. A caller that wants the rule applies `StrictResultsError` to the `CombinedReport` result. Not in v1.5.0 or earlier |
 
-None of these three reach `ValidateState`; `ValidateSettings()` carries what
+None of these four reach `ValidateState`; `ValidateSettings()` carries what
 the validator itself accepts.
 
 ### What `EvidenceAttestationOptions()` does and does not carry
@@ -1911,6 +1943,7 @@ rest of `EvidenceOptions` stays yours, and the reasons differ:
 | Field | Why it is not derived |
 |---|---|
 | `Commit` | Names the running binary, not the document. The predicate records it as `aicrCommit`. Set it after deriving. |
+| `Phases`, `FailFast`, `FailOnError`, `StrictResults`, `ChecklistVersion` | Describe the run that produced the results, so the caller passes what it ran with. See [Signing artifacts](#signing-artifacts). |
 | `OIDCResolve` | Excluded by the spec itself. A keyless-signing identity token is a short-lived secret and must not sit in a version-controlled file, and the signing mode it selects (a KMS `SigningKey`, private Sigstore endpoints) is set per invocation; resolve it at sign time. |
 | `NoSign`, `Full`, `AllowMutableValidatorTags` | Command-line-only, for the same reason as `IgnoreTLog` and `failOnError`. All three weaken the **artifact** — `NoSign` pushes an unsigned bundle, `Full` ships unredacted payloads, `AllowMutableValidatorTags` lets the predicate name validator images that can later resolve to different code — and a checked-in file that can silently disable signing or provenance is a supply-chain downgrade no reviewer would see in a diff. |
 
@@ -2183,7 +2216,7 @@ case aicr.EvidenceExitIncomplete:
 	if result.FailureCause != nil && result.FailureCause.Class == aicr.EvidenceCauseCanceled {
 		log.Fatalf("run canceled before a verdict")
 	}
-	log.Fatalf("could not read the bundle (storage or registry fault)")
+	log.Fatalf("no verdict reached") // result.FailureCause.Hint says why
 }
 
 fmt.Print(aicr.RenderEvidenceMarkdown(result))
@@ -2194,6 +2227,27 @@ An invalid bundle is a verdict, not an error — branch on `Exit`. The
 means "we could not check this", which is different from "we checked it
 and it failed".
 
+Set `EvidenceVerifyOptions.StrictResults` to apply
+[strict results](../user/cli-reference.md#aicr-evidence-verify): a bundle that
+would get `EvidenceExitValidPassed` and has findings gets
+`EvidenceExitValidPhaseFailures` instead, and no other verdict changes.
+`EvidenceVerification` carries three fields for this:
+
+- `Outcome`: the run's [outcome](../user/cli-reference.md#run-outcome),
+  recomputed from the bundled recipe and reports. Nil when the recount did not
+  run or did not complete, or could not decode them.
+- `StrictFindings`: what fails strict results, set whether or not
+  `StrictResults` is on. Empty when the results pass, or the recount did not
+  run or did not complete.
+- `StrictResults`: true when the option was set.
+
+`result.HasPhaseFailures()` reports whether any phase recorded a failed or
+other result. With `EvidenceExitValidPhaseFailures`, false means strict results
+alone set the verdict.
+
+The SDK logs no notice about findings, so read `StrictFindings` to learn that a
+passing bundle would fail under strict results.
+
 Evidence signed with a KMS key (`OIDCResolve.SigningKey` on
 `EvidenceOptions` or `EvidencePublishOptions`) verifies with `Key`, a KMS
 URI or a PEM public-key path; `result.Signer` then reports issuer `key` and
@@ -2202,6 +2256,19 @@ the key's `sha256:` fingerprint. `Key` is the signer pin, so setting it with
 `IgnoreTLog` without `Key`. `TrustRoot` adds a private Sigstore root for
 evidence signed against a private Fulcio/Rekor. A bad key or trust root
 returns an error, not a verdict.
+
+Set `Policy` to the path of an
+[EvidenceTrustPolicy](../user/artifact-verification.md#evidence-trust-policy)
+file to name who may sign evidence. It cannot be combined with
+`ExpectedIssuer`, `ExpectedIdentityRegexp`, `Key` or `IgnoreTLog`; empty means
+no policy. A file that cannot be loaded returns an `ErrCodeInvalidRequest`
+error, not a verdict, while a signer or bundle the policy refuses is
+`EvidenceExitInvalid` with `FailureCause.Class` `"policy"`.
+
+`EvidenceVerification.Trust` records the trust the run applied, with or without
+a policy: `Source` (`policy`, `flags` or `none`), `Policy`, `Catalog`, `Signer`,
+`Class` and `Warnings`. It is nil when the bundle could not be read. See
+[Flags and the trust block](../user/artifact-verification.md#flags-and-the-trust-block).
 
 Pair it with `RecipeDigest` to detect evidence that has gone stale
 against the recipe on your branch:
@@ -2294,8 +2361,24 @@ The producing half of the supply chain is on the facade too.
 `EvidenceEmission` carrying the pushed reference and digest (the `bundle.oci`
 and `bundle.digest` values in `pointer.yaml`; both empty without `Push`), so a
 caller can hand on what was published without reading `pointer.yaml` back. It
-is not in v1.0.0 or earlier. `PublishEvidence` signs and pushes a bundle that
-already exists on disk:
+is not in v1.0.0 or earlier.
+
+Each CTRF report in the bundle carries the run's
+[outcome](../user/cli-reference.md#run-outcome). `EvidenceOptions.Phases`
+(`*[]Phase`) names the phases the run requested, in order. Nil or empty means
+the phases that have results, so validating only conformance does not sign a
+bundle reporting the other phases as `not-run`. Every listed phase must have
+results, and every phase with results must be listed, or the call fails with
+`ErrCodeInvalidRequest`: a run that did not finish is not evidence. Not in
+v1.5.0 or earlier.
+
+`FailFast`, `FailOnError` and `StrictResults` (`*bool`) and `ChecklistVersion`
+(`string`) record in the predicate the settings the run used and the CNCF AI
+Conformance checklist version (`"v1.36"`) it rendered a submission for. A nil
+pointer or an empty string omits the field. They record only: none of them
+changes how the run or the emission behaves. Not in v1.5.0 or earlier.
+
+`PublishEvidence` signs and pushes a bundle that already exists on disk:
 
 ```go
 err := client.PublishEvidence(ctx, aicr.EvidencePublishOptions{

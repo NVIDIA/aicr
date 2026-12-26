@@ -779,7 +779,7 @@ func TestValidateResolve_EmptySpec(t *testing.T) {
 	}
 	if got.RecipePath != "" || got.SnapshotPath != "" || got.Namespace != "" ||
 		got.Timeout != nil || got.NoCluster || got.NoCleanup || got.RequireGPU ||
-		got.FailOnError != nil || got.FailFast != nil || got.Phases != nil ||
+		got.FailOnError != nil || got.StrictResults != nil || got.FailFast != nil || got.Phases != nil ||
 		got.NodeSelector != nil || got.Tolerations != nil || got.ImagePullSecrets != nil {
 
 		t.Errorf("expected all zero, got %+v", got)
@@ -849,6 +849,33 @@ func TestValidateResolve_AllFieldsPopulated(t *testing.T) {
 	}
 	if got.Timeout == nil || got.Timeout.String() != "5m0s" {
 		t.Errorf("Timeout = %v", got.Timeout)
+	}
+}
+
+func TestValidateResolve_StrictResults(t *testing.T) {
+	tr, fa := true, false
+	tests := []struct {
+		name string
+		in   *bool
+	}{
+		{"true", &tr},
+		{"false", &fa},
+		{"absent", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := &config.ValidateSpec{Execution: &config.ValidateExecutionSpec{StrictResults: tt.in}}
+			got, err := v.Resolve()
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(got.StrictResults, tt.in) {
+				t.Errorf("StrictResults = %v, want %v", got.StrictResults, tt.in)
+			}
+			if tt.in != nil && got.StrictResults == tt.in {
+				t.Error("StrictResults aliases the spec pointer")
+			}
+		})
 	}
 }
 

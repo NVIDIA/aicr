@@ -15,9 +15,12 @@
 package main
 
 import (
+	stderrors "errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"aicr.run/pkg/errors"
@@ -130,7 +133,7 @@ func TestResolveEntryExcludesOtherPlatformPaths(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			images, _, err := resolveEntry(testEntries, "communication/sample", "aws", tt.arch)
+			images, _, _, err := resolveEntry(testEntries, "communication/sample", "aws", tt.arch)
 			if err != nil {
 				t.Fatalf("resolveEntry: %v", err)
 			}
@@ -149,7 +152,7 @@ func TestResolveEntryExcludesOtherPlatformPaths(t *testing.T) {
 }
 
 func TestResolveEntryCapturesRuntimeFetches(t *testing.T) {
-	images, fetches, err := resolveEntry(testEntries, "training/fetches", "aws", "h100")
+	images, _, fetches, err := resolveEntry(testEntries, "training/fetches", "aws", "h100")
 	if err != nil {
 		t.Fatalf("resolveEntry: %v", err)
 	}
@@ -304,7 +307,7 @@ func TestScanDirectives(t *testing.T) {
 func TestResolveEntryFollowsNestedDirectives(t *testing.T) {
 	t.Parallel()
 
-	images, fetches, err := resolveEntry(testEntries, "training/nested", "aws", "h100")
+	images, _, fetches, err := resolveEntry(testEntries, "training/nested", "aws", "h100")
 	// raw.txt, spliced in by includeFile, names a lib that does not exist.
 	if err != nil {
 		t.Fatalf("resolveEntry: %v", err)
@@ -338,7 +341,7 @@ func TestResolveEntryTerminatesOnLibCycle(t *testing.T) {
 		"_lib/deps/b.yaml":        "image: example.invalid/b:v1\n{{ lib \"deps/a.yaml\" . }}\n",
 	})
 
-	images, _, err := resolveEntry(dir, "communication/loop", "aws", "h100")
+	images, _, _, err := resolveEntry(dir, "communication/loop", "aws", "h100")
 	if err != nil {
 		t.Fatalf("resolveEntry: %v", err)
 	}
@@ -367,9 +370,35 @@ func TestResolveEntryMissingIncludeIsAnError(t *testing.T) {
 				"training/e.yaml":      tt.entry,
 				"_lib/deps/outer.yaml": "{{ lib \"nccl/absent.yaml\" . }}\n",
 			})
-			if _, _, err := resolveEntry(dir, "training/e", "aws", "h100"); err == nil {
+			if _, _, _, err := resolveEntry(dir, "training/e", "aws", "h100"); err == nil {
 				t.Error("resolveEntry = nil error, want failure on the missing target")
 			}
+		})
+	}
+}
+
+func TestResolveEntryScanErrorNamesTheFile(t *testing.T) {
+	t.Parallel()
+
+	const bad = "image: example.invalid/x:v1 # pinned\n"
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{"entry", map[string]string{"training/e.yaml": "dependencies:\n" + bad}, "training/e.yaml"},
+		{"nested lib", map[string]string{
+			"training/e.yaml":      "dependencies:\n{{ lib \"deps/outer.yaml\" . }}\n",
+			"_lib/deps/outer.yaml": "{{ lib \"nccl/inner.yaml\" . }}\n",
+			"_lib/nccl/inner.yaml": bad,
+		}, "_lib/nccl/inner.yaml"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, _, _, err := resolveEntry(writeCatalog(t, tt.files), "training/e", "aws", "h100")
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "scan catalog file "+tt.want+":")
 		})
 	}
 }
@@ -394,7 +423,7 @@ func TestResolveEntrySymlinks(t *testing.T) {
 		})
 		symlink(t, filepath.Join(outside, "secret.yaml"), filepath.Join(dir, "_lib", "deps", "escape.yaml"))
 
-		_, _, err := resolveEntry(dir, "training/e", "aws", "h100")
+		_, _, _, err := resolveEntry(dir, "training/e", "aws", "h100")
 		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 	})
 
@@ -405,7 +434,7 @@ func TestResolveEntrySymlinks(t *testing.T) {
 		dir := writeCatalog(t, map[string]string{"training/.keep": ""})
 		symlink(t, filepath.Join(outside, "entry.yaml"), filepath.Join(dir, "training", "e.yaml"))
 
-		_, _, err := resolveEntry(dir, "training/e", "aws", "h100")
+		_, _, _, err := resolveEntry(dir, "training/e", "aws", "h100")
 		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 	})
 
@@ -418,7 +447,7 @@ func TestResolveEntrySymlinks(t *testing.T) {
 		})
 		symlink(t, "real.yaml", filepath.Join(dir, "_lib", "deps", "alias.yaml"))
 
-		images, _, err := resolveEntry(dir, "training/e", "aws", "h100")
+		images, _, _, err := resolveEntry(dir, "training/e", "aws", "h100")
 		if err != nil {
 			t.Fatalf("resolveEntry: %v", err)
 		}
@@ -437,7 +466,7 @@ func TestResolveEntrySymlinks(t *testing.T) {
 		link := filepath.Join(t.TempDir(), "entries")
 		symlink(t, dir, link)
 
-		images, _, err := resolveEntry(link, "training/e", "aws", "h100")
+		images, _, _, err := resolveEntry(link, "training/e", "aws", "h100")
 		if err != nil {
 			t.Fatalf("resolveEntry: %v", err)
 		}
@@ -448,7 +477,7 @@ func TestResolveEntrySymlinks(t *testing.T) {
 }
 
 func TestResolveEntryMissingEntryIsAnError(t *testing.T) {
-	if _, _, err := resolveEntry(testEntries, "communication/absent", "aws", "h100"); err == nil {
+	if _, _, _, err := resolveEntry(testEntries, "communication/absent", "aws", "h100"); err == nil {
 		t.Error("resolveEntry on a missing entry = nil error, want failure")
 	}
 }
@@ -601,5 +630,379 @@ git clone --depth 1 -b v1 "$repo" /src/second`
 		if got[i].URL != want {
 			t.Errorf("fetch %d URL = %q, want %q", i, got[i].URL, want)
 		}
+	}
+}
+
+func TestScanImages(t *testing.T) {
+	t.Parallel()
+
+	const lit = "nvcr.io/x:1"
+	type row struct {
+		name       string
+		body       string
+		render     bool
+		wantImages []string
+		wantFields []string
+		wantErr    bool
+		errSubstr  string
+	}
+	tests := make([]row, 0, 80)
+	for _, render := range []bool{true, false} {
+		for _, l := range []struct{ name, body, want string }{
+			{"literal", "image: nvcr.io/nvidia/pytorch:26.01-py3", "nvcr.io/nvidia/pytorch:26.01-py3"},
+			{"indented sequence item", "        - image: " + lit, lit},
+			{"double-quoted", `image: "` + lit + `"`, lit},
+			{"single-quoted", `image: '` + lit + `'`, lit},
+			{"no space after colon", "image:" + lit, lit},
+			{"double-quoted key", `"image": "` + lit + `"`, lit},
+			{"single-quoted key", `'image': ` + lit, lit},
+			{"quoted key sequence item", `- "image": ` + lit, lit},
+			{"CRLF", "image: " + lit + "\r", lit},
+			{"tab indent", "\t\timage: " + lit, lit},
+			{"trailing spaces", "image: " + lit + "   ", lit},
+			{"digest literal", "image: " + lit + "@sha256:" + strings.Repeat("a", 64), lit + "@sha256:" + strings.Repeat("a", 64)},
+		} {
+			tests = append(tests, row{name: l.name + fmt.Sprintf(" render=%v", render), body: l.body, render: render, wantImages: []string{l.want}})
+		}
+	}
+	for _, f := range []struct{ name, body, field string }{
+		{"spaced field", "image: {{ .GCPH100NCCLImage }}", "GCPH100NCCLImage"},
+		{"trimmed field", "image: {{- .F -}}", "F"},
+		{"compact field", "image: {{.F}}", "F"},
+		{"double-quoted field", `image: "{{ .F }}"`, "F"},
+		{"single-quoted field", `image: '{{ .F }}'`, "F"},
+		{"sequence item field", "- image: {{ .F }}", "F"},
+		{"quoted key field", `"image": {{ .F }}`, "F"},
+	} {
+		tests = append(tests,
+			row{name: f.name, body: f.body, render: true, wantFields: []string{f.field}},
+			row{name: f.name + " in verbatim content", body: f.body, render: false, wantErr: true})
+	}
+	for _, ig := range []struct{ name, body string }{
+		{"pull policy", "imagePullPolicy: IfNotPresent"},
+		{"commented field", "# image: {{ .F }}"},
+		{"indented commented literal", "    # - image: foo # c"},
+		{"pull secrets", "imagePullSecrets:"},
+		{"other key ending in Image", "containerImage: x"},
+		{"images list key", "images:"},
+		{"image in an argument value", `args: ["--registry=nvcr.io/image:1"]`},
+		{"lib directive", `{{ lib "x.yaml" . | indent 2 }}`},
+		{"empty body", ""},
+		{"commented explicit key", "# ? image"},
+		{"template action as a value", "- name: {{ .Name }}"},
+		{"key from a template field", "{{ .Key }}: nvcr.io/x:1"},
+		{"range over a map", `{{ $k }}: "{{ $v }}"`},
+		{"key from an unrelated string literal", `{{ or .NicResourceName "nvidia.com/mlnxnics" }}: "{{ .MlnxPerNode }}"`},
+		{"template action under another key", "{{ .Prefix }}name: x"},
+		{"control action without a key", "{{- if .X }}"},
+		{"question mark inside a value", "args: [\"--help?\"]"},
+		{"alias as a value", "base: *defaults"},
+		{"glob in a value", "path: /tmp/*.log"},
+	} {
+		tests = append(tests, row{name: ig.name, body: ig.body, render: true})
+	}
+	for _, bad := range []struct{ name, body string }{
+		{"pipeline", `image: {{ .F | default "x" }}`},
+		{"template tag", "image: repo:{{ .Tag }}"},
+		{"template repo", "image: {{ .Repo }}:v1"},
+		{"two fields", "image: {{ .F }}{{ .G }}"},
+		{"conditional", "image: {{ if .X }}a{{ end }}"},
+		{"nested field", "image: {{ .F.Sub }}"},
+		{"variable", "image: {{ $x }}"},
+		{"field with comment", "image: {{ .F }} # c"},
+		{"mismatched field quotes", `image: "{{ .F }}'`},
+		{"double then single quote", `image: "` + lit + `'`},
+		{"single then double quote", `image: '` + lit + `"`},
+		{"open quote only", `image: "` + lit},
+		{"close quote only", "image: " + lit + `"`},
+		{"trailing comment", "image: foo # c"},
+		{"empty value", "image:"},
+		{"empty double-quoted", `image: ""`},
+		{"empty single-quoted", `image: ''`},
+		{"literal block scalar", "image: |"},
+		{"folded block scalar", "image: >-"},
+		{"two words", "image: a b"},
+		{"comment only", "image:  # only a comment"},
+		{"space before colon", "image : " + lit},
+		{"space before colon quoted", `image : "` + lit + `"`},
+		{"anchor", "image: &a " + lit},
+		{"alias", "image: *a"},
+		{"tag", "image: !!str " + lit},
+		{"nested sequence item", "- - image: " + lit},
+		{"byte order mark", "\uFEFFimage: " + lit},
+		{"flow mapping", "- {name: c, image: " + lit + "}"},
+		{"unicode-escaped key", `"im\u0061ge": ` + lit},
+		{"hex-escaped key", `"\x69mage": ` + lit},
+		{"image key in a trailing comment", "name: c # image: x"},
+		{"explicit key", "? image"},
+		{"explicit quoted key", `? "image"`},
+		{"explicit key in a sequence item", "- ? 'image'"},
+		{"explicit key with a trailing comment", "? image # workload image"},
+		{"explicit key with a tag", "? !!str image"},
+		{"explicit key with an anchor", "? &a image"},
+		{"explicit sequence key with a comment", `- ? "image" # c`},
+		{"explicit escaped key", `? "im\u0061ge"`},
+		{"explicit block-scalar key", "? |"},
+		{"bare explicit key indicator", "?"},
+		{"explicit non-image key", "- ? name"},
+		{"explicit key behind a template comment", "{{/* sidecar */}}? image"},
+		{"template comment between key and colon", "image{{/* workload */}}: {{ .GCPH100TrainingImage }}"},
+		{"template action between key and colon", `image{{ "" }}: nvcr.io/x:1`},
+		{"template action inside the key", `ima{{ "g" }}e: nvcr.io/x:1`},
+		{"field action inside the key", "- im{{ .X }}e: nvcr.io/x:1"},
+		{"key printed by a template action", `{{ "image" }}: nvcr.io/x:1`},
+		{"key built by print", `{{ print "ima" "ge" }}: nvcr.io/x:1`},
+		{"templated key after another flow-mapping key", `- {name: helper, {{ "image" }}: nvcr.io/x:1}`},
+		{"key printed from an escaped literal", `{{ "im\u0061ge" }}: nvcr.io/x:1`},
+		{"key printed from a hex-escaped literal", `{{ "\x69mage" }}: nvcr.io/x:1`},
+		{"key action with a literal that will not decode", `{{ "\q" }}: nvcr.io/x:1`},
+		{"NUL byte as the key", "\x00: nvcr.io/x:1"},
+		{"NUL byte in a templated key", "\x00{{ $k }}: nvcr.io/x:1"},
+		{"key action spanning two lines", "{{ or $patchKey\n\"image\" }}: nvcr.io/x:1"},
+		{"explicit key inside a flow mapping", `- {name: sidecar, ? "image"`},
+		{"explicit key opening a flow sequence", "[? image"},
+		{"image key opening a flow sequence", "containers: [image: foo]"},
+		{"image key in a nested flow sequence", "- [image: foo]"},
+		{"alias key", "*k : nvcr.io/x:1"},
+		{"alias key in a sequence item", "- *k: nvcr.io/x:1"},
+		{"alias key in a flow mapping", "- {name: c, *k: nvcr.io/x:1}"},
+		{"image key behind an inline action", "{{ if true }}image: " + lit + "{{ end }}"},
+		{"quoted hash before a flow-mapping key", `- {name: c, args: ["a # b"], image: "{{ .F }}"}`},
+	} {
+		tests = append(tests, row{name: bad.name, body: bad.body, render: true, wantErr: true})
+	}
+	tests = append(tests, row{
+		name:   "valid literal then an unreadable line",
+		body:   "image: " + lit + "\nname: c\nimage: foo # c\n",
+		render: true, wantErr: true, errSubstr: "image: foo # c",
+	})
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			images, fields, err := scanImages(tt.body, tt.render)
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				if tt.errSubstr != "" {
+					var se *errors.StructuredError
+					if !stderrors.As(err, &se) || se.Context["line"] != tt.errSubstr {
+						t.Errorf("error does not name the line %q: %v", tt.errSubstr, err)
+					}
+				}
+				if images != nil || fields != nil {
+					t.Errorf("images = %v, fields = %v with an error, want nil", images, fields)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("scanImages: %v", err)
+			}
+			if !slices.Equal(images, tt.wantImages) {
+				t.Errorf("images = %v, want %v", images, tt.wantImages)
+			}
+			if !slices.Equal(fields, tt.wantFields) {
+				t.Errorf("fields = %v, want %v", fields, tt.wantFields)
+			}
+		})
+	}
+}
+
+// tcpxoEntry is a catalog entry whose gcp x h100 block names its workload
+// image by template field and lib-includes a patch naming the daemon's.
+const tcpxoEntry = `dependencies:
+- image: example.invalid/base:v1
+overrides:
+- when:
+    platform:
+      equals: gcp
+    gpuArchitecture:
+      equals: h100
+  dependencies:
+{{ lib "deps/tcpxo-patch.yaml" . | indent 2 }}
+  jobTemplate:
+    trainer:
+      image: {{ .GCPH100NCCLImage }}
+`
+
+const tcpxoPatch = "containers:\n- name: tcpxo-daemon\n  image: \"{{ .TCPXODaemonImage }}\"\n"
+
+func TestResolveEntryTemplateFields(t *testing.T) {
+	t.Parallel()
+
+	dir := writeCatalog(t, map[string]string{
+		"communication/nccl.yaml":       tcpxoEntry,
+		"_lib/deps/tcpxo-patch.yaml":    tcpxoPatch,
+		"training/verbatim.yaml":        "dependencies:\n{{ includeFile \"raw.txt\" }}\n",
+		"training/verbatim/raw.txt":     "image: {{ .GCPH100TrainingImage }}\n",
+		"training/verbatim-lit.yaml":    "dependencies:\n{{ includeFile \"raw.txt\" }}\n",
+		"training/verbatim-lit/raw.txt": "image: example.invalid/raw:v1\n",
+	})
+
+	t.Run("gcp h100 reaches both fields, including the nested one", func(t *testing.T) {
+		t.Parallel()
+		images, fields, _, err := resolveEntry(dir, "communication/nccl", "gcp", "h100")
+		if err != nil {
+			t.Fatalf("resolveEntry: %v", err)
+		}
+		slices.Sort(fields)
+		if want := []string{"GCPH100NCCLImage", "TCPXODaemonImage"}; !slices.Equal(fields, want) {
+			t.Errorf("fields = %v, want %v", fields, want)
+		}
+		if !slices.Equal(images, []string{"example.invalid/base:v1"}) {
+			t.Errorf("images = %v, want the base image only", images)
+		}
+	})
+
+	t.Run("aws h100 reaches no field", func(t *testing.T) {
+		t.Parallel()
+		_, fields, _, err := resolveEntry(dir, "communication/nccl", "aws", "h100")
+		if err != nil {
+			t.Fatalf("resolveEntry: %v", err)
+		}
+		if len(fields) != 0 {
+			t.Errorf("fields = %v, want none", fields)
+		}
+	})
+
+	t.Run("template in includeFile content is rejected", func(t *testing.T) {
+		t.Parallel()
+		_, _, _, err := resolveEntry(dir, "training/verbatim", "aws", "h100")
+		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	})
+
+	t.Run("literal in includeFile content is recorded", func(t *testing.T) {
+		t.Parallel()
+		images, _, _, err := resolveEntry(dir, "training/verbatim-lit", "aws", "h100")
+		if err != nil {
+			t.Fatalf("resolveEntry: %v", err)
+		}
+		if !slices.Equal(images, []string{"example.invalid/raw:v1"}) {
+			t.Errorf("images = %v", images)
+		}
+	})
+}
+
+func TestResolveEntryTemplateFieldPaths(t *testing.T) {
+	t.Parallel()
+
+	verbatim := "image: {{ .GCPH100TrainingImage }}\n"
+	tests := []struct {
+		name       string
+		files      map[string]string
+		symlink    [2]string
+		platform   string
+		wantFields []string
+		wantImages []string
+		wantErr    bool
+	}{
+		{
+			name: "two-level lib nesting reaches the inner field",
+			files: map[string]string{
+				"communication/e.yaml": "dependencies:\n{{ lib \"deps/outer.yaml\" . }}\n",
+				"_lib/deps/outer.yaml": "{{ lib \"deps/inner.yaml\" . }}\n",
+				"_lib/deps/inner.yaml": "image: {{ .TCPXODaemonImage }}\n",
+			},
+			platform: "gcp", wantFields: []string{"TCPXODaemonImage"},
+		},
+		{
+			name: "includeTemplate renders its target",
+			files: map[string]string{
+				"communication/e.yaml":     "dependencies:\n{{ includeTemplate \"job.yaml\" . }}\n",
+				"communication/e/job.yaml": "image: {{ .GCPH100NCCLImage }}\n",
+			},
+			platform: "gcp", wantFields: []string{"GCPH100NCCLImage"},
+		},
+		{
+			name: "azure block reaching a field reports it",
+			files: map[string]string{
+				"communication/e.yaml": "dependencies: []\noverrides:\n- when:\n    platform:\n      equals: azure\n  image: {{ .GCPH100NCCLImage }}\n",
+			},
+			platform: "azure", wantFields: []string{"GCPH100NCCLImage"},
+		},
+		{
+			name: "templated before verbatim visit of the same file",
+			files: map[string]string{
+				"training/e.yaml":    "dependencies:\n{{ includeTemplate \"raw.txt\" . }}\n{{ includeFile \"raw.txt\" }}\n",
+				"training/e/raw.txt": verbatim,
+			},
+			platform: "gcp", wantErr: true,
+		},
+		{
+			name: "verbatim before templated visit of the same file",
+			files: map[string]string{
+				"training/e.yaml":    "dependencies:\n{{ includeFile \"raw.txt\" }}\n{{ includeTemplate \"raw.txt\" . }}\n",
+				"training/e/raw.txt": verbatim,
+			},
+			platform: "gcp", wantErr: true,
+		},
+		{
+			name: "template comment wrapping a whole override",
+			files: map[string]string{
+				"communication/e.yaml": "dependencies:\n- image: example.invalid/base:v1\noverrides:\n{{/*\n- when:\n    platform:\n      equals: gcp\n  image: {{ .GCPH100NCCLImage }}\n*/}}\n",
+			},
+			platform: "gcp",
+		},
+		{
+			name: "CRLF entry keeps its gcp override out of aws",
+			files: map[string]string{
+				"communication/e.yaml": strings.ReplaceAll("dependencies:\n- image: example.invalid/base:v1\noverrides:\n- when:\n    platform:\n      equals: gcp\n  image: {{ .GCPH100NCCLImage }}\n", "\n", "\r\n"),
+			},
+			platform: "aws",
+		},
+		{
+			name: "verbatim content keeps literals between editor fold markers",
+			files: map[string]string{
+				"communication/e.yaml":    "dependencies:\n{{ includeFile \"raw.txt\" }}\n",
+				"communication/e/raw.txt": "# {{{\nimage: example.invalid/helper:v1\n# }}}\n",
+			},
+			platform:   "aws",
+			wantImages: []string{"example.invalid/helper:v1"},
+		},
+		{
+			name: "field inside a multi-line template comment does not count",
+			files: map[string]string{
+				"communication/e.yaml": "dependencies:\n{{/*\n  image: {{ .GCPH100NCCLImage }}\n*/}}\n- image: example.invalid/real:v1\n",
+			},
+			platform: "gcp",
+		},
+		{
+			name: "verbatim visit through a symlink alias",
+			files: map[string]string{
+				"training/e.yaml":    "dependencies:\n{{ includeTemplate \"raw.txt\" . }}\n{{ includeFile \"alias.txt\" }}\n",
+				"training/e/raw.txt": verbatim,
+			},
+			symlink:  [2]string{"raw.txt", "training/e/alias.txt"},
+			platform: "gcp", wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := writeCatalog(t, tt.files)
+			if tt.symlink[0] != "" {
+				if err := os.Symlink(tt.symlink[0], filepath.Join(dir, tt.symlink[1])); err != nil {
+					t.Fatalf("symlink: %v", err)
+				}
+			}
+			entry := "communication/e"
+			if _, err := os.Stat(filepath.Join(dir, "training/e.yaml")); err == nil {
+				entry = "training/e"
+			}
+			images, fields, _, err := resolveEntry(dir, entry, tt.platform, "h100")
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolveEntry: %v", err)
+			}
+			if !slices.Equal(fields, tt.wantFields) {
+				t.Errorf("fields = %v, want %v", fields, tt.wantFields)
+			}
+			if tt.wantImages != nil && !slices.Equal(images, tt.wantImages) {
+				t.Errorf("images = %v, want %v", images, tt.wantImages)
+			}
+		})
 	}
 }

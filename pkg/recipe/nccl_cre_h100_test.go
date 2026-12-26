@@ -24,7 +24,8 @@ import (
 // for H100, and no other. Both list the CRE checks next to the inherited
 // TrainJob check, because an overlay cannot drop an inherited check; the
 // validator skips the TrainJob check as superseded. The GKE kubeflow leaf stays
-// opt-in: no committed closure covers gcp, so the closure gate is not met. Both
+// opt-in: the committed gcp closure covers only the TCPXO plugin release
+// AICR's installer pins, and GKE adoption is a separate decision. Both
 // adopting leaves keep kubeflow-trainer on the registry pin rather than the
 // 2.2.1 CRE documents (#3949), because 2.2.1 brings back the Argo CD
 // webhook-certificate loop (#3425).

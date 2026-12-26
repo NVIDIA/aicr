@@ -145,8 +145,10 @@ flag    aicr evidence verify  --format,-t  type=string default="text" required=f
 flag    aicr evidence verify  --insecure-ignore-tlog  type=bool default=false required=false hidden=false env=
 flag    aicr evidence verify  --key  type=string default= required=false hidden=false env=
 flag    aicr evidence verify  --output,-o  type=string default= required=false hidden=false env=
+flag    aicr evidence verify  --policy  type=string default= required=false hidden=false env=
 flag    aicr evidence verify  --registry-insecure-tls  type=bool default=false required=false hidden=false env=
 flag    aicr evidence verify  --registry-plain-http  type=bool default=false required=false hidden=false env=
+flag    aicr evidence verify  --strict-results  type=bool default=false required=false hidden=false env=
 flag    aicr evidence verify  --trust-root  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --accelerator,--gpu  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --config  type=string default= required=false hidden=false env=
@@ -324,6 +326,7 @@ flag    aicr validate  --signing-config  type=string default= required=false hid
 flag    aicr validate  --signing-key  type=string default= required=false hidden=false env=
 flag    aicr validate  --skip-check  type=string default= required=false hidden=false env=
 flag    aicr validate  --snapshot,-s  type=string default= required=false hidden=false env=
+flag    aicr validate  --strict-results  type=bool default=false required=false hidden=false env=
 flag    aicr validate  --timeout  type=duration default=5m0s required=false hidden=false env=
 flag    aicr validate  --tlog-upload  type=bool default=true required=false hidden=false env=
 flag    aicr validate  --toleration  type=string default= required=false hidden=false env=
