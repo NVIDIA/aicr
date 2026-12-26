@@ -130,9 +130,8 @@ func addManifestPin(pins map[string]*manifestPin, images []string, by string) {
 //   - A component whose registry entry deploys a Kustomize source must have
 //     no file, and no manifests entry may have a template, as make bom-docs
 //     requires.
-//   - No file may have manifests entries yet, since aicr mirror list does not
-//     read them. A component with manifests entries needs a registry entry,
-//     since make bom-docs surveys only registry components.
+//   - A component with manifests entries needs a registry entry, since make
+//     bom-docs surveys only registry components.
 func TestDeclaredImagesAnchored(t *testing.T) {
 	ctx := t.Context()
 	repoRoot := filepath.Join("..", "..")
@@ -327,19 +326,14 @@ type anchorInputs struct {
 // its manifest deployments and, for a registry entry with no chart or
 // Kustomize source, the BOM survey of its manifests directory, each warning
 // of that survey, and an error that stops the check. A file with manifests
-// entries is also a problem, since aicr mirror list fails on it, and so is one
-// on a component with no registry entry, which make bom-docs never surveys.
+// entries on a component with no registry entry is also a problem, since make
+// bom-docs never surveys it.
 func componentProblems(ctx context.Context, in anchorInputs, name string) []string {
 	d, _, err := loadDeclaredImages(in.repoRoot, name)
 	if err != nil {
 		return []string{fmt.Sprintf("component %q: %v", name, err)}
 	}
 	var problems []string
-	if d != nil && len(d.Manifests) > 0 {
-		problems = append(problems, fmt.Sprintf("component %q has manifests entries in recipes/components/%s/%s, "+
-			"which aicr mirror list does not read yet, so it fails for every recipe that deploys the component",
-			name, name, bom.DeclaredImagesFile))
-	}
 	var c *component
 	if rc, ok := in.byName[name]; ok {
 		c = &rc
@@ -1112,8 +1106,6 @@ func TestComponentProblems(t *testing.T) {
 	entry := func(operator string) string {
 		return "  - operatorImage: " + operator + "\n    launched: [{image: docker.io/library/alpine:3.10, source: flag}]\n"
 	}
-	const mirrorProblem = `component "op" has manifests entries in recipes/components/op/images.yaml, which aicr ` +
-		"mirror list does not read yet"
 	registered := &component{Name: "op"}
 	deploys := &recipe.ComponentConfig{Name: "op", Helm: recipe.HelmConfig{DefaultNamespace: "op-system"},
 		ManifestFiles: []string{"components/op/manifests/operator.yaml"}}
@@ -1126,13 +1118,19 @@ func TestComponentProblems(t *testing.T) {
 		leaves []recipe.ResolvedLeaf
 		want   []string // substrings, one per problem, in order
 	}{
+		{name: "manifests entry the registry deployment matches", c: registered, cfg: deploys,
+			files: map[string]string{
+				"components/op/images.yaml":             "component: op\nmanifests:\n" + entry("example.com/op/operator:v1"),
+				"components/op/manifests/operator.yaml": deployment("example.com/op/operator:v1"),
+			},
+			want: []string{}},
 		{name: "survey file that does not parse", c: registered, cfg: deploys,
 			files: map[string]string{
 				"components/op/images.yaml":             "component: op\nmanifests:\n" + entry("example.com/op/operator:v1"),
 				"components/op/manifests/operator.yaml": deployment("example.com/op/operator:v1"),
 				"components/op/manifests/bad.yaml":      "a: [b\n",
 			},
-			want: []string{mirrorProblem, "the BOM survey of its manifests warns, so make bom-docs fails",
+			want: []string{"the BOM survey of its manifests warns, so make bom-docs fails",
 				"extract container images from components/op/manifests/bad.yaml"}},
 		{name: "charts-only file of a component with no registry entry",
 			files: map[string]string{"components/op/images.yaml": "component: op\ncharts:\n" +
@@ -1149,7 +1147,7 @@ func TestComponentProblems(t *testing.T) {
 				"components/op/manifests/operator.yaml":   deployment("example.com/op/operator:v1"),
 				"components/op/manifests/unselected.yaml": deployment("example.com/op/helper:v1"),
 			},
-			want: []string{mirrorProblem, "entry for operator image example.com/op/helper:v1 matches only manifests in " +
+			want: []string{"entry for operator image example.com/op/helper:v1 matches only manifests in " +
 				"components/op/manifests that neither the registry nor a leaf recipe deploys"}},
 		{name: "leaf manifest outside the component's manifests directory", c: registered,
 			files: map[string]string{
@@ -1159,7 +1157,7 @@ func TestComponentProblems(t *testing.T) {
 			leaves: []recipe.ResolvedLeaf{{Entry: recipe.CatalogEntry{Name: "l"}, Result: &recipe.RecipeResult{
 				ComponentRefs: []recipe.ComponentRef{{Name: "op", Type: recipe.ComponentTypeHelm,
 					ManifestFiles: []string{"components/shared/manifests/operator.yaml"}}}}}},
-			want: []string{mirrorProblem, `component "op": [INVALID_REQUEST] leaf recipe l deploys manifest ` +
+			want: []string{`component "op": [INVALID_REQUEST] leaf recipe l deploys manifest ` +
 				"components/shared/manifests/operator.yaml of component \"op\", which is not a .yaml or .yml file " +
 				"under components/op/manifests/"}},
 		{name: "invalid image descriptor in the surveyed manifests", c: registered, cfg: deploys,
@@ -1168,7 +1166,7 @@ func TestComponentProblems(t *testing.T) {
 				"components/op/manifests/operator.yaml": deployment("example.com/op/operator:v1"),
 				"components/op/manifests/bad.yaml":      "kind: Pod\nspec:\n  image: {repository: \"\", tag: \"1.0\"}\n",
 			},
-			want: []string{mirrorProblem, `component "op": [INVALID_REQUEST] invalid structured image descriptor in ` +
+			want: []string{`component "op": [INVALID_REQUEST] invalid structured image descriptor in ` +
 				`component "op" manifest`}},
 		{name: "leaf manifest deployment of an undeclared operator tag",
 			files: map[string]string{
@@ -1178,7 +1176,7 @@ func TestComponentProblems(t *testing.T) {
 			leaves: []recipe.ResolvedLeaf{{Entry: recipe.CatalogEntry{Name: "l"}, Result: &recipe.RecipeResult{
 				ComponentRefs: []recipe.ComponentRef{{Name: "op", Type: recipe.ComponentTypeHelm, Namespace: "op-system",
 					ManifestFiles: []string{"components/op/manifests/leaf.yaml"}}}}}},
-			want: []string{mirrorProblem, "but no recipes/registry.yaml entry, and make bom-docs surveys only registry components",
+			want: []string{"but no recipes/registry.yaml entry, and make bom-docs surveys only registry components",
 				`manifests of leaf recipe l: [INVALID_REQUEST] declared images of component ` +
 					`"op": no entry for operator image example.com/op/operator:v2`,
 				"entry for operator image example.com/op/operator:v1, which no manifest"}},

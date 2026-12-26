@@ -4131,7 +4131,11 @@ follows `--set`. A template that does not resolve lists its image at the referen
 names with a warning. A deployed chart
 version with no entry omits that component's declared images with a warning, unless
 no entry in the file lists `launched` images, since then no declared image is omitted.
-A malformed `images.yaml`, or one with `manifests` entries or an `enabledBy` that
+For a component with no chart or Kustomize source whose `images.yaml` has `manifests`
+entries, the list includes the container images its manifests run, rendered with the
+recipe's values and any `--set` override, and the `launched` images of each entry whose
+operator image is one of them. Manifests that no entry matches, or that do not render,
+fail the command. A malformed `images.yaml`, or one with an `enabledBy` that
 has a value, which `mirror list` does not read yet, fails the command (see
 [Declared Images](../contributor/component.md#declared-images)).
 
@@ -4155,7 +4159,7 @@ aicr mirror list [flags]
 | `--profile` | | string | | Profile selection in exact `name=value` form when resolving from criteria. Cannot be combined with `--recipe`. |
 | `--inherit-from` | | string | | Prior recipe file, or bundle directory, whose component namespace, chart, source, path, manifest files and pre-manifest files the resolved recipe keeps instead of re-deriving them from the registry; a bundle directory also supplies its object names. When both artifacts state a deployment type and they differ, such as a Helm to Kustomize change, only the namespace is kept for that component and `aicr upgrade-check` reports the type move. Applies to criteria-based resolution only, and cannot be combined with `--recipe`, because that file already records the identity it resolved to. See [Upgrading a Deployed Stack](upgrading.md#pinning-the-namespaces-you-already-deployed-into). |
 | `--inherit` | | string | `all` | Select what to keep from `--inherit-from`: `all` preserves full component identity; `namespace` preserves only namespaces and rebinds health checks, leaving chart, source, path, manifest sets and object names as newly resolved. Requires `--inherit-from`; cannot be combined with `--recipe`. |
-| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. Otherwise an override changes a declared image only through the image's `template`. |
+| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. For a component with no chart or Kustomize source, an override that changes the operator image its manifests run also changes which entry's images are listed. Otherwise an override changes a declared image only through the image's `template`. |
 | `--data` | | string | | External data directory to overlay on embedded data. Overlay-provided component values, manifests and `images.yaml` files feed image discovery (see [External Data](#external-data-directory)). |
 | `--external-only` | | bool | false | Use only `--data`, without embedded catalog merging or fallback |
 | `--with` | | string[] | | Compose catalogs by graph union. Repeat the flag to add a catalog; each value is taken whole, commas included. Each is `nvidia` or a catalog directory declaring `metadata.name`, and exactly one composed catalog supplies `overlays/base.yaml` (see [Composing catalogs](../integrator/data-extension.md#composing-catalogs)). Not with `--external-only` |

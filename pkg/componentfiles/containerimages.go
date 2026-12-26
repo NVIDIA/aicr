@@ -48,11 +48,10 @@ import (
 // component key under .Values set to an empty map when input has no values.
 //
 // It returns an ErrCodeInvalidRequest error when:
-//   - a file uses what templateRead looks for, which Flux can render
-//     differently;
+//   - a file calls a named template or printf, or reads data Flux renders differently;
 //   - a file does not render or decode, or its render still holds a template
 //     directive, which the local-format deployers render again at install;
-//   - a file's render mentions helm.sh/hook, as hookMention reports;
+//   - a file's render mentions helm.sh/hook;
 //   - primary or pre is non-empty and input's values do not read as JSON, as
 //     helm-controller reads them;
 //   - primary or pre is non-empty and input names no namespace, since Flux then

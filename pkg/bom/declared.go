@@ -578,6 +578,21 @@ func (d *DeclaredImages) GatedImage() (image string, ok bool) {
 	return "", false
 }
 
+// TemplatedManifestImage returns the first launched image of a manifests
+// entry that has a template, taking entries in file order, and the operator
+// image of its entry. ok is false when none has one. A template resolves only
+// against a chart render, so nothing resolves one on a manifests entry.
+func (d *DeclaredImages) TemplatedManifestImage() (image, operatorImage string, ok bool) {
+	for _, m := range d.Manifests {
+		for _, i := range m.Launched {
+			if i.Template != "" {
+				return i.Image, m.OperatorImage, true
+			}
+		}
+	}
+	return "", "", false
+}
+
 // imageRepository returns the normalized repository of ref, so references that
 // differ only in tag, digest, letter case or Docker Hub spelling compare equal.
 // A reference that does not parse, such as one with a malformed digest or an

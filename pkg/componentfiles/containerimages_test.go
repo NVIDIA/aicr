@@ -45,7 +45,7 @@ func TestContainerImages(t *testing.T) {
 	tests := []struct {
 		name    string
 		file    string         // content of file
-		role    string         // "primary" or "pre" deploys file beside operator, "" renders file alone with no Flux check
+		role    string         // "primary" file alone, "partial" file alone as _m.yaml, "pre" file beside operator, "" file alone with no Flux check
 		values  map[string]any // the input's values, an empty map when nil
 		want    []string
 		wantMsg string // substring of the ErrCodeInvalidRequest error, none when empty

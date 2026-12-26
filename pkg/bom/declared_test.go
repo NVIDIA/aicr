@@ -588,6 +588,39 @@ manifests:
         source: HELPER_INIT_IMAGE env
 `
 
+func TestDeclaredImagesTemplatedManifestImage(t *testing.T) {
+	helperTemplate := strings.Replace(declaredManifests, "        source: HELPER_INIT_IMAGE env",
+		"        template: '{{env \"HELPER_INIT_IMAGE\"}}'\n        source: HELPER_INIT_IMAGE env", 1)
+	tests := []struct {
+		name         string
+		file         string
+		wantImage    string
+		wantOperator string
+		wantOK       bool
+	}{
+		{name: "no template", file: declaredManifests},
+		{name: "template on a charts entry", file: `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", template: "{{env \"A\"}}", source: s}]}
+`},
+		{name: "template on a later manifests entry", file: helperTemplate, wantImage: "example.com/c/helper-init:v1",
+			wantOperator: "example.com/c/helper:v1", wantOK: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d, err := ParseDeclaredImages("c", []byte(tt.file))
+			if err != nil {
+				t.Fatalf("ParseDeclaredImages() error = %v", err)
+			}
+			image, operator, ok := d.TemplatedManifestImage()
+			if image != tt.wantImage || operator != tt.wantOperator || ok != tt.wantOK {
+				t.Errorf("TemplatedManifestImage() = %q, %q, %v, want %q, %q, %v",
+					image, operator, ok, tt.wantImage, tt.wantOperator, tt.wantOK)
+			}
+		})
+	}
+}
+
 func TestDeclaredImagesManifestsFor(t *testing.T) {
 	d, err := ParseDeclaredImages("c", []byte(declaredManifests))
 	if err != nil {

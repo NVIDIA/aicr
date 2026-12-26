@@ -90,9 +90,15 @@ reads. A template that does not resolve, including when the chart does not
 render, lists its image at the reference the file names with a warning. When
 the deployed chart version has no entry, the component's
 declared images are omitted with a warning, unless no entry in the file lists
-`launched` images, since then no declared image is omitted. A malformed `images.yaml`, or
-one with `manifests` entries or an `enabledBy` that has a value, which
-`mirror list` does not read yet, fails the command. See
+`launched` images, since then no declared image is omitted. A component with
+no chart or Kustomize source keys its `manifests` entries on its operator image
+instead. `mirror list` renders its manifests with the recipe's values and any
+`--set` override, lists the container images they run, and adds the
+`launched` images of each entry whose operator image is one of them. Manifests
+that no entry matches, or that do not render, fail the command, so an override
+that points the operator image at another registry fails it too. A malformed
+`images.yaml`, or one with an `enabledBy` that has a value, which `mirror list`
+does not read yet, fails the command too. See
 [Declared Images](../contributor/component.md#declared-images).
 
 **Enforcing signatures on the mirror:** to admit only images you have signed,
@@ -331,7 +337,9 @@ name matches either the component name in the recipe or its `valueOverrideKeys`
 alias from the registry (e.g., `gpuoperator` for `gpu-operator`).
 
 `--set <component>:enabled=false` drops the component and every image its
-`images.yaml` declares. Apart from that, an override changes a declared image
+`images.yaml` declares. For a component with no chart or Kustomize source, an
+override that changes the operator image its manifests run also changes which
+entry's images are listed. Apart from that, an override changes a declared image
 only when the image's entry in `images.yaml` has a `template`. An image with a
 template is listed at the reference the
 template resolves to in the chart render, so it follows an override that
@@ -377,7 +385,8 @@ generate the deployment-specific manifest for a specific deployment.
 > `--external-only` directory that does not provide one, declares nothing and
 > gives no warning. Invalid members in a recognized mapping-valued `image` or
 > `scalingPodImage` descriptor, a malformed `images.yaml`, an `images.yaml`
-> with `manifests` entries or an `enabledBy` that has a value, and an
+> with an `enabledBy` that has a value, `manifests` entries the manifests do
+> not match or manifests that do not render, and an
 > `images.yaml` read that times out or is canceled, are the exception:
 > `mirror list` exits
 > nonzero

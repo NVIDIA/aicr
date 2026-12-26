@@ -956,11 +956,9 @@ charts:
   surveys, and the component needs a registry entry, since `make bom-docs`
   surveys only registry components. A template resolves only against a chart
   render, so neither checks one on a `manifests` entry, and both reject one.
-  `aicr mirror list` does not read `manifests` entries yet and fails on a
-  file that has them, so `TestDeclaredImagesAnchored` reports such a file
-  too. Reading them there follows in
-  [#3659](https://github.com/NVIDIA/aicr/issues/3659). Under the `flux`
-  deployer, `aicr bundle` rejects `--dynamic` on a component whose file has
+  `aicr mirror list` chooses the entries the same way for the deployment a
+  recipe gives, as described below. Under the `flux` deployer,
+  `aicr bundle` rejects `--dynamic` on a component whose file has
   `manifests` entries, because Flux fills the value in on the cluster, where
   it could change the operator image that chooses the entries. To decide, it
   reads the file of every manifest-only component with a `--dynamic` path,
@@ -1184,9 +1182,27 @@ other images, when:
   Helm chart.
 - the file cannot be read.
 
-A file that is invalid, as described above, a file with `manifests`
-entries, and a read that times out or is canceled fail the command. A
-component with no `images.yaml` adds nothing.
+For a component with no Helm chart or Kustomize source, `mirror list` adds
+the `launched` images of each `manifests` entry whose `operatorImage` is the
+image of a container its manifests run. It renders the `manifestFiles` and
+`preManifestFiles` the recipe deploys with the recipe's values for the
+component and any `--set` override, through the `pkg/componentfiles` code
+`make bom-docs` and `TestDeclaredImagesAnchored` call, so an override that
+changes the operator's image changes the entries it lists. It lists the
+rendered container images too, since the scan of the files as written does
+not see an image a value supplies. Manifests that run no container run no
+operator, so they add no `launched` image. The command fails, naming the
+component, when no entry matches or a container image is another tag or
+digest of a declared operator, when a manifest cannot be read, does not
+render or does not decode, when a manifest uses a form the template rule
+above refuses, renders a template directive or mentions `helm.sh/hook`,
+when the deployment names no namespace, and when Flux would render other
+container images.
+
+A file that is invalid, as described above, a `manifests` entry with a
+`template`, a file with `manifests` entries on a component that deploys a
+Helm chart or Kustomize source, and a read that times out or is canceled
+fail the command. A component with no `images.yaml` adds nothing.
 
 ## Boundary: Components Are Metadata
 

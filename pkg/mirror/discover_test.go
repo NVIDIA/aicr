@@ -991,7 +991,7 @@ func (p *inMemoryDataProvider) Source(path string) string { return "inmem:" + pa
 // TestDiscover_HonorsRecipeBoundDataProviderForManifests pins the invariant
 // that DiscoverComponent reads ManifestFiles through the recipe-bound
 // DataProvider. Without the binding, mirror would silently fall back to the
-// package-global embedded provider — making `aicr mirror --data <dir>`
+// package-global embedded provider, making `aicr mirror --data <dir>`
 // inconsistent with `aicr bundle --data <dir>` for overlay-shadowed manifests.
 func TestDiscover_HonorsRecipeBoundDataProviderForManifests(t *testing.T) {
 	const manifestPath = "components/network-operator/manifests/overlay-only.yaml"
@@ -1149,11 +1149,6 @@ spec:
 		t.Errorf("manifest reads = %d, want 1", readCount)
 	}
 }
-
-// TestDiscover_NilDataProviderFallsBackToEmbedded confirms the back-compat
-// path. When a RecipeResult has no bound provider, DiscoverComponent must
-// still resolve manifest paths via the package-global embedded provider
-// (recipe.GetManifestContentWithContext treats a nil dp as embedded fallback).
 
 func TestDiscover_OverrideAliasRegistryFailureIsFatal(t *testing.T) {
 	dp := &inMemoryDataProvider{files: map[string][]byte{
