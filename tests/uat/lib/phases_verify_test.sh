@@ -11,6 +11,7 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
+# limitations under the License.
 # Tests for how phase_verify (tests/uat/lib/phases.sh) pins the evidence signer:
 # a first-party EvidenceTrustPolicy when the binary has `--policy`, the
 # equivalent --expected-* flags on an older release binary. The stub aicr keeps
