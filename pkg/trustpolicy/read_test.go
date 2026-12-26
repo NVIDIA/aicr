@@ -131,6 +131,8 @@ func TestReadAccepts(t *testing.T) {
 		{"design example JSON", exampleJSON, dir, 4, 2},
 		{"absolute publicKey ignores baseDir",
 			signerPolicy("{class: partner, key: {publicKey: " + absKey + "}}"), t.TempDir(), 1, 0},
+		{"anchored alternation",
+			signerPolicy("{class: partner, keyless: {issuer: i, identity: '^(?:https://x/a|https://x/b)$'}}"), "", 1, -1},
 		{"defaults filled",
 			signerPolicy("{class: community, key: {publicKey: keys/partner.pub}}"), dir, 1, 0},
 	}
@@ -147,10 +149,22 @@ func TestReadAccepts(t *testing.T) {
 			if ev.TransparencyLog != TransparencyLogRequired || ev.LegacyEvidence != LegacyEvidenceAccept {
 				t.Errorf("effective values = %q, %q", ev.TransparencyLog, ev.LegacyEvidence)
 			}
-			if ev.Signers[tt.keyAt].Key.Parsed() == nil {
+			if tt.keyAt >= 0 && ev.Signers[tt.keyAt].Key.Parsed() == nil {
 				t.Error("Parsed() = nil")
 			}
 		})
+	}
+}
+
+// A firstParty rule is expanded to a keyless identity, so the expansion must
+// meet the rule a written identity does.
+func TestFirstPartyIdentityIsAnchored(t *testing.T) {
+	rule, err := FirstParty([]string{"uat-aws", "uat-gcp"}, []string{"main", "release/*"})
+	if err != nil {
+		t.Fatalf("FirstParty() error = %v", err)
+	}
+	if err := rule.check("keyless"); err != nil {
+		t.Errorf("check(%q) = %v", rule.Identity, err)
 	}
 }
 
@@ -231,6 +245,10 @@ func TestReadRejects(t *testing.T) {
 		{"identity missing ^", keyless("i", "a$"), signer + ".keyless.identity"},
 		{"identity missing $", keyless("i", "^a"), signer + ".keyless.identity"},
 		{"identity not compiling", keyless("i", "^($"), signer + ".keyless.identity"},
+		{"identity top-level alternation", keyless("i", "^good$|evil$"), signer + ".keyless.identity"},
+		{"identity anchored per alternative", keyless("i", "^a$|^b$"), signer + ".keyless.identity"},
+		{"identity escaped end", keyless("i", `^https://x/a\$`), signer + ".keyless.identity"},
+		{"identity multi-line anchors", keyless("i", "(?m)^https://x/a$"), signer + ".keyless.identity"},
 		{"key path empty", key(""), signer + ".key.publicKey"},
 		{"key missing", key("absent.pub"), signer + ".key.publicKey"},
 		{"key not PEM", key("junk.pub"), signer + ".key.publicKey"},

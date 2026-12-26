@@ -17,7 +17,7 @@ package trustpolicy
 import (
 	stderrors "errors"
 	"fmt"
-	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 
@@ -179,13 +179,24 @@ func (k *KeylessRule) check(path string) error {
 	if k.Issuer == "" {
 		return refuse(path+".issuer", "is required")
 	}
-	if !strings.HasPrefix(k.Identity, "^") || !strings.HasSuffix(k.Identity, "$") {
-		return refuse(path+".identity", `%q must be anchored with "^" and "$"`, k.Identity)
-	}
-	if _, err := regexp.Compile(k.Identity); err != nil {
+	// syntax.Perl is what regexp.Compile, and so sigstore-go, parses with.
+	re, err := syntax.Parse(k.Identity, syntax.Perl)
+	if err != nil {
 		return refuse(path+".identity", "does not compile: %v", err)
 	}
+	if !anchored(re) {
+		return refuse(path+".identity",
+			`%q must be anchored as a whole, such as "^(?:a|b)$" rather than "^a$|^b$"`, k.Identity)
+	}
 	return nil
+}
+
+// anchored reports whether every match of re spans the whole input. It reads
+// the parse tree because a leading "^" and trailing "$" do not show that: "$"
+// may be escaped, and each may bind to only one side of an alternation.
+func anchored(re *syntax.Regexp) bool {
+	return re.Op == syntax.OpConcat && len(re.Sub) >= 2 &&
+		re.Sub[0].Op == syntax.OpBeginText && re.Sub[len(re.Sub)-1].Op == syntax.OpEndText
 }
 
 // applyDefaults writes the effective value of every optional setting.
