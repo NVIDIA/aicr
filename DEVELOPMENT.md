@@ -217,6 +217,92 @@ access, and a passing local qualification does not replace those CI/UAT lanes.
 
 This table is a summary — run `make tools-check` for the full pinned set.
 
+### Windows Setup
+
+The repository's setup and qualification path is Linux-oriented: `make`, Bash,
+`tools/setup-tools`, and several test and cluster tools expect an Ubuntu-style
+environment. The recommended Windows workflow is WSL 2:
+
+1. Install WSL 2 and Ubuntu:
+
+   ```powershell
+   wsl --install -d Ubuntu
+   ```
+
+2. Inside Ubuntu, install Go and `make` from [Required Tools](#required-tools)
+   and the packages in [Linux-Specific Setup](#linux-specific-setup). A new
+   distribution has neither, and tools installed on the Windows host do not
+   count.
+3. Clone the repository inside WSL, for example under `~/src/aicr`, rather than
+   under `C:\`.
+4. Enter the clone and run the normal Linux setup:
+
+   ```bash
+   make tools-setup
+   make tools-check
+   make test
+   make qualify
+   ```
+
+Docker Desktop should use the WSL 2 backend and expose Docker to the Ubuntu
+distribution. Native Windows Docker Desktop does not make Bash and Make-based
+project scripts directly equivalent to Linux.
+
+An alternative is VS Code Dev Containers. Open the WSL clone in VS Code and
+select **Dev Containers: Reopen in Container**. Do not use a clone made by Git
+for Windows: its default `core.autocrlf=true` checks the shell scripts out with
+CRLF line endings, and the container setup fails on them. This uses the existing
+[.devcontainer/devcontainer.json](.devcontainer/devcontainer.json), installs
+the pinned toolchain, and exposes Docker-in-Docker to the development container.
+
+For a native PowerShell prerequisite report, run this from the repository root.
+Windows blocks scripts by default, so the command sets the execution policy for
+this one process:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\check-tools.ps1
+```
+
+The check compares Go, yq, golangci-lint, kind, kubectl, and Helm with the
+repository's pins, using the same version rules as `make tools-check` for all
+but yq. It compares yq's exact version, while `make tools-check` only requires
+yq to run. It also reports whether Git, Make, and Docker are available. It fails
+when yq is missing, when a pin cannot be read, or when an installed Helm is not
+the pinned version. Every other missing or mismatched tool is only reported, so
+a host with Git, Go, yq, and Docker Desktop passes. It is a diagnostic, not a
+replacement for `tools/setup-tools`.
+
+To install the prerequisites with winget:
+
+```powershell
+# Installs Git, the pinned Go and yq, and Docker Desktop, then runs the check
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\setup-windows.ps1 -Install
+
+# Diagnose only
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\setup-windows.ps1
+```
+
+The check and the scripts' Pester tests also have Make targets. They need GNU
+Make, which `-Install` does not add:
+
+```powershell
+winget install --exact --id ezwinports.make
+```
+
+Then, in a new terminal:
+
+```powershell
+make tools-check-windows
+make test-windows-tools
+```
+
+Make prints a few `The system cannot find the path specified` lines first,
+because the Makefile also runs Linux commands. They do not affect these targets.
+
+Run `make test`, `make lint`, `make build`, and `make qualify` in WSL 2 or the
+Dev Container. A passing native PowerShell check does not establish that these
+Linux Make targets are available on the Windows host.
+
 ### Linux-Specific Setup
 
 On Ubuntu 24.04+ and other systems using PEP 668, system-wide pip installs are blocked. Use `pipx` for yamllint:
@@ -738,6 +824,8 @@ Verify a bundle with `aicr verify <dir>`. Update the trusted root cache with
 | Target | Description |
 |--------|-------------|
 | `make tools-check` | Check tools and compare versions |
+| `make tools-check-windows` | Check the native Windows prerequisites (run on Windows) |
+| `make test-windows-tools` | Run the Pester tests for the Windows setup scripts (run on Windows) |
 | `make tools-setup` | Install all development tools (first-time) |
 | `make tools-update` | Upgrade existing tools to the pinned versions |
 
