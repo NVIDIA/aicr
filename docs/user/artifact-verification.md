@@ -450,13 +450,14 @@ spec:
             kms: awskms:///arn:aws:kms:us-east-1:111122223333:key/example
         transparencyLog: required
         registries:
-          evidence: [ghcr.io/example/]
+          evidence: [ghcr.io/nvidia/, ghcr.io/example/]
           validatorImages: [ghcr.io/nvidia/aicr-validators/]
         legacyEvidence: accept
 ```
 
-The file must be a single document of at most 1 MiB, and unknown fields are
-refused. A load error is `INVALID_REQUEST` and names the field, such as
+The file must be a single document of at most 1 MiB. Unknown fields, repeated
+keys and keys spelled in another case (`Kind` for `kind`) are refused, in JSON
+as in YAML. A load error is `INVALID_REQUEST` and names the field, such as
 `spec.catalogs[0].evidence.signers[1].class`.
 
 | Field | Rule |
@@ -466,7 +467,7 @@ refused. A load error is `INVALID_REQUEST` and names the field, such as
 | `match` | Only `{name: nvidia, source: embedded}`. The `digest` and `signer` match fields are refused until catalog rules arrive with [#4607](https://github.com/NVIDIA/aicr/issues/4607). |
 | `evidence.signers` | At least one signer. Each sets exactly one of `keyless`, `key`, `kms` or `firstParty`, and a `class` of `first-party`, `partner` or `community`. |
 | `keyless` | `issuer` is matched exactly. `identity` is a regular expression anchored as a whole (`^…$`): write alternatives as `^(?:a\|b)$`, not `^a$\|^b$`. |
-| `key.publicKey` | Path to a PEM public key, relative to the policy file's directory unless absolute. Read when the policy loads. |
+| `key.publicKey` | Path to a PEM public key, relative to the policy file's directory unless absolute. Read when the policy loads, which refuses a key that cannot verify signatures, such as X25519. |
 | `kms` | An `awskms://`, `gcpkms://`, `azurekms://` or `hashivault://` URI. Not resolved when the policy loads. |
 | `firstParty` | Requires `class: first-party`. `workflows` are NVIDIA/aicr workflow names matching `^[a-z0-9]+(-[a-z0-9]+)*$` (`uat-aws` means `.github/workflows/uat-aws.yaml`), with the GitHub Actions issuer. `branches` are literal names or a prefix ending in `*` (`release/*`); `*` alone admits any branch. No `refs/` prefix and no other wildcards. |
 | `transparencyLog` | `required` (default) or `ignore`, per catalog rule. `ignore` is refused when the rule has a `keyless` or `firstParty` signer. |
