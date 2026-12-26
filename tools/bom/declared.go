@@ -16,8 +16,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	stderrors "errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -31,6 +33,7 @@ import (
 
 	"aicr.run/pkg/bom"
 	"aicr.run/pkg/bundler/deployer"
+	pkgcomponent "aicr.run/pkg/component"
 	"aicr.run/pkg/componentfiles"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/helm"
@@ -52,10 +55,12 @@ var declaredRequiredComponents = sets.New(bom.LaunchingComponents()...)
 //   - an ErrCodeNotFound error when c is in declaredRequiredComponents and has
 //     no images.yaml;
 //   - an ErrCodeInvalidRequest error when the file is invalid, belongs to a
-//     Kustomize component, has an image with enabledBy or a template on a
-//     manifests entry, or has no entry or several entries that apply;
+//     Kustomize component, has a rendered image with enabledBy or a template
+//     on a manifests entry, or has no entry or several entries that apply;
+//   - an ErrCodeInvalidRequest error when c's values.yaml sets the enabledBy
+//     of a returned image to a value bom.GateOn refuses;
 //   - an ErrCodeInternal error when the recipes directory cannot be opened;
-//   - the errors of manifestImages.
+//   - the errors of loadBaseValues and manifestImages.
 func readDeclaredImages(repoRoot string, c component, version string,
 	manifestImages func() ([]string, error)) ([]bom.DeclaredImage, error) {
 
@@ -72,7 +77,7 @@ func readDeclaredImages(repoRoot string, c component, version string,
 	if c.kind() == kindKustomize {
 		return d.LaunchedFor(bom.DeployedComponent{Type: kindKustomize})
 	}
-	if err = declaredEnabledBy(c.Name, d); err != nil {
+	if err = renderedEnabledBy(c.Name, d); err != nil {
 		return nil, err
 	}
 	if err = manifestTemplate(c.Name, d); err != nil {
@@ -84,41 +89,180 @@ func readDeclaredImages(repoRoot string, c component, version string,
 			return nil, err
 		}
 	}
-	return d.LaunchedFor(bom.DeployedComponent{
+	launched, err := d.LaunchedFor(bom.DeployedComponent{
 		Type:           c.kind(),
 		Repository:     c.Helm.DefaultRepository,
 		Chart:          c.effectiveChart(),
 		Version:        version,
 		ManifestImages: images,
 	})
+	if err != nil {
+		return nil, err
+	}
+	if err = checkGates(repoRoot, c, launched); err != nil {
+		return nil, err
+	}
+	return launched, nil
+}
+
+// checkGates returns an ErrCodeInvalidRequest error naming the first image in
+// launched whose enabledBy bom.GateOn cannot read from c's values.yaml, such
+// as one the values set to a value that is not a bool. When an image in
+// launched has enabledBy, it also returns the errors of loadBaseValues.
+func checkGates(repoRoot string, c component, launched []bom.DeclaredImage) error {
+	var (
+		values map[string]any
+		loaded bool
+	)
+	for _, i := range launched {
+		if i.EnabledBy == nil {
+			continue
+		}
+		if !loaded {
+			var err error
+			if values, err = loadBaseValues(repoRoot, c.Name); err != nil {
+				return err
+			}
+			loaded = true
+		}
+		// The BOM lists the image and checks its template with the gate on
+		// whatever the values hold, so only a value GateOn refuses matters.
+		if _, err := bom.GateOn(i.EnabledBy, values); err != nil {
+			return errors.WrapWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"component %q: the enabledBy of launched image %s in recipes/components/%s/%s cannot be read "+
+					"from recipes/%s", c.Name, i.Image, c.Name, bom.DeclaredImagesFile, recipe.BaseValuesFile(c.Name)),
+				err, map[string]any{componentContextKey: c.Name})
+		}
+	}
+	return nil
+}
+
+// renderedEnabledBy returns an ErrCodeInvalidRequest error naming the first
+// rendered image of a charts entry in d, the images.yaml of the named
+// component, that has enabledBy, taking entries in file order, and nil when
+// none has.
+func renderedEnabledBy(name string, d *bom.DeclaredImages) error {
+	for _, c := range d.Charts {
+		for _, i := range c.Rendered {
+			if i.EnabledBy != nil {
+				return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+					"component %q gates rendered image %s with enabledBy in recipes/components/%s/%s, which the "+
+						"rendered pin check of make bom-docs does not read yet", name, i.Image, name,
+					bom.DeclaredImagesFile), map[string]any{componentContextKey: name})
+			}
+		}
+	}
+	return nil
 }
 
 // verifyTemplates checks that each image in declared with a template resolves
 // to its image in chartRender plus manifests, the contents of c's manifests
 // keyed by path, each rendered with c's values.yaml as the local-format
-// deployers render it. It returns an ErrCodeInvalidRequest error naming every manifest that
-// does not render. When they all render, the error carries the decode error
-// of a render that is not YAML, or names every image that does not resolve to
-// its image or that reads a value from a manifest. It also returns the errors
-// of loadBaseValues.
-func verifyTemplates(repoRoot string, c component, declared []bom.DeclaredImage, chartRender []byte,
-	manifests map[string][]byte) error {
+// deployers render it. An image with enabledBy resolves instead against the
+// chart r renders and the manifests, each with c's values.yaml and that gate
+// on. It returns the error checkTemplates returns for the first gate whose
+// images fail, taking images with no gate first and then gates in sorted
+// order. It returns an ErrCodeInvalidRequest error naming the gate and its
+// images when the chart does not render with the gate on, and an error when
+// ctx ends or a render times out or is canceled. It also returns the errors of
+// loadBaseValues and pkgcomponent.ApplyTypedOverrides.
+func verifyTemplates(ctx context.Context, repoRoot string, c component, r helm.Renderer,
+	declared []bom.DeclaredImage, chartRender []byte, manifests map[string][]byte) error {
 
-	var templated []bom.DeclaredImage
+	byGate := map[string][]bom.DeclaredImage{}
 	for _, d := range declared {
-		if d.Template != "" {
-			templated = append(templated, d)
+		if d.Template == "" {
+			continue
+		}
+		gate := ""
+		if d.EnabledBy != nil {
+			gate = *d.EnabledBy
+		}
+		byGate[gate] = append(byGate[gate], d)
+	}
+	for _, gate := range slices.Sorted(maps.Keys(byGate)) {
+		templated := byGate[gate]
+		on := bom.GateValues(templated[0].EnabledBy)
+		render := chartRender
+		if gate != "" {
+			var err error
+			if render, err = gatedRender(ctx, repoRoot, c, r, on, gate, templated); err != nil {
+				return err
+			}
+		}
+		if err := checkTemplates(repoRoot, c, templated, render, manifests, on, gate); err != nil {
+			return err
 		}
 	}
-	if len(templated) == 0 {
-		return nil
+	return nil
+}
+
+// gatedRender returns the chart r renders for c with on, the dotted paths that
+// turn gate on, over c's values.yaml. It returns an ErrCodeInvalidRequest
+// error naming gate and templated, the images it turns on, when the chart does
+// not render that way, and an ErrCodeTimeout or ErrCodeCanceled error naming
+// c and gate when ctx ends or the render times out or is canceled. It also
+// returns the errors of pkgcomponent.ApplyTypedOverrides.
+func gatedRender(ctx context.Context, repoRoot string, c component, r helm.Renderer, on map[string]any,
+	gate string, templated []bom.DeclaredImage) ([]byte, error) {
+
+	values := map[string]any{}
+	if err := pkgcomponent.ApplyTypedOverrides(values, on); err != nil {
+		return nil, err
 	}
+	in, warnings := helmChartInput(repoRoot, c, values)
+	out, err := r.Render(ctx, in)
+	msg := fmt.Sprintf("component %q: render with %s on", c.Name, gate)
+	switch {
+	case ctx.Err() != nil:
+		return nil, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, msg)
+	case stderrors.Is(err, errors.New(errors.ErrCodeTimeout, "")):
+		return nil, errors.WrapWithContext(errors.ErrCodeTimeout, msg, err, map[string]any{componentContextKey: c.Name})
+	case stderrors.Is(err, errors.New(errors.ErrCodeCanceled, "")):
+		return nil, errors.WrapWithContext(errors.ErrCodeCanceled, msg, err, map[string]any{componentContextKey: c.Name})
+	case err != nil:
+		warnings = append(warnings, err.Error())
+	}
+	if len(warnings) == 0 {
+		return out, nil
+	}
+	images := make([]string, 0, len(templated))
+	for _, d := range templated {
+		images = append(images, d.Image)
+	}
+	return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+		"component %q: chart version %s does not render with %s on, the enabledBy of %s in recipes/components/%s/%s: %s",
+		c.Name, c.Helm.DefaultVersion, gate, strings.Join(images, ", "), c.Name, bom.DeclaredImagesFile,
+		strings.Join(warnings, "; ")), map[string]any{componentContextKey: c.Name})
+}
+
+// checkTemplates checks that each image in templated resolves to its image in
+// chartRender plus manifests, the contents of c's manifests keyed by path, each
+// rendered with c's values.yaml and on, the dotted paths that turn gate on, as
+// the local-format deployers render it. gate and on are empty for images with
+// no enabledBy. It returns an ErrCodeInvalidRequest error naming every manifest
+// that does not render. When they all render, the error carries the decode
+// error of a render that is not YAML, or names every image that does not
+// resolve to its image or that reads a value from a manifest. It also returns
+// the errors of loadBaseValues and pkgcomponent.ApplyTypedOverrides.
+func checkTemplates(repoRoot string, c component, templated []bom.DeclaredImage, chartRender []byte,
+	manifests map[string][]byte, on map[string]any, gate string) error {
+
 	renders := [][]byte{chartRender}
 	var problems []string
 	if len(manifests) > 0 {
 		input, err := manifestRenderInput(repoRoot, c)
 		if err != nil {
 			return err
+		}
+		if len(on) > 0 {
+			// A values.yaml that is a null document loads as a nil map.
+			if input.Values == nil {
+				input.Values = map[string]any{}
+			}
+			if err = pkgcomponent.ApplyTypedOverrides(input.Values, on); err != nil {
+				return err
+			}
 		}
 		for _, p := range slices.Sorted(maps.Keys(manifests)) {
 			out, renderErr := manifest.Render(manifests[p], input)
@@ -145,11 +289,15 @@ func verifyTemplates(repoRoot string, c component, declared []bom.DeclaredImage,
 			}
 		}
 	}
+	version := "chart version " + c.Helm.DefaultVersion
+	if gate != "" {
+		version += " with " + gate + " on"
+	}
 	if len(problems) == 0 && len(manifests) > 0 {
 		if reads := manifestReads(templated, chartRender, renders[1:]); len(reads) > 0 {
 			return errors.NewWithContext(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("component %q: %s template depends on the component's manifests at chart version %s: %s",
-					c.Name, bom.DeclaredImagesFile, c.Helm.DefaultVersion, strings.Join(reads, "; ")),
+				fmt.Sprintf("component %q: %s template depends on the component's manifests at %s: %s",
+					c.Name, bom.DeclaredImagesFile, version, strings.Join(reads, "; ")),
 				map[string]any{componentContextKey: c.Name})
 		}
 	}
@@ -157,8 +305,8 @@ func verifyTemplates(repoRoot string, c component, declared []bom.DeclaredImage,
 		return nil
 	}
 	return errors.NewWithContext(errors.ErrCodeInvalidRequest,
-		fmt.Sprintf("component %q: %s template does not match the render of chart version %s: %s",
-			c.Name, bom.DeclaredImagesFile, c.Helm.DefaultVersion, strings.Join(problems, "; ")),
+		fmt.Sprintf("component %q: %s template does not match the render of %s: %s",
+			c.Name, bom.DeclaredImagesFile, version, strings.Join(problems, "; ")),
 		map[string]any{componentContextKey: c.Name})
 }
 
@@ -330,9 +478,12 @@ func dealiasNode(n *yaml.Node) *yaml.Node {
 }
 
 // loadBaseValues returns the named component's values.yaml under repoRoot, or
-// an empty map when it has none. It returns an ErrCodeInvalidRequest error
-// when the file does not parse, and an ErrCodeInternal error when the recipes
-// directory cannot be opened.
+// an empty map when it has none. A values.yaml that is a null document
+// returns a nil map. It returns an ErrCodeInvalidRequest error when the file
+// does not parse or holds more than one YAML document, and an ErrCodeInternal
+// error when the recipes directory cannot be opened. A file of more than one
+// document is refused because the recipe engine reads only the first and helm
+// merges them all.
 func loadBaseValues(repoRoot, name string) (map[string]any, error) {
 	root, err := os.OpenRoot(filepath.Join(repoRoot, "recipes"))
 	if err != nil {
@@ -348,7 +499,15 @@ func loadBaseValues(repoRoot, name string) (map[string]any, error) {
 		return nil, err
 	}
 	values := map[string]any{}
-	if err := yaml.Unmarshal(data, &values); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&values); err != nil && !stderrors.Is(err, io.EOF) {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "parse "+rel, err)
+	}
+	var trailing any
+	switch err := dec.Decode(&trailing); {
+	case err == nil:
+		return nil, errors.New(errors.ErrCodeInvalidRequest, rel+" holds more than one YAML document")
+	case !stderrors.Is(err, io.EOF):
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "parse "+rel, err)
 	}
 	return values, nil
@@ -405,20 +564,6 @@ func manifestRenderInput(repoRoot string, c component) (manifest.RenderInput, er
 		ChartVersion: deployer.NormalizeVersionWithDefault(helm.ChartVersion(c.Helm.DefaultRepository, c.Helm.DefaultVersion)),
 		Values:       values,
 	}, nil
-}
-
-// declaredEnabledBy returns the ErrCodeInvalidRequest error for d, the
-// images.yaml of the named component, when bom.DeclaredImages.GatedImage
-// finds an image with enabledBy, and nil otherwise.
-func declaredEnabledBy(name string, d *bom.DeclaredImages) error {
-	image, ok := d.GatedImage()
-	if !ok {
-		return nil
-	}
-	return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-		"component %q gates image %s with enabledBy in recipes/components/%s/%s, which neither make "+
-			"bom-docs nor TestDeclaredImagesAnchored reads yet", name, image, name, bom.DeclaredImagesFile),
-		map[string]any{componentContextKey: name})
 }
 
 // manifestContainerImages returns the container images of files, the contents

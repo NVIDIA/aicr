@@ -96,13 +96,26 @@ supply-chain dashboards without conversion.
   a component that Kubernetes does not decode, that still holds a template
   directive, or that mentions `helm.sh/hook`, an
   invalid file, a
-  template on a `manifests` entry, a file on a Kustomize component, or a
+  template on a `manifests` entry, a file on a Kustomize component, a
+  `rendered` image with `enabledBy`, which the rendered pin check does not
+  read yet, an `enabledBy` of a surveyed `launched` image that the
+  component's `values.yaml` does not parse, sets to a value that is not a
+  bool, or sets a value on the path to that is not a map, a `values.yaml`
+  read for an `enabledBy` or to render a component's manifests that holds
+  more than one YAML document, or a
   missing file for a component in
   `launchingComponents` in `pkg/bom/declared.go` fails the run in every
   mode. An entry of such a component that lists no `launched` images makes
   the file invalid. A template that does not resolve to its `image`, or that
   reads a value from one of the component's manifests, fails the run too, but
-  only without `-skip-helm` and when the chart renders with no warning. See
+  only without `-skip-helm` and when the chart renders with no warning. A
+  `launched` image with `enabledBy` is listed like any other. In that same
+  case, its template resolves against the chart and manifests rendered with
+  the chart value its `enabledBy` names set to `true` over `values.yaml`, one
+  render for each value, and a chart that does not render that way fails the
+  run. That render only resolves templates. An image that only it runs, such
+  as the workload of a subchart that `values.yaml` turns off, is not added to
+  the BOM. See
   [Declared Images](../../docs/contributor/component.md#declared-images).
 - When the entry also has a `rendered` list, each chart version that
   renders is checked against it, and rendered once more with a probe digest
