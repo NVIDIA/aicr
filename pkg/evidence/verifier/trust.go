@@ -17,7 +17,6 @@ package verifier
 import (
 	"cmp"
 
-	"aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/trustpolicy"
 )
 
@@ -64,21 +63,27 @@ func newTrustResult(opts VerifyOptions) *TrustResult {
 	return &TrustResult{Source: source, Catalog: trustAnyCatalog}
 }
 
-// recordSigner records how the verified signer was accepted. It records
-// nothing for a policy run.
-func (t *TrustResult) recordSigner(opts VerifyOptions, signer *SignerClaims) {
-	if t.Source == TrustSourcePolicy {
+// noSignerPinned reports whether opts accept a keyless signature from any
+// identity: no policy, no key and no keyless pins.
+func noSignerPinned(opts VerifyOptions) bool {
+	return opts.Policy == nil && opts.Key == "" && opts.ExpectedIssuer == "" && opts.ExpectedIdentityRegexp == ""
+}
+
+// recordSigner records the rule that accepted sig's signer and the class it
+// grants.
+func (t *TrustResult) recordSigner(opts VerifyOptions, sig *SignatureResult) {
+	if opts.Policy != nil {
+		t.Signer, t.Class = sig.SignerRule, string(sig.Class)
 		return
 	}
 	t.Class = string(trustpolicy.ClassCommunity)
 	switch {
-	case signer.Issuer == attestation.KeySignerIssuer:
-		t.Signer = "flags: key " + signer.Identity
-	case t.Source == TrustSourceFlags:
+	case opts.Key != "":
+		t.Signer = "flags: key " + sig.Signer.Identity
+	case noSignerPinned(opts):
+		t.Signer = trustAnyKeylessSigner
+	default:
 		t.Signer = "flags: keyless issuer " + cmp.Or(opts.ExpectedIssuer, "any issuer") +
 			", identity " + cmp.Or(opts.ExpectedIdentityRegexp, "any identity")
-	default:
-		t.Signer = trustAnyKeylessSigner
-		t.Warnings = append(t.Warnings, warnNoSignerPinned)
 	}
 }

@@ -15,6 +15,7 @@
 package verifier
 
 import (
+	bundleattest "aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/trustpolicy"
 	"aicr.run/pkg/validator/ctrf"
@@ -123,6 +124,10 @@ type VerifyOptions struct {
 	// ExitValidPhaseFailures. It changes no other verdict. The findings are
 	// reported either way.
 	StrictResults bool
+
+	// trustedRoot, when set, replaces the trust root TrustRoot or the
+	// public-good default would supply. Tests only.
+	trustedRoot bundleattest.TrustedRootSource
 }
 
 // SignerClaims records the verified signer: the OIDC identity and issuer

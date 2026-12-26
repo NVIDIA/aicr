@@ -36,6 +36,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/evidence/internal/boundedio"
+	"aicr.run/pkg/trustpolicy"
 )
 
 // ErrUnsignedBundle is returned by VerifySignature when no Sigstore
@@ -58,6 +59,12 @@ type SignatureResult struct {
 	// PredicateType is the predicateType recorded alongside Predicate in
 	// the verified DSSE payload.
 	PredicateType string
+
+	// SignerRule names the VerifyOptions.Policy signer rule that accepted
+	// Signer, such as "signers[0] first-party: uat-aws on any branch", and
+	// Class is the class it grants. Both are empty without a policy.
+	SignerRule string
+	Class      trustpolicy.Class
 }
 
 // signerPolicy is the resolved signer half of a VerifyOptions: the trust
@@ -102,6 +109,9 @@ func resolveSignerPolicy(ctx context.Context, opts VerifyOptions) (*signerPolicy
 			return nil, err
 		}
 		p.src = src
+	}
+	if opts.trustedRoot != nil {
+		p.src = opts.trustedRoot
 	}
 	if opts.IgnoreTLog {
 		p.tlog = bundleattest.NewNoTLogVerifyPolicy()
@@ -164,26 +174,40 @@ func (p *signerPolicy) identity(opts VerifyOptions) (bundleattest.VerificationId
 // For OCI inputs the subject digest in the signed Statement is locked
 // to the actual pulled artifact digest — a mismatch means someone
 // substituted the bundle and re-pointed at a different signature.
+//
+// Under opts.Policy the signer must match a signer rule of the catalog rule
+// the policy selects; a signer or bundle the policy refuses fails with an
+// error Verify classifies as CausePolicy.
 func VerifySignature(ctx context.Context, mat *MaterializedBundle, opts VerifyOptions) (*SignatureResult, error) {
 	if mat == nil || mat.BundleDir == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "materialized bundle is required")
 	}
-	policy, err := resolveSignerPolicy(ctx, opts)
+	sp, err := resolveSignerPolicy(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
-	return verifySignature(ctx, mat, opts, policy)
+	sig, _, err := verifySignature(ctx, mat, opts, sp)
+	return sig, err
 }
 
-func verifySignature(ctx context.Context, mat *MaterializedBundle, opts VerifyOptions, policy *signerPolicy) (*SignatureResult, error) {
+// verifySignature is VerifySignature with the signer options resolved. It also
+// returns the catalog rule opts.Policy selected, nil when none was, including
+// when the policy then refused the bundle.
+func verifySignature(
+	ctx context.Context,
+	mat *MaterializedBundle,
+	opts VerifyOptions,
+	sp *signerPolicy,
+) (*SignatureResult, *trustpolicy.CatalogRule, error) {
+
 	if err := ctx.Err(); err != nil {
 		// An operator abort must not be reported as a timeout: ErrCodeTimeout
 		// is the retryable/transient bucket, and a deliberate Ctrl-C is not
 		// something a CI gate should re-run.
 		if stderrors.Is(err, context.Canceled) {
-			return nil, errors.Wrap(errors.ErrCodeCanceled, "canceled before signature verify", err)
+			return nil, nil, errors.Wrap(errors.ErrCodeCanceled, "canceled before signature verify", err)
 		}
-		return nil, errors.Wrap(errors.ErrCodeTimeout, "timed out before signature verify", err)
+		return nil, nil, errors.Wrap(errors.ErrCodeTimeout, "timed out before signature verify", err)
 	}
 
 	sigPath := filepath.Join(mat.BundleDir, attestation.AttestationFilename)
@@ -195,10 +219,10 @@ func verifySignature(ctx context.Context, mat *MaterializedBundle, opts VerifyOp
 		info, statErr = os.Stat(sigPath)
 		return nil
 	}); bErr != nil {
-		return nil, bErr
+		return nil, nil, bErr
 	}
 	if statErr != nil && os.IsNotExist(statErr) {
-		return nil, ErrUnsignedBundle
+		return nil, nil, ErrUnsignedBundle
 	}
 	if statErr != nil {
 		// A mount that cannot answer has not told us whether the bundle is
@@ -206,49 +230,81 @@ func verifySignature(ctx context.Context, mat *MaterializedBundle, opts VerifyOp
 		// to the step class — "signature" — so a storage fault read as
 		// "this bundle's signature failed verification".
 		if boundedio.IsStorageFault(statErr) {
-			return nil, errors.Wrap(errors.ErrCodeUnavailable,
+			return nil, nil, errors.Wrap(errors.ErrCodeUnavailable,
 				"could not read signature file (storage fault)", statErr)
 		}
-		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to stat signature file", statErr)
+		return nil, nil, errors.Wrap(errors.ErrCodeInternal, "failed to stat signature file", statErr)
 	}
 	if info.Size() > defaults.MaxSigstoreBundleSize {
-		return nil, errors.New(errors.ErrCodeInvalidRequest,
+		return nil, nil, errors.New(errors.ErrCodeInvalidRequest,
 			"signature file exceeds maximum size — refusing to parse")
 	}
 
 	sigBundle, parseErr := loadSigstoreBundle(ctx, sigPath)
 	if parseErr != nil {
-		return nil, parseErr
+		return nil, nil, parseErr
 	}
 
 	stmtBytes, payloadErr := extractStatementBytes(sigBundle)
 	if payloadErr != nil {
-		return nil, payloadErr
+		return nil, nil, payloadErr
 	}
 
 	subjectHex, predicateType, predicate, parseStmtErr := parseStatement(stmtBytes)
 	if parseStmtErr != nil {
-		return nil, parseStmtErr
+		return nil, nil, parseStmtErr
 	}
 	digestBytes, decodeErr := hex.DecodeString(subjectHex)
 	if decodeErr != nil {
-		return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
+		return nil, nil, errors.Wrap(errors.ErrCodeInvalidRequest,
 			"signed statement subject digest is not valid hex", decodeErr)
 	}
 	if mat.Digest != "" {
 		want := strings.TrimPrefix(mat.Digest, "sha256:")
 		if want != subjectHex {
-			return nil, errors.New(errors.ErrCodeInvalidRequest,
+			return nil, nil, errors.New(errors.ErrCodeInvalidRequest,
 				"signed subject digest ("+subjectHex+
 					") does not match pulled artifact digest ("+want+")")
 		}
 	}
 
-	if modeErr := checkSigningMode(sigBundle, policy.key != nil); modeErr != nil {
+	if opts.Policy != nil {
+		accepted, rule, err := verifyUnderPolicy(ctx, mat, opts.Policy, sp.src, sigBundle, digestBytes)
+		if err != nil {
+			return nil, rule, err
+		}
+		return &SignatureResult{
+			Signer:        accepted.claims,
+			Predicate:     predicate,
+			PredicateType: predicateType,
+			SignerRule:    accepted.signerRule,
+			Class:         accepted.class,
+		}, rule, nil
+	}
+
+	claims, err := verifyUnderFlags(ctx, opts, sp, sigBundle, digestBytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &SignatureResult{Signer: claims, Predicate: predicate, PredicateType: predicateType}, nil, nil
+}
+
+// verifyUnderFlags verifies b, whose statement binds digest, against the
+// signer the expected-* or key options pin, or any keyless signer when none
+// does.
+func verifyUnderFlags(
+	ctx context.Context,
+	opts VerifyOptions,
+	sp *signerPolicy,
+	b *bundle.Bundle,
+	digest []byte,
+) (*SignerClaims, error) {
+
+	if modeErr := checkSigningMode(b, sp.key != nil); modeErr != nil {
 		return nil, modeErr
 	}
 
-	identity, idErr := policy.identity(opts)
+	identity, idErr := sp.identity(opts)
 	if idErr != nil {
 		return nil, idErr
 	}
@@ -257,33 +313,28 @@ func verifySignature(ctx context.Context, mat *MaterializedBundle, opts VerifyOp
 		return nil, trustErr
 	}
 
-	v, vErr := verify.NewVerifier(trustedMaterial, policy.tlog.VerifierOptions()...)
+	v, vErr := verify.NewVerifier(trustedMaterial, sp.tlog.VerifierOptions()...)
 	if vErr != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create sigstore verifier", vErr)
 	}
 
-	result, verifyErr := v.Verify(sigBundle, verify.NewPolicy(
-		verify.WithArtifactDigest("sha256", digestBytes),
+	result, verifyErr := v.Verify(b, verify.NewPolicy(
+		verify.WithArtifactDigest("sha256", digest),
 		identity.PolicyOption(),
 	))
 	if verifyErr != nil {
-		if isCertChainError(verifyErr.Error()) {
-			return nil, errors.New(errors.ErrCodeUnauthorized,
-				"sigstore verification failed — trusted root may be stale.\n\n  To fix: aicr trust update")
-		}
-		return nil, errors.New(errors.ErrCodeUnauthorized,
-			"sigstore verification failed: "+sanitizeSigstoreError(verifyErr))
+		return nil, sigstoreVerifyError(verifyErr)
 	}
 
 	claims := &SignerClaims{}
 	switch {
-	case policy.key != nil:
-		claims.Identity, claims.Issuer = policy.keyFingerprint, attestation.KeySignerIssuer
+	case sp.key != nil:
+		claims.Identity, claims.Issuer = sp.keyFingerprint, attestation.KeySignerIssuer
 	case result != nil && result.Signature != nil && result.Signature.Certificate != nil:
 		claims.Identity = result.Signature.Certificate.SubjectAlternativeName
 		claims.Issuer = result.Signature.Certificate.Issuer
 	}
-	claims.RekorLogIndex = verifiedRekorLogIndex(sigBundle, opts.IgnoreTLog)
+	claims.RekorLogIndex = verifiedRekorLogIndex(b, opts.IgnoreTLog)
 
 	if opts.IgnoreTLog {
 		slog.Warn("signature verified without a transparency log — the signing time is unproven",
@@ -297,26 +348,45 @@ func verifySignature(ctx context.Context, mat *MaterializedBundle, opts VerifyOp
 	// about *who* signed. Operators reviewing the report need to know
 	// that default verification accepts every signer. A key is itself
 	// the pin, so key mode never warns.
-	if opts.Policy == nil && policy.key == nil && opts.ExpectedIssuer == "" && opts.ExpectedIdentityRegexp == "" {
+	if noSignerPinned(opts) {
 		slog.Warn(warnNoSignerPinned,
 			"identity", claims.Identity,
 			"issuer", claims.Issuer,
 			"hint", "consider --expected-issuer / --expected-identity-regexp to fail on unexpected signers")
 	}
+	return claims, nil
+}
 
-	return &SignatureResult{Signer: claims, Predicate: predicate, PredicateType: predicateType}, nil
+// sigstoreVerifyError reports a failed sigstore-go verification, suggesting a
+// trust-root update when the certificate chain did not verify.
+func sigstoreVerifyError(err error) error {
+	if isCertChainError(err.Error()) {
+		return errors.New(errors.ErrCodeUnauthorized,
+			"sigstore verification failed — trusted root may be stale.\n\n  To fix: aicr trust update")
+	}
+	return errors.New(errors.ErrCodeUnauthorized,
+		"sigstore verification failed: "+sanitizeSigstoreError(err))
+}
+
+// signedWithKey reports whether b is signed with a key rather than a keyless
+// certificate. known is false for malformed verification material, which
+// sigstore-go then reports.
+func signedWithKey(b *bundle.Bundle) (keySigned, known bool) {
+	content, err := b.VerificationContent()
+	if err != nil {
+		return false, false
+	}
+	return content.PublicKey() != nil, true
 }
 
 // checkSigningMode fails a bundle whose signature kind does not match the
 // verification mode, naming the option that would verify it. sigstore-go
 // rejects the mismatch too, but its message does not say what to do.
 func checkSigningMode(b *bundle.Bundle, keyMode bool) error {
-	content, err := b.VerificationContent()
-	if err != nil {
-		return nil // malformed material: let sigstore-go report it
-	}
-	keySigned := content.PublicKey() != nil
+	keySigned, known := signedWithKey(b)
 	switch {
+	case !known:
+		return nil
 	case keyMode && !keySigned:
 		return errors.New(errors.ErrCodeUnauthorized,
 			"sigstore verification failed: the bundle is signed with a keyless certificate, not a key; "+

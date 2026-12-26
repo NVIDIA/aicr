@@ -87,11 +87,10 @@ func TestTrustWithoutPolicy(t *testing.T) {
 			want:     &TrustResult{Source: "none", Catalog: "any catalog"},
 		},
 		{
-			name:        "policy run records the policy",
-			opts:        VerifyOptions{Input: summaryDirOf(t, buildTestBundle(t)), Policy: readTestPolicy(t)},
-			wantExit:    ExitValidPassed,
-			wantPending: true,
-			want:        &TrustResult{Source: "policy", Policy: "test-policy"},
+			name:     "policy run records the policy",
+			opts:     VerifyOptions{Input: summaryDirOf(t, buildTestBundle(t)), Policy: readTestPolicy(t)},
+			wantExit: ExitInvalid,
+			want:     &TrustResult{Source: "policy", Policy: "test-policy"},
 		},
 	}
 	for _, tt := range tests {
@@ -113,52 +112,57 @@ func TestTrustWithoutPolicy(t *testing.T) {
 
 func TestTrustRecordSigner(t *testing.T) {
 	const issuer, identity = "https://issuer.example", "^https://example/.*$"
-	keyless := &SignerClaims{Identity: "someone@example.com", Issuer: issuer}
+	keyless := &SignatureResult{Signer: &SignerClaims{Identity: "someone@example.com", Issuer: issuer}}
 	tests := []struct {
-		name   string
-		opts   VerifyOptions
-		signer *SignerClaims
-		want   TrustResult
+		name string
+		opts VerifyOptions
+		sig  *SignatureResult
+		want TrustResult
 	}{
 		{
-			name:   "keyless without pins warns",
-			signer: keyless,
-			want: TrustResult{Source: "none", Catalog: "any catalog", Signer: "any keyless identity",
-				Class:    "community",
-				Warnings: []string{"signature verified but no signer pinned — any Fulcio identity will pass"}},
+			name: "keyless without pins",
+			sig:  keyless,
+			want: TrustResult{Source: "none", Catalog: "any catalog", Signer: "any keyless identity", Class: "community"},
 		},
 		{
-			name:   "issuer pin only",
-			opts:   VerifyOptions{ExpectedIssuer: issuer},
-			signer: keyless,
+			name: "issuer pin only",
+			opts: VerifyOptions{ExpectedIssuer: issuer},
+			sig:  keyless,
 			want: TrustResult{Source: "flags", Catalog: "any catalog",
 				Signer: "flags: keyless issuer " + issuer + ", identity any identity", Class: "community"},
 		},
 		{
-			name:   "identity pin only",
-			opts:   VerifyOptions{ExpectedIdentityRegexp: identity},
-			signer: keyless,
+			name: "identity pin only",
+			opts: VerifyOptions{ExpectedIdentityRegexp: identity},
+			sig:  keyless,
 			want: TrustResult{Source: "flags", Catalog: "any catalog",
 				Signer: "flags: keyless issuer any issuer, identity " + identity, Class: "community"},
 		},
 		{
-			name:   "key",
-			opts:   VerifyOptions{Key: "k.pub"},
-			signer: &SignerClaims{Identity: "sha256:abc", Issuer: attestation.KeySignerIssuer},
+			name: "key",
+			opts: VerifyOptions{Key: "k.pub"},
+			sig:  &SignatureResult{Signer: &SignerClaims{Identity: "sha256:abc", Issuer: attestation.KeySignerIssuer}},
 			want: TrustResult{Source: "flags", Catalog: "any catalog",
 				Signer: "flags: key sha256:abc", Class: "community"},
 		},
 		{
-			name:   "policy run leaves evaluation to the policy",
-			opts:   VerifyOptions{Policy: &trustpolicy.Policy{Metadata: trustpolicy.Metadata{Name: "p"}}},
-			signer: keyless,
-			want:   TrustResult{Source: "policy", Policy: "p"},
+			name: "a keyless issuer spelled like the key issuer is not a key",
+			sig:  &SignatureResult{Signer: &SignerClaims{Identity: "someone", Issuer: attestation.KeySignerIssuer}},
+			want: TrustResult{Source: "none", Catalog: "any catalog", Signer: "any keyless identity", Class: "community"},
+		},
+		{
+			name: "policy run records the matched rule",
+			opts: VerifyOptions{Policy: &trustpolicy.Policy{Metadata: trustpolicy.Metadata{Name: "p"}}},
+			sig: &SignatureResult{Signer: keyless.Signer,
+				SignerRule: "signers[1] partner: keyless " + issuer + " " + identity, Class: trustpolicy.ClassPartner},
+			want: TrustResult{Source: "policy", Policy: "p",
+				Signer: "signers[1] partner: keyless " + issuer + " " + identity, Class: "partner"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := newTrustResult(tt.opts)
-			got.recordSigner(tt.opts, tt.signer)
+			got.recordSigner(tt.opts, tt.sig)
 			if !reflect.DeepEqual(*got, tt.want) {
 				t.Errorf("TrustResult = %+v, want %+v", *got, tt.want)
 			}

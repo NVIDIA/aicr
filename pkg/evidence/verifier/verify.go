@@ -24,6 +24,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/trustpolicy"
 	"aicr.run/pkg/validator/ctrf"
 	"aicr.run/pkg/validator/outcome"
 )
@@ -98,7 +99,7 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 	// present, sigstore-go anchors the DSSE-wrapped Statement to a
 	// Fulcio cert + optional Rekor entry. The predicate inside that
 	// verified Statement is the cryptographically authoritative value.
-	verifiedPredicate, verifiedType, pendingSignature := stepSignatureCheck(ctx, r, mat, opts, policy)
+	verifiedPredicate, verifiedType, pendingSignature, _ := stepSignatureCheck(ctx, r, mat, opts, policy)
 
 	// Step 3 — predicate parse. Prefer the predicate the signature
 	// step produced (cryptographically anchored); fall back to the
@@ -211,17 +212,29 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 
 // stepSignatureCheck runs step 2, returning the cryptographically anchored
 // pred and predType when the bundle is signed. pending reports whether the
-// bundle is unsigned instead (a candidate "pending signature" state). It
-// also records the step row, sets r.Signer and r.Trust, and may update r.Exit. The
-// caller decides whether to surface Pending on VerifyResult, since that is
+// bundle is unsigned instead (a candidate "pending signature" state). catalog
+// is the catalog rule opts.Policy selected for step 3, nil when none was. It
+// also records the step row, sets r.Signer and r.Trust, and may update r.Exit.
+// The caller decides whether to surface Pending on VerifyResult, since that is
 // only valid once the final exit is known.
 //
 // When the input is a pointer file with a signer claim, this step also
 // cross-checks the pointer's claim against the verified signer. A malicious
-// pointer that names a different signer than the bundle fails here.
-func stepSignatureCheck(ctx context.Context, r *VerifyResult, mat *MaterializedBundle, opts VerifyOptions, policy *signerPolicy) (pred *attestation.Predicate, predType string, pending bool) {
+// pointer that names a different signer than the bundle fails here, and its
+// signer is not recorded as accepted.
+func stepSignatureCheck(
+	ctx context.Context,
+	r *VerifyResult,
+	mat *MaterializedBundle,
+	opts VerifyOptions,
+	policy *signerPolicy,
+) (pred *attestation.Predicate, predType string, pending bool, catalog *trustpolicy.CatalogRule) {
+
 	r.Trust = newTrustResult(opts)
-	sig, sigErr := verifySignature(ctx, mat, opts, policy)
+	sig, catalog, sigErr := verifySignature(ctx, mat, opts, policy)
+	if catalog != nil {
+		r.Trust.Catalog = catalog.String()
+	}
 
 	var claimedSigner *attestation.PointerSigner
 	if r.Pointer != nil && len(r.Pointer.Attestations) > 0 {
@@ -235,35 +248,51 @@ func stepSignatureCheck(ctx context.Context, r *VerifyResult, mat *MaterializedB
 			if ccErr := CrossCheckPointerSigner(claimedSigner, nil); ccErr != nil {
 				record(r, stepSignature, StepFailed, ccErr.Error(), nil)
 				recordFailure(r, stepSignature, ccErr)
-				return nil, "", false
+				return nil, "", false, catalog
 			}
+		}
+		if opts.Policy != nil {
+			refusal := newPolicyRefusal(
+				"no signature attached (unsigned bundle): evidence trust policy "+opts.Policy.Metadata.Name+
+					" accepts only signed evidence",
+				"sign the evidence bundle (aicr evidence sign), or verify it without --policy")
+			record(r, stepSignature, StepFailed, refusal.Error(), nil)
+			recordFailure(r, stepSignature, refusal)
+			return nil, "", false, catalog
 		}
 		// Unsigned with no signer claim: a candidate "pending signature"
 		// state, not a failure. The bundle was pushed (often via --no-sign)
 		// and awaits the signing leg; verification of the rest of the bundle
 		// continues. The caller sets r.Pending only if the final exit is 0.
 		record(r, stepSignature, StepSkipped, "no signature attached (unsigned bundle — pending signature)", nil)
-		return nil, "", true
+		return nil, "", true, catalog
 	case sigErr != nil:
 		record(r, stepSignature, StepFailed, sigErr.Error(), nil)
 		recordFailure(r, stepSignature, sigErr)
-		return nil, "", false
+		return nil, "", false, catalog
 	default:
 		r.Signer = sig.Signer
-		r.Trust.recordSigner(opts, sig.Signer)
+		// verifyUnderFlags logs the same warning on the same condition.
+		if noSignerPinned(opts) {
+			r.Trust.Warnings = append(r.Trust.Warnings, warnNoSignerPinned)
+		}
 		if ccErr := CrossCheckPointerSigner(comparableSignerClaim(claimedSigner, opts.IgnoreTLog), sig.Signer); ccErr != nil {
 			record(r, stepSignature, StepFailed, ccErr.Error(), nil)
 			recordFailure(r, stepSignature, ccErr)
-			return nil, "", false
+			return nil, "", false, catalog
 		}
+		r.Trust.recordSigner(opts, sig)
 		detail := "signer " + sig.Signer.Identity + " (issuer " + sig.Signer.Issuer + ")"
+		if opts.Policy != nil {
+			detail += ", class " + string(sig.Class)
+		}
 		var sub []KV
 		if sig.Signer.RekorLogIndex != nil {
 			sub = []KV{{Key: "rekorLogIndex",
 				Value: strconv.FormatInt(*sig.Signer.RekorLogIndex, 10)}}
 		}
 		record(r, stepSignature, StepPassed, detail, sub)
-		return sig.Predicate, sig.PredicateType, false
+		return sig.Predicate, sig.PredicateType, false, catalog
 	}
 }
 
