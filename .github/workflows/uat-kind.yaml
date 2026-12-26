@@ -367,10 +367,10 @@ jobs:
         env:
           AICR_BIN: ${{ github.workspace }}/aicr
           RUN_ID: ${{ github.run_id }}
-          # Pin the expected Sigstore signer to THIS workflow's OIDC identity so
-          # verify only passes for bundles signed by this lane.
-          EXPECTED_ISSUER: https://token.actions.githubusercontent.com
-          EXPECTED_IDENTITY_REGEXP: '^https://github\.com/NVIDIA/aicr/\.github/workflows/uat-kind\.yaml@refs/heads/.+$'
+          # Verify admits only bundles this workflow signed, through a first-party
+          # trust policy (EVIDENCE_SIGNER_WORKFLOW), or the equivalent --expected-*
+          # pins on a release binary without --policy.
+          EVIDENCE_SIGNER_WORKFLOW: uat-kind
         run: ./tests/uat/kind/run verify "${TEST_CONFIG}"
 
       - name: Export evidence bundle ref
