@@ -25,10 +25,10 @@
 # workers and advertised all eight as allocatable, nv-ipam assigned an address
 # per rail from the pools below, multus attached net1..net8 to a pod, and every
 # VF came up with its own RDMA device and a RoCE v2 GID. What has NOT been
-# shown is a packet between nodes -- the spare ConnectX-9 ports have no path
-# between workers (address one on each and ping: ARP FAILED), because the
-# BlueField DPU bridges only the port carrying the node address. Bridging the
-# rest is DPU-side work outside the tenant cluster.
+# shown is a packet between nodes over a VF -- a pool address has no path
+# between workers (address one on each and ping: ARP FAILED), because the rail
+# fabric routes only each PF's own address. East-west over the PFs is measured
+# by nccl-all-reduce-bw-net through rdma/rdma_shared_rails instead.
 #
 # Differences from the GB200 file, all forced by the hardware:
 #
