@@ -208,6 +208,11 @@ func verifyKeySigned(
 	}
 
 	if resolveErr != nil {
+		// A provider call cut short by an abort reports the abort, not a
+		// provider fault.
+		if ctx.Err() != nil {
+			return nil, warnings, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "verify against the policy's key signers")
+		}
 		return nil, warnings, resolveErr
 	}
 	msg := "no key signer in the policy verifies this bundle: the signing key may be missing from " +

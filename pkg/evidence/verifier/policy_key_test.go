@@ -293,3 +293,60 @@ func TestPolicyKeySignedIgnoredTLogDropsPointerIndex(t *testing.T) {
 		t.Errorf("step 2 = %s %q, want passed", step.Status, step.Detail)
 	}
 }
+
+// An operator abort while a provider was being resolved reaches no verdict, so
+// it must classify as canceled, not as the provider's transient failure.
+func TestPolicyKeySignedKMSResolutionCanceled(t *testing.T) {
+	kp := newLocalKeypair(t)
+	dir, _ := buildKeySignedBundle(t, kp)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	swapKMSResolution(t, func(context.Context, string, bundleattest.TrustedRootSource) (bundleattest.VerificationIdentity, error) {
+		cancel()
+		return nil, errors.New(errors.ErrCodeUnavailable, "kms provider did not start")
+	})
+
+	res, err := Verify(ctx, VerifyOptions{
+		Input:  summaryDirOf(t, dir),
+		Policy: readPolicy(t, keyPolicyDoc("ignore", "kms: "+testKMSURI)),
+	})
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if res.Exit != ExitIncomplete {
+		t.Errorf("Exit = %d, want %d; steps = %+v", res.Exit, ExitIncomplete, res.Steps)
+	}
+	if res.FailureCause == nil || res.FailureCause.Class != CauseCanceled {
+		t.Errorf("FailureCause = %+v, want class %q", res.FailureCause, CauseCanceled)
+	}
+}
+
+// When no signer verifies, the first signer's resolution error is the one
+// reported.
+func TestPolicyKeySignedKMSFirstResolutionError(t *testing.T) {
+	kp := newLocalKeypair(t)
+	dir, _ := buildKeySignedBundle(t, kp)
+	const otherKMSURI = "gcpkms://projects/p/locations/l/keyRings/r/cryptoKeys/k"
+	swapKMSResolution(t, func(_ context.Context, uri string, _ bundleattest.TrustedRootSource) (bundleattest.VerificationIdentity, error) {
+		return nil, errors.New(errors.ErrCodeUnavailable, "provider for "+uri+" did not start")
+	})
+
+	res, err := Verify(t.Context(), VerifyOptions{
+		Input:  summaryDirOf(t, dir),
+		Policy: readPolicy(t, keyPolicyDoc("ignore", "kms: "+testKMSURI, "kms: "+otherKMSURI)),
+	})
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if res.FailureCause == nil || res.FailureCause.Class != CauseTransient {
+		t.Fatalf("FailureCause = %+v, want class %q", res.FailureCause, CauseTransient)
+	}
+	if detail := res.FailureCause.Detail; !strings.Contains(detail, "provider for "+testKMSURI) ||
+		strings.Contains(detail, otherKMSURI) {
+
+		t.Errorf("FailureCause.Detail = %q, want the error for %s only", detail, testKMSURI)
+	}
+	if len(res.Trust.Warnings) != 2 {
+		t.Errorf("Warnings = %q, want one per signer", res.Trust.Warnings)
+	}
+}
