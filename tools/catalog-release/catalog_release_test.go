@@ -401,8 +401,9 @@ func TestFetchRefusesWithoutAContentDigest(t *testing.T) {
 	staged := newFakeStaged(t)
 	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return true }))
 	opts := fetchOptionsFor(t)
-	errorstest.WantError(t, fetch(context.Background(), opts, fetchDepsFor(staged)),
-		errors.ErrCodeInvalidRequest, "content digest")
+	err := fetch(context.Background(), opts, fetchDepsFor(staged))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "content digest")
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "set TMPDIR to a directory on a case-sensitive filesystem")
 	for _, path := range []string{opts.out, opts.report} {
 		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
 			t.Errorf("%s exists after a refused fetch (stat error %v)", path, statErr)
@@ -422,7 +423,7 @@ func TestFetchRejects(t *testing.T) {
 		{name: "tag instead of a digest", ref: "ghcr.io/nvidia/aicr/catalog:v1.6.0", wantCode: errors.ErrCodeInvalidRequest},
 		{name: "repository that does not parse", ref: "ghcr.io/NVIDIA/aicr/catalog@" + testDigest,
 			wantCode: errors.ErrCodeInvalidRequest},
-		{name: "identity outside NVIDIA/aicr", identity: `^https://github\.com/evil/.*`, wantCode: errors.ErrCodeInvalidRequest},
+		{name: "identity outside NVIDIA/aicr", identity: `^https://github\.com/other/.*`, wantCode: errors.ErrCodeInvalidRequest},
 		{name: "unsigned", edit: func(_ *testing.T, f *fakeStaged) { f.bundles = nil }, wantCode: errors.ErrCodeUnauthorized},
 		{name: "wrong signer identity", edit: func(t *testing.T, f *fakeStaged) {
 			f.bundles = [][]byte{f.signedBy(t, branchIdentity)}
@@ -432,6 +433,10 @@ func TestFetchRejects(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest},
 		{name: "no supported range", edit: func(_ *testing.T, f *fakeStaged) { delete(f.annotations, annotationAICRVersions) },
 			wantCode: errors.ErrCodeInvalidRequest},
+		{name: "unsigned, with an unknown metadata schema", edit: func(_ *testing.T, f *fakeStaged) {
+			f.bundles = nil
+			f.annotations[annotationSchema] = "9"
+		}, wantCode: errors.ErrCodeUnauthorized},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

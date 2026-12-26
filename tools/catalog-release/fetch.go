@@ -136,7 +136,8 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	// it empty when the host filesystem cannot reproduce it.
 	if verification.ContentDigest == "" {
 		return errors.New(errors.ErrCodeInvalidRequest, "cannot record the content digest of "+o.reference+
-			": run fetch on a case-sensitive filesystem")
+			": the catalog is extracted under TMPDIR, which is on a case-insensitive filesystem; "+
+			"set TMPDIR to a directory on a case-sensitive filesystem")
 	}
 	// -out did not exist before this run, so a failure from here on removes
 	// it: a half-written catalog must not be used, nor block the next fetch.
