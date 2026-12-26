@@ -315,6 +315,42 @@ func TestFetchRefusesAReportPath(t *testing.T) {
 	}
 }
 
+func TestFetchRefusesAnOutPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		out     func(dir string) string
+		report  func(dir string) string
+		wantMsg func(out, report string) string
+	}{
+		{name: "out inside report", out: func(dir string) string { return filepath.Join(dir, "r", "catalog") },
+			report:  func(dir string) string { return filepath.Join(dir, "r") },
+			wantMsg: func(out, report string) string { return "-out " + out + " is inside -report " + report }},
+		{name: "relative out inside a relative report", out: func(string) string { return "r/catalog" },
+			report:  func(string) string { return "r" },
+			wantMsg: func(out, report string) string { return "-out " + out + " is inside -report " + report }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			staged := false
+			deps := fetchDepsFor(newFakeStaged(t))
+			stage := deps.stage
+			deps.stage = func(ctx context.Context, o oci.RecipePullOptions) (stagedCatalog, error) {
+				staged = true
+				return stage(ctx, o)
+			}
+			out, report := tt.out(dir), tt.report(dir)
+			err := fetch(context.Background(), fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest,
+				identity: testIdentity, aicrVersion: "v1.6.2", out: out, report: report}, deps)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg(out, report))
+			if staged {
+				t.Error("staged a catalog for an -out that fetch refuses")
+			}
+		})
+	}
+}
+
 func TestFetchNamesOutOnACaseInsensitiveFilesystem(t *testing.T) {
 	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return true }))
 	deps := fetchDepsFor(newFakeStaged(t))
