@@ -19,11 +19,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"strings"
 
 	"github.com/Masterminds/semver/v3"
-	"github.com/distribution/reference"
-	"github.com/opencontainers/go-digest"
 
 	bundleattest "aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/bundler/verifier"
@@ -77,18 +74,9 @@ func defaultFetchDeps() fetchDeps {
 }
 
 func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
-	target := strings.TrimPrefix(o.reference, "oci://")
-	repository, selector, ok := strings.Cut(target, "@")
-	if !ok {
-		return errors.New(errors.ErrCodeInvalidRequest, "-reference must pin a digest: registry/repository@sha256:<hex>")
-	}
-	manifestDigest, err := digest.Parse(selector)
-	if err != nil || manifestDigest.Algorithm() != digest.SHA256 {
-		return errors.New(errors.ErrCodeInvalidRequest, "-reference must pin a sha256 digest")
-	}
-	named, err := reference.ParseNormalizedNamed(target)
+	repository, selector, err := catalog.ParsePinnedReference(o.reference)
 	if err != nil {
-		return errors.Wrap(errors.ErrCodeInvalidRequest, "-reference is not an OCI reference", err)
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "invalid -reference", err)
 	}
 	if err = verifier.ValidateIdentityPattern(o.identity); err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "invalid -identity")
@@ -108,7 +96,7 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	defer func() { _ = os.RemoveAll(work) }()
 
 	staged, err := deps.stage(ctx, oci.RecipePullOptions{
-		Repository: "oci://" + repository, Selector: manifestDigest.String(), TempDir: work,
+		Repository: oci.URIScheme + repository, Selector: selector, TempDir: work,
 	})
 	if err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeUnavailable, "stage "+o.reference)
@@ -120,7 +108,7 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	var version, supportedRange string
 	extracted, verification, err := catalog.VerifyArtifact(ctx, staged, catalog.ArtifactOptions{
 		Reference:      o.reference,
-		Repository:     named.Name(),
+		Repository:     repository,
 		Enforce:        true,
 		NVIDIAIdentity: o.identity,
 		TrustedRoot:    deps.trustedRoot,

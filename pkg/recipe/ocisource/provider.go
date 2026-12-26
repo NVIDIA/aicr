@@ -26,8 +26,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/distribution/reference"
-
 	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/defaults"
 	apperrors "aicr.run/pkg/errors"
@@ -146,7 +144,7 @@ func newWithDependencies(
 		return nil, apperrors.New(apperrors.ErrCodeInvalidRequest,
 			"OCI recipe source reference is required")
 	}
-	repository, err := catalogRepository(config.PullOptions.Repository)
+	repository, err := catalog.CanonicalRepository(config.PullOptions.Repository)
 	if err != nil {
 		return nil, err
 	}
@@ -217,18 +215,6 @@ func newWithDependencies(
 		slog.Warn(warning)
 	}
 	return provider, nil
-}
-
-// catalogRepository returns the canonical "registry/repository" of
-// repository, which may carry the oci:// scheme and be in short form, as
-// catalog rules match it.
-func catalogRepository(repository string) (string, error) {
-	named, err := reference.ParseNormalizedNamed(oci.TrimScheme(repository))
-	if err != nil {
-		return "", apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
-			"invalid OCI recipe repository "+repository, err)
-	}
-	return named.Name(), nil
 }
 
 func validateDependencies(deps dependencies) error {
