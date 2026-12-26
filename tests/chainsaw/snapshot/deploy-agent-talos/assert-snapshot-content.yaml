@@ -51,7 +51,7 @@ measurements:
   (sort([*].type)): [GPU, K8s, NodeTopology, OS, SystemD]
   (@[?type == 'GPU'] | [0].subtypes | sort([*].subtype)): [hardware]
   (@[?type == 'OS'] | [0].subtypes | sort([*].subtype)): [release]
-  (@[?type == 'NodeTopology'] | [0].subtypes | sort([*].subtype)): [label, summary, taint]
+  (@[?type == 'NodeTopology'] | [0].subtypes | sort([*].subtype)): [group, label, summary, taint]
   (@[?type == 'SystemD'] | [0].subtypes | sort([*].subtype)): [containerd.service, kubelet.service]
   (@[?type == 'K8s'] | [0].subtypes | sort([*].subtype)):
     - default-storage-class

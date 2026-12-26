@@ -850,7 +850,10 @@ dot-free subtypes and possibly dotted keys, which is what makes
 Constraints are then evaluated against the snapshot when one is supplied. A
 path that is addressable but absent from a particular snapshot is still the
 designed graceful-exclusion signal: the catalog describes what a producer *can*
-emit, not what any one cluster does.
+emit, not what any one cluster does. One exception fails closed instead: a
+scalar constraint path on a NodeTopology label key that was collapsed (more
+than 64 distinct values) returns `INVALID_REQUEST`, because the key is present
+on the cluster but only summarized.
 
 Do not borrow paths from `validation.deployment.constraints`, such as
 `Deployment.gpu-operator.version`. Those are deployment-phase validator keys
@@ -874,9 +877,12 @@ syntax of `kubectl get nodes -l`, and every GPU node must match it.
 `<label-key>=<value>` asserts every GPU node carries the label with exactly
 that value, `!<label-key>` asserts no GPU node carries the key, and forms such
 as `key!=value`, `key in (a,b)`, a bare `key`, and comma-joined requirements
-work the same way. Evaluation fails closed on a truncated node list (a snapshot captured with
-`--max-nodes-per-entry` whose cap actually truncated a participating
-reading), on an empty GPU-node universe, and on malformed or ambiguous
+work the same way. Evaluation fails closed on a truncated node list (a snapshot without a
+NodeTopology `group` subtype, captured with `--max-nodes-per-entry` whose
+cap actually truncated a participating reading; snapshots with a `group`
+subtype are decided from node groups and instead fail closed on a collapsed
+participating label key or missing or inconsistent group references), on an
+empty GPU-node universe, and on malformed or ambiguous
 label readings (an encoding collision between a disambiguated entry and a
 distinct dotted label name — see #2003). It is consumed by the GKE
 `gpuStack` profile values (the positive form qualifies `bundle-installer`, the

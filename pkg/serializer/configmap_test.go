@@ -19,11 +19,14 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/k8s/labels"
 	"aicr.run/pkg/k8s/pod"
+	"aicr.run/pkg/measurement"
 )
 
 func TestParseConfigMapURI(t *testing.T) {
@@ -252,4 +255,68 @@ func assertOutermostErrorCode(t *testing.T, err error, want errors.ErrorCode) {
 	if structuredErr.Code != want {
 		t.Errorf("error code = %s, want %s", structuredErr.Code, want)
 	}
+}
+
+type stubMeasurementSnapshot struct {
+	Measurements []*measurement.Measurement
+}
+
+func (s *stubMeasurementSnapshot) GetMeasurements() []*measurement.Measurement {
+	return s.Measurements
+}
+
+func TestConfigMapWriterSerializeRejectsOversizedPayload(t *testing.T) {
+	bigVal := strings.Repeat("x", defaults.ConfigMapMaxBytes)
+	snap := &stubMeasurementSnapshot{
+		Measurements: []*measurement.Measurement{
+			measurement.NewMeasurement(measurement.TypeK8s).
+				WithSubtypeBuilder(measurement.NewSubtypeBuilder("server").SetString("version", "v1.36.3")).
+				Build(),
+			measurement.NewMeasurement(measurement.TypeNodeTopology).
+				WithSubtypeBuilder(measurement.NewSubtypeBuilder("label").SetString("huge", bigVal)).
+				Build(),
+		},
+	}
+
+	writer := NewConfigMapWriterWithKubeconfig("default", "snap", "/nonexistent/kubeconfig", FormatYAML)
+	err := writer.Serialize(t.Context(), snap)
+	assertOutermostErrorCode(t, err, errors.ErrCodeInvalidRequest)
+
+	msg := err.Error()
+	for _, want := range []string{"1 MiB", "NodeTopology=", "K8s=", "write the output to a file instead of a ConfigMap"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error message %q missing %q", msg, want)
+		}
+	}
+	// The shared writer serves every cm:// output (snapshot, validate, diff,
+	// recipe), so the lead must not call the payload a snapshot.
+	if !strings.Contains(msg, "] ConfigMap payload is ") {
+		t.Errorf("error message %q, want a caller-neutral lead starting with %q", msg, "ConfigMap payload is ")
+	}
+	if strings.Contains(msg, "snapshot ConfigMap payload") {
+		t.Errorf("error message %q calls the payload a snapshot", msg)
+	}
+	// Largest measurement (NodeTopology) must appear before smaller ones (K8s).
+	if strings.Index(msg, "NodeTopology=") > strings.Index(msg, "K8s=") {
+		t.Errorf("expected largest measurement first in %q", msg)
+	}
+}
+
+func TestCheckConfigMapSizeBoundary(t *testing.T) {
+	atLimit := map[string]string{
+		"snapshot.yaml": strings.Repeat("a", defaults.ConfigMapMaxBytes-10),
+		"format":        "yaml",
+		"timestamp":     "123456",
+	}
+	if err := checkConfigMapSize(atLimit, nil, FormatYAML); err != nil {
+		t.Fatalf("at exact limit: unexpected error: %v", err)
+	}
+
+	overLimit := map[string]string{
+		"snapshot.yaml": strings.Repeat("a", defaults.ConfigMapMaxBytes-9),
+		"format":        "yaml",
+		"timestamp":     "123456",
+	}
+	err := checkConfigMapSize(overLimit, nil, FormatYAML)
+	assertOutermostErrorCode(t, err, errors.ErrCodeInvalidRequest)
 }

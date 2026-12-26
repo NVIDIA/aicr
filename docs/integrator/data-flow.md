@@ -128,7 +128,7 @@ Each `/proc` read (sysctl, `/proc/cmdline`, `/proc/modules`) is abandoned if it 
 │   │       └─ data: map[string]Reading                   │
 │   │                                                     │
 │   ├─ NodeTopology                                       │
-│   │   └─ subtypes: [summary, taint, label]              │
+│   │   └─ subtypes: [summary, taint, label, group]       │
 │   │       ├─ data: map[string]Reading                   │
 │   │       └─ taint/label.items: []ItemEntry             │
 │   │             (context: key/value, taint adds effect; │

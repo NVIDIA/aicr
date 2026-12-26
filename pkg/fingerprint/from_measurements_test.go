@@ -853,3 +853,65 @@ func TestGPUNodeLabelsMissing(t *testing.T) {
 		})
 	}
 }
+
+func TestFromMeasurementsCollapsedLabelReadsAsUnknown(t *testing.T) {
+	m := measurement.NewMeasurement(measurement.TypeNodeTopology).
+		WithSubtype(measurement.Subtype{
+			Name: "label",
+			Items: []measurement.ItemEntry{
+				{
+					// A stray value in context must not be read as the region either.
+					Context: map[string]string{"key": "topology.kubernetes.io/region", "value": "us-west-2"},
+					Data: map[string]measurement.Reading{
+						"collapsed":           measurement.Bool(true),
+						"node-count":          measurement.Int(100),
+						"distinct-values":     measurement.Int(70),
+						"min-nodes-per-value": measurement.Int(1),
+						"max-nodes-per-value": measurement.Int(2),
+					},
+				},
+			},
+		}).
+		Build()
+
+	fp := FromMeasurements([]*measurement.Measurement{m})
+	if fp.Region.Value != "" {
+		t.Errorf("collapsed region label produced Value=%q, want empty (unknown)", fp.Region.Value)
+	}
+}
+
+func TestFromMeasurementsCollapsedGPUProductSetsMultiGPU(t *testing.T) {
+	t.Parallel()
+
+	topo := measurement.NewMeasurement(measurement.TypeNodeTopology).
+		WithSubtype(measurement.Subtype{
+			Name: "label",
+			Items: []measurement.ItemEntry{
+				{
+					Context: map[string]string{"key": "nvidia.com/gpu.product"},
+					Data: map[string]measurement.Reading{
+						"collapsed":           measurement.Bool(true),
+						"node-count":          measurement.Int(100),
+						"distinct-values":     measurement.Int(70),
+						"min-nodes-per-value": measurement.Int(1),
+						"max-nodes-per-value": measurement.Int(2),
+					},
+				},
+			},
+		}).Build()
+	gpu := measurement.NewMeasurement(measurement.TypeGPU).
+		WithSubtype(measurement.Subtype{
+			Name: subtypeGPUHardware,
+			Data: map[string]measurement.Reading{
+				keyGPUHardwareSKU: measurement.Str("h100"),
+			},
+		}).Build()
+
+	fp := FromMeasurements([]*measurement.Measurement{topo, gpu})
+	if fp.Accelerator.Value != "" {
+		t.Errorf("collapsed gpu.product Accelerator.Value = %q, want empty (multi-gpu)", fp.Accelerator.Value)
+	}
+	if fp.Accelerator.Note != noteMultiGPU {
+		t.Errorf("collapsed gpu.product Accelerator.Note = %q, want %q", fp.Accelerator.Note, noteMultiGPU)
+	}
+}

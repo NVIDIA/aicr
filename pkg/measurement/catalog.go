@@ -233,10 +233,13 @@ var catalog = map[Type]typeSpec{
 	TypeNodeTopology: {
 		subtypes: map[string]subtypeSpec{
 			// pkg/collector/topology/topology.go
-			"summary": {scalar: closedKeys("node-count", "taint-count", "label-count")},
+			"summary": {scalar: closedKeys("node-count", "taint-count", "label-count", "group-count")},
 			// Keys are node label / taint keys.
 			"label": {scalar: openKeys()},
 			"taint": {scalar: openKeys()},
+			// Stable hash-based node groups carrying count and sample names, plus the
+			// once-per-snapshot sorted cluster node list in scalar data for redaction.
+			"group": {scalar: closedKeys("nodes"), item: closedKeys("id", "node-count", "sample-nodes")},
 			// NOTE: no "gpu-nodes" entry. NodeTopology.gpu-nodes.label is a
 			// synthesized node-set form that no producer emits; it is accepted
 			// via virtualPaths before the catalog is consulted, so any OTHER

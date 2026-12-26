@@ -752,14 +752,14 @@ kept in minimal evidence.
 
 `TypeNodeTopology` is a cluster-wide aggregate: one reading per distinct taint
 and per distinct label across all nodes, plus a `summary` of the counts. The
-`taint` and `label` subtypes carry every reading twice — as `items` (lossless)
-and as the legacy folded `data` map.
+`taint` and `label` subtypes carry every reading twice — as `items` (identity-preserving;
+high-cardinality keys keep only a collapsed summary) and as the legacy folded `data` map.
 
 ```yaml
 type: NodeTopology
 subtypes:
   - subtype: summary
-    data: {node-count: 8, taint-count: 1, label-count: 3}
+    data: {node-count: 8, taint-count: 0, label-count: 4, group-count: 3}
   - subtype: label
     items:
       # The folded key is this reading's alone, so the names are not repeated.
@@ -767,19 +767,33 @@ subtypes:
           key: nvidia.com/gpu.product
           value: NVIDIA-H100-80GB-HBM3
         data:
-          node-count: 4
+          node-count: 8
           node-list-ref: nvidia.com/gpu.product
           truncated: true
+          groups: g-096b9c12ad03,g-0f5af43e8e89,g-466f5d8712f7
+      - context: {key: zone, value: us-east}
+        data: {node-count: 3, node-list-ref: zone.us-east, truncated: false, groups: g-0f5af43e8e89}
       # Two readings fold onto "zone.us-west" — the label "zone" with value
       # "us-west", and a label literally named "zone.us-west" — so neither can
       # reference it and both carry their own names.
       - context: {key: zone, value: us-west}
-        data: {node-count: 1, node-list: gpu-node-01, truncated: false}
+        data: {node-count: 4, node-list: "gpu-node-01,gpu-node-02,gpu-node-03,gpu-node-04", truncated: false, groups: g-096b9c12ad03}
       - context: {key: zone.us-west, value: "true"}
-        data: {node-count: 2, node-list: "gpu-node-01,gpu-node-02", truncated: false}
+        data: {node-count: 1, node-list: gpu-node-05, truncated: false, groups: g-466f5d8712f7}
     data:
-      nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3|gpu-node-01,gpu-node-02 (+2 more)
-      zone.us-west: true|gpu-node-01,gpu-node-02
+      nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3|gpu-node-01,gpu-node-02,gpu-node-03,gpu-node-04,gpu-node-05 (+3 more)
+      zone.us-east: us-east|gpu-node-06,gpu-node-07,gpu-node-08
+      zone.us-west: us-west|gpu-node-01,gpu-node-02,gpu-node-03,gpu-node-04
+  - subtype: group
+    data:
+      nodes: "gpu-node-01,gpu-node-02,gpu-node-03,gpu-node-04,gpu-node-05,gpu-node-06,gpu-node-07,gpu-node-08"
+    items:
+      - context: {id: g-096b9c12ad03}
+        data: {node-count: 4, sample-nodes: "gpu-node-01,gpu-node-02,gpu-node-03,gpu-node-04"}
+      - context: {id: g-0f5af43e8e89}
+        data: {node-count: 3, sample-nodes: "gpu-node-06,gpu-node-07,gpu-node-08"}
+      - context: {id: g-466f5d8712f7}
+        data: {node-count: 1, sample-nodes: gpu-node-05}
 ```
 
 | Field | Where | Required | Meaning |
@@ -791,11 +805,20 @@ subtypes:
 | `node-list` | data | one of these | node names, sorted and comma-joined, capped by `--max-nodes-per-entry` |
 | `node-list-ref` | data | one of these | the `data` key holding this reading's names |
 | `truncated` | data | yes | whether the cap dropped names from the node list |
+| `collapsed` | data | collapsed items only | `true` on the single summary item for a high-cardinality label key (see below) |
+| `groups` | data | non-collapsed items | comma-separated IDs of the node groups carrying the reading |
+| `id` | group item context | yes | deterministic group ID (`g-<12hex>`, or `g-<64hex>` on a prefix collision) |
+| `nodes` | `group` subtype data | yes | every cluster node name, sorted and comma-joined, once per snapshot |
+| `sample-nodes` | group item data | yes | up to 5 sample node names from the group; non-empty when `node-count` > 0, and at most `node-count` names |
+| `node-count` | group item data | yes | total nodes in the group |
+| `group-count` | `summary` data | yes | number of node groups |
 
 An item that omits a required field is rejected.
 
-**Membership has exactly one source.** An item carries `node-list` or
-`node-list-ref`, never both and never neither — node lists dominate snapshot
+**Membership has exactly one source (non-collapsed items).** A non-collapsed
+item carries `node-list` or `node-list-ref`, never both and never neither —
+collapsed summary items (`collapsed: true`, described below) omit both fields
+because per-value membership is not recorded. Node lists dominate snapshot
 size, so a reading whose folded key describes it alone points at that entry
 rather than repeating the names. A reference is honored only when it names the
 key this reading folds onto *and* no other reading folds onto that key;
@@ -825,24 +848,99 @@ node membership is counted, so it lives in `data`. Items are sorted by
 `pkg/diff` compares items positionally. `summary.taint-count` and
 `summary.label-count` count items, not `data` keys.
 
-`data` is retained byte-identical to earlier releases and stays lossy: a label
-key carrying multiple values is folded to `<key>.<value>`, which collides with
-a label literally named that and drops one reading. Consumers read `items` and
-fall back to `data` only for older snapshots — `topology.LabelReadings` /
+`data` keeps its folded encoding for non-collapsed readings and stays lossy: a
+label key carrying multiple values is folded to `<key>.<value>`, which collides
+with a label literally named that and drops one reading. Consumers read `items`
+and fall back to `data` only for older snapshots — `topology.LabelReadings` /
 `TaintReadings` do exactly that, and `HasLosslessReadings` reports which form a
-subtype carries. Adding `items` beside `data` is additive-only, so the snapshot
-`apiVersion` is unchanged ([ADR-011](https://github.com/NVIDIA/aicr/blob/main/docs/design/011-artifact-apiversion-policy.md) §2).
+subtype carries. Adding `items` beside `data` was originally additive-only under
+[ADR-011](https://github.com/NVIDIA/aicr/blob/main/docs/design/011-artifact-apiversion-policy.md)
+§2, so `data` and `node-list-ref` remain present in `aicr.run/v1` (removing
+`data` entirely would require a new snapshot `apiVersion`).
 
-`data` cannot be slimmed within a published snapshot `apiVersion`: ADR-011
-requires its encoding and semantics to stay as published. That is why
-membership is cross-referenced rather than dropped. The `aicr.run/v1` snapshot
-kept `data` unchanged, so the topology collector still emits both `data` and
-`node-list-ref`, and the decoder still resolves references. Removing `data`
-would take a new snapshot `apiVersion`; items would then be self-contained and
-`node-list-ref` would no longer be needed.
+However, two bounding changes within `aicr.run/v1` depart from the earlier
+"byte-identical complete `data`" contract: collapsed high-cardinality label keys
+are omitted from `label.data`, and `--max-nodes-per-entry=0` now defaults to 5
+sample node names per entry instead of unlimited lists. Readers must not rely on
+complete node lists in `data` or assume every label key appears in `label.data`.
 
-Minimal evidence keeps `NodeTopology.summary` and drops `taint` and `label`;
-redaction never carries `items` across the publication boundary.
+### High-cardinality label collapse and node groups
+
+To keep `NodeTopology` under Kubernetes' 1 MiB ConfigMap ceiling on typical
+pooled fleets (where distinct node groups stay small relative to node count),
+the collector applies two mechanisms within `aicr.run/v1`. The node range is
+bounded by node-name length, because `group.data.nodes` still grows by about
+one node name plus a separator per node: with long node names (roughly 40
+characters, as on EKS) that one reading uses about 840 KB at 20,000 nodes and
+passes 1 MiB at about 25,000 nodes, even with a single group.
+(note: clusters with many distinct label combinations across many labels per
+node still scale with `groups × labels per node` because each label item lists
+every group that carries it):
+
+1. **High-cardinality label collapse.** Any label key carrying more than
+   `defaults.TopologyMaxDistinctValues` (64) distinct values across the cluster
+   (such as hostnames, CSI node IDs, timestamps, or NVLink cliques) is emitted
+   as a single collapsed summary item in `label.items` instead of per-value
+   entries in `label.items` and `label.data`:
+
+   | Field | Where | Required | Meaning |
+   |---|---|---|---|
+   | `key` | context | yes | collapsed label key, verbatim |
+   | `collapsed` | data | yes | `true` |
+   | `node-count` | data | yes | total nodes carrying the key |
+   | `distinct-values` | data | yes | count of distinct values observed |
+   | `min-nodes-per-value` | data | yes | smallest node count for any single value |
+   | `max-nodes-per-value` | data | yes | largest node count for any single value |
+
+   Consumers fail closed on collapsed keys: `NodeTopology.gpu-nodes.label`
+   rejects both positive and negated (`!key`) selectors targeting a collapsed
+   key, generic constraint evaluation of a scalar path on a collapsed label
+   key fails with `INVALID_REQUEST` instead of treating the key as absent
+   (which would exclude the constraint gracefully), and `pkg/fingerprint`
+   treats a collapsed key as unknown.
+
+2. **Stable node groups.** Nodes sharing identical non-collapsed labels and
+   taints are partitioned into groups identified by a deterministic SHA-256
+   hash (`g-<12hex>`, expanding to the full 64-character SHA-256 hex `g-<64hex>`
+   on a 12-hex prefix collision). Each non-collapsed `label` and `taint` item
+   carries a comma-separated `groups` field naming its groups, and a `group`
+   subtype records each group's total `node-count` and capped `sample-nodes`,
+   plus a once-per-snapshot `data.nodes` entry listing all sorted cluster node
+   names for CNCF evidence redaction aliasing:
+
+   ```yaml
+   - subtype: group
+     data:
+       nodes: "gpu-0001,gpu-0002,..."
+     items:
+       - context: {id: g-3a7f9c12e4b0}
+         data: {node-count: 2499, sample-nodes: "gpu-0001,gpu-0002,gpu-0003,gpu-0004,gpu-0005"}
+   ```
+
+   `summary.group-count` records the number of groups. Legacy `data` node lists
+   are capped at `defaults.TopologyDefaultSampleNodes` (5) when
+   `--max-nodes-per-entry` is unset. **Older-reader compatibility:** on a
+   snapshot that contains a collapsed label item, older binaries do not reject
+   the snapshot itself: it still loads, but a collapsed item carries neither
+   `node-list` nor `node-list-ref`, which the older `LabelReadings` decoder
+   rejects for the whole `label` subtype. Only `NodeTopology.gpu-nodes.label`
+   fails closed on that error; fingerprinting logs the error at debug level
+   and continues with no label values, so `aicr recipe --snapshot` can exit 0
+   with different criteria than current binaries derive. Older `aicr validate
+   --cncf-submission` collects node names to alias only from `label` and
+   `taint` `data`, so node names past the 5-name `data` lists or under a
+   collapsed `kubernetes.io/hostname` are never aliased and stay unredacted in
+   the submission; older binaries must not build CNCF submissions from these
+   snapshots. Any cluster
+   with more than 64 nodes collapses `kubernetes.io/hostname`, so upgrade
+   every reader before capturing snapshots with this build. On
+   snapshots with no collapsed keys, older binaries see `truncated: true` on
+   capped lists (>5 nodes) and fail closed, while current binaries decide
+   `NodeTopology.gpu-nodes.label` exactly from groups at any cluster size.
+
+Minimal evidence keeps `NodeTopology.summary` (including `group-count`) and
+drops `taint`, `label`, and `group` (which carries `data.nodes` and sample node
+names); redaction never carries `items` across the publication boundary.
 
 ## NetworkTopology shape
 

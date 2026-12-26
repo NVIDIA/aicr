@@ -365,3 +365,16 @@ func lookupInItem(item *ItemEntry, p *Path) (string, error) {
 		"key not found in item",
 		map[string]any{keyKey: p.Key, keySubtype: p.Subtype, keyType: p.Type, keySelector: p.selector.Raw})
 }
+
+// ItemSelector returns the item selector of a "{Type}.{Subtype}[<selector>].{Key}"
+// path: has is false when the path has none; index is set for the index form
+// and predKey/predValue for the key=value form.
+func (p *Path) ItemSelector() (index *int, predKey, predValue string, has bool) {
+	if p == nil || p.selector == nil {
+		return nil, "", "", false
+	}
+	if p.selector.Predicate != nil {
+		return nil, p.selector.Predicate.Key, p.selector.Predicate.Value, true
+	}
+	return p.selector.Index, "", "", true
+}

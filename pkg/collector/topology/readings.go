@@ -23,16 +23,25 @@ import (
 	"aicr.run/pkg/measurement"
 )
 
-// LabelReading is one aggregated label reading.
+// LabelReading is one aggregated label reading, or a collapsed summary reading
+// for a high-cardinality label key.
 type LabelReading struct {
 	Key   string
 	Value string
 	// Nodes carry Key=Value. When Truncated, the list is incomplete and its
-	// last element holds the "(+N more)" marker.
+	// last element holds the "(+N more)" marker. Empty for Collapsed readings.
 	Nodes []string
 	// NodeCount is the true total, including nodes omitted by truncation.
 	NodeCount int
 	Truncated bool
+	// Groups holds the stable group IDs whose nodes carry this reading.
+	Groups []string
+	// Collapsed is true when the label key exceeded the distinct-value bound
+	// and was summarized instead of emitting per-value readings.
+	Collapsed        bool
+	DistinctValues   int
+	MinNodesPerValue int
+	MaxNodesPerValue int
 	// RawKey is the Data map key this reading corresponds to, so callers can
 	// keep diagnostics identical across both encodings. Not an identity.
 	RawKey string
@@ -46,7 +55,72 @@ type TaintReading struct {
 	Nodes     []string
 	NodeCount int
 	Truncated bool
+	Groups    []string
 	RawKey    string
+}
+
+// GroupReading is one stable node group from the NodeTopology "group" subtype.
+type GroupReading struct {
+	ID          string
+	NodeCount   int
+	SampleNodes []string
+}
+
+// GroupReadings decodes the NodeTopology "group" subtype.
+func GroupReadings(st *measurement.Subtype) ([]GroupReading, error) {
+	if st == nil || len(st.Items) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(st.Items))
+	out := make([]GroupReading, 0, len(st.Items))
+	for i, item := range st.Items {
+		id, err := itemContext(item, itemCtxGroupID, i)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := seen[id]; dup {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("topology group item %d: duplicate group id %q", i, id))
+		}
+		seen[id] = struct{}{}
+
+		count, err := itemInt(item, itemDataNodeCount, i)
+		if err != nil {
+			return nil, err
+		}
+		sampleRaw, ok := item.Data[itemDataSampleNodes]
+		if !ok {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("topology group item %d: missing required data field %q", i, itemDataSampleNodes))
+		}
+		sampleStr, ok := sampleRaw.Any().(string)
+		if !ok {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("topology group item %d: data field %q is not a string", i, itemDataSampleNodes))
+		}
+		samples := splitNodeList(sampleStr)
+		if len(samples) > count {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("topology group item %d: %q lists %d nodes but %q is %d",
+					i, itemDataSampleNodes, len(samples), itemDataNodeCount, count))
+		}
+		if count > 0 && len(samples) == 0 {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("topology group item %d: %q is %d but %q is empty",
+					i, itemDataNodeCount, count, itemDataSampleNodes))
+		}
+		out = append(out, GroupReading{
+			ID:          id,
+			NodeCount:   count,
+			SampleNodes: samples,
+		})
+	}
+	return out, nil
+}
+
+// HasGroups reports whether a NodeTopology "group" subtype carries group items.
+func HasGroups(st *measurement.Subtype) bool {
+	return st != nil && len(st.Items) > 0
 }
 
 // LabelReadings returns the readings in a NodeTopology "label" subtype,
@@ -104,38 +178,89 @@ func labelReadingsFromItems(st *measurement.Subtype) ([]LabelReading, error) {
 		if err != nil {
 			return nil, err
 		}
+		collapsed, err := itemOptionalBool(items[i], itemDataCollapsed, i)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, LabelReading{
 			// An empty label value is legal, so a missing value key and an
 			// empty one both decode to "".
-			Key:    key,
-			Value:  items[i].Context[itemCtxValue],
-			RawKey: key,
+			Key:       key,
+			Value:     items[i].Context[itemCtxValue],
+			Collapsed: collapsed,
+			RawKey:    key,
 		})
 	}
 	// RawKey is the data entry this reading folds onto, and membership can
 	// only be resolved once the whole set is known — folding depends on how
-	// many values a key carries.
+	// many values a key carries. Collapsed items have no Data entry and are
+	// excluded from folding counts.
 	applyLabelRawKeys(out)
-	folds := foldCounts(rawKeysOf(out))
+	rawKeys := make([]string, 0, len(out))
+	for i := range out {
+		if !out[i].Collapsed {
+			rawKeys = append(rawKeys, out[i].RawKey)
+		}
+	}
+	folds := foldCounts(rawKeys)
 	for i := range items {
+		if out[i].Collapsed {
+			if err := decodeCollapsedLabel(&out[i], items[i], i); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		nodes, count, truncated, err := itemNodes(items[i], i, st.Data, out[i].RawKey, folds)
 		if err != nil {
 			return nil, err
 		}
-		out[i].Nodes, out[i].NodeCount, out[i].Truncated = nodes, count, truncated
+		groups, err := itemGroups(items[i], i)
+		if err != nil {
+			return nil, err
+		}
+		out[i].Nodes, out[i].NodeCount, out[i].Truncated, out[i].Groups = nodes, count, truncated, groups
 	}
 	return out, nil
 }
 
-// rawKeysOf and foldCounts report how many readings fold onto each data entry.
-// An entry claimed by more than one reading describes only one of them, so no
-// reading may reference it.
-func rawKeysOf[T interface{ raw() string }](readings []T) []string {
-	out := make([]string, 0, len(readings))
-	for _, r := range readings {
-		out = append(out, r.raw())
+// decodeCollapsedLabel populates and validates a collapsed summary item.
+func decodeCollapsedLabel(dst *LabelReading, item measurement.ItemEntry, idx int) error {
+	count, err := itemInt(item, itemDataNodeCount, idx)
+	if err != nil {
+		return err
 	}
-	return out
+	distinct, err := itemInt(item, itemDataDistinctValues, idx)
+	if err != nil {
+		return err
+	}
+	if distinct <= 0 {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("topology item %d: collapsed reading %q must have positive %q, got %d",
+				idx, dst.Key, itemDataDistinctValues, distinct))
+	}
+	minPer, err := itemInt(item, itemDataMinNodesPerValue, idx)
+	if err != nil {
+		return err
+	}
+	maxPer, err := itemInt(item, itemDataMaxNodesPerValue, idx)
+	if err != nil {
+		return err
+	}
+	if minPer > maxPer {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("topology item %d: collapsed reading %q has %q (%d) > %q (%d)",
+				idx, dst.Key, itemDataMinNodesPerValue, minPer, itemDataMaxNodesPerValue, maxPer))
+	}
+	if count < distinct*minPer || count > distinct*maxPer {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("topology item %d: collapsed reading %q has inconsistent %q (%d) for %d distinct values with [%d, %d] nodes/value",
+				idx, dst.Key, itemDataNodeCount, count, distinct, minPer, maxPer))
+	}
+	dst.NodeCount = count
+	dst.DistinctValues = distinct
+	dst.MinNodesPerValue = minPer
+	dst.MaxNodesPerValue = maxPer
+	return nil
 }
 
 func foldCounts(rawKeys []string) map[string]int {
@@ -146,18 +271,32 @@ func foldCounts(rawKeys []string) map[string]int {
 	return out
 }
 
-func (r LabelReading) raw() string { return r.RawKey }
-func (r TaintReading) raw() string { return r.RawKey }
+func rawKeysOf[T interface{ rawKey() string }](readings []T) []string {
+	out := make([]string, len(readings))
+	for i := range readings {
+		out[i] = readings[i].rawKey()
+	}
+	return out
+}
 
-// applyLabelRawKeys replays encodeLabels' rule over a decoded set: a key
+func (r LabelReading) rawKey() string { return r.RawKey }
+func (r TaintReading) rawKey() string { return r.RawKey }
+
+// applyLabelRawKeys replays encodeLabels' folding rule: a non-collapsed key
 // carrying more than one value renders as "<key>.<value>". Disambiguation
 // depends on the whole set, not one reading.
 func applyLabelRawKeys(readings []LabelReading) {
 	values := make(map[string]int, len(readings))
 	for i := range readings {
+		if readings[i].Collapsed {
+			continue
+		}
 		values[readings[i].Key]++
 	}
 	for i := range readings {
+		if readings[i].Collapsed {
+			continue
+		}
 		if values[readings[i].Key] > 1 {
 			readings[i].RawKey = readings[i].Key + "." + readings[i].Value
 		}
@@ -195,7 +334,11 @@ func taintReadingsFromItems(st *measurement.Subtype) ([]TaintReading, error) {
 		if err != nil {
 			return nil, err
 		}
-		out[i].Nodes, out[i].NodeCount, out[i].Truncated = nodes, count, truncated
+		groups, err := itemGroups(items[i], i)
+		if err != nil {
+			return nil, err
+		}
+		out[i].Nodes, out[i].NodeCount, out[i].Truncated, out[i].Groups = nodes, count, truncated, groups
 	}
 	return out, nil
 }
@@ -220,6 +363,45 @@ func itemContext(item measurement.ItemEntry, field string, idx int) (string, err
 	if !ok || v == "" {
 		return "", errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("topology item %d: missing required context field %q", idx, field))
+	}
+	return v, nil
+}
+
+// itemGroups reads the optional comma-separated group ID list from an item.
+func itemGroups(item measurement.ItemEntry, idx int) ([]string, error) {
+	r, ok := item.Data[itemDataGroups]
+	if !ok {
+		return nil, nil
+	}
+	raw, ok := r.Any().(string)
+	if !ok {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("topology item %d: data field %q is not a string", idx, itemDataGroups))
+	}
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	for _, p := range parts {
+		if p == "" {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("topology item %d: data field %q contains an empty group id", idx, itemDataGroups))
+		}
+	}
+	return parts, nil
+}
+
+// itemOptionalBool reads an optional boolean data field, defaulting to false
+// when absent.
+func itemOptionalBool(item measurement.ItemEntry, field string, idx int) (bool, error) {
+	r, ok := item.Data[field]
+	if !ok {
+		return false, nil
+	}
+	v, ok := r.Any().(bool)
+	if !ok {
+		return false, errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("topology item %d: data field %q is not a boolean", idx, field))
 	}
 	return v, nil
 }
@@ -526,6 +708,7 @@ func HydrateItems(st *measurement.Subtype) (items []measurement.ItemEntry, ambig
 	}
 
 	var nodes [][]string
+	var collapsed []bool
 	var rawKeys []string
 	switch st.Name {
 	case subtypeLabel:
@@ -534,7 +717,11 @@ func HydrateItems(st *measurement.Subtype) (items []measurement.ItemEntry, ambig
 			return nil, nil, err
 		}
 		for _, r := range readings {
-			nodes, rawKeys = append(nodes, r.Nodes), append(rawKeys, r.RawKey)
+			nodes = append(nodes, r.Nodes)
+			collapsed = append(collapsed, r.Collapsed)
+			if !r.Collapsed {
+				rawKeys = append(rawKeys, r.RawKey)
+			}
 		}
 	case subtypeTaint:
 		readings, err := TaintReadings(st)
@@ -542,7 +729,9 @@ func HydrateItems(st *measurement.Subtype) (items []measurement.ItemEntry, ambig
 			return nil, nil, err
 		}
 		for _, r := range readings {
-			nodes, rawKeys = append(nodes, r.Nodes), append(rawKeys, r.RawKey)
+			nodes = append(nodes, r.Nodes)
+			collapsed = append(collapsed, false)
+			rawKeys = append(rawKeys, r.RawKey)
 		}
 	default:
 		return st.Items, nil, nil
@@ -564,16 +753,57 @@ func HydrateItems(st *measurement.Subtype) (items []measurement.ItemEntry, ambig
 	for i := range st.Items {
 		data := make(map[string]measurement.Reading, len(st.Items[i].Data))
 		for k, v := range st.Items[i].Data {
-			if k == itemDataNodeRef {
+			if !collapsed[i] && k == itemDataNodeRef {
 				continue
 			}
 			data[k] = v
 		}
-		// Joining reproduces the encoded list exactly, marker included: the
-		// suffix is space-joined onto the final name rather than being an
-		// element of its own.
-		data[itemDataNodeList] = measurement.Str(strings.Join(nodes[i], ","))
+		if !collapsed[i] {
+			// Joining reproduces the encoded list exactly, marker included: the
+			// suffix is space-joined onto the final name rather than being an
+			// element of its own.
+			data[itemDataNodeList] = measurement.Str(strings.Join(nodes[i], ","))
+		}
 		items[i] = measurement.ItemEntry{Context: st.Items[i].Context, Data: data}
 	}
 	return items, ambiguous, nil
+}
+
+// CollapsedLabelKeys returns the label keys a NodeTopology "label" subtype
+// records as collapsed summaries (more distinct values than the collector's
+// bound). A collapsed key has no per-value readings and no legacy data entry,
+// so a consumer that reads it as "absent" would treat a present label as
+// missing; consumers use this to fail closed instead.
+func CollapsedLabelKeys(st *measurement.Subtype) map[string]bool {
+	out := map[string]bool{}
+	if st == nil {
+		return out
+	}
+	for i := range st.Items {
+		item := &st.Items[i]
+		r, ok := item.Data[itemDataCollapsed]
+		if !ok || r == nil {
+			continue
+		}
+		if b, isBool := r.Any().(bool); isBool && b {
+			if key := item.Context[itemCtxKey]; key != "" {
+				out[key] = true
+			}
+		}
+	}
+	return out
+}
+
+// IsCollapsedLabelItem reports whether the item at idx of a NodeTopology
+// "label" subtype is a collapsed summary.
+func IsCollapsedLabelItem(st *measurement.Subtype, idx int) bool {
+	if st == nil || idx < 0 || idx >= len(st.Items) {
+		return false
+	}
+	r, ok := st.Items[idx].Data[itemDataCollapsed]
+	if !ok || r == nil {
+		return false
+	}
+	b, isBool := r.Any().(bool)
+	return isBool && b
 }

@@ -96,7 +96,7 @@ aicr snapshot [flags]
 | `--require-gpu` | | bool | false | In privileged mode (the default), requests an `nvidia.com/gpu` resource for the agent pod, so it schedules only onto GPU nodes. With `--privileged=false` it adds no GPU request, and the agent still auto-targets GPU nodes as described under `--node-selector`. Mutually exclusive with `--runtime-class`. Reads `AICR_REQUIRE_GPU` env when unset. |
 | `--runtime-class` | | string | | Sets `runtimeClassName` on the agent pod (e.g., `nvidia`) and `NVIDIA_VISIBLE_DEVICES=all` on the agent container. It does not itself request a GPU allocation (an explicit `--limits nvidia.com/gpu=N` still does). Disables GPU node auto-targeting, so pair it with `--node-selector`. Mutually exclusive with `--require-gpu`. Reads `AICR_RUNTIME_CLASS` env when unset. |
 | `--template` | | string | | Path to Go template file for custom output formatting (requires YAML format) |
-| `--max-nodes-per-entry` | | int | 0 | Maximum node names per taint/label entry in topology collection (0 = unlimited). Reads `AICR_MAX_NODES_PER_ENTRY` env when unset. |
+| `--max-nodes-per-entry` | | int | 0 | Maximum node names per taint/label entry in topology collection (0 = default cap of 5). Reads `AICR_MAX_NODES_PER_ENTRY` env when unset. |
 | `--os` | | string | | Node OS family (`ubuntu`, `rhel`, `cos`, `amazonlinux`, `ol`, `talos`, `sles`, `rocky`). Selects the per-OS pod configuration and in-pod service collector backend. `talos` skips the `/run/systemd` and `/etc/os-release` hostPath mounts and uses the Kubernetes-API service backend. Reads `AICR_OS` env when unset. |
 | `--requests` | | string | | Override agent container resource requests as a comma-separated list of `name=quantity` pairs (e.g. `cpu=500m,memory=1Gi,ephemeral-storage=1Gi`). Unspecified resources keep the built-in privileged or restricted defaults. Reads `AICR_REQUESTS` env when unset. |
 | `--limits` | | string | | Override agent container resource limits as a comma-separated list of `name=quantity` pairs (e.g. `cpu=1,memory=2Gi,ephemeral-storage=2Gi`). Unspecified resources keep the built-in defaults. With `--require-gpu` in privileged mode, the default `nvidia.com/gpu=1` is applied only when `--limits` does not already contain that key. An explicit `--limits nvidia.com/gpu=N` wins. Reads `AICR_LIMITS` env when unset. |
@@ -249,7 +249,7 @@ spec:
       timeout: 5m
       noCleanup: false
       privileged: true             # set false for PSS-restricted namespaces
-      maxNodesPerEntry: 0          # 0 = unlimited topology entries
+      maxNodesPerEntry: 0          # 0 = default cap of 5
 ```
 
 Precedence: a CLI flag always wins over the matching config field. Selectors and tolerations omitted entirely inherit the snapshotter's compiled-in defaults (`tolerations` defaults to *tolerate all taints*); an explicit empty list (`tolerations: []`) clears the tolerate-all default — the same nil-vs-empty semantics used by `spec.validate.agent`.
@@ -277,7 +277,7 @@ The `--template` flag enables custom output formatting using Go templates with [
     .Name       # Subtype name (e.g., "server", "hardware", "grub")
     .Data       # Map of readings (key -> Reading with .String method)
 
-# NodeTopology measurement type has subtypes: summary, taint, label
+# NodeTopology measurement type has subtypes: summary, taint, label, group
 # Taint encoding: effect|value|node1,node2,...  (parseable with Sprig splitList "|")
 # Label encoding: value|node1,node2,...
 ```
@@ -1930,7 +1930,7 @@ aicr sweep --namespace my-validation --older-than 4h
 
 ### aicr diff
 
-Compare two snapshots field-by-field to surface configuration drift between cluster states. Reports added, removed, and modified readings across every measurement type (K8s, GPU, OS, SystemD, NodeTopology, NetworkTopology). The comparison excludes `K8s.workload-images`, whose run-scoped Pod identities change when Pods are replaced.
+Compare two snapshots field-by-field to surface configuration drift between cluster states. Reports added, removed, and modified readings across every measurement type (K8s, GPU, OS, SystemD, NodeTopology, NetworkTopology). The comparison excludes `K8s.workload-images`, whose run-scoped Pod identities change when Pods are replaced. When both snapshots carry NodeTopology `group` subtypes, topology is compared at the group level — node names and per-reading node counts are ignored for every grouped label and taint reading, while each group's node-count and the collapsed-key summaries are compared, so nodes moving between existing groups are reported as drift when the move changes group counts (a swap that leaves every group count unchanged is not). On clusters of 64 or fewer nodes, `kubernetes.io/hostname` is not collapsed and is part of each node's group signature, so every node forms its own group and replacing a node with an identically configured one is reported as label and group drift.
 
 **Synopsis:**
 ```text
