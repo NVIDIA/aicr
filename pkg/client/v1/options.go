@@ -286,13 +286,14 @@ func WithValidationNodeSelector(nodeSelector map[string]string) ValidateOption {
 	}
 }
 
-// WithValidationPhases restricts the run to the named phases, in the
-// order given. Valid values are PhaseDeployment, PhasePerformance,
-// PhaseConformance and PhaseScale. PhaseScale must be requested alone and is
-// never part of the default run. When omitted (or called with no phases), all
-// default phases run in their canonical order — the default behavior. ValidateState
-// rejects any unrecognized phase value with ErrCodeInvalidRequest before
-// touching the cluster, so a typo cannot silently produce an empty run.
+// WithValidationPhases restricts the run to the named phases. A phase named
+// more than once runs once, at the position of its first occurrence. Valid
+// values are PhaseDeployment, PhasePerformance, PhaseConformance and
+// PhaseScale. PhaseScale must be requested alone and is never part of the
+// default run. When omitted (or called with no phases), all default phases run
+// in their canonical order — the default behavior. ValidateState rejects any
+// unrecognized phase value with ErrCodeInvalidRequest before touching the
+// cluster, so a typo cannot silently produce an empty run.
 //
 // The input is defensively copied so a caller mutating the slice after
 // this returns won't race with ValidateState reading it.

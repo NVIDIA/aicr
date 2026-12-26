@@ -15,11 +15,18 @@
 package attestation
 
 import (
+	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 func TestBuildPredicate_FillsConstantFields(t *testing.T) {
@@ -390,5 +397,220 @@ func TestValidatePredicateTypeCoherence(t *testing.T) {
 				t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// schema120Keys returns, sorted, the schema 1.2.0 keys a marshaled predicate
+// carries at its top level and in each phase entry.
+func schema120Keys(t *testing.T, body []byte) []string {
+	t.Helper()
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatalf("decode predicate: %v", err)
+	}
+	var found []string
+	for _, k := range []string{"resultVocabulary", "run", "checklistVersion"} {
+		if _, ok := doc[k]; ok {
+			found = append(found, k)
+		}
+	}
+	var phases map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(doc["phases"], &phases); err != nil {
+		t.Fatalf("decode predicate phases: %v", err)
+	}
+	for name, entry := range phases {
+		for _, k := range []string{"state", "expected", "results"} {
+			if _, ok := entry[k]; ok {
+				found = append(found, "phases."+name+"."+k)
+			}
+		}
+	}
+	slices.Sort(found)
+	return found
+}
+
+func TestPredicateJSONShape(t *testing.T) {
+	yes, no := true, false
+	results := &OutcomeSummary{
+		ResultVocabulary: 1,
+		Phases:           []Phase{PhaseDeployment, PhaseConformance},
+		Verdict:          "incomplete",
+		Withheld:         []string{"b"},
+		PhaseResults: map[Phase]PhaseResultSummary{
+			PhaseDeployment: {
+				State:    "incomplete",
+				Expected: []string{"a", "b"},
+				Results:  map[string]int{"demonstrated": 1, "withheld": 1},
+			},
+			PhaseConformance: {State: "skipped", Expected: []string{}, Results: map[string]int{}},
+		},
+	}
+	counts := map[Phase]PhaseSummary{
+		PhaseDeployment:  {Passed: 1, Skipped: 1, CTRFDigest: "sha256:dep"},
+		PhaseConformance: {CTRFDigest: "sha256:conf"},
+	}
+	every := RunSettings{FailFast: &yes, FailOnError: &no, StrictResults: &yes, ChecklistVersion: "v1.36"}
+	all120 := []string{
+		"checklistVersion",
+		"phases.conformance.expected", "phases.conformance.results", "phases.conformance.state",
+		"phases.deployment.expected", "phases.deployment.results", "phases.deployment.state",
+		"resultVocabulary", "run",
+	}
+
+	tests := []struct {
+		name     string
+		results  *OutcomeSummary
+		run      RunSettings
+		wantKeys []string
+		want     []string
+		absent   []string
+	}{
+		{
+			name:     "outcome and every run setting",
+			results:  results,
+			run:      every,
+			wantKeys: all120,
+			want: []string{
+				`"schemaVersion":"1.2.0"`,
+				`"resultVocabulary":1,"run":{"phases":["deployment","conformance"],"failFast":true,` +
+					`"failOnError":false,"strictResults":true,"withheld":["b"],"verdict":"incomplete"},` +
+					`"checklistVersion":"v1.36"`,
+				`"conformance":{"passed":0,"failed":0,"skipped":0,"ctrfDigest":"sha256:conf",` +
+					`"state":"skipped","expected":[],"results":{}}`,
+				`"deployment":{"passed":1,"failed":0,"skipped":1,"ctrfDigest":"sha256:dep",` +
+					`"state":"incomplete","expected":["a","b"],"results":{"demonstrated":1,"withheld":1}}`,
+			},
+		},
+		{
+			name:     "run settings unset",
+			results:  results,
+			wantKeys: all120[1:],
+			want: []string{
+				`"run":{"phases":["deployment","conformance"],"withheld":["b"],"verdict":"incomplete"}`,
+			},
+			absent: []string{`"failFast"`, `"failOnError"`, `"strictResults"`, `"checklistVersion"`},
+		},
+		{
+			name:   "no outcome",
+			run:    every,
+			want:   []string{`"schemaVersion":"1.2.0"`},
+			absent: []string{`"failFast"`, `"failOnError"`, `"strictResults"`, `"withheld"`, `"verdict"`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body, err := json.Marshal(BuildPredicate(PredicateInputs{Phases: counts, Results: tt.results, Run: tt.run}))
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if got := schema120Keys(t, body); !slices.Equal(got, tt.wantKeys) {
+				t.Errorf("1.2.0 keys = %v, want %v", got, tt.wantKeys)
+			}
+			for _, s := range tt.want {
+				if !strings.Contains(string(body), s) {
+					t.Errorf("predicate lacks %s:\n%s", s, body)
+				}
+			}
+			for _, s := range tt.absent {
+				if strings.Contains(string(body), s) {
+					t.Errorf("predicate carries %s:\n%s", s, body)
+				}
+			}
+		})
+	}
+}
+
+// TestLegacyPredicateRoundTrip pins that a predicate older than 1.2.0, decoded
+// and re-encoded as evidence verify --format json does, gains no 1.2.0 key.
+func TestLegacyPredicateRoundTrip(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "verifier", "testdata", "legacy", "1.1.0", "all-pass", StatementFilename))
+	if err != nil {
+		t.Fatalf("read the legacy statement: %v", err)
+	}
+	var stmt struct {
+		Predicate Predicate `json:"predicate"`
+	}
+	if err = json.Unmarshal(data, &stmt); err != nil {
+		t.Fatalf("decode the legacy statement: %v", err)
+	}
+	if stmt.Predicate.SchemaVersion != "1.1.0" || len(stmt.Predicate.Phases) == 0 {
+		t.Fatalf("legacy predicate = schema %q with %d phases, want 1.1.0 with phases",
+			stmt.Predicate.SchemaVersion, len(stmt.Predicate.Phases))
+	}
+	body, err := json.Marshal(&stmt.Predicate)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if got := schema120Keys(t, body); len(got) != 0 {
+		t.Errorf("re-encoded legacy predicate carries 1.2.0 keys %v", got)
+	}
+}
+
+func TestBundlePredicateStructPreservesUnknownFields(t *testing.T) {
+	bundle, _, err := loadOnDiskBundle(context.Background(), emitBundleWithFutureField(t))
+	if err != nil {
+		t.Fatalf("loadOnDiskBundle: %v", err)
+	}
+	pred, err := bundlePredicateStruct(bundle)
+	if err != nil {
+		t.Fatalf("bundlePredicateStruct: %v", err)
+	}
+	stmt, err := BuildArtifactStatementFromStruct("ghcr.io/example/aicr-evidence",
+		strings.Repeat("a", 64), bundle.PredicateType, pred)
+	if err != nil {
+		t.Fatalf("BuildArtifactStatementFromStruct: %v", err)
+	}
+	if !strings.Contains(string(stmt), "futureField") {
+		t.Errorf("artifact statement dropped futureField: %s", stmt)
+	}
+}
+
+func TestBundlePredicateStruct(t *testing.T) {
+	built := &Predicate{SchemaVersion: PredicateSchemaVersion}
+	tests := []struct {
+		name     string
+		bundle   *Bundle
+		wantCode errors.ErrorCode
+	}{
+		{name: "no statement falls back to the predicate", bundle: &Bundle{Predicate: built}},
+		{name: "statement top-level unknown field", bundle: &Bundle{
+			StatementJSON: []byte(`{"future":1,"predicate":{"schemaVersion":"1.2.0"}}`)}},
+		{name: "nil bundle", wantCode: errors.ErrCodeInvalidRequest},
+		{name: "neither statement nor predicate", bundle: &Bundle{}, wantCode: errors.ErrCodeInvalidRequest},
+		{name: "malformed statement", bundle: &Bundle{StatementJSON: []byte("nope"), Predicate: built},
+			wantCode: errors.ErrCodeInvalidRequest},
+		{name: "statement without predicate", bundle: &Bundle{StatementJSON: []byte("{}"), Predicate: built},
+			wantCode: errors.ErrCodeInvalidRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := bundlePredicateStruct(tt.bundle)
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				return
+			}
+			if err != nil {
+				t.Fatalf("bundlePredicateStruct: %v", err)
+			}
+			if v := got.GetFields()["schemaVersion"].GetStringValue(); v != PredicateSchemaVersion {
+				t.Errorf("schemaVersion = %q, want %q", v, PredicateSchemaVersion)
+			}
+		})
+	}
+}
+
+func TestBuildPredicateCopiesRunSettings(t *testing.T) {
+	failFast, failOnError, strict := true, true, true
+	pred := BuildPredicate(PredicateInputs{
+		Results: &OutcomeSummary{},
+		Run:     RunSettings{FailFast: &failFast, FailOnError: &failOnError, StrictResults: &strict},
+	})
+	failFast, failOnError, strict = false, false, false
+	for key, got := range map[string]*bool{
+		"failFast": pred.Run.FailFast, "failOnError": pred.Run.FailOnError, "strictResults": pred.Run.StrictResults,
+	} {
+		if got == nil || !*got {
+			t.Errorf("run.%s changed with the caller's value: %v", key, got)
+		}
 	}
 }

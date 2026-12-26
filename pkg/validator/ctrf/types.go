@@ -269,6 +269,59 @@ type EnvironmentExtra struct {
 	// Catalog, as in a recipe's metadata.artifacts. Nil when no artifact
 	// inventory is active.
 	Artifacts *ArtifactComposition `json:"artifacts,omitempty"`
+
+	// Outcome is the run's classified outcome (ADR-034), computed by
+	// pkg/validator/outcome. Nil in a report nothing classified.
+	Outcome *Outcome `json:"outcome,omitempty"`
+}
+
+// WithOutcome returns a copy of r whose results.environment.extra.outcome is
+// o. r, its Environment and its Extra are not modified. A nil r returns nil.
+func WithOutcome(r *Report, o *Outcome) *Report {
+	if r == nil {
+		return nil
+	}
+	report := *r
+	var env Environment
+	if report.Results.Environment != nil {
+		env = *report.Results.Environment
+	}
+	var extra EnvironmentExtra
+	if env.Extra != nil {
+		extra = *env.Extra
+	}
+	extra.Outcome = o
+	env.Extra = &extra
+	report.Results.Environment = &env
+	return &report
+}
+
+// Outcome is a run's classified outcome: a result word for every declared
+// check, a state for every requested phase, and the run's verdict, under the
+// classifier rules of ResultVocabulary.
+type Outcome struct {
+	ResultVocabulary int            `json:"resultVocabulary"`
+	Verdict          string         `json:"verdict"`
+	Phases           []PhaseOutcome `json:"phases"`
+}
+
+// PhaseOutcome is one requested phase's state and its checks' result words,
+// declared checks first in declared order, then unexpected results in report
+// order. Interrupted is set when the phase's report carries the orchestrator's
+// synthetic interrupted entry (outcome.InterruptedTestName).
+type PhaseOutcome struct {
+	Phase       string         `json:"phase"`
+	State       string         `json:"state"`
+	Interrupted bool           `json:"interrupted,omitempty"`
+	Checks      []CheckOutcome `json:"checks"`
+}
+
+// CheckOutcome is one check's result word and the reason code that decided
+// it, if any.
+type CheckOutcome struct {
+	Name   string `json:"name"`
+	Result string `json:"result"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // ArtifactComposition mirrors the inventoryDigest and bindingsDigest of

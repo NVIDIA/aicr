@@ -1,0 +1,323 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.0.1",
+  "timestamp": "2026-01-01T00:00:00Z",
+  "generatedBy": "aicr",
+  "results": {
+    "tool": {
+      "name": "aicr",
+      "version": "0.0.0-baseline"
+    },
+    "summary": {
+      "tests": 11,
+      "passed": 10,
+      "failed": 0,
+      "skipped": 1,
+      "pending": 0,
+      "other": 0,
+      "start": 1767225600000,
+      "stop": 1767225600000
+    },
+    "tests": [
+      {
+        "name": "dra-support",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "gang-scheduling",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "accelerator-metrics",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "ai-service-metrics",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "pod-autoscaling",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "skipReason": "unattributed"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ]
+      },
+      {
+        "name": "cluster-autoscaling",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "observationOnly": "true",
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "robust-controller",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "secure-accelerator-access",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "driver-runtime-management",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "gpu-operator-health",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      },
+      {
+        "name": "platform-health",
+        "status": "passed",
+        "duration": 0,
+        "suite": [
+          "conformance"
+        ],
+        "extra": {
+          "resultSchema": "2"
+        },
+        "images": [
+          {
+            "image": "ghcr.io/nvidia/aicr-validators/conformance:v0.0.0-baseline",
+            "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+            "platform": "linux/amd64"
+          }
+        ]
+      }
+    ],
+    "environment": {
+      "extra": {
+        "outcome": {
+          "resultVocabulary": 1,
+          "verdict": "demonstrated",
+          "phases": [
+            {
+              "phase": "deployment",
+              "state": "demonstrated",
+              "checks": [
+                {
+                  "name": "operator-health",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "expected-resources",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "gpu-operator-version",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "check-nvidia-smi",
+                  "result": "demonstrated"
+                }
+              ]
+            },
+            {
+              "phase": "conformance",
+              "state": "demonstrated",
+              "checks": [
+                {
+                  "name": "platform-health",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "gpu-operator-health",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "dra-support",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "accelerator-metrics",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "ai-service-metrics",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "gang-scheduling",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "pod-autoscaling",
+                  "result": "skipped",
+                  "reason": "unattributed"
+                },
+                {
+                  "name": "cluster-autoscaling",
+                  "result": "observed"
+                },
+                {
+                  "name": "secure-accelerator-access",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "driver-runtime-management",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "robust-controller",
+                  "result": "demonstrated"
+                }
+              ]
+            },
+            {
+              "phase": "performance",
+              "state": "demonstrated",
+              "checks": [
+                {
+                  "name": "nccl-all-reduce-bw",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "nccl-cre-all-reduce-bw",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "cre-training-goodput",
+                  "result": "demonstrated"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

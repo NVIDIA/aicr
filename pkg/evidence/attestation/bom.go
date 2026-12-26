@@ -28,7 +28,7 @@ import (
 	k8scollector "aicr.run/pkg/collector/k8s"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
-	"aicr.run/pkg/evidence/internal/boundedio"
+	"aicr.run/pkg/internal/boundedio"
 	"aicr.run/pkg/measurement"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/snapshotter"

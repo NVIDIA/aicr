@@ -499,6 +499,9 @@ type ValidateExecutionSpec struct {
 	SkipChecks []string `yaml:"skipChecks,omitempty" json:"skipChecks,omitempty"`
 
 	FailOnError *bool `yaml:"failOnError,omitempty" json:"failOnError,omitempty"`
+	// StrictResults applies the strict-results rule (ADR-034) to the run.
+	// Pointer so nil means "unset; inherit CLI default (false)".
+	StrictResults *bool `yaml:"strictResults,omitempty" json:"strictResults,omitempty"`
 	// FailFast, when true, stops validation after the first failed phase.
 	// Pointer so nil means "unset; inherit CLI default (false)".
 	FailFast  *bool  `yaml:"failFast,omitempty" json:"failFast,omitempty"`

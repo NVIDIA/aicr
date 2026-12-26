@@ -224,7 +224,7 @@ func TestCheckRecipeIdentity_RecipeSwapAfterInventoryRejected(t *testing.T) {
 	bundleDir := buildTestBundle(t)
 	summary := summaryDirOf(t, bundleDir)
 
-	captured, rows, err := checkInventoryCaptureRecipe(context.Background(),
+	captured, _, rows, err := checkInventoryCaptureRecipe(context.Background(),
 		&MaterializedBundle{BundleDir: summary}, readManifestDigest(t, summary))
 	if err != nil || len(rows) > 0 {
 		t.Fatalf("checkInventoryCaptureRecipe() = rows %v, err %v; want clean pass", rows, err)

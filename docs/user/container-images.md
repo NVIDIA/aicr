@@ -30,7 +30,7 @@ The catalog lists the driver version that the default chart render carries. Vers
 ## Summary
 
 - Components: **66**
-- Unique images: **207**
+- Unique images: **208**
 - Distinct registries: **13**
 
 Registries: `602401143452.dkr.ecr.us-west-2.amazonaws.com`, `cr.agentgateway.dev`, `cr.eu-north1.nebius.cloud`, `docker.io`, `gcr.io`, `ghcr.io`, `gke.gcr.io`, `nvcr.io`, `public.ecr.aws`, `quay.io`, `registry.access.redhat.com`, `registry.k8s.io`, `us-docker.pkg.dev`
@@ -85,7 +85,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | node-problem-detector | helm | node-problem-detector | 2.4.3 | 1 |
 | nodewright-customizations | manifest | — | — | 8 |
 | nodewright-operator | helm | nodewright | v0.22.0 | 3 |
-| nvcre | helm | cluster-readiness-engine | v0.16.0 | 5 |
+| nvcre | helm | cluster-readiness-engine | v0.16.0 | 7 |
 | nvidia-dra-driver-gpu | helm | dra-driver-nvidia-gpu | 0.5.1 | 1 |
 | nvidia-dra-driver-gpu-ocp | helm | dra-driver-nvidia-gpu | 0.5.1 | 1 |
 | nvsentinel | helm | nvsentinel | v1.36.0 | 7 |
@@ -169,7 +169,7 @@ _No images extracted._
 
 ### dynamo-platform
 
-- `docker.io/library/python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14`
+- `docker.io/library/python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76`
 - `nvcr.io/nvidia/ai-dynamo/kubernetes-operator:1.6.2`
 
 ### gatekeeper
@@ -390,10 +390,12 @@ _No images extracted._
 ### nvcre
 
 - `ghcr.io/nvidia/cluster-readiness-engine/manager:v0.16.0@sha256:a4c7661e3f72c319e661d139bf3b6495376f5cf3af627450923df352765aa97e`
+- `nvcr.io/nvidia/pytorch:25.06-py3@sha256:025d9b102b5436d4af8af58f12c6a46b7e5d16f19543b1d2cc4446bf2650b4f1`
 - `nvcr.io/nvidia/pytorch:25.08-py3@sha256:ace9a848c0ae543317e3c4763b6b4248961c47902625abfe3c77a0fb931c50fb`
 - `nvcr.io/nvidia/pytorch:26.01-py3@sha256:38ed2ecb2c16d10677006d73fb0a150855d6ec81db8fc66e800b5ae92741007e`
 - `public.ecr.aws/hpc-cloud/nccl-tests:cuda12.8.1-efa1.43.2-ofiv1.16.3-ncclv2.27.7-1-testsv2.16.9@sha256:6cabd2c0c37bfa09921912919b747d3b804298966e28e301dbfefc5c7dd3bfe2`
 - `public.ecr.aws/hpc-cloud/nccl-tests:cuda13.1.2-efa1.50.0-ofiv1.21.1-ncclv2.31.2-1-testsv2.20.0@sha256:d6e0dfcb291f8c931a7c38420a13667ae0d9b83a32e667a91ec768e96dc4a4bb`
+- `us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev:v1.0.21@sha256:8d9e10fd589a34ab8a0aa64f7e70ad075c8f1c69bea176350f8d211367697e3d`
 
 ### nvidia-dra-driver-gpu
 
@@ -415,9 +417,9 @@ _No images extracted._
 
 ### nvsentinel-mongodb
 
-- `docker.io/percona/fluentbit:5.2.1-1@sha256:e6cc328dab307da134934ab7738eb0dcde693b12dfce7ce8c02caed0eac83d9e`
+- `docker.io/percona/fluentbit:5.2.2-1@sha256:f0a87f7ed5d86ebad076b703f9ed406f3c3dee77b2f4180e624a08ef91beeb36`
 - `docker.io/percona/mongodb_exporter:0.56.0@sha256:2c74ea4e64550c152146f5c8abee2abe911ad4321b65a921e423c6716371675a`
-- `docker.io/percona/percona-backup-mongodb:2.17.1@sha256:4ca3b7d67106a2a90cef6b697d8da6b7154c0fdebd2641b2ec57e6db5e0450d9`
+- `docker.io/percona/percona-backup-mongodb:2.18.0@sha256:35832f004f7945bd8eb6b7896347ea446a75c6d82afc0a7615eb7071eb750fb1`
 - `docker.io/percona/percona-server-mongodb:8.0.38-16@sha256:60ec65283ad2108622762910fc964ed4a2617efd05301c691dcb203a04566d97`
 - `docker.io/percona/pmm-client:3.12.0@sha256:b52450bf0f729d9732bbfdaaa6ff9258a7c5725c5aacbe632d2a72324f6464eb`
 
@@ -610,7 +612,7 @@ AICR pins some images directly in this repository, in `recipes/components/<name>
 
 **OLM-managed components are a third, uninventoried category.** `cert-manager-ocp`, `cert-manager-ocp-olm`, `gpu-operator-ocp`, `gpu-operator-ocp-olm`, `network-operator-ocp`, `network-operator-ocp-olm`, `nfd-ocp`, and `nfd-ocp-olm` install their operator, and the operand images its CSV selects, by resolving a ClusterServiceVersion (CSV) through the Red Hat OperatorHub catalog at install time — not from a local `values.yaml` or vendored manifest. This BOM cannot enumerate the images a CSV selects: they aren't declared anywhere in this repository, and their digests are set by the CSV the cluster installs. There are two exceptions, and this BOM lists neither: the Network Operator's `NicClusterPolicy`, which selects some operand images itself in `network-operator-ocp`'s values, as the mirroring note below describes, and the `gpu-operator-ocp` ClusterPolicy, which pins its DCGM operands by digest instead of taking them from the CSV, as the note after it describes. `gpu-operator-ocp-olm`, `cert-manager-ocp-olm` and `network-operator-ocp-olm` pin that CSV (`gpu-operator-certified.v26.7.3`, `cert-manager-operator.v1.20.1` and `nvidia-network-operator.v26.7.1`; see [Operator Version Pinning](../integrator/openshift.md#operator-version-pinning)); `nfd-ocp-olm` pins the CSV only when the bundle sets `openshiftVersion` or `subscription.startingCSV`, and otherwise installs whichever CSV OLM resolves from the subscribed channel. The `0`-image rows for these components in the table above reflect that gap, not an empty deployment.
 
-Air-gapped OpenShift deployments must separately mirror the relevant Red Hat operator catalogs (`certified-operators` and `redhat-operators`) alongside the images this BOM does track. The mirror must carry the three pinned CSVs in their channels, and the NFD build a bundle pins with `openshiftVersion` or `subscription.startingCSV`; a mirror that carries only the channel head cannot resolve an older pinned build. The Network Operator's CSV does not name every image it deploys: the `NicClusterPolicy` that `network-operator-ocp` applies chooses the DOCA driver, RDMA shared device plugin and NV-IPAM images by repository, name and tag (`ofedDriver`, `rdmaSharedDevicePlugin` and `nvIpam` in `recipes/components/network-operator-ocp/values.yaml`), so mirror those images as well; the CSV pin does not fix them. A node does not pull the DOCA driver at the tag in `ofedDriver.version`: the operator adds a per-node `-<os><os-version>-<arch>` suffix, such as `-rhcos4.18-amd64`, so mirror the tags for your nodes' OS and architecture, as [Driver images](#driver-images) explains. Only with `forcePrecompiled: true` does each node also need the kernel-specific precompiled tag; with the default `false`, the standard tag is enough. [DOCA-OFED Driver Container Images](https://docs.nvidia.com/networking/display/kubernetes2610/advanced/images-sha256.html#doca-ofed-driver-container-images) lists the published tags. Pointing `subscription.source` at a mirrored catalog drops the GPU Operator, cert-manager and Network Operator pins unless `subscription.startingCSV` is also set; NFD's `openshiftVersion` pin applies from any catalog. See the [OpenShift documentation on mirroring Operator catalogs](https://docs.openshift.com/container-platform/latest/operators/admin/olm-restricted-networks.html) for the OLM-specific mirroring workflow, and this repo's [air-gap mirroring guide](air-gap-mirror.md) for the images this BOM tracks.
+Air-gapped OpenShift deployments must separately mirror the relevant Red Hat operator catalogs (`certified-operators` and `redhat-operators`) alongside the images this BOM does track. The mirror must carry the three pinned CSVs in their channels, and the NFD build a bundle pins with `openshiftVersion` or `subscription.startingCSV`; a mirror that carries only the channel head cannot resolve an older pinned build. The Network Operator's CSV does not name every image it deploys: the `NicClusterPolicy` that `network-operator-ocp` applies chooses the DOCA driver, RDMA shared device plugin and NV-IPAM images by repository, name and tag (`ofedDriver`, `rdmaSharedDevicePlugin` and `nvIpam` in `recipes/components/network-operator-ocp/values.yaml`), so mirror those images as well; the CSV pin does not fix them. A node does not pull the DOCA driver at the tag in `ofedDriver.version`: the operator adds a per-node `-<os><os-version>-<arch>` suffix, such as `-rhcos4.18-amd64`, so mirror the tags for your nodes' OS and architecture, as [Driver images](#driver-images) explains. Only with `forcePrecompiled: true` does each node also need the kernel-specific precompiled tag; with the default `false`, the standard tag is enough. [DOCA-OFED Driver Container Images](https://docs.nvidia.com/networking/display/kubernetes2671/advanced/images-sha256.html#doca-ofed-driver-container-images) lists the published tags. Pointing `subscription.source` at a mirrored catalog drops the GPU Operator, cert-manager and Network Operator pins unless `subscription.startingCSV` is also set; NFD's `openshiftVersion` pin applies from any catalog. See the [OpenShift documentation on mirroring Operator catalogs](https://docs.openshift.com/container-platform/latest/operators/admin/olm-restricted-networks.html) for the OLM-specific mirroring workflow, and this repo's [air-gap mirroring guide](air-gap-mirror.md) for the images this BOM tracks.
 
 The `gpu-operator-ocp` ClusterPolicy pins its DCGM operands by digest, overriding the CSV's image references, so an air-gapped OpenShift cluster must also mirror these two images in addition to the pinned CSV: they are the certified v26.7.1 bundle's own, not the v26.7.3 bundle the Subscription installs. They stay on these digests whatever CSV is approved, until the pins change. Neither this BOM nor `aicr mirror list` lists them; `aicr mirror list` scans the unrendered template:
 

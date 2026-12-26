@@ -17,10 +17,14 @@ package ctrf
 import "strconv"
 
 // TestResult.Extra keys that both ends of the result contract read: the
-// validator images publish them (validators.EmitExtra) and the evidence
-// readers consume them (pkg/evidence/cncf, pkg/evidence/redact). They live
-// here, the one package every side already imports, so the publisher and the
-// readers cannot drift apart; validators re-exports them as ExtraKey*.
+// validator images publish ExtraKeySkipReason, ExtraKeyObservationOnly and
+// ExtraKeyResultSchema (validators.EmitExtra and the runner's stamp), and the
+// evidence readers consume them (pkg/evidence/cncf, pkg/evidence/redact).
+// ExtraKeyFailReason is written only by the orchestrator, which drops it, like
+// ExtraKeyResultNonce and ExtraKeyInputVersion, from what a check prints. They
+// live here, the one package every side already imports, so the publisher and
+// the readers cannot drift apart; validators re-exports the published keys as
+// ExtraKey*.
 const (
 	// ExtraKeySkipReason carries the closed-set code of a skipped result.
 	ExtraKeySkipReason = "skipReason"
@@ -51,6 +55,11 @@ const (
 	// ExtraKeyResultNonce and strips it from every Extra line, so it is
 	// never published.
 	ExtraKeyInputVersion = "inputVersion"
+
+	// ExtraKeyFailReason carries the closed-set code the orchestrator records
+	// on a failed result it did not get a verdict for: today only
+	// FailReasonDeadlineExceeded.
+	ExtraKeyFailReason = "failReason"
 
 	// ExtraValueTrue is the published form of a true boolean extra.
 	ExtraValueTrue = "true"
@@ -83,3 +92,36 @@ func TrustsReportedImages(schema string) bool {
 	v, err := strconv.Atoi(schema)
 	return err == nil && v >= 2 && strconv.Itoa(v) == schema
 }
+
+// Reason codes the orchestrator records itself, beside the validator images'
+// own ExtraKeySkipReason codes. pkg/validator/outcome maps each to a result
+// word, and pkg/evidence/redact publishes each.
+const (
+	// SkipReasonWithheld marks a check the caller excluded with --skip-check.
+	SkipReasonWithheld = "named-in-skip-checks"
+	// SkipReasonFailFast marks a check not run because an earlier phase failed
+	// under fail-fast.
+	SkipReasonFailFast = "fail-fast"
+	// SkipReasonCanceled marks a check not run because the run was canceled.
+	SkipReasonCanceled = "canceled"
+	// SkipReasonTimedOut marks a check not run because the run timed out.
+	SkipReasonTimedOut = "timed-out"
+	// SkipReasonNoCluster marks a check not run under --no-cluster.
+	SkipReasonNoCluster = "no-cluster"
+	// SkipReasonCrashed marks an exit 2 with no termination message from an
+	// image whose result carries the result-contract stamp: a crash, not a
+	// deliberate skip, which always writes one.
+	SkipReasonCrashed = "crashed"
+	// SkipReasonUnattributed marks an exit 2 with neither a termination
+	// message nor a readable stamp: a crash and a skip look the same.
+	SkipReasonUnattributed = "unattributed"
+	// SkipReasonNotApplicable marks a check built for another accelerator.
+	SkipReasonNotApplicable = "not-applicable"
+	// SkipReasonUnsupported marks a check that applies but whose accelerator
+	// definition lacks what it needs.
+	SkipReasonUnsupported = "unsupported"
+
+	// FailReasonDeadlineExceeded marks a check whose Job outlived its deadline,
+	// so the check reached no verdict of its own.
+	FailReasonDeadlineExceeded = "deadline-exceeded"
+)

@@ -68,8 +68,9 @@ type creCombination struct {
 // workload image from the TCPXO plugin release it detects on the cluster
 // (pytorch:25.06-py3 for v1.0.15 and v1.0.16, pytorch:26.01-py3 for v1.0.17),
 // and a fixed pin would run the wrong CUDA major on a cluster whose plugin
-// differs from the one measured. The closure tool cannot derive that image, so
-// the run pulls it by tag.
+// differs from the one measured. The committed gcp closure records the image
+// only for the plugin release AICR's installer pins, so the entry still sets
+// none and the run pulls the image CRE selects, by tag.
 //
 // On aks x h100 it was measured on CRE v0.12.0 on 2026-12-02 against 2x
 // Standard_ND96isr_H100_v5 (16 H100 GPUs, InfiniBand): 461.86 GB/s peak bus
@@ -113,8 +114,9 @@ type creCombination struct {
 // and 410.15 TFLOPS per GPU, 1.026 and 1.029 s average step time, no lost work.
 // Startup time counts against
 // goodput, so the ratio does not compare across accelerators. The gke entry sets
-// no Image because no committed closure covers gcp; the run pulls the catalog's
-// image by tag. On aks x h100 it was measured on the same version on
+// no Image for the same reason as the gke nccl-cre-all-reduce-bw entry: CRE
+// picks the workload image from the detected TCPXO plugin release, so the run
+// pulls it by tag. On aks x h100 it was measured on the same version on
 // 2026-12-02 against 2x Standard_ND96isr_H100_v5 (16 H100 GPUs): goodput 0.6272, 427.20
 // TFLOPS per GPU, 0.988 s average step time, no lost work.
 // A combination with no entry reports the check unqualified, so it skips rather

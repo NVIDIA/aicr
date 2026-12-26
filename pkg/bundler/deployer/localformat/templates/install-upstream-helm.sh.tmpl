@@ -25,10 +25,21 @@ source ./upstream.env
 # nvsentinel, ...) own on rotated webhook cert Secrets. Helm 3 uses
 # client-side apply (no field-manager conflicts) and does not recognize
 # the flag, so omit it on Helm 3.
-HELM_MAJOR=$(helm version --template '{{`{{.Version}}`}}' 2>/dev/null | sed -nE 's/^v([0-9]+)\..*/\1/p')
+HELM_VERSION=$(helm version --template '{{`{{.Version}}`}}' 2>/dev/null)
+HELM_MAJOR=$(sed -nE 's/^v([0-9]+)\..*/\1/p' <<< "${HELM_VERSION}")
+HELM_MINOR=$(sed -nE 's/^v[0-9]+\.([0-9]+).*/\1/p' <<< "${HELM_VERSION}")
 FORCE_CONFLICTS_FLAG=""
 if [[ "${HELM_MAJOR:-0}" -ge 4 ]]; then
   FORCE_CONFLICTS_FLAG="--force-conflicts"
+fi
+# Release labels need Helm 3.13 or later (4 included). An older Helm
+# installs without the label, and upgrade-check keeps its current
+# warning behavior for it. An array keeps the quoted name one argument;
+# the plus-guarded expansion is what an empty array needs under set -u on
+# bash 3.2.
+COMPONENT_LABEL_ARGS=()
+if [[ "${HELM_MAJOR:-0}" -ge 4 ]] || { [[ "${HELM_MAJOR:-0}" -eq 3 ]] && [[ "${HELM_MINOR:-0}" -ge 13 ]]; }; then
+  COMPONENT_LABEL_ARGS=(--labels aicr.run/component={{ .Name | labelValue | shq }})
 fi
 
 {{ if .OwnsCRDs }}# Apply this chart's CRDs before upgrading. Helm installs a chart's crds/
@@ -92,7 +103,7 @@ if [[ -z "${DRY_RUN_FLAG:-}" ]]; then
 {{- end }}
 fi
 
-{{ end }}helm upgrade --install ${FORCE_CONFLICTS_FLAG} {{ .Name | shq }} "${CHART_REF}" \
+{{ end }}helm upgrade --install ${FORCE_CONFLICTS_FLAG} ${COMPONENT_LABEL_ARGS[@]+"${COMPONENT_LABEL_ARGS[@]}"} {{ .Name | shq }} "${CHART_REF}" \
   ${REPO:+--repo "${REPO}"} ${CHART_VERSION_ARGS[@]+"${CHART_VERSION_ARGS[@]}"} \
   --namespace {{ .Namespace | shq }} --create-namespace \
   -f values.yaml -f cluster-values.yaml \

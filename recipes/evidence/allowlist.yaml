@@ -53,8 +53,11 @@ schemaVersion: 1.0.0
 # First-party: the AICR project's own UAT workflows. These sign with the
 # GitHub Actions OIDC issuer and ingest evidence directly (no committed
 # per-run pointer), so they pin a branch-bounded identityPattern. The
-# patterns are CI workflow URLs (not personal PII) and mirror the
-# EXPECTED_IDENTITY_REGEXP each workflow already enforces at verify time.
+# patterns are CI workflow URLs (not personal PII) and mirror the signer each
+# lane pins at verify time: these lanes name their own workflow in
+# EVIDENCE_SIGNER_WORKFLOW, which becomes a first-party trust policy (or the
+# equivalent --expected-* flags on an older binary); uat-kind-sim pins
+# EXPECTED_ISSUER and EXPECTED_IDENTITY_REGEXP.
 firstParty:
   - label: aicr-uat-aws
     issuer: https://token.actions.githubusercontent.com

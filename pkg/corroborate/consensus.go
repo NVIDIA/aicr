@@ -16,7 +16,7 @@ package corroborate
 
 import (
 	"aicr.run/pkg/validator/ctrf"
-	v1 "aicr.run/pkg/validator/v1"
+	"aicr.run/pkg/validator/outcome"
 )
 
 // State is a corroboration cell state. Its ordering under PhaseRollup is given
@@ -73,11 +73,10 @@ const (
 // bucketTest distinguishes observations only for successful checks. Older
 // reports can lack the marker even for checks that never demonstrate a pass.
 func bucketTest(t ctrf.TestResult) Result {
-	result := BucketStatus(t.Status)
-	if result == ResultPass && (t.Extra[ctrf.ExtraKeyObservationOnly] == ctrf.ExtraValueTrue || v1.IsObservationOnlyCheck(t.Name)) {
+	if r, _ := outcome.ClassifyTest(t); r == outcome.Observed {
 		return ResultObserved
 	}
-	return result
+	return BucketStatus(t.Status)
 }
 
 // BucketStatus maps a raw CTRF status without considering observation metadata.

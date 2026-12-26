@@ -86,12 +86,12 @@ func scaleInput(checks ...string) *ValidationInput {
 	return in
 }
 
-func TestChecksForPhaseScale(t *testing.T) {
-	if got := checksForPhase(PhaseScale, scaleInput("a", "b")); !reflect.DeepEqual(got, []string{"a", "b"}) {
-		t.Errorf("checksForPhase(scale) = %v, want [a b]", got)
+func TestDeclaredChecksScale(t *testing.T) {
+	if got := DeclaredChecks(PhaseScale, scaleInput("a", "b")); !reflect.DeepEqual(got, []string{"a", "b"}) {
+		t.Errorf("DeclaredChecks(scale) = %v, want [a b]", got)
 	}
-	if got := checksForPhase(PhaseScale, NewValidationInput()); got != nil {
-		t.Errorf("checksForPhase(scale) without opt-in = %v, want nil", got)
+	if got := DeclaredChecks(PhaseScale, NewValidationInput()); got != nil {
+		t.Errorf("DeclaredChecks(scale) without opt-in = %v, want nil", got)
 	}
 }
 

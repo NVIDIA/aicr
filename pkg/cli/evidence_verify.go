@@ -18,7 +18,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/urfave/cli/v3"
 
@@ -51,17 +53,23 @@ Input is auto-detected as one of:
   oci        ghcr.io/owner/aicr-evidence@sha256:abc... or oci://...
   directory  ./out/summary-bundle/ (or a parent containing it).
 
+--policy <file> judges the signer against an EvidenceTrustPolicy; a signer or
+bundle the policy does not admit is verdict 2 with failureCause.class "policy",
+and an unsigned bundle is refused.
+
 The rendered output goes to stdout by default; -o writes it to a file
 instead. -t selects the format (text = Markdown, json = structured).
 
 Verdict codes (the "exit" field in --format json):
 
   0   bundle valid; every check passed.
-  1   bundle valid; recorded validator results show failures (informational).
-  2   bundle invalid (signature, schema, or integrity failure).
+  1   bundle valid; recorded validator results show failures (informational),
+      or, with --strict-results, the recomputed results fail the strict rule.
+  2   bundle invalid (signature, policy, schema, or integrity failure).
   3   verification did not complete, so no verdict was reached — either the
-      bundle was not readable (failureCause.class "transient": dead mount,
-      unreachable registry) or the run was aborted ("canceled").
+      bundle was not readable or the results recount did not finish in time
+      (failureCause.class "transient": dead mount, unreachable registry,
+      deadline), or the run was aborted ("canceled").
 
 Process exit codes differ: verdicts 1 and 2 both exit 2; verdict 3 exits 5
 when transient and 9 when canceled. Branch on the JSON "exit" field to
@@ -113,6 +121,12 @@ tell 1 from 2.
 				Category: catEvidence,
 			},
 			&cli.StringFlag{
+				Name: flagEvidencePolicy,
+				Usage: "Verify against an EvidenceTrustPolicy file that names who may sign evidence, by catalog. " +
+					"Not valid with --expected-issuer, --expected-identity-regexp, --key or --insecure-ignore-tlog.",
+				Category: catEvidence,
+			},
+			&cli.StringFlag{
 				Name:     "bundle",
 				Usage:    "OCI reference override when the pointer carries no bundle.oci.",
 				Category: catEvidence,
@@ -125,6 +139,12 @@ tell 1 from 2.
 			&cli.BoolFlag{
 				Name:     "registry-insecure-tls",
 				Usage:    "Skip TLS verification for the registry (self-signed certificates).",
+				Category: catEvidence,
+			},
+			&cli.BoolFlag{
+				Name: "strict-results",
+				Usage: "Fail with verdict 1 unless every requested phase passed, judged from the results recomputed " +
+					"from the bundle. Becomes the default in v2.0.0.",
 				Category: catEvidence,
 			},
 			&cli.BoolFlag{
@@ -143,12 +163,15 @@ func runEvidenceVerifyCmd(ctx context.Context, cmd *cli.Command) (err error) {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"input is required: aicr evidence verify <pointer|oci-ref|directory>")
 	}
-	if flagErr := validateSingleValueFlags(cmd, flagVerifyKey, flagTrustRoot); flagErr != nil {
+	if flagErr := validateSingleValueFlags(cmd, flagVerifyKey, flagTrustRoot, flagEvidencePolicy); flagErr != nil {
 		return flagErr
 	}
 	format := cmd.String(flagFormat)
 	if format != evidenceVerifyFormatText && format != evidenceVerifyFormatJSON {
 		return errors.New(errors.ErrCodeInvalidRequest, "invalid --format: must be text or json")
+	}
+	if conflictErr := checkPolicyFlagConflicts(cmd); conflictErr != nil {
+		return conflictErr
 	}
 
 	client, clientErr := embeddedClient(ctx)
@@ -165,9 +188,11 @@ func runEvidenceVerifyCmd(ctx context.Context, cmd *cli.Command) (err error) {
 		Key:                    cmd.String(flagVerifyKey),
 		TrustRoot:              cmd.String(flagTrustRoot),
 		IgnoreTLog:             cmd.Bool(flagInsecureIgnoreTLog),
+		Policy:                 cmd.String(flagEvidencePolicy),
 		PlainHTTP:              cmd.Bool("registry-plain-http"),
 		InsecureTLS:            cmd.Bool("registry-insecure-tls"),
 		AllowUnpinnedTag:       cmd.Bool("allow-unpinned-tag"),
+		StrictResults:          cmd.Bool("strict-results"),
 	})
 	if verifyErr != nil {
 		return verifyErr
@@ -188,7 +213,56 @@ func runEvidenceVerifyCmd(ctx context.Context, cmd *cli.Command) (err error) {
 		return writeErr
 	}
 
+	warnStrictVerify(cmd, result)
+
 	return verdictError(result)
+}
+
+// checkPolicyFlagConflicts refuses a --policy with no path, which would
+// otherwise verify with no signer restriction, and the signer flags that would
+// compete with it.
+func checkPolicyFlagConflicts(cmd *cli.Command) error {
+	if !cmd.IsSet(flagEvidencePolicy) {
+		return nil
+	}
+	if strings.TrimSpace(cmd.String(flagEvidencePolicy)) == "" {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--"+flagEvidencePolicy+" requires a path to an EvidenceTrustPolicy file")
+	}
+	const signers = "the policy names the signers"
+	var flag, reason string
+	switch {
+	case cmd.String("expected-issuer") != "":
+		flag, reason = "expected-issuer", signers
+	case cmd.String("expected-identity-regexp") != "":
+		flag, reason = "expected-identity-regexp", signers
+	case cmd.String(flagVerifyKey) != "":
+		flag, reason = flagVerifyKey, signers
+	case cmd.Bool(flagInsecureIgnoreTLog):
+		flag, reason = flagInsecureIgnoreTLog,
+			"the policy sets the transparency log per catalog rule (transparencyLog: ignore)"
+	default:
+		return nil
+	}
+	return errors.New(errors.ErrCodeInvalidRequest,
+		"--"+flagEvidencePolicy+" cannot be combined with --"+flag+": "+reason)
+}
+
+// warnStrictVerify warns that a bundle which verifies cleanly would fail under
+// strict results, unless --strict-results chose a rule.
+func warnStrictVerify(cmd *cli.Command, result *aicr.EvidenceVerification) {
+	if cmd.IsSet("strict-results") || result.Exit != aicr.EvidenceExitValidPassed || len(result.StrictFindings) == 0 {
+		return
+	}
+	slog.Warn("this bundle would fail under --strict-results, which becomes the default in v2.0.0; "+
+		"pass --strict-results=false to keep today's rule",
+		"findings", result.StrictFindings)
+}
+
+// strictOnlyFailure reports whether strict results alone produced verdict 1:
+// no recorded phase carries a failed or other result.
+func strictOnlyFailure(result *aicr.EvidenceVerification) bool {
+	return result.StrictResults && len(result.StrictFindings) > 0 && !result.HasPhaseFailures()
 }
 
 // verdictError maps a verifier verdict to the coded error whose exit code the
@@ -204,6 +278,10 @@ func verdictError(result *aicr.EvidenceVerification) error {
 	case aicr.EvidenceExitValidPassed:
 		return nil
 	case aicr.EvidenceExitValidPhaseFailures:
+		if strictOnlyFailure(result) {
+			return errors.New(errors.ErrCodeConflict,
+				"bundle valid; strict results failed: "+strings.Join(result.StrictFindings, "; "))
+		}
 		return errors.New(errors.ErrCodeConflict,
 			"bundle valid; recorded validator results show failures")
 	case aicr.EvidenceExitIncomplete:
@@ -217,8 +295,12 @@ func verdictError(result *aicr.EvidenceVerification) error {
 		// contract is two-valued on purpose — 5 transient, 9 canceled — so a
 		// gate branches on two codes rather than tracking the full ErrCode
 		// taxonomy. Reading exit 5 back as "timeout" is the cost of that.
+		if result.FailureCause != nil && result.FailureCause.Hint != "" {
+			return errors.New(errors.ErrCodeTimeout,
+				"bundle verification could not complete: "+result.FailureCause.Hint)
+		}
 		return errors.New(errors.ErrCodeTimeout,
-			"bundle verification could not complete; the bundle was not readable (storage or registry fault)")
+			"bundle verification could not complete; no verdict was reached")
 	default:
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"bundle verification failed; see the verifier output for details")

@@ -15,7 +15,10 @@
 package verifier
 
 import (
+	bundleattest "aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/trustpolicy"
+	"aicr.run/pkg/validator/ctrf"
 )
 
 // InputForm enumerates supported bundle transport shapes.
@@ -45,8 +48,9 @@ const (
 	ExitInvalid            = 2
 
 	// ExitIncomplete reports that verification never reached a verdict: the
-	// bundle was not readable (dead NFS/FUSE mount, registry timeout) or the
-	// operator aborted the run. Distinct from a bundle that was read and found
+	// bundle was not readable (dead NFS/FUSE mount, registry timeout), the
+	// results recount did not finish before the deadline, or the operator
+	// aborted the run. Distinct from a bundle that was read and found
 	// invalid — a CI gate that rejects a contribution on ExitInvalid must not
 	// fire on this, because nothing was proven about the bundle either way.
 	// FailureCause.Class separates the two reasons (transient vs canceled).
@@ -110,6 +114,23 @@ type VerifyOptions struct {
 	// non-empty bundle.digest (the pointer's digest claim becomes the
 	// pin and is cross-checked against the actual pulled digest).
 	AllowUnpinnedTag bool
+
+	// Policy decides which signers are trusted. It names them itself, so it
+	// excludes ExpectedIssuer, ExpectedIdentityRegexp, Key and IgnoreTLog.
+	// It must come from trustpolicy.Load or trustpolicy.Read: the verifier
+	// relies on their validation, such as anchored identities and registry
+	// prefixes ending in "/".
+	Policy *trustpolicy.Policy
+
+	// StrictResults turns a valid bundle whose results fail strict results
+	// (outcome.StrictFindings) from ExitValidPassed into
+	// ExitValidPhaseFailures. It changes no other verdict. The findings are
+	// reported either way.
+	StrictResults bool
+
+	// trustedRoot, when set, replaces the trust root TrustRoot or the
+	// public-good default would supply. Tests only.
+	trustedRoot bundleattest.TrustedRootSource
 }
 
 // SignerClaims records the verified signer: the OIDC identity and issuer
@@ -148,9 +169,10 @@ const (
 	CauseSignature         = "signature"          // signature/cert/identity verification failed
 	CauseIntegrity         = "integrity"          // manifest hash-chain mismatch
 	CauseSchema            = "schema"             // predicate parse / schema / type error
-	CauseTransient         = "transient"          // storage/transport fault — bundle not readable, NOT invalid
+	CauseTransient         = "transient"          // bundle not readable or recount past its deadline, NOT invalid
 	CauseCanceled          = "canceled"           // operator aborted the run — no verdict reached
 	CauseUnknown           = "unknown"            // unclassified
+	CausePolicy            = "policy"             // the signer or bundle is outside the --policy trust policy
 )
 
 // FailureCause is the structured, machine-readable reason a verification
@@ -179,6 +201,7 @@ type VerifyResult struct {
 	// canonicalization algorithm was used to bind Predicate.Recipe.Digest.
 	PredicateType string        `json:"predicateType,omitempty" yaml:"predicateType,omitempty"`
 	Signer        *SignerClaims `json:"signer,omitempty" yaml:"signer,omitempty"`
+	Trust         *TrustResult  `json:"trust,omitempty" yaml:"trust,omitempty"`
 	RecipeName    string        `json:"recipeName,omitempty" yaml:"recipeName,omitempty"`
 	BundleDigest  string        `json:"bundleDigest,omitempty" yaml:"bundleDigest,omitempty"`
 	Steps         []StepResult  `json:"steps" yaml:"steps"`
@@ -197,4 +220,20 @@ type VerifyResult struct {
 	// of which is a failure. For Exit 3 the Class distinguishes an
 	// environmental fault (transient) from an operator abort (canceled).
 	FailureCause *FailureCause `json:"failureCause,omitempty" yaml:"failureCause,omitempty"`
+
+	// Outcome is the run's classified outcome, recomputed by the results
+	// recount from the bundled recipe and phase reports, for evidence of any
+	// predicate schema version. Nil when the recount did not run or did not
+	// complete, or the recipe or a report could not be decoded.
+	Outcome *ctrf.Outcome `json:"outcome,omitempty" yaml:"outcome,omitempty"`
+
+	// StrictFindings lists what fails strict results in Outcome: one entry
+	// per failing requested phase, "run: skipped (no phases requested)" when
+	// the run requested none, or "outcome could not be recomputed" when there
+	// is no outcome to judge. Empty when the results pass, or the recount did
+	// not run or did not complete.
+	StrictFindings []string `json:"strictFindings,omitempty" yaml:"strictFindings,omitempty"`
+
+	// StrictResults records that VerifyOptions.StrictResults was set.
+	StrictResults bool `json:"strictResults,omitempty" yaml:"strictResults,omitempty"`
 }

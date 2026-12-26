@@ -15,6 +15,7 @@
 package validator
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -173,4 +174,29 @@ func TestScaleIsExplicitOnly(t *testing.T) {
 	}
 	_, err := ParsePhaseSelection([]string{"bogus"})
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "scale")
+}
+
+func TestUniquePhases(t *testing.T) {
+	a, b, c := PhaseDeployment, PhaseConformance, PhasePerformance
+	tests := []struct {
+		name string
+		in   []Phase
+		want []Phase
+	}{
+		{name: "nil stays nil"},
+		{name: "empty", in: []Phase{}, want: []Phase{}},
+		{name: "first occurrence in order", in: []Phase{a, b, a, c, b}, want: []Phase{a, b, c}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := slices.Clone(tt.in)
+			got := UniquePhases(tt.in)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("UniquePhases(%v) = %#v, want %#v", tt.in, got, tt.want)
+			}
+			if !slices.Equal(tt.in, before) {
+				t.Errorf("input modified: %v, was %v", tt.in, before)
+			}
+		})
+	}
 }

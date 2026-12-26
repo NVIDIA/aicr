@@ -739,26 +739,32 @@ images its combination pins at the recorded digests:
 for `eks` x `gb300`, and `workload-images-azure.yaml` for `aks` x `h100`. The `gke` x `h100` entry of `nccl-cre-all-reduce-bw`
 pins no image: CRE picks the workload image from the TCPXO plugin release it
 detects on the cluster (`nvcr.io/nvidia/pytorch:25.06-py3` for plugin v1.0.15
-and v1.0.16, `nvcr.io/nvidia/pytorch:26.01-py3` for v1.0.17), so no closure
-records a digest for it and the run pulls that image by tag. CRE also runs a
+and v1.0.16, `nvcr.io/nvidia/pytorch:26.01-py3` for v1.0.17), so the check
+pins no digest for it and the run pulls that image by tag. CRE also runs a
 `tcpxo-daemon` container from
 `us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev`, by the tag
 Google pairs with the plugin release (`v1.0.21` for plugin v1.0.15, `v1.0.22`
 for v1.0.16, `v1.0.23` for v1.0.17) and with `imagePullPolicy: Always`, so a
 mirror for `gke` x `h100` has to serve that image and tag as well. The `gke` x
-`h100` entry of `cre-training-goodput` pins no image either, because no
-committed closure covers `gcp`: the run pulls the catalog's image by tag,
+`h100` entry of `cre-training-goodput` pins no image either, for the same
+reason: the run pulls the catalog's image by tag,
 `nvcr.io/nvidia/pytorch:25.06-py3` for plugin v1.0.15 and v1.0.16 and
 `nvcr.io/nvidia/pytorch:25.08-py3` for v1.0.17, so the `gke` mirror serves
-that image too.
+that image too. `recipes/components/nvcre/workload-images-gcp.yaml` records
+these images for the plugin release AICR's `gke-nccl-tcpxo` installer pins
+(v1.0.15), with the `tcpxo-daemon` digest taken from AICR's own manifests;
+neither `gke` entry pins from it, and it does not cover v1.0.16 or v1.0.17.
 
 On every combination, `cre-training-goodput` also needs Megatron-LM source at
-pod start, and the image AICR pins does not carry it. The workload clones
-`https://github.com/NVIDIA/Megatron-LM.git` at the tag `core_v0.15.2`, which is
-a mutable tag rather than a commit, so the cluster needs egress to
-`github.com` and two runs can build different source. A disconnected cluster
-cannot run AICR's goodput check; see
-[Air-Gapped Image Mirroring](air-gap-mirror.md#aicr-agent-and-validator-images).
+pod start, and neither the image AICR pins nor the one the catalog names
+carries it. The workload clones `https://github.com/NVIDIA/Megatron-LM.git` at
+the tag `core_v0.15.2`, which is a mutable tag rather than a commit, so the
+cluster needs egress to `github.com` and two runs can build different source. A
+disconnected cluster cannot run AICR's goodput check on the combinations that
+pin an image; on `gke` x `h100`, which pulls by tag, a mirror can serve an
+image containing `/opt/megatron-lm` under the catalog's training image tag
+instead; see [Air-Gapped Image
+Mirroring](air-gap-mirror.md#aicr-agent-and-validator-images).
 
 #### Relation to the TrainJob check
 
@@ -1061,7 +1067,8 @@ it can't succeed. Each produces a `status: skipped` CTRF entry with a specific
 reason. Skipped checks are **not** failures: the validator container exits
 with code 2 internally (mapped to CTRF `skipped`), but `aicr validate` itself
 exits **0** for a skipped or passed phase — a skipped inference check never
-drives a non-zero CLI exit on its own. (A phase that reports `failed` or `other`
+drives a non-zero CLI exit on its own, except under
+[`--strict-results`](#exit-modes). (A phase that reports `failed` or `other`
 exits 8 by default, and is informational only under `--fail-on-error=false`.)
 
 | Guard | Trigger | Skip message |
@@ -1937,11 +1944,11 @@ error codes (see [`pkg/errors/exitcode.go`](https://github.com/NVIDIA/aicr/blob/
 
 | Code | Meaning |
 |------|---------|
-| `0` | All phases reported status `passed` or `skipped`; under `--cncf-submission`, additionally every applicable MUST requirement established (an all-skipped submission run exits `8`), see [Exit status of a submission run](#exit-status-of-a-submission-run) |
+| `0` | All phases reported status `passed` or `skipped`, and the run did not fail [strict results](#exit-modes) when on; under `--cncf-submission`, additionally every applicable MUST requirement established (an all-skipped submission run exits `8`), see [Exit status of a submission run](#exit-status-of-a-submission-run) |
 | `2` | Invalid input or request (`ErrCodeInvalidRequest`) — bad CLI flag, malformed argument, a validator rejecting a recipe value (e.g., an inference constraint that uses the wrong comparator direction), or a **readiness pre-flight** constraint not met. The readiness gate always fails closed with this code, even under `--fail-on-error=false` |
 | `5` | A structured `ErrCodeTimeout` reached the top-level CLI — for example while loading the recipe or snapshot, waiting on the snapshot-agent Job, or signing evidence under `--emit-attestation --push` (which runs after the checks). A per-validator wait deadline does **not** reach this code: `runPhase` converts that error into a check result, so it surfaces as exit `8` (see note 2) |
 | `6` | A structured `ErrCodeUnavailable` reached the top-level CLI; under `--cncf-submission`, the pinned upstream validator could not start because the CNCF landscape was unreachable ([Exit status of a submission run](#exit-status-of-a-submission-run)) |
-| `8` | A privileged RBAC revocation failed after operator cancellation (`ErrCodeInternal`; not suppressed by `--fail-on-error=false`), **or** one or more phases reported status `failed` (a check that returned a failure verdict — exit code `1` — or, in most cases, a validator Job killed on `activeDeadlineSeconds` — see the note below) **or** `other` (an indeterminate outcome — the check produced no usable verdict; a crash or OOM are the common examples, as is a validator Job that failed for a non-deadline reason with no inspectable pod), including per-check internal timeouts (e.g., DynamoGraphDeployment not ready within `InferenceWorkloadReadyTimeout`). Only the result-driven phase exits are suppressed by `--fail-on-error=false`. Under `--cncf-submission` also an applicable MUST requirement not established, regardless of `--fail-on-error`, and a submission write, redaction or upstream-validator failure ([Exit status of a submission run](#exit-status-of-a-submission-run)). |
+| `8` | The run failed [strict results](#exit-modes); a privileged RBAC revocation failed after operator cancellation (`ErrCodeInternal`; not suppressed by `--fail-on-error=false`), **or** one or more phases reported status `failed` (a check that returned a failure verdict — exit code `1` — or, in most cases, a validator Job killed on `activeDeadlineSeconds` — see the note below) **or** `other` (an indeterminate outcome — the check produced no usable verdict; a crash or OOM are the common examples, as is a validator Job that failed for a non-deadline reason with no inspectable pod), including per-check internal timeouts (e.g., DynamoGraphDeployment not ready within `InferenceWorkloadReadyTimeout`). Only the result-driven phase exits are suppressed by `--fail-on-error=false`. Under `--cncf-submission` also an applicable MUST requirement not established, regardless of `--fail-on-error`, and a submission write, redaction or upstream-validator failure ([Exit status of a submission run](#exit-status-of-a-submission-run)). |
 | `9` | Operator interrupted the CLI with Ctrl-C or SIGTERM (`ErrCodeCanceled`) before the last validation phase completed, and privileged cleanup did not fail. Not suppressed by `--fail-on-error=false`; completed checks and the partial current phase are retained, and CTRF output is attempted once at least one phase has results. A signal that arrives after the last phase completed takes the normal completion path instead (see **Interrupted runs** below) |
 
 > **Important:** two subtleties to be aware of when gating a pipeline on exit code:
@@ -2029,6 +2036,55 @@ since all phase checks report `skipped` and readiness is the only inline
 constraint evaluation. `--phase scale` is the exception: it evaluates no
 readiness constraints (see [Scale checks](#scale-checks-preview)).
 
+### Exit modes
+
+`aicr validate` decides its exit code in one of two modes. The default reads
+CTRF phase statuses. `--strict-results` (or
+`spec.validate.execution.strictResults: true`) also reads the
+[run outcome](cli-reference.md#run-outcome), and becomes the default in v2.0.0.
+
+| | Default | `--strict-results` |
+|---|---|---|
+| Phase status `failed` or `other` | Fails | Fails |
+| A check withheld with `--skip-check` | Passes | Fails: the phase is `incomplete`, or `failed` or `indeterminate` when another check puts it there |
+| A crash read as a skip (`skipReason: crashed`) | Passes | Fails: the phase is `indeterminate` |
+| Every check of a phase skipped itself (other than as not-applicable) | Passes | Fails |
+| An exit 2 with neither a termination message nor a stamp (`skipReason: unattributed`) | Passes | Counts as a skip: fails only when every applicable check of its phase skipped |
+| A passed phase with a `missing` check | Passes | Fails: the phase is `indeterminate` |
+| An `unexpected` check, one the phase does not declare | Passes | Fails |
+
+Under strict results a requested phase fails the run when:
+
+1. its state is `failed`, `indeterminate` or `incomplete` (or is not one the
+   rule knows); or
+2. its state is `skipped` and it has at least one check that applies, meaning
+   a result other than `unexpected` or `not-applicable`; or
+3. any of its checks is `unexpected`.
+
+A run that requested no phases fails as well, with the finding
+`run: skipped (no phases requested)`.
+[`aicr evidence verify --strict-results`](cli-reference.md#aicr-evidence-verify)
+applies the same rule to evidence.
+
+A phase that declares no checks, or whose checks are all `not-applicable`, is
+never failed for being skipped. It still fails on an `unexpected` check, or when
+the run was interrupted during it (the phase is `indeterminate`).
+
+A `withheld` check makes its phase at least `incomplete`: a failed check makes
+it `failed` instead, and an indeterminate or missing check, or an interruption,
+makes it `indeterminate`. Either way `--skip-check` with `--strict-results`
+fails the run.
+
+An `unattributed` exit 2 counts as a skip, never as a crash. It does not fail a
+phase that demonstrated something, but a phase whose applicable checks all
+skipped fails strict results whatever the skip reason.
+
+Until you set the mode either way, a run that passes today but would fail
+strict results logs a warning, except under `--no-cluster` or
+`--fail-on-error=false`. See
+[Strict results](cli-reference.md#strict-results) for the warning, the rejected
+flag combinations and the exit message.
+
 ## Troubleshooting
 
 ### Readiness pre-flight fails
@@ -2110,9 +2166,9 @@ Common reasons and their cause:
 | `no secondary network could be probed (<n> busy, <m> unschedulable)`, with `extra.skipReason` `nodes-busy` | `stdout` | `secondary-network-attachment` probed no network, and at least one had every unit of its resource requested by running workloads | Rerun when a workload releases a VF; see [Secondary network attachment](#secondary-network-attachment) |
 | `no secondary network could be probed (0 busy, <m> unschedulable)`, with `extra.skipReason` `no-schedulable-gpu-nodes`; per network, `all <n> node(s) advertising <resource> are cordoned` (or `... carry a taint the run's tolerations do not cover`) | `stdout` | Every node that advertises each network's resource is cordoned, or excluded by the run's `--toleration` | Uncordon a node that advertises the resource (`kubectl uncordon <node>`), or add a toleration for its taint, and rerun. NotReady nodes fail the check instead of skipping it; see [Secondary network attachment](#secondary-network-attachment) |
 | `the recipe ships no NetworkAttachmentDefinition, SriovNetwork or SriovIBNetwork` | `stdout`, and `extra.skipReason` as `component-not-in-recipe` | `secondary-network-attachment` has no secondary network to attach | None; the check applies only to recipes that ship one |
-| `skipped - no-cluster mode` | `message` | `--no-cluster` was passed — the runner short-circuits every phase before dispatching any Job | Remove the flag to run behavioral checks |
+| `skipped - no-cluster mode` | `message`, and `extra.skipReason` as `no-cluster` | `--no-cluster` was passed — the runner short-circuits every phase before dispatching any Job | Remove the flag to run behavioral checks |
 | `named in skipChecks` | `message`, and `extra.skipReason` as `named-in-skip-checks` (the channel that survives bundle redaction) | The caller withheld this check with `--skip-check` or `spec.validate.execution.skipChecks` | Drop the name from the skip list to run it again; see [Skipping checks a run cannot satisfy](#skipping-checks-a-run-cannot-satisfy) |
-| `skipped due to previous phase failure` | `message` | `--fail-fast` was set and an earlier phase failed, so subsequent phases were skipped | Fix the earlier phase first, or drop `--fail-fast` to run all phases regardless |
+| `skipped due to previous phase failure` | `message`, and `extra.skipReason` as `fail-fast` | `--fail-fast` was set and an earlier phase failed, so subsequent phases were skipped | Fix the earlier phase first, or drop `--fail-fast` to run all phases regardless |
 
 ### `driver-runtime-management` fails
 

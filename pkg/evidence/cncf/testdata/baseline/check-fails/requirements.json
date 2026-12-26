@@ -1,0 +1,284 @@
+{
+  "aggregate": {
+    "Version": "v1.37",
+    "Requirements": [
+      {
+        "ID": "driver_runtime_management",
+        "Level": "SHOULD",
+        "Status": "passed",
+        "Reason": "",
+        "Proof": [
+          "driver-runtime-management"
+        ],
+        "Checks": [
+          {
+            "Name": "driver-runtime-management",
+            "Present": true,
+            "Status": "passed",
+            "Reason": "",
+            "ObservationOnly": false
+          }
+        ],
+        "Page": "driver-runtime-management.md",
+        "Documented": null
+      },
+      {
+        "ID": "gpu_sharing",
+        "Level": "SHOULD",
+        "Status": "not tested",
+        "Reason": "no AICR check",
+        "Proof": null,
+        "Checks": null,
+        "Page": "",
+        "Documented": null
+      },
+      {
+        "ID": "virtualized_accelerator",
+        "Level": "SHOULD",
+        "Status": "not tested",
+        "Reason": "no AICR check",
+        "Proof": null,
+        "Checks": null,
+        "Page": "",
+        "Documented": null
+      },
+      {
+        "ID": "ai_inference",
+        "Level": "MUST",
+        "Status": "not tested",
+        "Reason": "not run",
+        "Proof": null,
+        "Checks": [
+          {
+            "Name": "inference-gateway",
+            "Present": false,
+            "Status": "",
+            "Reason": "",
+            "ObservationOnly": false
+          }
+        ],
+        "Page": "inference-gateway.md",
+        "Documented": null
+      },
+      {
+        "ID": "advanced_inference_ingress",
+        "Level": "SHOULD",
+        "Status": "not tested",
+        "Reason": "no AICR check",
+        "Proof": null,
+        "Checks": null,
+        "Page": "",
+        "Documented": null
+      },
+      {
+        "ID": "high_performance_networking",
+        "Level": "SHOULD",
+        "Status": "not tested",
+        "Reason": "no AICR check",
+        "Proof": null,
+        "Checks": null,
+        "Page": "",
+        "Documented": null
+      },
+      {
+        "ID": "disaggregated_inference",
+        "Level": "SHOULD",
+        "Status": "not tested",
+        "Reason": "no AICR check",
+        "Proof": null,
+        "Checks": null,
+        "Page": "",
+        "Documented": null
+      },
+      {
+        "ID": "gang_scheduling",
+        "Level": "MUST",
+        "Status": "passed",
+        "Reason": "",
+        "Proof": [
+          "gang-scheduling"
+        ],
+        "Checks": [
+          {
+            "Name": "gang-scheduling",
+            "Present": true,
+            "Status": "passed",
+            "Reason": "",
+            "ObservationOnly": false
+          }
+        ],
+        "Page": "gang-scheduling.md",
+        "Documented": null
+      },
+      {
+        "ID": "cluster_autoscaling",
+        "Level": "MUST",
+        "Status": "observed",
+        "Reason": "cluster-autoscaling observed, not demonstrated",
+        "Proof": null,
+        "Checks": [
+          {
+            "Name": "cluster-autoscaling",
+            "Present": true,
+            "Status": "passed",
+            "Reason": "",
+            "ObservationOnly": true
+          }
+        ],
+        "Page": "cluster-autoscaling.md",
+        "Documented": null
+      },
+      {
+        "ID": "pod_autoscaling",
+        "Level": "MUST",
+        "Status": "passed",
+        "Reason": "",
+        "Proof": [
+          "pod-autoscaling"
+        ],
+        "Checks": [
+          {
+            "Name": "pod-autoscaling",
+            "Present": true,
+            "Status": "passed",
+            "Reason": "",
+            "ObservationOnly": false
+          }
+        ],
+        "Page": "pod-autoscaling.md",
+        "Documented": null
+      },
+      {
+        "ID": "accelerator_metrics",
+        "Level": "MUST",
+        "Status": "passed",
+        "Reason": "",
+        "Proof": [
+          "accelerator-metrics"
+        ],
+        "Checks": [
+          {
+            "Name": "accelerator-metrics",
+            "Present": true,
+            "Status": "passed",
+            "Reason": "",
+            "ObservationOnly": false
+          }
+        ],
+        "Page": "accelerator-metrics.md",
+        "Documented": null
+      },
+      {
+        "ID": "ai_service_metrics",
+        "Level": "MUST",
+        "Status": "passed",
+        "Reason": "",
+        "Proof": [
+          "ai-service-metrics"
+        ],
+        "Checks": [
+          {
+            "Name": "ai-service-metrics",
+            "Present": true,
+            "Status": "passed",
+            "Reason": "",
+            "ObservationOnly": false
+          }
+        ],
+        "Page": "ai-service-metrics.md",
+        "Documented": null
+      },
+      {
+        "ID": "secure_accelerator_access",
+        "Level": "MUST",
+        "Status": "passed",
+        "Reason": "",
+        "Proof": [
+          "secure-accelerator-access"
+        ],
+        "Checks": [
+          {
+            "Name": "secure-accelerator-access",
+            "Present": true,
+            "Status": "passed",
+            "Reason": "",
+            "ObservationOnly": false
+          },
+          {
+            "Name": "slinky-slurm-gpu-access",
+            "Present": false,
+            "Status": "",
+            "Reason": "",
+            "ObservationOnly": false
+          }
+        ],
+        "Page": "secure-accelerator-access.md",
+        "Documented": null
+      },
+      {
+        "ID": "workload_sandboxing",
+        "Level": "SHOULD",
+        "Status": "not tested",
+        "Reason": "not run",
+        "Proof": null,
+        "Checks": [
+          {
+            "Name": "workload-sandboxing",
+            "Present": false,
+            "Status": "",
+            "Reason": "",
+            "ObservationOnly": false
+          }
+        ],
+        "Page": "workload-sandboxing.md",
+        "Documented": null
+      },
+      {
+        "ID": "robust_controller",
+        "Level": "MUST",
+        "Status": "passed",
+        "Reason": "",
+        "Proof": [
+          "robust-controller"
+        ],
+        "Checks": [
+          {
+            "Name": "robust-controller",
+            "Present": true,
+            "Status": "passed",
+            "Reason": "",
+            "ObservationOnly": false
+          }
+        ],
+        "Page": "robust-operator.md",
+        "Documented": null
+      }
+    ],
+    "Supporting": [
+      {
+        "ID": "dra_support",
+        "Level": "",
+        "Status": "passed",
+        "Reason": "",
+        "Proof": [
+          "dra-support"
+        ],
+        "Checks": [
+          {
+            "Name": "dra-support",
+            "Present": true,
+            "Status": "passed",
+            "Reason": "",
+            "ObservationOnly": false
+          }
+        ],
+        "Page": "dra-support.md",
+        "Documented": null
+      }
+    ]
+  },
+  "outcome": {
+    "code": "INTERNAL",
+    "message": "[INTERNAL] CNCF submission not established: 2 applicable MUST requirement(s) of the v1.37 checklist are not established: ai_inference not tested (not run); cluster_autoscaling observed (cluster-autoscaling observed, not demonstrated)"
+  }
+}

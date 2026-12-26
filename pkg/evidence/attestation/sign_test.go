@@ -16,11 +16,28 @@ package attestation
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/registry"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+
+	"gopkg.in/yaml.v3"
 
 	bundleattest "aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/errors"
@@ -336,4 +353,171 @@ func TestSignEvidenceStatement_SigningKeySelectsKMS(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "KMS") {
 		t.Errorf("error %v does not come from the KMS provider", err)
 	}
+}
+
+// fakeVaultKMS serves the two Vault transit calls a hashivault signing key
+// makes, so key-based signing runs end to end without a KMS.
+func fakeVaultKMS(t *testing.T) bundleattest.ResolveOptions {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatalf("marshal public key: %v", err)
+	}
+	public := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var data map[string]any
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/v1/transit/keys/"):
+			data = map[string]any{"latest_version": 1, "keys": map[string]any{"1": map[string]any{"public_key": public}}}
+		case strings.HasPrefix(r.URL.Path, "/v1/transit/sign/"):
+			var req struct {
+				Input string `json:"input"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			digest, err := base64.StdEncoding.DecodeString(req.Input)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			sig, err := ecdsa.SignASN1(rand.Reader, key, digest)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			data = map[string]any{"signature": "vault:v1:" + base64.StdEncoding.EncodeToString(sig)}
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{"data": data}); err != nil {
+			t.Errorf("encode vault response: %v", err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("VAULT_ADDR", srv.URL)
+	t.Setenv("VAULT_TOKEN", "fake-token")
+	return bundleattest.ResolveOptions{SigningKey: "hashivault://aicr-evidence", DisableTLogUpload: true}
+}
+
+// signedPredicate returns the predicate inside a Sigstore Bundle's DSSE payload.
+func signedPredicate(t *testing.T, bundleJSON []byte) map[string]any {
+	t.Helper()
+	var envelope struct {
+		DSSEEnvelope struct {
+			Payload []byte `json:"payload"`
+		} `json:"dsseEnvelope"`
+	}
+	if err := json.Unmarshal(bundleJSON, &envelope); err != nil {
+		t.Fatalf("decode sigstore bundle: %v", err)
+	}
+	var stmt struct {
+		Predicate map[string]any `json:"predicate"`
+	}
+	if err := json.Unmarshal(envelope.DSSEEnvelope.Payload, &stmt); err != nil {
+		t.Fatalf("decode signed statement: %v", err)
+	}
+	return stmt.Predicate
+}
+
+// TestSigningKeepsUnknownPredicateFields drives both signing legs against an
+// in-process registry and asserts that the signed predicate keeps a field this
+// binary does not know.
+func TestSigningKeepsUnknownPredicateFields(t *testing.T) {
+	signing := fakeVaultKMS(t)
+	srv := httptest.NewServer(registry.New(registry.WithReferrersSupport(true),
+		registry.Logger(log.New(io.Discard, "", 0))))
+	t.Cleanup(srv.Close)
+	repo := strings.TrimPrefix(srv.URL, "http://") + "/aicr-evidence"
+
+	wantFutureField := func(t *testing.T, pred map[string]any) {
+		t.Helper()
+		if _, ok := pred["futureField"]; !ok {
+			t.Errorf("signed predicate dropped futureField: %v", pred)
+		}
+	}
+
+	t.Run("publish", func(t *testing.T) {
+		dir := emitBundleWithFutureField(t)
+		if err := Publish(context.Background(), PublishOptions{
+			BundleDir: dir, Push: repo + ":publish", PlainHTTP: true, OIDCResolve: signing,
+		}); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+		signed, err := os.ReadFile(filepath.Join(dir, SummaryBundleDirName, AttestationFilename))
+		if err != nil {
+			t.Fatalf("read signed attestation: %v", err)
+		}
+		wantFutureField(t, signedPredicate(t, signed))
+	})
+
+	t.Run("sign existing", func(t *testing.T) {
+		dir := emitBundleWithFutureField(t)
+		if err := Publish(context.Background(), PublishOptions{
+			BundleDir: dir, Push: repo + ":unsigned", PlainHTTP: true, NoSign: true,
+		}); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+		pointerPath := filepath.Join(dir, PointerFilename)
+		body, err := os.ReadFile(pointerPath)
+		if err != nil {
+			t.Fatalf("read pointer: %v", err)
+		}
+		var pointer Pointer
+		if err = yaml.Unmarshal(body, &pointer); err != nil {
+			t.Fatalf("decode pointer: %v", err)
+		}
+		ref, err := name.ParseReference(repo+":unsigned", name.Insecure)
+		if err != nil {
+			t.Fatalf("parse reference: %v", err)
+		}
+		desc, err := remote.Head(ref)
+		if err != nil {
+			t.Fatalf("head artifact: %v", err)
+		}
+
+		if err = SignExisting(context.Background(), SignExistingOptions{
+			Pointer: &pointer, PointerPath: pointerPath, BundleDir: dir,
+			Artifact: MainArtifactDescriptor{
+				Digest: desc.Digest.String(), MediaType: string(desc.MediaType), Size: desc.Size,
+			},
+			PlainHTTP: true, OIDCResolve: signing,
+		}); err != nil {
+			t.Fatalf("SignExisting: %v", err)
+		}
+
+		index, err := remote.Referrers(ref.Context().Digest(desc.Digest.String()))
+		if err != nil {
+			t.Fatalf("list referrers: %v", err)
+		}
+		manifest, err := index.IndexManifest()
+		if err != nil || len(manifest.Manifests) != 1 {
+			t.Fatalf("referrers = %v, err %v; want exactly one", manifest, err)
+		}
+		image, err := remote.Image(ref.Context().Digest(manifest.Manifests[0].Digest.String()))
+		if err != nil {
+			t.Fatalf("fetch referrer: %v", err)
+		}
+		layers, err := image.Layers()
+		if err != nil || len(layers) != 1 {
+			t.Fatalf("referrer layers = %d, err %v; want 1", len(layers), err)
+		}
+		rc, err := layers[0].Compressed()
+		if err != nil {
+			t.Fatalf("open referrer layer: %v", err)
+		}
+		defer func() { _ = rc.Close() }()
+		signed, err := io.ReadAll(rc)
+		if err != nil {
+			t.Fatalf("read referrer layer: %v", err)
+		}
+		wantFutureField(t, signedPredicate(t, signed))
+	})
 }

@@ -1344,7 +1344,8 @@ aicr validate [flags]
 | `--config` | | string | | Path or HTTP/HTTPS URL to an AICRConfig file (YAML/JSON). CLI flags override values from this file. See [Validate Config File Mode](#validate-config-file-mode). |
 | `--phase` | | string[] | all | Validation phase to run: deployment, performance, conformance, scale, all (repeatable). `scale` is an explicit opt-in: it is never part of `all`, it must be the only phase, and the recipe must declare `validation.scale.checks`. This release resolves and validates the scale contract but does not run scenarios: a live run exits with `INVALID_REQUEST` (exit 2, not retryable) before any cluster object is created, and `--no-cluster` reports the selected scenarios as skipped. `scale` is rejected with `--emit-attestation`, `--push`, `--image-refs`, `--skip-check`, `--node-selector`, `--toleration`, `--bundle` and `--cncf-submission`. |
 | `--skip-check` | | string[] | | Check to withhold from every phase that runs, one level below `--phase` (repeatable). For a caller that cannot satisfy a check the recipe declares, e.g. a lane deploying a subset of the recipe. Each named check is **reported as skipped**, not dropped, so the CTRF report and the recipe-evidence bundle still account for it. Rejected before any validation resource is created when a name matches no check, when the list would leave a requested phase with nothing to run, or when it is combined with `--evidence-dir` (a withheld check leaves its requirement `NOT TESTED`, so the run is narrower than the recipe and cannot evidence it). A `cm://` recipe is read from the cluster first, so that form contacts the API server before the list is judged. Mirrors `spec.validate.execution.skipChecks`. |
-| `--fail-on-error` | | bool | true | Exit with non-zero status if any phase check reports `failed` or `other` (crash/OOM/timeout). Scopes to phase checks only — the readiness pre-flight always fails closed with exit 2 regardless of this flag (see the readiness note under [Validation Phases](#validation-phases)). |
+| `--fail-on-error` | | bool | true | Exit with non-zero status if any phase check reports `failed` or `other` (crash/OOM/timeout). Scopes to phase checks only — the readiness pre-flight always fails closed with exit 2 regardless of this flag (see the readiness note under [Validation Phases](#validation-phases)). `--fail-on-error=false` cannot be combined with `--strict-results`. |
+| `--strict-results` | | bool | false | Also exit non-zero when a requested phase is failed, indeterminate or incomplete, is skipped although a check applies, or has an unexpected check. Becomes the default in v2.0.0. Cannot be combined with `--no-cluster` or `--fail-on-error=false`. Mirrors `spec.validate.execution.strictResults`. See [Strict results](#strict-results). |
 | `--fail-fast` | | bool | false | Stop after the first phase that fails. By default all phases run and produce results. |
 | `--output` | `-o` | string | stdout | Output destination: file path, ConfigMap URI (`cm://namespace/name`), or stdout |
 | `--kubeconfig` | `-k` | string | ~/.kube/config | Path to kubeconfig file selecting the target cluster for **every** Kubernetes operation in the invocation: `cm://` recipe/snapshot/output I/O, snapshot-agent deployment, validation namespace and RBAC, validator Jobs, and cleanup. One invocation targets one cluster. When omitted, default discovery applies (`KUBECONFIG` env, then `~/.kube/config`, then in-cluster). An invalid path fails any run that performs Kubernetes operations; `--no-cluster` dry-runs over local files do not load it. **Changed in v0.18:** validator-engine operations, including validator Jobs, now honor this flag instead of using the default cluster. |
@@ -1362,7 +1363,7 @@ aicr validate [flags]
 | `--oke-addons` | | string | | Path to an `oci ce cluster list-addons --cluster-id <cluster-ocid> --all --output json` dump on the local filesystem, projected into the `K8s.oke-addons.nvidia-gpu-plugin` and `K8s.oke-addons.nvidia-network-operator` readings when validate captures a live snapshot. Capturing with `--page` is not supported. A dump with `opc-next-page` set is rejected, but a final page alone looks like a complete list. Ignored when `--snapshot` supplies a pre-captured snapshot. Capture that snapshot with the same flag instead. Reads `AICR_OKE_ADDONS_PATH` env when unset. |
 | `--aks-gpu-pools` | | string | | Path to an `az aks nodepool list -o json` dump on the local filesystem, projected into the `K8s.aks-gpu-pools.gpu-driver` reading when validate captures a live snapshot (ADR-015 DD3). Ignored when `--snapshot` supplies a pre-captured snapshot — capture that snapshot with the same flag instead. Reads `AICR_AKS_GPU_POOLS_PATH` env when unset. |
 | `--gke-gpu-pools` | | string | | Path to a `gcloud container node-pools list --cluster <cluster> --format=json` dump on the local filesystem, projected into the `K8s.gke-gpu-pools.gpu-driver-installation` reading when validate captures a live snapshot. Ignored when `--snapshot` supplies a pre-captured snapshot. Capture that snapshot with the same flag instead. Reads `AICR_GKE_GPU_POOLS_PATH` env when unset. |
-| `--no-cluster` | | bool | false | Skip cluster access (test mode): skips RBAC and Job deployment, reports checks as skipped. A `cm://` `--recipe` or `--snapshot` is still read through the Kubernetes API, so only file inputs make the run fully offline. An offline dry-run does not sign or push a recipe-evidence attestation: combining it with `--emit-attestation` or `--push` is rejected with `INVALID_REQUEST` (exit 2), and a config-supplied `spec.validate.evidence.attestation` is skipped with a warning. Cannot be combined with `--cncf-submission`: submission evidence comes from checks that ran on a live cluster, and an offline dry-run skips every check |
+| `--no-cluster` | | bool | false | Skip cluster access (test mode): skips RBAC and Job deployment, reports checks as skipped. A `cm://` `--recipe` or `--snapshot` is still read through the Kubernetes API, so only file inputs make the run fully offline. An offline dry-run does not sign or push a recipe-evidence attestation: combining it with `--emit-attestation` or `--push` is rejected with `INVALID_REQUEST` (exit 2), and a config-supplied `spec.validate.evidence.attestation` is skipped with a warning. Cannot be combined with `--cncf-submission`: submission evidence comes from checks that ran on a live cluster, and an offline dry-run skips every check. Cannot be combined with `--strict-results` either |
 | `--evidence-dir` | | string | | Directory the CNCF AI Conformance submission directory is written to; it must be absent or empty, its `<path>.incomplete` sibling must not exist (a run exits 2 while a previous run's staged tree is there), and no parent segment of its absolute path may look like a checklist version (`vX.Y/`), which the upstream validator would read as the version. The directory reaches this path only when the run is complete (see `--cncf-submission`); otherwise the staged copy stays at `<path>.incomplete/vX.Y/<name>/` for inspection. Requires `--cncf-submission`; the two flags require each other, so `--evidence-dir` alone is rejected with `INVALID_REQUEST`. Mirrors `spec.validate.evidence.cncf.dir`. |
 | `--cncf-submission` | | bool | false | Also write the CNCF AI Conformance submission directory for this run into `--evidence-dir`: `PRODUCT.yaml`, `README.md`, `junit.xml`, `e2e.log` and one evidence page per requirement a non-skipped check evidenced under `evidence/`, redacted in one pass, then checked by the pinned upstream validator (`cncf/k8s-ai-conformance` `scripts/validate.go`, which needs network access to the CNCF landscape and to every URL cited). The run is the conformance phase as the recipe declares it: the same checks with the same verdicts as a run without the flag, so the flag never changes what a check does. Requires `--recipe` (the checks are selected from it), `--evidence-dir`, the conformance phase (`--phase conformance` or `--phase all`) and `spec.validate.evidence.cncf.vendor` in `--config` (PRODUCT.yaml metadata, refused up front when a required field is missing or a URL malformed); rejected with `--no-cluster` and `--skip-check`. The exit status adds the requirement aggregation (see [Requirement status](https://github.com/NVIDIA/aicr/blob/main/docs/conformance/cncf/index.md#requirement-status)) to the `--fail-on-error` per-check rule: an applicable MUST that is not established fails the run with `INTERNAL` regardless of `--fail-on-error`, the aggregation never fails it on a SHOULD, a check that failed or crashed fails it as in any run, and a write or redaction error or a validator rejection fails it with `INTERNAL` (a validator that cannot reach the landscape with `SERVICE_UNAVAILABLE`). Mirrors `spec.validate.evidence.cncf.cncfSubmission`. See [Submission directory](https://github.com/NVIDIA/aicr/blob/main/docs/conformance/cncf/index.md#submission-directory). |
 | `--emit-attestation` | | string | | Directory to write a recipe-evidence attestation bundle (signed when `--push` is set, unless `--no-sign`), predicateType v4, with a content-only recipe digest for the recipe content resolved by the selected profile. The digest excludes `metadata.version` and `metadata.catalog`, so it ignores the aicr binary version and the recorded catalog identity. Verifying it needs `aicr evidence verify` from the same release or later: an older verifier rejects predicateType v4 as unknown. An older `aicr` also rejects any `aicr.run/v1beta2` recipe carrying `metadata.catalog` as an unknown field wherever it reads a saved recipe. The bundle is minimized by default, see `--full`. See [ADR-007](https://github.com/NVIDIA/aicr/blob/main/docs/design/007-recipe-evidence.md). |
@@ -1600,6 +1601,7 @@ spec:
       #   - gpu-operator-health          # Shown commented out because it cannot be combined
       #                                  # with evidence.cncf.dir below. See the next example.
       failOnError: true                  # default; false = don't fail on phase-check results (readiness pre-flight still exits 2)
+      strictResults: false               # --strict-results; an explicit false also silences its notice
       noCluster: false
       noCleanup: false
       timeout: 10m                       # live-capture agent Job only; inert when input.snapshot is set
@@ -1759,6 +1761,79 @@ The report also names the recipe catalog selected for the run, in `results.envir
 }
 ```
 
+#### Run outcome
+
+`results.environment.extra.outcome` classifies the run against the checks the
+recipe declares: one result per check, a state per requested phase, and a
+`verdict` for the run. A test's status alone does not say why a check was not
+run, or that a `passed` check only observed. The outcome does not change test
+statuses, and changes the exit code only under
+[`--strict-results`](#strict-results). Each run also logs one info line,
+`validation outcome`, with the verdict and each requested phase's state.
+
+```json
+"outcome": {
+  "resultVocabulary": 1,
+  "verdict": "incomplete",
+  "phases": [
+    {
+      "phase": "conformance",
+      "state": "incomplete",
+      "checks": [
+        { "name": "dra-support", "result": "demonstrated" },
+        { "name": "cluster-autoscaling", "result": "observed" },
+        { "name": "robust-controller", "result": "withheld", "reason": "named-in-skip-checks" }
+      ]
+    }
+  ]
+}
+```
+
+| Result | Meaning |
+|--------|---------|
+| `demonstrated` | The check passed |
+| `observed` | The check passed by observation only, which demonstrates nothing |
+| `failed` | The check failed |
+| `indeterminate` | No usable verdict: an error, a crash, or an expired Job deadline |
+| `skipped` | The check skipped itself, or exited as skipped without saying why |
+| `withheld` | Excluded with `--skip-check` |
+| `not-run` | Never started: fail-fast, cancellation, run timeout or `--no-cluster` |
+| `not-applicable` | Built for another accelerator (no check reports this yet) |
+| `unsupported` | Applies, but the accelerator definition lacks what it needs (no check reports this yet) |
+| `missing` | Declared by the recipe, with no result in the report |
+| `unexpected` | Reported, but not declared by the recipe |
+
+A phase `state` is the first of `failed`, `indeterminate` (also a `missing`
+check or an interrupted phase), `incomplete` (`withheld`, `not-run` or
+`unsupported`), `demonstrated`, `observed` and `skipped` that applies, and
+`verdict` is the first of them among the requested phases. Phases are listed in
+the order the run requested them. A phase the run never reached lists its
+checks as `not-run`. `interrupted: true` marks a phase the orchestrator recorded
+a `validation-interrupted` entry for.
+
+`reason` is the code behind the result, from the test's `extra.skipReason` or
+`extra.failReason`. Besides the codes checks report themselves, the
+orchestrator records:
+
+| `skipReason` | Meaning |
+|--------------|---------|
+| `named-in-skip-checks` | Excluded with `--skip-check` |
+| `fail-fast` | An earlier phase failed under `--fail-fast` |
+| `canceled` | The run was canceled before the check started, in the phase it was interrupted in; checks in phases never reached are `not-run` with no `reason` |
+| `timed-out` | The run timed out before the check started, in the phase it was interrupted in; checks in phases never reached are `not-run` with no `reason` |
+| `no-cluster` | The run used `--no-cluster` |
+| `crashed` | The validator exited `2` without a termination message: a crash, not a skip |
+| `unattributed` | As `crashed`, but from a result without the runner's stamp, so a crash and a skip cannot be told apart |
+
+A check whose Job outlived its deadline stays `failed`, with
+`extra.failReason: deadline-exceeded`, and is classified `indeterminate`.
+
+With `--emit-attestation`, each bundled `ctrf/<phase>.json` carries the run's
+outcome, computed after redaction. A minimal bundle drops a `skipReason` code
+that is not on the redaction allowlist, so a custom validator's own code can
+appear as `reason` in `--output` but not in the bundle. With `--full`, nothing
+is redacted.
+
 **Test Statuses:**
 | Status | Description |
 |--------|-------------|
@@ -1770,11 +1845,32 @@ The report also names the recipe catalog selected for the run, in `results.envir
 **Exit Codes:**
 | Code | Description |
 |------|-------------|
-| `0` | All phases passed or were skipped (also returned under `--fail-on-error=false` even when phases report `failed`/`other`). Under `--cncf-submission` also requires every applicable MUST requirement to be established: an all-skipped submission run exits `8`, see [Exit status of a submission run](validation.md#exit-status-of-a-submission-run) |
+| `0` | All phases passed or were skipped, unless `--strict-results` fails the run (also returned under `--fail-on-error=false` even when phases report `failed`/`other`). Under `--cncf-submission` also requires every applicable MUST requirement to be established: an all-skipped submission run exits `8`, see [Exit status of a submission run](validation.md#exit-status-of-a-submission-run) |
 | `2` | Invalid input (bad flags, missing recipe), a readiness pre-flight constraint not met, or a declared check that does not resolve to exactly one catalog validator in its phase (unmatched, cross-phase, or duplicate) — these pre-flight gates always fail closed here regardless of `--fail-on-error` |
 | `5` | A structured timeout reached the top-level CLI (recipe/snapshot load, snapshot-agent wait, evidence signing). A per-validator wait deadline becomes a check result instead and exits `8` — see [validation: CI/CD integration](validation.md#cicd-integration) |
-| `8` | One or more phase checks reported `failed` (including a validator Job killed on its `activeDeadlineSeconds`) or `other` (crash/OOM) — when `--fail-on-error` is set; under `--cncf-submission` also an applicable MUST requirement not established, regardless of `--fail-on-error` ([Exit status of a submission run](validation.md#exit-status-of-a-submission-run)). Also returned when operator cancellation coincides with a failed privileged RBAC revocation (the cluster-admin binding may be orphaned); that case is **not** suppressed by `--fail-on-error=false` |
+| `8` | The run fails [`--strict-results`](#strict-results); or one or more phase checks reported `failed` (including a validator Job killed on its `activeDeadlineSeconds`) or `other` (crash/OOM) — when `--fail-on-error` is set; under `--cncf-submission` also an applicable MUST requirement not established, regardless of `--fail-on-error` ([Exit status of a submission run](validation.md#exit-status-of-a-submission-run)). Also returned when operator cancellation coincides with a failed privileged RBAC revocation (the cluster-admin binding may be orphaned); that case is **not** suppressed by `--fail-on-error=false` |
 | `9` | Operator cancellation (first Ctrl-C or SIGTERM, `ErrCodeCanceled`) with privileged cleanup succeeding. Not suppressed by `--fail-on-error=false`. Partial CTRF output is attempted only when at least one phase has results. A signal that arrives after the last phase completed may end in another code — see [validation: interrupted runs](validation.md#cicd-integration) |
+
+#### Strict results
+
+`--strict-results`, or `spec.validate.execution.strictResults: true`, makes the
+run outcome count toward the exit code. The flag wins over the config key. The
+rule is in [Validation: exit modes](validation.md#exit-modes).
+
+- A strict failure exits `8`, like a failed check, with a message of the form
+  `validation failed under strict results: <phase>: <state>; …`.
+- If the run already fails for another reason, that error and its exit code
+  stand, and the strict findings are only logged. An interrupted run keeps its
+  cancellation or timeout exit.
+- Strict results with `--no-cluster`, or with `--fail-on-error=false`, is
+  rejected with `INVALID_REQUEST` (exit 2) before anything runs. The config
+  forms count the same as the flags.
+- When neither the flag nor the config key is set, and a run that would exit
+  `0` fails the strict rule, a warning on stderr names the flag and v2.0.0,
+  where strict results become the default, with the `verdict` and `findings`.
+  An explicit `--strict-results=false` or `strictResults: false` keeps today's
+  rule and silences the warning. It is never printed under `--no-cluster` or
+  `--fail-on-error=false`.
 
 ---
 
@@ -1952,7 +2048,17 @@ The report gains a `READ FROM CLUSTER` block above the rows, naming the kubeconf
 
 A component need not sit in its registry default namespace to be found. The read also tries the namespace the `--to` recipe resolves it into, which an overlay, a mixin or `--inherit-from` can change, and under `flux` the namespace the release itself records. AICR-stamped releases that still match no component are counted as `stamped but unmatched`, and any such count fails a strict run: the read has lost track of a release stamped as AICR's, and the component it belongs to would otherwise read as newly installed.
 
-A component the `--to` recipe does not carry reports as `removed` when attributed, under `helm`, `helmfile`, `terraform`, `flux` and `fleet`, and the run warns once naming the components whose ownership the read cannot establish: a stamp is recorded provenance, not verified ownership, so a removed row that draws no warning is not proof AICR installed it. A removed row already carrying an `unreadable` or `dual-driver` diagnostic is left out of the warning, since that diagnostic already explains the row. A foreign release another team installed under the same name is indistinguishable from AICR's own direct upstream installs, which carry no stamp either. Your deployed bundle or recipe is your record of what AICR installed. An unstamped release the target does carry still compares, since a cluster installed before stamping shipped, or one a deployer installed directly from an upstream chart, offers no stamp. Under `argocd` and `argocd-helm` an `Application` carries no stamp to check, so `removed` there rests on name and destination attribution. On rows the comparison emits, the report names passed-over stamped releases in `passedOverStamped`, and predecessor records carried onto replaced rows in the field that matches their kind (`predecessorUnproven` for records that left the predecessor unversioned, `passedOverStamped` for passed-over stamps); a component already at its target version emits no row, so a passed-over stamped install of it is not shown. In the default table, each passed-over stamped release appears in the notes as `stamped-passed-over release <name> in <namespace>`. Treat table, JSON, YAML, and ConfigMap outputs, including captured stdout and stderr, as cluster metadata and restrict who can read them. The ownership warning names components on those same sinks independently of the report destination, so protect stderr and SDK log sinks too.
+A component the `--to` recipe does not carry reports as `removed` when attributed, under `helm`, `helmfile`, `terraform`, `flux` and `fleet`. The run warns once naming the components whose ownership the read cannot establish:
+
+- **What counts as evidence.** A recorded stamp, which counts at any release status, and under `helm` only a release record labeled `aicr.run/component=<component>` whose value matches the component attributed by name, on the selected deployed record: a label on a failed, pending or passed-over record does not count. The stored value is encoded: a component named `null` is written `x-null`, and a name starting with `x-` gains another `x-`, because Helm reads a literal `null` as a request to remove the label. Both are recorded provenance, not verified ownership: anyone able to write the namespace can set either, so a removed row that draws no warning is not proof AICR installed it.
+- **Label scope and lifetime.** `helmfile`, `terraform`, `flux` and `fleet` neither write nor use the label, so a stamp remains their only signal. A label naming a different component is ignored, never used to re-attribute a release. Install scripts set it only on Helm 3.13 or later, and earlier bundle scripts did not add it at all. Helm 3.13 and later merge a release's labels into later upgrades, while an older client's upgrade writes its record without them, and a rollback can add or remove the label depending on the Helm version, so the label persists only through label-preserving clients, until one removes it explicitly with `--labels aicr.run/component=null`; either way it is not proof of current AICR ownership.
+- **Rows left out of the warning.** A removed row already carrying an `unreadable` or `dual-driver` diagnostic, since that diagnostic already explains the row.
+- **Unstamped releases the target carries.** They still compare, since a cluster installed before stamping shipped, or one a deployer installed directly from an upstream chart, offers no stamp.
+- **Argo CD.** Under `argocd` and `argocd-helm` an `Application` carries no stamp to check, so `removed` there rests on name and destination attribution.
+- **Report fields.** On rows the comparison emits, the report names passed-over stamped releases in `passedOverStamped`, and predecessor records carried onto replaced rows in the field that matches their kind (`predecessorUnproven` for records that left the predecessor unversioned, `passedOverStamped` for passed-over stamps). A component already at its target version emits no row, so a passed-over stamped install of it is not shown. In the default table, each passed-over stamped release appears in the notes as `stamped-passed-over release <name> in <namespace>`.
+- **Handling the output.** Treat table, JSON, YAML, and ConfigMap outputs, including captured stdout and stderr, as cluster metadata and restrict who can read them. The ownership warning names components on those same sinks independently of the report destination, so protect stderr and SDK log sinks too.
+
+For an unlabeled release, a foreign release another team installed under the same name is indistinguishable from AICR's own direct upstream installs, which carry no stamp either. Your deployed bundle or recipe is your record of what AICR installed.
 
 **Permissions.** A cluster read lists at cluster scope, so it needs `list` on `secrets` and `configmaps` under `helm`, `helmfile`, `terraform`, `flux` and `fleet`, and `list` on `applications.argoproj.io` under `argocd` and `argocd-helm`, plus `list` on `secrets` when an `Application` names its destination cluster rather than addressing it. The at-risk scan additionally needs API discovery and `list` on each kind it scans, and the CRD owner check needs `list` on `customresourcedefinitions`. Nothing is written. `--format json` and `--format yaml` carry the same thing as `source`.
 
@@ -4493,12 +4599,14 @@ The positional argument is auto-detected as one of:
 | `--format` | `-t` | string | `text` | Output format: `text` (Markdown) or `json`. Applies regardless of destination. |
 | `--expected-issuer` | | string | | Pin the OIDC issuer URL on the signing certificate. Empty allows any issuer. Keyless only: rejected with `--key`. |
 | `--expected-identity-regexp` | | string | | Pin the signer's `SubjectAlternativeName` via regex. Empty allows any identity. Keyless only: rejected with `--key`. |
-| `--key` | | string | | Verify evidence signed with `--signing-key` against a KMS key URI (`awskms://`, `gcpkms://`, `azurekms://`, `hashivault://`) or a local PEM public-key file. The key pins the signer: evidence signed by another key, or keylessly, fails. The verified signer is reported as issuer `key` with the key's `sha256:` public-key fingerprint as its identity, and a pointer's `signer` block must match it. A KMS URI makes a live `GetPublicKey` call; a PEM file makes none. A key-signed bundle verified without `--key` fails with a message naming this flag. |
+| `--key` | | string | | Verify evidence signed with `--signing-key` against a KMS key URI (`awskms://`, `gcpkms://`, `azurekms://`, `hashivault://`) or a local PEM public-key file. The key pins the signer: evidence signed by another key, or keylessly, fails. The verified signer is reported as issuer `key` with the key's `sha256:` public-key fingerprint as its identity, and a pointer's `signer` block must match it. A KMS URI makes a live `GetPublicKey` call; a PEM file makes none. Without `--policy`, a key-signed bundle verified without `--key` fails with a message naming this flag. |
 | `--trust-root` | | string | | Verify against a private Sigstore trusted root (a `trusted_root.json` from a self-hosted Fulcio/Rekor). Additive to AICR's built-in public-good root. Composes with `--key`. The verify counterpart to `--fulcio-url` / `--rekor-url` / `--signing-config` on the signing commands. |
+| `--policy` | | string | | Verify against an [EvidenceTrustPolicy](artifact-verification.md#evidence-trust-policy) file that names who may sign evidence, by catalog. A signer or bundle it refuses, including an unsigned one, gets verdict `2` with class `policy`. Cannot be combined with `--expected-issuer`, `--expected-identity-regexp`, `--key` or `--insecure-ignore-tlog`, and an empty value is refused. Composes with `--trust-root`. |
 | `--insecure-ignore-tlog` | | bool | `false` | Skip transparency-log verification for evidence signed with `--signing-key ... --tlog-upload=false`. Requires `--key`; with a PEM key the signature check runs fully offline. "Insecure" because, with no transparency log, there is no trusted timestamp proving when the signature was made. |
 | `--bundle` | | string | | OCI reference override for a local-only pointer that carries no `bundle.oci`. Use a digest-pinned ref (`...@sha256:<hex>`); a tag-only ref is refused unless `--allow-unpinned-tag` is set. |
 | `--registry-plain-http` | | bool | `false` | Use HTTP for registry traffic (local-registry tests only). |
 | `--registry-insecure-tls` | | bool | `false` | Skip TLS verification for the registry (self-signed certificates). |
+| `--strict-results` | | bool | `false` | Give verdict `1` to a bundle that would otherwise get verdict `0` when its recomputed results fail strict results. Becomes the default in v2.0.0. See [Strict results in verify](#strict-results-in-verify). |
 | `--allow-unpinned-tag` | | bool | `false` | Accept tag-only OCI references. By default the verifier refuses unpinned refs because tags are registry-rewritable; opt in only for one-off debugging. Pointer-driven flows ignore this flag when the pointer carries a `sha256:` digest. |
 
 **Verdict codes:**
@@ -4507,10 +4615,10 @@ These are the values of the `exit` field in the JSON/Markdown output, mirroring 
 
 | Code | Meaning |
 |------|---------|
-| 0 | Bundle valid; every check passed (or valid but **unsigned** — see pending below). |
-| 1 | Bundle valid, but recorded validator phase results show failures (informational): a phase records a `failed` check, or an `other` check that ended without a verdict (crash, timeout, an abandoned wait). Predicates from before schema `1.1.0` carry no `other` count, so only their `failed` checks count. |
-| 2 | Bundle invalid. The `failureCause.class` field gives the specific reason — registry access (`registry-forbidden`/`not-found`/`registry`), `signature`, `integrity`, `schema`, or `unknown` (see Failure cause below). |
-| 3 | Verification **did not complete**, so no verdict was reached. `failureCause.class` is `transient` (the bundle was not readable — dead NFS/FUSE mount, unreachable registry) or `canceled` (the operator aborted the run). This is **not** a statement about the bundle — nothing was proven about it either way. For `transient`, retry; do not reject the artifact. |
+| 0 | Bundle valid; every check passed (or valid but **unsigned** — see pending below). With `--strict-results`, a bundle with findings gets verdict `1` instead, unsigned or not ([Strict results in verify](#strict-results-in-verify)). |
+| 1 | Bundle valid, but recorded validator phase results show failures (informational): a phase records a `failed` check, or an `other` check that ended without a verdict (crash, timeout, an abandoned wait). Predicates from before schema `1.1.0` carry no `other` count, so only their `failed` checks count. With `--strict-results`, also a bundle whose recomputed results fail strict results. |
+| 2 | Bundle invalid. The `failureCause.class` field gives the specific reason — registry access (`registry-forbidden`/`not-found`/`registry`), `signature`, `policy`, `integrity`, `schema`, or `unknown` (see Failure cause below). |
+| 3 | Verification **did not complete**, so no verdict was reached. `failureCause.class` is `transient` (the bundle was not readable — dead NFS/FUSE mount, unreachable registry — or the results recount did not finish before the deadline; `failureCause.hint` says which) or `canceled` (the operator aborted the run). This is **not** a statement about the bundle — nothing was proven about it either way. For `transient`, retry; do not reject the artifact. |
 
 **Process exit codes:**
 
@@ -4525,9 +4633,18 @@ Verdicts 1 and 2 are indistinguishable at the process level because both map thr
 
 **`other` results.** A bundle whose predicate records an `other` result in any phase (a check that ended without a verdict: a crash, a timeout, a wait the run gave up on) gets verdict 1, "recorded validator phase results show failures", the same as a bundle with a `failed` check. Predicates gained the `other` count in schema `1.1.0`; an earlier predicate left such a check out of its phase counts, so such a check did not affect its verdict. Bundles whose predicate has no `other` field, including every bundle produced before schema `1.1.0`, are unaffected and keep the verdict they had. `aicr` verifiers older than this change ignore the `other` count and verify such bundles as before.
 
-**Pending signature.** An unsigned bundle whose pointer carries no `signer` (e.g. one published with `--no-sign`, awaiting the signing leg) is **not** a `verify` failure: it verifies at exit `0` with `pending: true` in the JSON output and a "pending signature" verdict in the Markdown summary. This is a useful local check on a not-yet-signed bundle. The committed flat pending pointer is signed and relocated to its nested per-source path by the fork CI signing leg (`aicr evidence sign --relocate`); the blocking *Evidence Pointer Contract* gate (`pkg/evidence/verifier/discover.go`) requires that final signed, nested pointer. See [Publishing Recipe Evidence](../contributor/evidence-publishing.md#recommended-path-split-the-legs-sign-in-ci).
+**Recount.** Once the manifest hash check passes, step 5, `results-recount`, recomputes each phase's status counts, check results and state, and the run verdict, from the bundled `recipe.yaml` and `ctrf/<phase>.json` reports. `render-summary` is step 6. The predicate's `schemaVersion` decides what a disagreement does:
 
-**Failure cause.** On verdict 2 or 3, the JSON output carries a structured `failureCause` object — `class` (one of `registry-forbidden`, `not-found`, `registry`, `signature`, `integrity`, `schema`, `transient`, `canceled`, `unknown`), an optional `httpStatus`, and an actionable `hint`. For example, a private fork registry returns `class: registry-forbidden`, `httpStatus: 403` with a hint to make the package public — so the reason is self-serviceable rather than a bare "invalid". The Markdown summary renders the same as **Cause**/**Hint** lines.
+- **`1.2.0` or later:** the predicate also records the run's classified [outcome](#run-outcome), and any disagreement with the recount, including an outcome stamped in a report, is verdict `2` with class `integrity`. So are a report that cannot be parsed, a `ctrf/<name>.json` in `manifest.json` whose phase has no entry in the predicate's `phases`, and a signed `failFast: false` beside a check that was not run because of fail-fast. A missing required field, an unknown `resultVocabulary`, or an unknown or repeated phase in `run.phases` is rejected at step 3 with class `schema`. `failOnError`, `strictResults` and `checklistVersion` are recorded as given, because the reports hold nothing to check them against.
+- **Before `1.2.0`:** only the status counts are compared (`other` from `1.1.0` on). A mismatch, an unparseable report or a report with no `phases` entry is a warning, listed under "Check warnings" in the Markdown summary and as sub-rows of an `informational` step, and never changes the verdict.
+
+Step 3 also rejects, with class `schema`, a `schemaVersion` that is not a semantic version or whose major version is not `1`, and a predicate below `1.2.0` that carries `1.2.0` fields. A bundle produced at `1.2.0` and then signed by an `aicr` binary older than v1.6 loses those fields and is rejected as missing them; sign it with v1.6 or later.
+
+The JSON output carries the recomputed outcome as `outcome`, for evidence of any schema version. It is absent unless step 4 passes, when the recipe or a report cannot be decoded, and when verification is canceled or times out during the recount, which then ends as verdict `3`.
+
+**Pending signature.** An unsigned bundle whose pointer carries no `signer` (e.g. one published with `--no-sign`, awaiting the signing leg) is **not** a `verify` failure: it verifies at exit `0` with `pending: true` in the JSON output and a "pending signature" verdict in the Markdown summary, unless `--strict-results` is set and it has findings, which gives verdict `1` ([Strict results in verify](#strict-results-in-verify)). This is a useful local check on a not-yet-signed bundle. With [`--policy`](artifact-verification.md#evidence-trust-policy), an unsigned bundle is refused instead (verdict `2`, class `policy`). The committed flat pending pointer is signed and relocated to its nested per-source path by the fork CI signing leg (`aicr evidence sign --relocate`); the blocking *Evidence Pointer Contract* gate (`pkg/evidence/verifier/discover.go`) requires that final signed, nested pointer. See [Publishing Recipe Evidence](../contributor/evidence-publishing.md#recommended-path-split-the-legs-sign-in-ci).
+
+**Failure cause.** On verdict 2 or 3, the JSON output carries a structured `failureCause` object — `class` (one of `registry-forbidden`, `not-found`, `registry`, `signature`, `policy`, `integrity`, `schema`, `transient`, `canceled`, `unknown`), an optional `httpStatus`, and an actionable `hint`. For example, a private fork registry returns `class: registry-forbidden`, `httpStatus: 403` with a hint to make the package public — so the reason is self-serviceable rather than a bare "invalid". The Markdown summary renders the same as **Cause**/**Hint** lines.
 
 **Examples:**
 ```shell
@@ -4549,6 +4666,9 @@ aicr evidence verify "recipes/evidence/${RECIPE}/${SRC}/${DIGEST}.yaml" \
   --expected-issuer https://token.actions.githubusercontent.com \
   --expected-identity-regexp '^https://github\.com/myorg/myrepo/\.github/workflows/release\.yaml@refs/tags/.+$'
 
+# Judge the signer and bundle against a trust policy.
+aicr evidence verify "recipes/evidence/${RECIPE}/${SRC}/${DIGEST}.yaml" --policy evidence-policy.yaml
+
 # Verify evidence signed with --signing-key --tlog-upload=false, offline, against
 # the exported public key.
 aicr evidence verify ./out/summary-bundle --key ./evidence-signer.pub --insecure-ignore-tlog
@@ -4560,6 +4680,15 @@ aicr evidence verify "recipes/evidence/${RECIPE}/${SRC}/${DIGEST}.yaml" -o resul
 See [`demos/evidence.md`](https://github.com/NVIDIA/aicr/blob/main/demos/evidence.md) for a full producer-and-consumer walkthrough.
 
 > **Stale root:** If verification fails with certificate chain errors, run `aicr trust update` to refresh the Sigstore trusted root.
+
+#### Strict results in verify
+
+Verify applies the [strict results rule](validation.md#exit-modes) of `aicr validate` to the recomputed outcome, not to the signed fields, so it covers older evidence too. What fails the rule is listed in the JSON `strictFindings` field and in the "Strict results" section of the Markdown summary, with or without the flag.
+
+- With `--strict-results`, a bundle that would get verdict `0` and has findings gets verdict `1` (process exit `2`), including an unsigned bundle that would otherwise be pending. Verdicts `1`, `2` and `3` do not change, and the JSON output records `strictResults: true`.
+- Without the flag, a verdict `0` bundle with findings logs a warning on stderr that names the findings, `--strict-results`, v2.0.0, where strict results become the default, and `--strict-results=false`. An explicit `--strict-results=false` keeps today's rule and silences the warning.
+- Evidence from a `--fail-on-error=false` run gets no exemption, unlike `aicr validate`: verify judges what the evidence demonstrates, not how its run exited.
+- Older evidence whose outcome cannot be recomputed has the finding `outcome could not be recomputed`, so it fails under the flag.
 
 ---
 

@@ -914,7 +914,8 @@ committed pointer file and the PR description.
    `.exit` from `aicr evidence verify --format json`. A structured `exit: 3` is **not** a verdict on
    the bundle — verification never reached one. `failureCause.class:
    transient` (OS exit code 5) means the bundle was not readable (dead mount,
-   unreachable registry); re-run the check. `failureCause.class: canceled`
+   unreachable registry) or the results recount did not finish before the
+   deadline; re-run the check. `failureCause.class: canceled`
    (OS exit code 9) means the run was deliberately aborted. In neither case
    should the contributor be asked to change anything.
 3. **Signer identity is acceptable.** Open the committed pointer file under
@@ -981,6 +982,16 @@ conformance check failed on the contributor's hardware, a performance
 threshold was not met, an optional check requires a feature the
 contributor's cluster does not have, or the run lost its connection to the
 cluster while a check was running.
+
+The CI check does not pass `--strict-results`, so an `exit: 0` bundle can still
+list `strictFindings` in the JSON output. For predicate schema `1.2.0` and later,
+signed results that disagree with the bundled reports are `exit: 2` (class
+`integrity`), not `exit: 1`; for older evidence the same disagreement is only a
+warning. The CI check runs verify with `--format json`, so its output has no
+"Check warnings" section. Run `aicr evidence verify <pointer>` locally and read
+that section of the summary, or read the `subRows` of the `results-recount`
+entry (step 5) in the JSON `steps`. See
+[`aicr evidence verify`](../user/cli-reference.md#aicr-evidence-verify).
 
 A structured `exit: 1` is **not** the same as evidence/exempt: `exit: 1` means
 "evidence was produced and shows a partial failure"; exempt means

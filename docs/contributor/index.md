@@ -214,7 +214,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/bundler/deployer` | Output adapters: `helm`, `helmfile`, `argocd`, `argocd-helm`, `flux`, `terraform`, `fleet` |
 | `pkg/bundler/validations` | Bundle-time component validation checks. [validator.md](validator.md#component-validations-bundle-time) |
 | `pkg/component` | Bundler utilities and test helpers |
-| `pkg/manifest`, `pkg/helm`, `pkg/bom` | Manifest rendering and reading, chart inspection, BOM extraction |
+| `pkg/manifest`, `pkg/helm`, `pkg/bom` | Manifest rendering, reading and template structure, chart inspection, BOM extraction |
 | `pkg/componentfiles` | Container images a component's manifests run, the key a `manifests` entry of its `images.yaml` is chosen by |
 | **Supply chain** | |
 | `pkg/evidence` | Conformance evidence capture, signing, verification |

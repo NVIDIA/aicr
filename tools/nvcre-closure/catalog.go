@@ -33,7 +33,6 @@ var (
 	// inside a string argument is consumed with the literal and never matches.
 	directivePattern = regexp.MustCompile(`(?:^|[\s(|])(lib|includeTemplate|includeFile)\b(?:\s+(` +
 		stringLiteralRegex + `))?|(?:` + stringLiteralRegex + `)`)
-	imageRefPattern = regexp.MustCompile(`^\s*(?:-\s+)?image:\s*["']?([^"'\s]+)["']?\s*$`)
 	// Runtime fetches defeat digest pinning: the bytes arrive at pod start from
 	// outside the image, so a mirrored registry is not sufficient to run the
 	// path disconnected.
@@ -54,6 +53,29 @@ var (
 	cloneVarPattern    = regexp.MustCompile(`\$\{?(\w+)\}?`)
 	shellAssignment    = regexp.MustCompile(`(?m)^\s*(\w+)=(.*)$`)
 	fetchPattern       = regexp.MustCompile(`\b(?:curl|wget)\s+[^|&;]*?(https://\S+)`)
+)
+
+// Image scanning matches the image key before classifying its value, so a value
+// the scan cannot read fails the run instead of dropping out of the closure:
+//   - imageKeyPattern is the key the scan reads: image, optionally quoted and
+//     after one sequence dash. imageLiteralPattern is a literal reference it
+//     accepts, and imageFieldPattern a value that is exactly one template
+//     field, which NVCRE fills from Go code at render time.
+//   - looseImageKeyPattern and escapedKeyPattern find other key spellings (a
+//     space before the colon, a nested item, a flow collection, a
+//     backslash-escaped quoted key), and explicitKeyPattern and aliasKeyPattern
+//     the explicit `? key` and alias `*key :` forms, whose key cannot be read
+//     from one line. Each fails the run.
+var (
+	imageKeyPattern      = regexp.MustCompile(`^\s*(?:-\s+)?(?:image|"image"|'image'):\s*(.*?)\s*$`)
+	imageLiteralPattern  = regexp.MustCompile(`^[^"'\s*&!|>][^"'\s]*$`)
+	imageFieldPattern    = regexp.MustCompile(`^\{\{-?\s*\.(\w+)\s*-?\}\}$`)
+	looseImageKeyPattern = regexp.MustCompile(`(?:^|[\s{}\[,\-"'])image["']?\s*:`)
+	escapedKeyPattern    = regexp.MustCompile(`["'][^"']*\\[^"']*["']\s*:`)
+	explicitKeyPattern   = regexp.MustCompile(`^\s*(?:-\s+)*\?(?:\s|$)|[{\[,]\s*\?(?:\s|$)`)
+	stringLiteralPattern = regexp.MustCompile(stringLiteralRegex)
+	flowSeparatorPattern = regexp.MustCompile(`[{\[,]`)
+	aliasKeyPattern      = regexp.MustCompile(`(?:^\s*(?:-\s+)*|[{\[,]\s*)\*[^\s,\]}]+\s*:`)
 )
 
 // Constraint fields a `when:` clause can scope a block by.
@@ -275,15 +297,155 @@ func parseList(v string) []string {
 	return out
 }
 
-// scanImages returns the image references appearing directly in body.
-func scanImages(body string) []string {
-	var out []string
-	for _, line := range strings.Split(body, "\n") {
-		if m := imageRefPattern.FindStringSubmatch(line); m != nil {
-			out = append(out, m[1])
-		}
+// scanImages returns the literal image references in body and the template
+// fields that stand in for an image. A field is accepted only when render is
+// true, since a verbatim includeFile splices its text in unrendered. It returns
+// an error for any other image value, because skipping it would leave the
+// image out of the closure.
+func scanImages(body string, render bool) (images, fields []string, err error) {
+	// In rendered content an action spanning lines is joined onto one, so its
+	// key position is seen. Verbatim content is not a template, and `{{` there
+	// (an editor fold marker, say) is plain text.
+	if render {
+		body = templateActionPattern.ReplaceAllStringFunc(body, func(action string) string {
+			return strings.ReplaceAll(action, "\n", " ")
+		})
 	}
-	return out
+	for _, line := range strings.Split(body, "\n") {
+		bare := strings.TrimPrefix(line, "\uFEFF")
+		untemplated := templateActionPattern.ReplaceAllString(bare, "")
+		if explicitKeyPattern.MatchString(bare) || explicitKeyPattern.MatchString(untemplated) ||
+			aliasKeyPattern.MatchString(untemplated) {
+
+			return nil, nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
+				"explicit or alias YAML key, which the scan does not read, so the closure could omit an image: "+
+					strconv.Quote(strings.TrimSpace(line)), nil,
+				map[string]interface{}{lineContextKey: strings.TrimSpace(line)})
+		}
+		m := imageKeyPattern.FindStringSubmatch(line)
+		if m == nil {
+			// A template action can split a key from its colon
+			// (`image{{/* c */}}: x`), so the line without its actions counts too.
+			if !looksLikeImageKey(line) && !looksLikeImageKey(untemplated) &&
+				!imageKeyPattern.MatchString(untemplated) && !templatedKeyCouldBeImage(bare) {
+
+				continue
+			}
+			return nil, nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
+				"possible image key in a form the scan does not read, so the closure could omit an image: "+
+					strconv.Quote(strings.TrimSpace(line)), nil,
+				map[string]interface{}{lineContextKey: strings.TrimSpace(line)})
+		}
+		value, ok := unquoteImageValue(m[1])
+		switch {
+		case !ok:
+		case strings.Contains(value, "{{"):
+			if f := imageFieldPattern.FindStringSubmatch(value); f != nil && render {
+				fields = append(fields, f[1])
+				continue
+			}
+		case imageLiteralPattern.MatchString(value):
+			images = append(images, value)
+			continue
+		}
+		return nil, nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
+			"image value is not a lone literal reference or a single template field in rendered content "+
+				"(a trailing comment is not accepted), so the closure could omit an image: "+strconv.Quote(strings.TrimSpace(line)), nil,
+			map[string]interface{}{lineContextKey: strings.TrimSpace(line)})
+	}
+	return images, fields, nil
+}
+
+// templatedKeyCouldBeImage reports whether a template action in line's key
+// position could render the key "image": literal letters beside the action
+// that could still be part of it (`ima{{ "g" }}e:`), or a string literal inside
+// the action whose letters could be (`{{ "image" }}:`, `{{ print "ima" "ge" }}:`),
+// but not `{{ or .X "nvidia.com/mlnxnics" }}:`. A key that is only a
+// variable or field (`{{ $k }}:`, as in a range over a map) is not known
+// statically and is allowed; such a key cannot be checked.
+func templatedKeyCouldBeImage(line string) bool {
+	// NUL marks an action below, so a line already holding one cannot be read.
+	if strings.ContainsRune(line, 0) {
+		return true
+	}
+	actions := templateActionPattern.FindAllString(line, -1)
+	marked := templateActionPattern.ReplaceAllString(line, "\x00")
+	// Each flow-collection member has its own key position.
+	seen := 0
+	for _, segment := range flowSeparatorPattern.Split(marked, -1) {
+		colon := strings.Index(segment, ":")
+		inSegment := strings.Count(segment, "\x00")
+		if colon >= 0 {
+			key := segment[:colon]
+			inKey := strings.Count(key, "\x00")
+			if inKey > 0 {
+				for _, action := range actions[seen : seen+inKey] {
+					for _, lit := range stringLiteralPattern.FindAllString(action, -1) {
+						// An escape (`"im\u0061ge"`) can spell letters the raw
+						// text does not show; a literal that will not decode
+						// cannot be checked.
+						text, err := strconv.Unquote(lit)
+						if err != nil || partOfImage(text) {
+							return true
+						}
+					}
+				}
+				if partOfImage(strings.Trim(strings.NewReplacer("\x00", "", "-", "", "\"", "", "'", "").Replace(key), " \t")) {
+					return true
+				}
+			}
+		}
+		seen += inSegment
+	}
+	return false
+}
+
+// partOfImage reports whether s is a non-empty run of letters that could be
+// part of "image", in order.
+func partOfImage(s string) bool {
+	if s == "" {
+		return false
+	}
+	want := "image"
+	for _, r := range s {
+		i := strings.IndexRune(want, r)
+		if i < 0 {
+			return false
+		}
+		want = want[i+1:]
+	}
+	return true
+}
+
+// looksLikeImageKey reports whether line, unless it is a whole-line comment,
+// holds an image mapping key in a spelling looseImageKeyPattern or
+// escapedKeyPattern matches. A trailing comment is not stripped, because a ` #`
+// inside a quoted value would hide a real key after it; text that only
+// mentions `image:` fails the scan instead, which is the safe direction.
+func looksLikeImageKey(line string) bool {
+	line = strings.TrimPrefix(line, "\uFEFF")
+	if strings.HasPrefix(strings.TrimSpace(line), "#") {
+		return false
+	}
+	return looseImageKeyPattern.MatchString(line) || escapedKeyPattern.MatchString(line)
+}
+
+// unquoteImageValue strips one matching pair of quotes from v. It reports false
+// for an empty value and when v opens or closes with a quote the other end does
+// not match.
+func unquoteImageValue(v string) (string, bool) {
+	isQuote := func(b byte) bool { return b == '"' || b == '\'' }
+	if v == "" {
+		return "", false
+	}
+	first, last := v[0], v[len(v)-1]
+	if !isQuote(first) && !isQuote(last) {
+		return v, true
+	}
+	if len(v) < 2 || first != last || !isQuote(first) {
+		return "", false
+	}
+	return v[1 : len(v)-1], true
 }
 
 // scanRuntimeFetches returns the network fetches body performs at pod start.

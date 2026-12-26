@@ -1,0 +1,168 @@
+{
+  "predicateType": "https://aicr.run/recipe-evidence/v4",
+  "predicate": {
+    "schemaVersion": "1.2.0",
+    "attestedAt": "2026-01-01T00:00:00Z",
+    "aicrVersion": "0.0.0-baseline",
+    "validatorCatalogVersion": "1.0.0",
+    "validatorImages": null,
+    "recipe": {
+      "name": "h100-eks-ubuntu-training-kubeflow",
+      "digest": "<recipe-digest>"
+    },
+    "fingerprint": {
+      "service": {
+        "value": ""
+      },
+      "accelerator": {
+        "value": ""
+      },
+      "gpuModel": {
+        "value": ""
+      },
+      "os": {
+        "value": "ubuntu",
+        "version": "24.04",
+        "source": "os.release"
+      },
+      "k8sVersion": {
+        "value": "1.37.0",
+        "source": "k8s.server.version"
+      },
+      "region": {
+        "value": ""
+      },
+      "nodeCount": {
+        "value": 0
+      },
+      "gpuNodeCount": {
+        "value": 0
+      }
+    },
+    "criteriaMatch": {
+      "matched": true,
+      "perDimension": [
+        {
+          "dimension": "service",
+          "recipeRequires": "eks",
+          "match": "unknown"
+        },
+        {
+          "dimension": "accelerator",
+          "recipeRequires": "h100",
+          "match": "unknown"
+        },
+        {
+          "dimension": "os",
+          "recipeRequires": "ubuntu",
+          "fingerprintProvides": "ubuntu",
+          "match": "matched"
+        },
+        {
+          "dimension": "intent",
+          "recipeRequires": "training",
+          "match": "unknown"
+        },
+        {
+          "dimension": "platform",
+          "recipeRequires": "kubeflow",
+          "match": "unknown"
+        },
+        {
+          "dimension": "nodes",
+          "match": "matched"
+        }
+      ]
+    },
+    "phases": {
+      "conformance": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 11,
+        "ctrfDigest": "sha256:9bfa8c584892297e68c13cee235bd00306b0fbe23d1ad93f60ca506a4e824e85",
+        "state": "incomplete",
+        "expected": [
+          "platform-health",
+          "gpu-operator-health",
+          "dra-support",
+          "accelerator-metrics",
+          "ai-service-metrics",
+          "gang-scheduling",
+          "pod-autoscaling",
+          "cluster-autoscaling",
+          "secure-accelerator-access",
+          "driver-runtime-management",
+          "robust-controller"
+        ],
+        "results": {
+          "not-run": 11
+        }
+      },
+      "deployment": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 4,
+        "ctrfDigest": "sha256:7312504f28e4e929f4228f2e6d0342d39270512a9bf4d15b27d0d94e30e61e58",
+        "state": "incomplete",
+        "expected": [
+          "operator-health",
+          "expected-resources",
+          "gpu-operator-version",
+          "check-nvidia-smi"
+        ],
+        "results": {
+          "not-run": 4
+        }
+      },
+      "performance": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 3,
+        "ctrfDigest": "sha256:e539acee772857704fd223f7ad8101711645940be4aade635b9a5b2f629fea2d",
+        "state": "incomplete",
+        "expected": [
+          "nccl-all-reduce-bw",
+          "nccl-cre-all-reduce-bw",
+          "cre-training-goodput"
+        ],
+        "results": {
+          "not-run": 3
+        }
+      }
+    },
+    "resultVocabulary": 1,
+    "run": {
+      "phases": [
+        "deployment",
+        "conformance",
+        "performance"
+      ],
+      "verdict": "incomplete"
+    },
+    "bom": {
+      "format": "CycloneDX",
+      "version": "1.6",
+      "digest": "sha256:02f6a105355f47d032e4a79def266aabfb1c12f6611cb7d176bd596525e0b0fb",
+      "imageCount": 0
+    },
+    "manifest": {
+      "digest": "<manifest-digest>",
+      "fileCount": 6
+    },
+    "redaction": {
+      "policy": "minimal",
+      "version": "v18",
+      "applied": [
+        "ctrf.environment.extra.artifacts.bound",
+        "ctrf.environment.extra.bound",
+        "ctrf.tests.extra.allowlist",
+        "ctrf.tests.images.bound",
+        "ctrf.tests.omit:message",
+        "ctrf.tests.omit:stdout",
+        "ctrf.tests.runtimeProvenance.bound",
+        "snapshot.header.allowlist",
+        "snapshot.measurements.allowlist"
+      ]
+    }
+  }
+}

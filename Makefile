@@ -14,6 +14,7 @@ BRANCH             := $(shell git rev-parse --abbrev-ref HEAD)
 GO_VERSION         := $(shell cat .go-version 2>/dev/null)
 NVCRE_CLOSURE_GB300_FLAGS := -arch gb300 -entries communication/nccl-all-reduce,training/nemotron5-8b -out recipes/components/nvcre/workload-images-gb300.yaml
 NVCRE_CLOSURE_AZURE_FLAGS := -platform azure -arch h100 -entries communication/nccl-all-reduce,training/nemotron5-8b -out recipes/components/nvcre/workload-images-azure.yaml
+NVCRE_CLOSURE_GCP_FLAGS := -platform gcp -arch h100 -entries communication/nccl-all-reduce,training/nemotron5-8b -out recipes/components/nvcre/workload-images-gcp.yaml
 export GOTOOLCHAIN  = go$(GO_VERSION)
 GOLINT_VERSION      = $(shell golangci-lint --version 2>/dev/null | awk '{print $$4}' | sed 's/golangci-lint version //' || echo "not installed")
 KO_VERSION          = $(shell ko version 2>/dev/null || echo "not installed")
@@ -772,16 +773,18 @@ bom-pinning-check: ## Verifies every Helm component in the registry has a pinned
 	  -skip-helm
 
 .PHONY: nvcre-closure
-nvcre-closure: ## Regenerates the NVCRE workload runtime closures (aws x h100, aws x gb300, azure x h100) from the registry's pinned chart version
+nvcre-closure: ## Regenerates the NVCRE workload runtime closures (aws x h100, aws x gb300, azure x h100, gcp x h100) from the registry's pinned chart version; gcp also follows the TCPXO installer and daemon pins
 	@GOFLAGS="-mod=readonly" go run ./tools/nvcre-closure
 	@GOFLAGS="-mod=readonly" go run ./tools/nvcre-closure $(NVCRE_CLOSURE_GB300_FLAGS)
 	@GOFLAGS="-mod=readonly" go run ./tools/nvcre-closure $(NVCRE_CLOSURE_AZURE_FLAGS)
+	@GOFLAGS="-mod=readonly" go run ./tools/nvcre-closure $(NVCRE_CLOSURE_GCP_FLAGS)
 
 .PHONY: nvcre-closure-check
-nvcre-closure-check: ## Verifies the committed NVCRE workload closures match the pinned chart version
+nvcre-closure-check: ## Verifies the committed NVCRE workload closures match the pinned chart version (and, for gcp, the TCPXO installer and daemon pins)
 	@GOFLAGS="-mod=readonly" go run ./tools/nvcre-closure -check
 	@GOFLAGS="-mod=readonly" go run ./tools/nvcre-closure -check $(NVCRE_CLOSURE_GB300_FLAGS)
 	@GOFLAGS="-mod=readonly" go run ./tools/nvcre-closure -check $(NVCRE_CLOSURE_AZURE_FLAGS)
+	@GOFLAGS="-mod=readonly" go run ./tools/nvcre-closure -check $(NVCRE_CLOSURE_GCP_FLAGS)
 
 .PHONY: crd-inventory
 crd-inventory: ## Regenerates recipes/components/*/crds.yaml, the CRDs each pinned chart installs (needs helm and network)

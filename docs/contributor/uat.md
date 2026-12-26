@@ -364,6 +364,29 @@ Two rows that share one physical reservation (`aws-h100` and `aws-h100-dev-1` bo
 
 **The one-in-progress-plus-one-pending limit.** GitHub concurrency holds at most one in-progress run plus one pending run per group. If a *third* run is queued for a reservation that already has one in-progress and one pending, GitHub cancels the older pending run and the newest takes its place. This is acceptable: each reservation is contended by at most the nightly batch and the evening teardown, which takes every non-kind reservation's lease two hours before the batch, plus an occasional ad-hoc dispatch. A run cancelled this way is *superseded*, not failed. So that a dropped request is never silent, the `uat-superseded-notice.yaml` observer watches for it: triggered on `workflow_run: completed` for `UAT Run`, it classifies a cancelled run that never started a job as a supersede (versus a genuine mid-run cancel) and emits a job-summary entry plus a `::warning`. (The nightly controller reconciles the same signal synchronously for the cells it dispatches; a DC6 regression guard, #1279, will exercise the observer.) If deeper queuing is ever needed (many requesters per reservation), the escalation path is the *Deferred* standing broker service — a pull-based queue rather than GitHub concurrency — recorded in the epic (#1264).
 
+## Verifying lane evidence
+
+The `uat-aws`, `uat-gcp`, `uat-azure` and `uat-kind` pipelines set
+`EVIDENCE_SIGNER_WORKFLOW` to their own workflow name, and `phase_verify`
+(`tests/uat/lib/phases.sh`) accepts only that signer. It checks
+`aicr evidence verify --help` for `--policy`:
+
+- When present, it writes a one-rule first-party
+  [EvidenceTrustPolicy](../user/artifact-verification.md#evidence-trust-policy)
+  (`branches: ["*"]`, `transparencyLog: required`, `legacyEvidence: reject`) and
+  passes it with `--policy`.
+- When absent, which is a release cell on a binary before v1.6.0, it passes
+  `--expected-issuer` and `--expected-identity-regexp` with the same issuer and
+  identity. These flags cannot pin the source repository the first-party rule
+  also requires. They are acceptable here because a release cell only verifies
+  the bundle its own run produced. Delete this fallback once no scheduled
+  release cell runs below v1.6.0.
+
+An invalid workflow name is an error, as is setting `EVIDENCE_SIGNER_WORKFLOW`
+together with `EXPECTED_ISSUER` or `EXPECTED_IDENTITY_REGEXP`.
+`uat-kind-sim` keeps its `EXPECTED_*` pins: its evidence is deliberately not
+first-party.
+
 ## The version matrix
 
 The nightly batch runs a **cross-version regression** per reservation: `main` (built from source at tip) plus the previous **N** stable releases, so an older stable `aicr` is re-checked against today's cluster. `uat-broker schedule` orders the cells `main`-first, then releases in descending semver order; the controller runs them **sequentially** on the reservation (each cell dispatched through `uat-run.yaml`, so they share the lease) and **time-boxes** the batch — once the deadline passes it stops dispatching, so the in-flight cell finishes and the remaining (oldest) releases are dropped. `main` always lands first; the freshest releases run only if time remains after it, including after a retry of a failed `main` cell.

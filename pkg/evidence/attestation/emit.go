@@ -22,6 +22,8 @@ import (
 	"sort"
 	"strings"
 
+	"google.golang.org/protobuf/types/known/structpb"
+
 	bundleattest "aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
@@ -75,6 +77,13 @@ type EmitOptions struct {
 	// Catalog supplies the predicate's validatorCatalogVersion. A nil Catalog
 	// records an empty version.
 	Catalog *catalog.ValidatorCatalog
+
+	// Phases are the phases the run requested, in order, for the outcome each
+	// bundled report carries and the predicate records (BuildOptions.Phases).
+	Phases []validator.Phase
+
+	// Run records the run's settings in the predicate (BuildOptions.Run).
+	Run RunSettings
 
 	// AllowMutableValidatorTags lets Emit proceed when a validator image
 	// lacks a recorded digest or platform and has a moving tag, which the
@@ -182,6 +191,10 @@ func Emit(ctx context.Context, opts EmitOptions) (*EmitResult, error) {
 				fmt.Sprintf("phase %q results cannot be emitted as recipe evidence", pr.Phase))
 		}
 	}
+	opts.Phases = validator.UniquePhases(opts.Phases)
+	if err := checkRequestedPhases(opts.Phases, opts.PhaseResults); err != nil {
+		return nil, err
+	}
 
 	// Validate --push up front so a malformed ref doesn't waste a Fulcio
 	// cert + Rekor inclusion proof on a sign the push would reject anyway.
@@ -194,7 +207,7 @@ func Emit(ctx context.Context, opts EmitOptions) (*EmitResult, error) {
 	// Minimize the backing content unless the operator opted into a full
 	// bundle. Build still computes the predicate's Fingerprint and
 	// CriteriaMatch from the raw opts.Snapshot, so only the shipped snapshot
-	// and CTRF bytes are reduced.
+	// and CTRF bytes are reduced. Build stamps the outcome into the reports.
 	snapshotForBundle, phaseResults, redaction := applyRedaction(opts)
 
 	// Gate the validator provenance before any work, for the same reason the
@@ -237,6 +250,8 @@ func Emit(ctx context.Context, opts EmitOptions) (*EmitResult, error) {
 		SnapshotYAML:            snapshotYAML,
 		BOM:                     BOMInputs{Body: bomBody, CycloneDXVersion: DefaultCycloneDXVersion},
 		PhaseResults:            phaseResults,
+		Phases:                  opts.Phases,
+		Run:                     opts.Run,
 		AICRVersion:             opts.AICRVersion,
 		AICRCommit:              opts.AICRCommit,
 		ValidatorCatalogVersion: CatalogVersion(opts.Catalog),
@@ -393,8 +408,21 @@ func signAndPush(ctx context.Context, bundle *Bundle, opts signPushOptions) (emi
 	if opts.Push == "" {
 		return emitOutcome{}, nil
 	}
+	// The signing mode and the predicate are resolved and checked before the
+	// push, so a bad mode, an unreadable statement or a predicate that
+	// BuildArtifactStatementFromStruct would reject leaves nothing in the
+	// registry. That statement is built after the push, since it needs the
+	// pushed digest.
+	var predicate *structpb.Struct
 	if !opts.NoSign {
 		if err := validateEvidenceSigningMode(opts.OIDCResolve); err != nil {
+			return emitOutcome{}, err
+		}
+		var err error
+		if predicate, err = bundlePredicateStruct(bundle); err != nil {
+			return emitOutcome{}, err
+		}
+		if _, err = checkArtifactPredicate(bundle.PredicateType, predicate); err != nil {
 			return emitOutcome{}, err
 		}
 	}
@@ -432,11 +460,11 @@ func signAndPush(ctx context.Context, bundle *Bundle, opts signPushOptions) (emi
 	}
 
 	artifactDigestHex := strings.TrimPrefix(summary.Digest, "sha256:")
-	artifactStmt, err := BuildArtifactStatement(
+	artifactStmt, err := BuildArtifactStatementFromStruct(
 		oci.TrimScheme(summary.Reference),
 		artifactDigestHex,
 		bundle.PredicateType,
-		bundle.Predicate,
+		predicate,
 	)
 	if err != nil {
 		return emitOutcome{}, err
