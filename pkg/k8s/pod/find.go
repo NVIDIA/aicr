@@ -20,6 +20,7 @@ import (
 	"aicr.run/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -48,6 +49,12 @@ const jobNameLabel = "batch.kubernetes.io/job-name"
 // in the deletion grace window). Returns an ErrCodeInternal StructuredError
 // if the List call itself fails.
 func GetPodForJob(ctx context.Context, client kubernetes.Interface, namespace, jobName string) (*corev1.Pod, error) {
+	return GetPodForJobWithUID(ctx, client, namespace, jobName, "")
+}
+
+// GetPodForJobWithUID limits candidates to pods controlled by the given Job
+// UID. An empty UID preserves name-based lookup.
+func GetPodForJobWithUID(ctx context.Context, client kubernetes.Interface, namespace, jobName string, uid types.UID) (*corev1.Pod, error) {
 	pods, err := client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: jobNameLabel + "=" + jobName,
 	})
@@ -62,7 +69,7 @@ func GetPodForJob(ctx context.Context, client kubernetes.Interface, namespace, j
 	)
 	for i := range pods.Items {
 		p := &pods.Items[i]
-		if p.DeletionTimestamp != nil {
+		if p.DeletionTimestamp != nil || !matchesJobOwner(p, uid) {
 			continue
 		}
 		if p.Status.Phase == corev1.PodFailed {
@@ -95,6 +102,12 @@ func GetPodForJob(ctx context.Context, client kubernetes.Interface, namespace, j
 // container with that name, and an ErrCodeInternal StructuredError if the List
 // call itself fails.
 func GetTerminatedPodForJob(ctx context.Context, client kubernetes.Interface, namespace, jobName, containerName string) (*corev1.Pod, error) {
+	return GetTerminatedPodForJobWithUID(ctx, client, namespace, jobName, containerName, "")
+}
+
+// GetTerminatedPodForJobWithUID limits candidates to pods controlled by the
+// given Job UID. An empty UID preserves name-based lookup.
+func GetTerminatedPodForJobWithUID(ctx context.Context, client kubernetes.Interface, namespace, jobName, containerName string, uid types.UID) (*corev1.Pod, error) {
 	pods, err := client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: jobNameLabel + "=" + jobName,
 	})
@@ -106,7 +119,7 @@ func GetTerminatedPodForJob(ctx context.Context, client kubernetes.Interface, na
 	var best *corev1.Pod
 	for i := range pods.Items {
 		p := &pods.Items[i]
-		if !HasTerminatedContainer(p, containerName) {
+		if !matchesJobOwner(p, uid) || !HasTerminatedContainer(p, containerName) {
 			continue
 		}
 		if best == nil || p.CreationTimestamp.After(best.CreationTimestamp.Time) {
@@ -118,6 +131,14 @@ func GetTerminatedPodForJob(ctx context.Context, client kubernetes.Interface, na
 			map[string]any{keyNamespace: namespace, keyJob: jobName, "container": containerName})
 	}
 	return best, nil
+}
+
+func matchesJobOwner(pod *corev1.Pod, uid types.UID) bool {
+	if uid == "" {
+		return true
+	}
+	owner := metav1.GetControllerOfNoCopy(pod)
+	return owner != nil && owner.Kind == "Job" && owner.UID == uid
 }
 
 // HasTerminatedContainer reports whether the pod's container named

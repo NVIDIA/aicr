@@ -28,6 +28,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/watch"
@@ -136,8 +137,9 @@ func isClientWatchConnectionLoss(err error) bool {
 //     pod-wait helpers. A deadline that passes during a streak of transient
 //     failures also reports ErrCodeUnavailable, wrapping the last apiserver
 //     error (see resumeContextEnded). Any other ended context reports
-//     ErrCodeTimeout or ErrCodeCanceled.
-func resumeJobWatch(ctx context.Context, client kubernetes.Interface, namespace, name string) (terminal *batchv1.Job, w watch.Interface, err error) {
+//     ErrCodeTimeout or ErrCodeCanceled. A different Job UID reports
+//     ErrCodeConflict.
+func resumeJobWatch(ctx context.Context, client kubernetes.Interface, namespace, name string, expectedUID types.UID) (terminal *batchv1.Job, w watch.Interface, err error) {
 	var lastErr error
 	for failures := 0; ; failures++ {
 		select {
@@ -175,6 +177,9 @@ func resumeJobWatch(ctx context.Context, client kubernetes.Interface, namespace,
 				"Job not found during watch resume", resumeContext(namespace, name))
 		}
 		job := &list.Items[0]
+		if err := checkJobUID(job, expectedUID); err != nil {
+			return nil, nil, err
+		}
 		if isJobTerminal(job) {
 			return job, nil, nil
 		}
@@ -319,7 +324,7 @@ func WaitForJobCompletion(ctx context.Context, client kubernetes.Interface, name
 				if ctxErr := timeoutCtx.Err(); ctxErr != nil {
 					return errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "waiting for job completion")
 				}
-				terminal, newWatcher, resumeErr := resumeJobWatch(timeoutCtx, client, namespace, name)
+				terminal, newWatcher, resumeErr := resumeJobWatch(timeoutCtx, client, namespace, name, "")
 				if resumeErr != nil {
 					return resumeErr
 				}
@@ -376,6 +381,13 @@ func WaitForJobCompletion(ctx context.Context, client kubernetes.Interface, name
 // Performs an initial Get to catch already-terminal Jobs, then uses the watch
 // API for efficient monitoring.
 func WaitForJobTerminal(ctx context.Context, client kubernetes.Interface, namespace, name string, timeout time.Duration) (*batchv1.Job, error) {
+	return WaitForJobTerminalWithUID(ctx, client, namespace, name, "", timeout)
+}
+
+// WaitForJobTerminalWithUID waits for the named Job with the expected UID.
+// An empty UID keeps the name-based behavior of WaitForJobTerminal.
+// A different Job UID returns ErrCodeConflict.
+func WaitForJobTerminalWithUID(ctx context.Context, client kubernetes.Interface, namespace, name string, expectedUID types.UID, timeout time.Duration) (*batchv1.Job, error) {
 	timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -383,6 +395,9 @@ func WaitForJobTerminal(ctx context.Context, client kubernetes.Interface, namesp
 	current, err := client.BatchV1().Jobs(namespace).Get(timeoutCtx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to get Job", err)
+	}
+	if uidErr := checkJobUID(current, expectedUID); uidErr != nil {
+		return nil, uidErr
 	}
 	if isJobTerminal(current) {
 		return current, nil
@@ -420,7 +435,7 @@ func WaitForJobTerminal(ctx context.Context, client kubernetes.Interface, namesp
 				if ctxErr := timeoutCtx.Err(); ctxErr != nil {
 					return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "waiting for job to reach a terminal state")
 				}
-				terminal, newWatcher, resumeErr := resumeJobWatch(timeoutCtx, client, namespace, name)
+				terminal, newWatcher, resumeErr := resumeJobWatch(timeoutCtx, client, namespace, name, expectedUID)
 				if resumeErr != nil {
 					return nil, resumeErr
 				}
@@ -437,18 +452,28 @@ func WaitForJobTerminal(ctx context.Context, client kubernetes.Interface, namesp
 				return nil, errors.Wrap(errors.ErrCodeInternal, "watch stream error",
 					apierrors.FromObject(event.Object))
 			}
+			job, ok := event.Object.(*batchv1.Job)
+			if ok {
+				if err := checkJobUID(job, expectedUID); err != nil {
+					return nil, err
+				}
+			}
 			if event.Type == watch.Deleted {
 				return nil, errors.New(errors.ErrCodeInternal, "Job was deleted before reaching terminal state")
 			}
-			job, ok := event.Object.(*batchv1.Job)
-			if !ok {
-				continue
-			}
-			if isJobTerminal(job) {
+			if ok && isJobTerminal(job) {
 				return job, nil
 			}
 		}
 	}
+}
+
+func checkJobUID(job *batchv1.Job, expectedUID types.UID) error {
+	if expectedUID != "" && job.UID != expectedUID {
+		return errors.NewWithContext(errors.ErrCodeConflict, "Job was replaced while waiting for its completion",
+			resumeContext(job.Namespace, job.Name))
+	}
+	return nil
 }
 
 // ErrJobFailed is in the chain of the error WaitForJobCompletion returns for a

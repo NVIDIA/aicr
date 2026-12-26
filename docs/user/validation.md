@@ -1310,6 +1310,15 @@ Three properties make it a scoping tool rather than a way to hide a failure:
   so a new check in a recipe runs and can fail, which forces a decision rather
   than hiding one.
 
+In a custom catalog, use the entry name for selection, skipping and reports.
+The command in its first argument determines which workload namespace it
+uses. For example, `site-net` with `args: [nccl-all-reduce-bw-net]` uses the
+NET namespace. If two selected entries run the same NCCL variant or both run
+`inference-perf`, validation rejects the plan before cluster preparation,
+including across requested phases and in `--no-cluster` mode. Select just one
+of those entries or run them separately with distinct run IDs. Skipped and
+unselected entries do not count.
+
 Skipping a CRE NCCL check (`nccl-cre-all-reduce-bw` or
 `nccl-cre-all-reduce-bw-net`) also ends its supersession: the validators no
 longer see that check's constraint, so the TrainJob check it replaces
@@ -1865,14 +1874,26 @@ aicr validate \
   `list pods` there, the run logs a lookup-failure warning and continues.
 - When the run gives up waiting on a check (a timeout, or a lost API
   connection), it records the check as `other`, or with its own verdict if the
-  validator container had already exited. It then tries to delete the
-  workload namespaces the run's performance checks created: those labeled with
-  the run ID and the checks' ownership labels and named for the run
+  validator container from the applied Job had already exited. A Job identity
+  conflict reports `other` with the conflict and does not use a Pod verdict.
+  Once Job deletion is accepted or the Job is absent and its Pods have stopped,
+  the run tries to delete only the failed check's workload namespace.
+  It must carry the run ID and ownership labels and have the name derived
+  for that check and run
   (`aicr-inference-perf-<h>` or `aicr-nccl-perf-<variant>-<h>`). The same
   deletion runs when a check's Job fails because its pod was killed
   (OOMKilled, exited 137 from SIGKILL, evicted, or lost with its node)
   instead of exiting on its own.
-  That needs
+  If the Job delete returns a transient error, the run checks once whether
+  the Job is gone before it waits for Pods to stop. Only a not-found response
+  confirms absence. This read and any retries of temporary Pod list and watch
+  failures share the 90-second termination wait. A Job identity conflict,
+  an unconfirmed Job deletion or an unconfirmed Pod termination leaves the workload namespace
+  in place. A later check cannot remove it during its own cleanup. The report adds
+  `workload namespace cleanup skipped: <reason>` to the check's message and
+  keeps its verdict. Verify that the namespace belongs to the run and that
+  its workloads have stopped before removing it manually.
+  The run's namespace deletion needs
   `list`, `watch` and `delete` on `namespaces`. The Role above does not grant
   them, so under it the List is refused (`Forbidden`) before anything is
   deleted, the namespaces stay until you delete them, and

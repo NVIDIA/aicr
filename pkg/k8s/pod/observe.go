@@ -22,6 +22,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
@@ -55,6 +56,7 @@ const jobObserverHealthyWatch = 10 * time.Second
 type JobPodObserver struct {
 	cancel context.CancelFunc
 	done   chan struct{}
+	jobUID types.UID
 
 	mu   sync.Mutex
 	last *corev1.Pod
@@ -64,8 +66,14 @@ type JobPodObserver struct {
 // called or ctx ends. The watch is resumed from a fresh List whenever it ends,
 // so a closed channel or an expired resource version never stops observation.
 func ObserveJobPods(ctx context.Context, client kubernetes.Interface, namespace, jobName, containerName string) *JobPodObserver {
+	return ObserveJobPodsWithUID(ctx, client, namespace, jobName, containerName, "")
+}
+
+// ObserveJobPodsWithUID observes only pods controlled by the given Job UID.
+// An empty UID preserves name-based observation.
+func ObserveJobPodsWithUID(ctx context.Context, client kubernetes.Interface, namespace, jobName, containerName string, uid types.UID) *JobPodObserver {
 	ctx, cancel := context.WithCancel(ctx)
-	o := &JobPodObserver{cancel: cancel, done: make(chan struct{})}
+	o := &JobPodObserver{cancel: cancel, done: make(chan struct{}), jobUID: uid}
 	go func() {
 		defer close(o.done)
 		o.run(ctx, client, namespace, jobName, containerName)
@@ -158,7 +166,7 @@ func (o *JobPodObserver) consume(ctx context.Context, w watch.Interface, jobName
 // record keeps a copy of p when it belongs to the Job, has a terminated
 // container, and is not older than the pod already held.
 func (o *JobPodObserver) record(p *corev1.Pod, jobName, containerName string) {
-	if p.Labels[jobNameLabel] != jobName || !HasTerminatedContainer(p, containerName) {
+	if p.Labels[jobNameLabel] != jobName || !matchesJobOwner(p, o.jobUID) || !HasTerminatedContainer(p, containerName) {
 		return
 	}
 	o.mu.Lock()

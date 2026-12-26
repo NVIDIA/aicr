@@ -26,6 +26,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/k8s/pod"
 	"aicr.run/pkg/validator/catalog"
 	v1 "aicr.run/pkg/validator/v1"
@@ -36,6 +37,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtime "k8s.io/apimachinery/pkg/runtime"
 	schema "k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
@@ -917,6 +919,60 @@ func TestWaitForCompletionFastPath(t *testing.T) {
 	}
 }
 
+func TestWaitForCompletionRefusesDifferentJobUID(t *testing.T) {
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "validator", Namespace: "default", UID: "observed"},
+		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{
+			{Type: batchv1.JobComplete, Status: corev1.ConditionTrue},
+		}},
+	}
+	for _, tc := range []struct {
+		name         string
+		uid          types.UID
+		wantConflict bool
+	}{
+		{"applied Job", job.UID, false},
+		{"different Job", "applied", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := NewDeployer(Config{Clientset: fake.NewClientset(job.DeepCopy()), Namespace: job.Namespace})
+			d.jobName, d.jobUID = job.Name, tc.uid
+			err := d.WaitForCompletion(t.Context(), time.Minute)
+			if !tc.wantConflict && err != nil {
+				t.Fatalf("WaitForCompletion() returned %v, want success", err)
+			}
+			if tc.wantConflict {
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeConflict)
+			}
+		})
+	}
+}
+
+func TestWaitForCompletionReportsUIDConflictAfterTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		applied := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "validator", Namespace: "default", UID: "applied"}}
+		cs := fake.NewClientset(applied)
+		reads := 0
+		cs.PrependReactor("get", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) {
+			reads++
+			if reads == 1 {
+				return true, applied.DeepCopy(), nil
+			}
+			observed := applied.DeepCopy()
+			observed.UID = "replacement"
+			observed.Status.StartTime = &metav1.Time{Time: time.Now()}
+			return true, observed, nil
+		})
+		d := NewDeployer(Config{Clientset: cs, Namespace: applied.Namespace})
+		d.jobName, d.jobUID, d.jobStart = applied.Name, applied.UID, time.Now()
+
+		errorstest.WantReportedCode(t, d.WaitForCompletion(t.Context(), time.Minute), aicrerrors.ErrCodeConflict)
+		if reads != 2 {
+			t.Errorf("Job reads = %d, want initial and timeout reads only", reads)
+		}
+	})
+}
+
 func TestWaitForCompletionFastPathFailed(t *testing.T) {
 	ns := createUniqueNamespace(t)
 	ctx := context.Background()
@@ -1414,6 +1470,60 @@ func TestWaitForCompletionRemembersTerminatedPod(t *testing.T) {
 	if d.lastTerminated == nil || d.lastTerminated.Name != terminated.Name {
 		t.Fatalf("lastTerminated = %v, want pod %s", d.lastTerminated, terminated.Name)
 	}
+}
+
+func TestWaitForCompletionKeepsOnlyAppliedJobPod(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		applied := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
+			Name: "validator", Namespace: "default", UID: "applied",
+		}}
+		replacement := applied.DeepCopy()
+		replacement.UID = "replacement"
+		terminated := func(owner *batchv1.Job) *corev1.Pod {
+			return &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: string(owner.UID) + "-pod", Namespace: owner.Namespace,
+					Labels:          map[string]string{"batch.kubernetes.io/job-name": owner.Name},
+					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(owner, batchv1.SchemeGroupVersion.WithKind("Job"))},
+				},
+				Status: corev1.PodStatus{
+					Phase: corev1.PodSucceeded,
+					ContainerStatuses: []corev1.ContainerStatus{{
+						Name:  ValidatorContainerName,
+						State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}},
+					}},
+				},
+			}
+		}
+		jobs, pods := watch.NewRaceFreeFake(), watch.NewRaceFreeFake()
+		client := fake.NewClientset(applied)
+		client.PrependWatchReactor("jobs", func(clienttesting.Action) (bool, watch.Interface, error) {
+			return true, jobs, nil
+		})
+		client.PrependWatchReactor("pods", func(clienttesting.Action) (bool, watch.Interface, error) {
+			return true, pods, nil
+		})
+		d := NewDeployer(Config{Clientset: client, Namespace: applied.Namespace})
+		d.jobName, d.jobUID, d.jobStart = applied.Name, applied.UID, time.Now()
+		done := make(chan error, 1)
+		go func() { done <- d.WaitForCompletion(t.Context(), time.Minute) }()
+		synctest.Wait()
+
+		wanted := terminated(applied)
+		pods.Add(wanted)
+		pods.Add(terminated(replacement))
+		synctest.Wait()
+
+		completed := applied.DeepCopy()
+		completed.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+		jobs.Modify(completed)
+		if err := <-done; err != nil {
+			t.Fatalf("WaitForCompletion() = %v", err)
+		}
+		if d.lastTerminated == nil || d.lastTerminated.Name != wanted.Name {
+			t.Fatalf("lastTerminated = %v, want pod %s", d.lastTerminated, wanted.Name)
+		}
+	})
 }
 
 // TestWaitForCompletionRebasesAfterOutage covers an apiserver outage that lasts

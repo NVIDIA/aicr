@@ -407,7 +407,7 @@ func (v *Validator) ValidatePhases(
 	if err = v.preflightSkipChecks(cat, phases, validationInput); err != nil {
 		return nil, err
 	}
-	if err = v.preflightForwardedEnv(cat, phases, validationInput); err != nil {
+	if err = v.preflightSelectedEntries(cat, phases, validationInput); err != nil {
 		return nil, err
 	}
 	if err = v.preflightBundle(ctx); err != nil {
@@ -551,7 +551,7 @@ func (v *Validator) ValidatePhase(
 	if err = v.preflightSkipChecks(cat, []Phase{phase}, validationInput); err != nil {
 		return nil, err
 	}
-	if err = v.preflightForwardedEnv(cat, []Phase{phase}, validationInput); err != nil {
+	if err = v.preflightSelectedEntries(cat, []Phase{phase}, validationInput); err != nil {
 		return nil, err
 	}
 	if err = v.preflightBundle(ctx); err != nil {
@@ -766,16 +766,17 @@ func (v *Validator) preflightDeclaredChecks(
 			strings.Join(problems, "\n  - "))
 }
 
-// preflightForwardedEnv fails closed, before the cluster is prepared or any
-// Job is deployed, when the process environment holds a value that must not
-// reach the Job of a check this run would deploy. A check that is not
-// declared, or is named in skipChecks, deploys no Job and is not judged.
-func (v *Validator) preflightForwardedEnv(
+// preflightSelectedEntries checks only Jobs this run will deploy. A
+// workload namespace is shared across phases for a given check and run ID.
+// Reject aliases that would reuse it before either Job starts, even when
+// the caller requests multiple phases or validates offline.
+func (v *Validator) preflightSelectedEntries(
 	cat *catalog.ValidatorCatalog,
 	phases []Phase,
 	validationInput *v1.ValidationInput,
 ) error {
 
+	owners := make(map[string]string)
 	for _, phase := range phases {
 		for _, entry := range v1.FilterEntriesByValidation(cat.ForPhase(phase), phase, validationInput) {
 			if v.skipsCheck(entry.Name) {
@@ -784,6 +785,16 @@ func (v *Validator) preflightForwardedEnv(
 			if err := v1.ValidateForwardedEnv(entry); err != nil {
 				return err
 			}
+			target := checkWorkloadNamespace(entry, v.RunID)
+			if target == "" {
+				continue
+			}
+			if previous, ok := owners[target]; ok {
+				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+					"%s and %s/%s share the workload namespace for %q: select only one entry per run",
+					previous, phase, entry.Name, entry.Check()))
+			}
+			owners[target] = string(phase) + "/" + entry.Name
 		}
 	}
 	return nil
@@ -971,16 +982,17 @@ func (v *Validator) runPhase(
 
 		// Cleanup Job
 		var deleted time.Time
+		var jobCleanupErr, podTerminationErr error
 		if v.Cleanup {
-			cleanupErr := deployer.CleanupJob(captureCtx)
+			jobCleanupErr = deployer.CleanupJob(captureCtx)
 			if live && ctx.Err() != nil {
 				// Cancellation may have cut the live delete short.
 				live = false
 				captureCtx, captureCancel = detachedCleanupContext(ctx)
-				cleanupErr = deployer.CleanupJob(captureCtx)
+				jobCleanupErr = deployer.CleanupJob(captureCtx)
 			}
-			if cleanupErr != nil {
-				slog.Warn("failed to cleanup Job", "name", entry.Name, "error", cleanupErr)
+			if jobCleanupErr != nil {
+				slog.Warn("validator Job deletion request failed", "name", entry.Name, "error", jobCleanupErr)
 			}
 			deleted = time.Now()
 		}
@@ -998,21 +1010,52 @@ func (v *Validator) runPhase(
 		}
 		captureCancel()
 
+		abandoned := v.Cleanup && (waitErr != nil || killed) && !v1.RetainsWorkloadNamespace(entry)
+		identityChanged := stderrors.Is(waitErr, errors.New(errors.ErrCodeConflict, ""))
+		target := checkWorkloadNamespace(entry, v.RunID)
 		if v.Cleanup {
 			termCtx, termCancel := context.WithTimeout(ctx, defaults.K8sPodTerminationWaitTimeout)
-			if termErr := deployer.WaitForPodTermination(termCtx); termErr != nil {
-				slog.Warn("failed to wait for pod termination", "name", entry.Name, "error", termErr)
+			canReap := abandoned && !identityChanged && target != ""
+			// A transient error may hide an accepted DELETE. Confirm absence
+			// once within the termination budget. Any Job (including a
+			// replacement) or an inconclusive read keeps the original error.
+			if canReap && jobCleanupErr != nil && isTransientAPIError(jobCleanupErr) && termCtx.Err() == nil {
+				_, getErr := clientset.BatchV1().Jobs(v.Namespace).Get(termCtx, deployer.JobName(), metav1.GetOptions{})
+				if apierrors.IsNotFound(getErr) {
+					jobCleanupErr = nil
+				}
+			}
+			podTerminationErr = deployer.WaitForPodTermination(termCtx)
+			// Only retry when confirming Pod termination can still permit
+			// namespace cleanup. Keep the original termination deadline.
+			if canReap && jobCleanupErr == nil {
+				for podTerminationErr != nil && isTransientAPIError(podTerminationErr) && termCtx.Err() == nil {
+					if pauseBeforeRetry(termCtx) != nil {
+						break
+					}
+					podTerminationErr = deployer.WaitForPodTermination(termCtx)
+				}
+			}
+			if podTerminationErr != nil {
+				slog.Warn("failed to wait for pod termination", "name", entry.Name, "error", podTerminationErr)
 			}
 			termCancel()
 		}
 
-		// An abandoned check's pod died with its Job, and a killed check's pod
-		// died before its teardown ran; either way the check's cleanup never
-		// ran, so its workload namespace would keep holding GPUs. Runs after the verdict is
-		// recorded, and not on the interrupted paths, which have no budget
-		// for it.
-		if (waitErr != nil || killed) && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
-			v.cleanupAbandonedCheck(ctx, clientset, builder, result)
+		// Reap after the Job delete was accepted (or the Job was absent) and
+		// no active pods remained. An identity conflict does not establish
+		// abandonment of the workload.
+		if abandoned && ctx.Err() == nil {
+			switch {
+			case identityChanged:
+				builder.AppendMessage(result.Name, result.Phase, "workload namespace cleanup skipped: validator Job identity changed")
+			case jobCleanupErr != nil:
+				builder.AppendMessage(result.Name, result.Phase, "workload namespace cleanup skipped: validator Job deletion was not confirmed")
+			case podTerminationErr != nil:
+				builder.AppendMessage(result.Name, result.Phase, "workload namespace cleanup skipped: validator Pod termination was not confirmed")
+			default:
+				v.cleanupAbandonedCheck(ctx, clientset, builder, result, target)
+			}
 		}
 
 		if ctx.Err() != nil {

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/k8s/pod"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -134,6 +135,19 @@ func TestGetPodForJob(t *testing.T) {
 				t.Errorf("got pod %v, want name %q", got, tt.wantName)
 			}
 		})
+	}
+}
+
+func TestGetPodForJobWithUIDSkipsUnownedPod(t *testing.T) {
+	p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: "unowned-pod", Namespace: "default",
+		Labels: map[string]string{"batch.kubernetes.io/job-name": "validator-job"},
+	}}
+	client := fake.NewSimpleClientset(p)
+	got, err := pod.GetPodForJobWithUID(t.Context(), client, p.Namespace, "validator-job", "applied")
+	errorstest.WantReportedCode(t, err, errors.ErrCodeNotFound)
+	if got != nil {
+		t.Fatalf("GetPodForJobWithUID() = (%v, %v), want no matching Pod", got, err)
 	}
 }
 
