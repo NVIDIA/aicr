@@ -16,14 +16,22 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8stesting "k8s.io/client-go/testing"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/inventory"
@@ -164,6 +172,470 @@ func TestReadInstalledSurvivesAFailedRead(t *testing.T) {
 		t.Errorf("stamped record stored by helm-controller is managed by %q, want %q", got, fluxManaged)
 	}
 	f.wantOutput(t, `level=WARN msg="could not read installed releases, so only release names from the catalog are recognized" naming=flux`)
+}
+
+func dualDriverRecord(name, namespace string) inventory.UnprovenRecord {
+	return inventory.UnprovenRecord{Source: "helm", Name: name, Namespace: namespace, Reason: inventory.UnprovenDualDriver}
+}
+
+// TestReadInstalledHoldsDualDriverReleases pins which unattributed dual-driver
+// releases cleanup holds: each once, in scope, and only when nothing else
+// makes it AICR's.
+func TestReadInstalledHoldsDualDriverReleases(t *testing.T) {
+	inv := &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+		inventory.DeployerHelm: {
+			Components: map[string][]inventory.Record{"gpu-operator": {helmRecord("gpu-operator-pre", "gpu-operator")}},
+			UnmatchedDualDriver: []inventory.UnprovenRecord{
+				dualDriverRecord("extras", "skyhook"),
+				dualDriverRecord("extras", "nodewright"),
+				dualDriverRecord("team-app", "other"),                // outside the namespaces cleanup reads
+				dualDriverRecord("team-app", "gang-scheduling-test"), // excluded
+			},
+		},
+		inventory.DeployerFlux: {
+			UnmatchedDualDriver: []inventory.UnprovenRecord{
+				dualDriverRecord("extras", "nodewright"),
+				dualDriverRecord("gpu-operator-pre", "gpu-operator"), // the helm naming attributes it
+				dualDriverRecord("unrelated", "skyhook"),             // a catalog release name
+			},
+		},
+	}}
+	f := newFixture(nil)
+	c := f.cleaner(options{excludeNS: []string{"gang-scheduling-test"}})
+	c.readReleases = inv.read
+
+	c.readInstalled(context.Background())
+
+	if want := []string{"nodewright/extras", "skyhook/extras"}; !slices.Equal(c.held, want) {
+		t.Errorf("held = %q, want %q", c.held, want)
+	}
+	const holding = `level=WARN msg="holding helm release, which has records under both helm storage drivers and matches no component, ` +
+		`so cleanup cannot tell whether AICR installed it"`
+	f.wantOutput(t, holding+" release=extras namespace=nodewright", holding+" release=extras namespace=skyhook")
+	if got := strings.Count(f.out.String(), "holding helm release"); got != 2 {
+		t.Errorf("logged %d held releases, want each of 2 once\noutput:\n%s", got, f.out.String())
+	}
+}
+
+// TestRunHoldsDualDriverRelease drives a held release through every phase:
+// phase 1 never uninstalls it, and its CRDs and namespace are kept as for a
+// release whose uninstall failed.
+func TestRunHoldsDualDriverRelease(t *testing.T) {
+	const (
+		because     = " of nodewright/extras kept, since cleanup cannot tell whether AICR installed those releases"
+		keepingNS   = `level=WARN msg="keeping namespace that holds helm releases cleanup holds" namespace=nodewright releases=[extras]`
+		foreignNS   = `level=INFO msg="keeping namespace that holds helm releases AICR does not own" namespace=nodewright releases=[extras]`
+		holdingLine = `msg="holding helm release, which has records under both helm storage drivers and matches no component, ` +
+			`so cleanup cannot tell whether AICR installed it"`
+		keepingCRDs = `level=WARN msg="keeping every AICR CRD, since a held release may still use them, while phase 1 uninstalls the releases AICR owns; ` +
+			`the run ends incomplete if there is one to keep"`
+	)
+	tests := []struct {
+		name           string
+		opts           options
+		wantErr        string // empty for success
+		wantCRDs       int
+		installedLate  bool // nodewright/extras installed after helm list ran
+		wantNSDeleted  bool // gpu-operator, which holds only an owned release
+		wantOutput     []string
+		wantNoMutation bool
+	}{
+		{
+			name:          "default",
+			wantErr:       "incomplete: CRDs" + because,
+			wantCRDs:      len(clusterCRDs()),
+			wantNSDeleted: true,
+			wantOutput:    []string{holdingLine, foreignNS, `heldReleases=[nodewright/extras]`},
+		},
+		{
+			// Only the hold then keeps its namespace.
+			name:          "--keep-crds keeps the namespace of a release installed after helm list",
+			opts:          options{keepCRDs: true},
+			installedLate: true,
+			wantErr:       "incomplete: the namespaces" + because,
+			wantCRDs:      len(clusterCRDs()),
+			wantNSDeleted: true,
+			wantOutput:    []string{keepingNS},
+		},
+		{
+			// helm list returns the held release as one AICR does not own,
+			// whose namespace phase 4 keeps anyway.
+			name:          "--keep-crds with the release in helm list",
+			opts:          options{keepCRDs: true},
+			wantCRDs:      len(clusterCRDs()),
+			wantNSDeleted: true,
+			wantOutput:    []string{foreignNS, `msg="AICR cleanup complete"`},
+		},
+		{
+			name:       "--keep-namespaces",
+			opts:       options{keepNamespaces: true},
+			wantErr:    "incomplete: CRDs" + because,
+			wantCRDs:   len(clusterCRDs()),
+			wantOutput: []string{`msg="skipping namespace deletion" flag=--keep-namespaces`},
+		},
+		{
+			// Both flags keep everything the hold would, so it fails nothing.
+			name:       "--keep-crds --keep-namespaces",
+			opts:       options{keepCRDs: true, keepNamespaces: true},
+			wantCRDs:   len(clusterCRDs()),
+			wantOutput: []string{holdingLine, `msg="AICR cleanup complete"`},
+		},
+		{
+			name:     "dry run reports and changes nothing",
+			opts:     options{dryRun: true},
+			wantCRDs: len(clusterCRDs()),
+			wantOutput: []string{holdingLine,
+				`level=INFO msg="keeping namespace that holds helm releases AICR does not own" dryRun=true namespace=nodewright releases=[extras]`},
+			wantNoMutation: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(clusterObjects(), clusterCRDs()...)
+			f.helm.releases = []helmRelease{{Name: "gpu-operator", Namespace: "gpu-operator"}}
+			if !tt.installedLate {
+				f.helm.releases = append(f.helm.releases, helmRelease{Name: "extras", Namespace: "nodewright"})
+			}
+			inv := &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+				inventory.DeployerHelm: {
+					Components:          map[string][]inventory.Record{"gpu-operator": {helmRecord("gpu-operator", "gpu-operator")}},
+					UnmatchedDualDriver: []inventory.UnprovenRecord{dualDriverRecord("extras", "nodewright")},
+				},
+			}}
+			opts := tt.opts
+			opts.assumeYes = true
+			c := f.cleaner(opts)
+			c.readReleases = inv.read
+
+			err := c.run(context.Background(), confirmed)
+
+			if tt.wantErr != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+			} else if err != nil {
+				t.Fatalf("run() error = %v", err)
+			}
+			if slices.Contains(f.helm.uninstalled, "nodewright/extras") {
+				t.Error("phase 1 uninstalled the held release")
+			}
+			if got := f.crdNames(t); len(got) != tt.wantCRDs {
+				t.Errorf("remaining CRDs = %q, want %d", got, tt.wantCRDs)
+			}
+			if !f.namespaceExists(t, "nodewright") {
+				t.Error("namespace nodewright, which holds the held release, was deleted")
+			}
+			if got := !f.namespaceExists(t, "gpu-operator"); got != tt.wantNSDeleted {
+				t.Errorf("namespace gpu-operator deleted = %v, want %v", got, tt.wantNSDeleted)
+			}
+			if tt.wantNoMutation {
+				if len(f.helm.uninstalled) > 0 {
+					t.Errorf("dry run uninstalled %q", f.helm.uninstalled)
+				}
+				if got := slices.Concat(mutations(f.kube.Actions()), mutations(f.dyn.Actions())); len(got) > 0 {
+					t.Errorf("dry run mutated the cluster: %q", got)
+				}
+			}
+			if got := strings.Contains(f.out.String(), keepingCRDs); got != !tt.opts.keepCRDs {
+				t.Errorf("warned that the hold keeps every CRD = %v, want %v\noutput:\n%s", got, !tt.opts.keepCRDs, f.out.String())
+			}
+			f.wantOutput(t, tt.wantOutput...)
+		})
+	}
+}
+
+// TestRunKeepsCRDsAndNamespacesWhenHoldReadFails pins that a failed read
+// under a naming that reads Helm storage records, which may have hidden a
+// release cleanup must hold, keeps every CRD and namespace, with and without
+// --bundle. A failed Argo CD read cannot hide one.
+func TestRunKeepsCRDsAndNamespacesWhenHoldReadFails(t *testing.T) {
+	const (
+		keptCRDs = "skipped: ownership read under %s naming ([UNAUTHORIZED] cannot list), " +
+			"CRD deletion: a failed helm release read may have hidden a release cleanup must hold, " +
+			"namespace deletion: a failed helm release read may have hidden a release cleanup must hold"
+	)
+	refused := errors.New(errors.ErrCodeUnauthorized, "cannot list")
+	tests := []struct {
+		name     string
+		bundle   bool
+		failing  inventory.Deployer
+		wantKept bool
+		wantErr  string
+	}{
+		{name: "helm naming", failing: inventory.DeployerHelm, wantKept: true, wantErr: fmt.Sprintf(keptCRDs, "helm")},
+		{name: "flux naming", failing: inventory.DeployerFlux, wantKept: true, wantErr: fmt.Sprintf(keptCRDs, "flux")},
+		{name: "argocd naming", failing: inventory.DeployerArgoCD, wantErr: "skipped: ownership read under argocd naming ([UNAUTHORIZED] cannot list)"},
+		{
+			name: "flux naming under --bundle", bundle: true, failing: inventory.DeployerFlux, wantKept: true,
+			wantErr: "skipped: dual-driver release read under flux naming ([UNAUTHORIZED] cannot list), " +
+				"CRD deletion: a failed helm release read may have hidden a release cleanup must hold, " +
+				"namespace deletion: a failed helm release read may have hidden a release cleanup must hold",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(clusterObjects(), clusterCRDs()...)
+			f.helm.releases = []helmRelease{{Name: "gpu-operator", Namespace: "gpu-operator"}}
+			inv := &fakeInventory{
+				errs: map[inventory.Deployer]error{tt.failing: refused},
+				results: map[inventory.Deployer]inventory.Releases{
+					inventory.DeployerHelm: {Components: map[string][]inventory.Record{"gpu-operator": {helmRecord("gpu-operator", "gpu-operator")}}},
+				},
+			}
+			c := f.cleaner(options{assumeYes: true})
+			var b *bundleScope
+			if tt.bundle {
+				loaded, err := loadBundle(context.Background(), writeBundle(t, "helm", bundleReleases()...))
+				if err != nil {
+					t.Fatalf("loadBundle() error = %v", err)
+				}
+				b = &loaded
+			}
+			c.setScope(testNamespaces, b)
+			c.readReleases = inv.read
+
+			err := c.run(context.Background(), confirmed)
+
+			errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+			if want := []string{"gpu-operator/gpu-operator"}; !slices.Equal(f.helm.uninstalled, want) {
+				t.Errorf("uninstalled = %q, want %q", f.helm.uninstalled, want)
+			}
+			wantCRDs := 2 // the two outside aicrCRDGroups
+			if tt.wantKept {
+				wantCRDs = len(clusterCRDs())
+			}
+			if got := f.crdNames(t); len(got) != wantCRDs {
+				t.Errorf("remaining CRDs = %q, want %d", got, wantCRDs)
+			}
+			for _, ns := range []string{"gpu-operator", defaults.ValidationNamespace} {
+				if got := f.namespaceExists(t, ns); got != tt.wantKept {
+					t.Errorf("namespace %s exists = %v, want %v", ns, got, tt.wantKept)
+				}
+			}
+			if tt.wantKept {
+				f.wantOutput(t, `level=WARN msg="keeping namespace, since a failed helm release read may have hidden a release cleanup must hold in it, `+
+					`removing its aicr validate objects" namespace=`+defaults.ValidationNamespace)
+			}
+			if strings.Contains(f.out.String(), "keeping every AICR CRD, since a held release") {
+				t.Errorf("warned about held releases, with none held\noutput:\n%s", f.out.String())
+			}
+		})
+	}
+}
+
+// With no AICR CRD phase 3 would delete, the hold keeps no CRD, so the run
+// completes.
+func TestRunHoldingDualDriverReleaseWithNoCRDsCompletes(t *testing.T) {
+	tests := []struct {
+		name string
+		crds []runtime.Object
+		opts options
+	}{
+		{name: "no AICR CRD"},
+		{
+			name: "only an excluded AICR CRD",
+			crds: []runtime.Object{crd("clusterpolicies.nvidia.com", "nvidia.com")},
+			opts: options{excludeCRD: []string{"clusterpolicies"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(clusterObjects(), tt.crds...)
+			f.helm.releases = []helmRelease{{Name: "extras", Namespace: "nodewright"}}
+			inv := &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+				inventory.DeployerHelm: {UnmatchedDualDriver: []inventory.UnprovenRecord{dualDriverRecord("extras", "nodewright")}},
+			}}
+			opts := tt.opts
+			opts.assumeYes = true
+			c := f.cleaner(opts)
+			c.readReleases = inv.read
+
+			if err := c.run(context.Background(), confirmed); err != nil {
+				t.Fatalf("run() error = %v, want nil", err)
+			}
+			if want := []string{"nodewright/extras"}; !slices.Equal(c.held, want) {
+				t.Errorf("held = %q, want %q", c.held, want)
+			}
+		})
+	}
+}
+
+// A CRD list that fails cannot show the hold kept nothing, so under
+// --keep-namespaces, which skips the namespace step that would record it, the
+// run still ends incomplete.
+func TestRunHoldingDualDriverReleaseWithFailingCRDListEndsIncomplete(t *testing.T) {
+	f := newFixture(clusterObjects(), clusterCRDs()...)
+	f.dyn.PrependReactor("list", crdGVR.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewServiceUnavailable("apiserver restarting")
+	})
+	f.helm.releases = []helmRelease{{Name: "extras", Namespace: "nodewright"}}
+	inv := &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+		inventory.DeployerHelm: {UnmatchedDualDriver: []inventory.UnprovenRecord{dualDriverRecord("extras", "nodewright")}},
+	}}
+	c := f.cleaner(options{assumeYes: true, keepNamespaces: true})
+	c.readReleases = inv.read
+
+	err := c.run(context.Background(), confirmed)
+
+	errorstest.WantError(t, err, errors.ErrCodeInternal, "incomplete: CRDs of nodewright/extras kept")
+}
+
+// A webhook Service that cannot be read leaves namespace deletion unchecked,
+// but the CRD list still shows the hold kept no CRD phase 3 would delete.
+func TestRunHoldingDualDriverReleaseWithUnreadableWebhookKeepsNoCRD(t *testing.T) {
+	f := newFixture(clusterObjects(), webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
+	f.kube.PrependReactor("get", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "services"}, "op", nil)
+	})
+	f.helm.releases = []helmRelease{{Name: "extras", Namespace: "nodewright"}}
+	inv := &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+		inventory.DeployerHelm: {UnmatchedDualDriver: []inventory.UnprovenRecord{dualDriverRecord("extras", "nodewright")}},
+	}}
+	c := f.cleaner(options{assumeYes: true, excludeCRD: []string{"dynamographdeployments"}})
+	c.readReleases = inv.read
+
+	err := c.run(context.Background(), confirmed)
+
+	errorstest.WantError(t, err, errors.ErrCodeInternal, "skipped: namespace deletion: could not check the conversion webhooks of kept CRDs")
+	if strings.Contains(err.Error(), "CRDs of nodewright/extras kept") {
+		t.Errorf("error = %q, want no CRD kept by the hold", err)
+	}
+}
+
+// A held release in defaults.ValidationNamespace, which a --data overlay can
+// place there, keeps phase 2 from deleting the namespace and its records.
+func TestRunKeepsValidationNamespaceHoldingDualDriverRelease(t *testing.T) {
+	const heldLine = `level=WARN msg="keeping namespace that holds helm releases cleanup holds, removing its aicr validate objects" namespace=` +
+		defaults.ValidationNamespace + " releases=[extras]"
+	tests := []struct {
+		name     string
+		opts     options
+		wantErr  string // empty for success
+		wantLine string
+	}{
+		{name: "default", wantErr: "CRDs and the namespaces of " + defaults.ValidationNamespace + "/extras kept", wantLine: heldLine},
+		{
+			name: "--keep-crds", opts: options{keepCRDs: true},
+			wantErr: "incomplete: the namespaces of " + defaults.ValidationNamespace + "/extras kept", wantLine: heldLine,
+		},
+		// --keep-namespaces already keeps it, so the hold kept nothing.
+		{
+			name: "--keep-crds --keep-namespaces", opts: options{keepCRDs: true, keepNamespaces: true},
+			wantLine: `msg="skipping namespace deletion, removing its aicr validate objects" namespace=` +
+				defaults.ValidationNamespace + " flag=--keep-namespaces",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(clusterObjects(), clusterCRDs()...)
+			f.helm.releases = []helmRelease{{Name: "extras", Namespace: defaults.ValidationNamespace}}
+			inv := &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+				inventory.DeployerHelm: {UnmatchedDualDriver: []inventory.UnprovenRecord{dualDriverRecord("extras", defaults.ValidationNamespace)}},
+			}}
+			opts := tt.opts
+			opts.assumeYes = true
+			c := f.cleaner(opts)
+			c.setScope(testNamespaces, nil)
+			c.readReleases = inv.read
+
+			err := c.run(context.Background(), confirmed)
+
+			if tt.wantErr != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+			} else if err != nil {
+				t.Fatalf("run() error = %v", err)
+			}
+			if !f.namespaceExists(t, defaults.ValidationNamespace) {
+				t.Errorf("namespace %s, which holds the held release, was deleted", defaults.ValidationNamespace)
+			}
+			f.wantOutput(t, tt.wantLine)
+		})
+	}
+}
+
+// A held release in defaults.ValidationNamespace counts as keeping it only
+// when nothing else does, as in phase 4: then the hold kept nothing the run
+// would remove.
+func TestRunHoldInValidationNamespaceCountsLast(t *testing.T) {
+	const heldNamespaces = "the namespaces of " + defaults.ValidationNamespace + "/extras kept"
+	tests := []struct {
+		name     string
+		svc      bool // the webhook Service exists in defaults.ValidationNamespace
+		noHook   bool // the kept CRD converts through no webhook
+		react    func(*fixture)
+		failFlux bool
+		wantErr  string // empty for success
+		wantLine string
+	}{
+		{
+			name: "it serves a kept CRD's live webhook", svc: true,
+			wantLine: `level=WARN msg="keeping namespace that serves a kept CRD's conversion webhook, removing its aicr validate objects" ` +
+				"namespace=" + defaults.ValidationNamespace + " crds=[dynamographdeployments.nvidia.com]",
+		},
+		{
+			name:    "a kept CRD's webhook is dead",
+			wantErr: "skipped: namespace deletion: a kept CRD converts through a webhook whose Service is gone",
+		},
+		{
+			name: "a kept CRD's webhook cannot be checked", svc: true,
+			react: func(f *fixture) {
+				f.kube.PrependReactor("get", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "services"}, "op", nil)
+				})
+			},
+			wantErr: "skipped: namespace deletion: could not check the conversion webhooks of kept CRDs",
+		},
+		{
+			name: "a hold read failed", noHook: true, failFlux: true,
+			wantErr: "namespace deletion: " + holdReadFailedReason,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			webhook := webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments")
+			if err := unstructured.SetNestedField(webhook.Object, defaults.ValidationNamespace,
+				"spec", "conversion", "webhook", "clientConfig", "service", "namespace"); err != nil {
+				t.Fatal(err)
+			}
+			objs := clusterObjects()
+			if tt.svc {
+				objs = append(objs, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: defaults.ValidationNamespace}})
+			}
+			kept := runtime.Object(webhook)
+			if tt.noHook {
+				kept = crd("clusterpolicies.nvidia.com", "nvidia.com")
+			}
+			f := newFixture(objs, kept)
+			if tt.react != nil {
+				tt.react(f)
+			}
+			f.helm.releases = []helmRelease{{Name: "extras", Namespace: defaults.ValidationNamespace}}
+			inv := &fakeInventory{results: map[inventory.Deployer]inventory.Releases{
+				inventory.DeployerHelm: {UnmatchedDualDriver: []inventory.UnprovenRecord{dualDriverRecord("extras", defaults.ValidationNamespace)}},
+			}}
+			if tt.failFlux {
+				inv.errs = map[inventory.Deployer]error{inventory.DeployerFlux: errors.New(errors.ErrCodeUnauthorized, "cannot list")}
+			}
+			c := f.cleaner(options{assumeYes: true, keepCRDs: true})
+			c.setScope(testNamespaces, nil)
+			c.readReleases = inv.read
+
+			err := c.run(context.Background(), confirmed)
+
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("run() error = %v, want nil", err)
+				}
+			} else {
+				errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
+				if strings.Contains(err.Error(), heldNamespaces) {
+					t.Errorf("run() error = %v, want the hold to count for no namespace", err)
+				}
+			}
+			if !f.namespaceExists(t, defaults.ValidationNamespace) {
+				t.Errorf("namespace %s was deleted", defaults.ValidationNamespace)
+			}
+			f.wantOutput(t, tt.wantLine)
+		})
+	}
 }
 
 // TestRunWithInventory drives the inventory's answer through phases 1 and 4:

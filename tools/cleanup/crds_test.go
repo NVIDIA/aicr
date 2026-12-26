@@ -232,13 +232,16 @@ func TestWarnDeadConversionWebhooks(t *testing.T) {
 				webhookCRD("widgets.example.com", "example.com", "widgets"),
 			)
 			if tt.service {
+				if _, err := f.kube.CoreV1().Namespaces().Create(context.Background(), namespace("dynamo-system"), metav1.CreateOptions{}); err != nil {
+					t.Fatalf("create namespace: %v", err)
+				}
 				svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: "dynamo-system"}}
 				if _, err := f.kube.CoreV1().Services("dynamo-system").Create(context.Background(), svc, metav1.CreateOptions{}); err != nil {
 					t.Fatalf("create service: %v", err)
 				}
 			}
 
-			f.cleaner(options{assumeYes: true, keepCRDs: true, keepNamespaces: true}).warnDeadConversionWebhooks(context.Background())
+			f.cleaner(options{assumeYes: true, keepCRDs: true, keepNamespaces: true}).checkConversionWebhooks(context.Background(), func(string) bool { return true })
 
 			out := f.out.String()
 			warned := strings.Contains(out, "name=dynamographdeployments.nvidia.com service=dynamo-system/op")
