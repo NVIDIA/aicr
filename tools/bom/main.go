@@ -414,9 +414,10 @@ func surveyComponent(
 		if len(out) > 0 {
 			set, parseErr := bom.ExtractImageSetFromYAML(out)
 			if parseErr != nil {
-				if bom.IsInvalidStructuredImageDescriptor(parseErr) {
-					return res, wrapInvalidDescriptorSurveyError(
+				if refusal := extractionRefusal(parseErr); refusal != "" {
+					return res, wrapRefusedExtractionSurveyError(
 						parseErr,
+						refusal,
 						c.Name,
 						"",
 					)
@@ -496,8 +497,8 @@ func surveyComponent(
 // manifestRelPath. A file that does not parse, or a walk that fails, is a
 // warning, and the images read before it are kept. A manifests path that does
 // not exist, is not a directory or cannot be stat'd yields no images, no
-// warnings and no files. An invalid structured image descriptor returns an
-// ErrCodeInvalidRequest error.
+// warnings and no files. An invalid structured image descriptor, or a YAML
+// alias the extractor refuses, returns an ErrCodeInvalidRequest error.
 func embeddedManifestImages(repoRoot, name string, driverTargets catalogDriverTargets) (
 	images, warnings []string, files map[string][]byte, err error) {
 
@@ -527,8 +528,8 @@ func embeddedManifestImages(repoRoot, name string, driverTargets catalogDriverTa
 		files[manifestRelPath(name, relPath)] = data
 		set, perr := bom.ExtractImageSetFromYAML(data)
 		if perr != nil {
-			if bom.IsInvalidStructuredImageDescriptor(perr) {
-				return wrapInvalidDescriptorSurveyError(perr, name, path)
+			if refusal := extractionRefusal(perr); refusal != "" {
+				return wrapRefusedExtractionSurveyError(perr, refusal, name, path)
 			}
 			warnings = append(warnings, fmt.Sprintf("parse %s: %v", path, perr))
 			return nil
@@ -539,7 +540,7 @@ func embeddedManifestImages(repoRoot, name string, driverTargets catalogDriverTa
 		return nil
 	})
 	if walkErr != nil {
-		if bom.IsInvalidStructuredImageDescriptor(walkErr) {
+		if extractionRefusal(walkErr) != "" {
 			return nil, nil, nil, errors.PropagateOrWrap(
 				walkErr,
 				errors.ErrCodeInvalidRequest,
@@ -657,16 +658,32 @@ func readWorkloadClosureFile(path, componentName, pinned string) ([]string, erro
 	return out, nil
 }
 
-func wrapInvalidDescriptorSurveyError(err error, componentName, manifestPath string) error {
+// extractionRefusal names the refusal in err, an error from
+// bom.ExtractImageSetFromYAML, that fails the survey: an invalid structured
+// image descriptor or a refused YAML alias. It returns "" for an error that
+// is only a warning.
+func extractionRefusal(err error) string {
+	switch {
+	case bom.IsInvalidStructuredImageDescriptor(err):
+		return "invalid structured image descriptor"
+	case bom.IsYAMLAliasCycle(err), bom.IsYAMLAliasLimitExceeded(err):
+		return "refused YAML alias"
+	}
+	return ""
+}
+
+func wrapRefusedExtractionSurveyError(err error, refusal, componentName, manifestPath string) error {
 	errContext := map[string]any{componentContextKey: componentName}
 	message := fmt.Sprintf(
-		"invalid structured image descriptor in component %q rendered chart",
+		"%s in component %q rendered chart",
+		refusal,
 		componentName,
 	)
 	if manifestPath != "" {
 		errContext["manifest"] = manifestPath
 		message = fmt.Sprintf(
-			"invalid structured image descriptor in component %q manifest %q",
+			"%s in component %q manifest %q",
+			refusal,
 			componentName,
 			manifestPath,
 		)

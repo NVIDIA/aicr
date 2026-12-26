@@ -31,9 +31,11 @@ import (
 	"github.com/opencontainers/go-digest"
 
 	"aicr.run/pkg/bom"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/oci"
+	"aicr.run/pkg/yamlalias/yamlaliastest"
 	"aicr.run/recipes"
 )
 
@@ -609,6 +611,19 @@ func TestPlanImagePinsRefuses(t *testing.T) {
 			wantText: "malformed member",
 		},
 		{
+			name:     "a render with a cyclic YAML alias",
+			render:   []byte("kind: Pod\nspec: &a [*a]\n"),
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantText: "read the images of the rendered chart: a YAML alias in it refers to a node that contains it",
+		},
+		{
+			name:     "a render whose YAML aliases pass the node limit",
+			render:   []byte("kind: Pod\n" + yamlaliastest.FanOut{Width: 2, Levels: 40, Leaf: "{image: " + pinTestImage + "}"}.String()),
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantText: fmt.Sprintf("read the images of the rendered chart: its YAML aliases lead to more than %d nodes",
+				defaults.ImageWalkAliasNodeLimit),
+		},
+		{
 			name:     "an item that does not parse",
 			items:    []bom.RenderedImage{planItem("registry.example.com/Example/App:v1")},
 			wantCode: errors.ErrCodeInvalidRequest,
@@ -697,6 +712,7 @@ func TestPlanImagePinsQuotesOnlyReferences(t *testing.T) {
 		secretDocs + "---\nkind: Pod\nspec: *" + pinTestSecret + "\n",
 		secretDocs + "---\nkind: Pod\nspec:\n  image:\n    repository: registry.example.com/x\n" +
 			"    digest: " + pinTestSecret + "\n",
+		secretDocs + "---\nkind: Pod\nspec: &" + pinTestSecret + " [*" + pinTestSecret + "]\n",
 	}
 	for _, render := range unreadable {
 		_, err := planImagePins(context.Background(), "example", items, []byte(render), &fakeDigestResolver{})
