@@ -24,12 +24,13 @@ import (
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe"
 	recipecat "aicr.run/pkg/recipe/catalog"
+	"aicr.run/pkg/recipe/ocisource"
 	"aicr.run/pkg/trustpolicy"
 )
 
-// CatalogArtifactVerification is the record of the check an OCI catalog
-// passes before it is extracted: the manifest digest its signature covers, the
-// content digest of what was extracted, the catalog rule and signer that
+// CatalogArtifactVerification is the record of the check run on an OCI
+// catalog before it is extracted: the manifest digest its signature covers,
+// the content digest of what was extracted, the catalog rule and signer that
 // admitted it, and, when nothing did, the warnings that say why.
 //
 // Deliberate transparent alias of pkg/recipe/catalog.ArtifactVerification, a
@@ -43,8 +44,10 @@ type catalogArtifactRecorder interface {
 	ArtifactVerification() *recipecat.ArtifactVerification
 }
 
-// CatalogArtifactVerification returns the record of the check this Client's
-// OCISource catalog passed when the Client was constructed, and nil for any
+var _ catalogArtifactRecorder = (*ocisource.Provider)(nil)
+
+// CatalogArtifactVerification returns the record of the check run on this
+// Client's OCISource catalog when the Client was constructed, and nil for any
 // other source. Without WithTrustPolicy, Admitted is false for a catalog that
 // loaded only because nothing enforced the check, and Warnings says why.
 func (c *Client) CatalogArtifactVerification() *CatalogArtifactVerification {
@@ -140,10 +143,18 @@ func (c *Client) verifyCatalogRef(ctx context.Context, ref string, pin catalogPi
 // verifyCatalogDir admits the catalog directory dir only under the policy's
 // dir rule that pins its content digest and allows its metadata.name.
 func verifyCatalogDir(ctx context.Context, dir string, policy *trustpolicy.Policy) (*CatalogArtifactVerification, error) {
-	content, err := recipecat.ContentDigest(ctx, dir)
+	// One capture serves both the digest the rule pins and the name it
+	// allows, so the two describe the same bytes. Read alone, a tree with no
+	// registry.yaml cannot take the embedded catalog's name.
+	snapshot, err := recipecat.CaptureDir(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
+	identity, err := snapshot.CatalogIdentity()
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "identify the catalog at "+dir)
+	}
+	content := identity.Digest
 	rule, err := policy.CatalogRuleForDigest(content)
 	if stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")) {
 		return nil, errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
@@ -156,13 +167,7 @@ func verifyCatalogDir(ctx context.Context, dir string, policy *trustpolicy.Polic
 		return nil, err
 	}
 
-	// Read alone, so a tree with no registry.yaml cannot take the embedded
-	// catalog's name.
-	layered, err := recipe.NewLayeredDataProvider(nil, recipe.LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
-	if err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "load the catalog at "+dir)
-	}
-	name, err := recipe.ReadCatalogName(ctx, layered)
+	name, err := recipe.ReadCatalogName(ctx, snapshot)
 	if err != nil {
 		return nil, err
 	}

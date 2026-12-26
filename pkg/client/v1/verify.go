@@ -559,9 +559,11 @@ type CatalogArtifactVerifyOptions struct {
 // validate, and a policy that does not load, are ErrCodeInvalidRequest. The
 // record's Warnings are returned, not logged.
 //
-// The call is capped by defaults.VerifyOperationTimeout. The Client's own
-// recipe catalog is not consulted; a Ref is staged beneath the
-// WithOCISourceTempDir parent when the Client has one.
+// A Ref is capped by defaults.OCIRecipeConstructionTimeout, the bound
+// OCISource construction has for the same pull and check, and a Dir by
+// defaults.VerifyOperationTimeout. The Client's own recipe catalog is not
+// consulted; a Ref is staged beneath the WithOCISourceTempDir parent when the
+// Client has one.
 func (c *Client) VerifyCatalogArtifact(ctx context.Context, opts CatalogArtifactVerifyOptions) (*CatalogArtifactVerification, error) {
 	if c == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
@@ -577,7 +579,7 @@ func (c *Client) VerifyCatalogArtifact(ctx context.Context, opts CatalogArtifact
 		return nil, err
 	}
 
-	ctx, cancel := applyVerifyCap(ctx, nil)
+	ctx, cancel := context.WithTimeout(ctx, catalogArtifactTimeout(opts))
 	defer cancel()
 
 	var policy *trustpolicy.Policy
@@ -590,6 +592,17 @@ func (c *Client) VerifyCatalogArtifact(ctx context.Context, opts CatalogArtifact
 		return verifyCatalogDir(ctx, opts.Dir, policy)
 	}
 	return c.verifyCatalogRef(ctx, opts.Ref, pin, policy)
+}
+
+// catalogArtifactTimeout is the cap on one VerifyCatalogArtifact call. A Ref
+// gets the whole OCISource construction budget: OCIRecipePullTimeout bounds
+// each pull phase alone, so a cap equal to it could leave nothing for the
+// signature check and extraction after a slow staging.
+func catalogArtifactTimeout(opts CatalogArtifactVerifyOptions) time.Duration {
+	if opts.Ref != "" {
+		return defaults.OCIRecipeConstructionTimeout
+	}
+	return defaults.VerifyOperationTimeout
 }
 
 // catalogPin is the canonical repository and digest a Ref names.

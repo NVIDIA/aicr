@@ -79,12 +79,15 @@
 // PhaseResult, AllowLists) are facade-owned structs translated to and from the
 // upstream pkg/* shapes, so internal field renames don't churn external callers.
 //
-// Seven types remain deliberate transparent aliases: BundleConfig,
-// BundleAttester, BundleArtifact, OIDCResolveOptions, CriteriaRegistry,
-// BundleVerifyReport, and EvidenceVerification.
+// Fifteen types remain deliberate transparent aliases: ArtifactOptions,
+// BundleConfig, BundleAttester, BundleArtifact, OIDCResolveOptions,
+// CriteriaRegistry, CatalogIdentity, CatalogArtifactVerification,
+// BundleVerifyReport, EvidenceVerification, UpgradeReport,
+// CNCFRequirementAggregate, RecipeSummary, ImageAssessment, and ImageScan.
 // They preserve direct interoperability with the configuration builders,
-// attestation implementations, bundle results, and provider-scoped criteria
-// registry used elsewhere in AICR. The API compatibility gate compares their
+// attestation implementations, bundle results, provider-scoped criteria
+// registry, and the records and reports that other AICR packages and tools
+// read and write. The API compatibility gate compares their
 // repository-local reachable type closure without freezing unrelated exports
 // in the evolving target packages.
 //
@@ -1728,9 +1731,9 @@ func (c *Client) ResolveRecipeFromSnapshotWithOptions(
 // FilesystemSource: layered provider over the embedded data and the
 // external directory.
 //
-// OCISource: signature-checked (under policy, when it is non-nil),
-// digest-authorized and materialized into an owned private workspace before
-// the provider is returned. Other sources ignore policy.
+// OCISource: staged, digest-authorized, signature-checked (enforced under
+// policy, when it is non-nil), materialized into an owned private workspace
+// and validated before the provider is returned. Other sources ignore policy.
 func buildDataProvider(
 	ctx context.Context,
 	s recipeSource,

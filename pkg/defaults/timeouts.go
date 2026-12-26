@@ -197,8 +197,10 @@ const (
 	ValidationOperationTimeout = 75 * time.Minute
 
 	// VerifyOperationTimeout is the facade-level upper bound for a single
-	// Client.VerifyBundle, Client.VerifyEvidence, Client.VerifyCatalog,
-	// Client.VerifyCatalogArtifact, or Client.RecipeDigest call.
+	// Client.VerifyBundle, Client.VerifyEvidence, Client.VerifyCatalog, or
+	// Client.RecipeDigest call, and for Client.VerifyCatalogArtifact with a
+	// Dir. VerifyCatalogArtifact with a Ref is capped by
+	// OCIRecipeConstructionTimeout instead.
 	//
 	// It is an UNCONDITIONAL ceiling, not a fallback for deadline-less
 	// callers: those methods always wrap the caller's context, and
@@ -212,10 +214,10 @@ const (
 	//
 	// Bundle and catalog verification are offline (locally cached or embedded
 	// Sigstore trusted root), so their own work is sub-second; the budget
-	// exists for the paths that do reach the network — a KMS key URI in
-	// BundleVerifyOptions.Key still makes a live GetPublicKey call,
+	// exists for the two paths that do reach the network — a KMS key URI in
+	// BundleVerifyOptions.Key still makes a live GetPublicKey call, and
 	// VerifyEvidence pulls an OCI artifact when its input is a pointer or a
-	// registry reference, and VerifyCatalogArtifact pulls one for a Ref.
+	// registry reference.
 	//
 	// Deliberately NOT applied to Client.PublishEvidence or
 	// Client.SignCatalog: keyless signing can block on a human completing a
@@ -2105,7 +2107,8 @@ const (
 	// materialization, layered provider creation, and catalog validation.
 	// Eight minutes reserves more than three minutes for the signature check,
 	// materialization and validation after the maximum-jitter registry retry
-	// budget is exhausted.
+	// budget is exhausted. It also caps Client.VerifyCatalogArtifact with a
+	// Ref, which runs the same staging, check and extraction.
 	OCIRecipeConstructionTimeout = 8 * time.Minute
 
 	// OCIRecipePullTimeout bounds each OCI recipe-source phase independently,

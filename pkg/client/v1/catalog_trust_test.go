@@ -22,11 +22,13 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 	ociv1 "github.com/opencontainers/image-spec/specs-go/v1"
 
 	bundleattest "aicr.run/pkg/bundler/attestation"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/oci"
@@ -401,6 +403,10 @@ func TestVerifyCatalogArtifactDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ContentDigest() error = %v", err)
 	}
+	withInventory := providertest.WriteDir(t, map[string][]byte{
+		recipe.RegistryFileName:    catalogRegistryYAML("team-overlay"),
+		"artifacts/inventory.yaml": []byte("must not be interpreted\n"),
+	})
 	unnamed := providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: catalogRegistryYAML("")})
 	unnamedDigest, err := recipecat.ContentDigest(t.Context(), unnamed)
 	if err != nil {
@@ -425,6 +431,9 @@ func TestVerifyCatalogArtifactDir(t *testing.T) {
 			wantCode: errors.ErrCodeUnauthorized, wantMsg: []string{"no metadata.name", `admits only "team-overlay"`}},
 		{name: "a missing directory", dir: filepath.Join(t.TempDir(), "absent"),
 			policy: teamOverlayPolicy(t, pinned), wantCode: errors.ErrCodeNotFound},
+		{name: "an artifact inventory", dir: withInventory, policy: teamOverlayPolicy(t, pinned),
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: []string{"catalog directory " + withInventory +
+				" holds artifacts/inventory.yaml; a content digest is computed only for a catalog without an artifact inventory"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -601,4 +610,44 @@ func TestVerifyCatalogArtifactRefTempDir(t *testing.T) {
 	if pulled.TempDir != parent {
 		t.Errorf("staged under %q, want %q", pulled.TempDir, parent)
 	}
+}
+
+// A Ref gets the whole OCISource construction budget, so a pull that uses its
+// own phase limit still leaves time for the check and extraction; a Dir keeps
+// the verify cap.
+func TestVerifyCatalogArtifactTimeout(t *testing.T) {
+	tests := []struct {
+		name string
+		opts CatalogArtifactVerifyOptions
+		want time.Duration
+	}{
+		{name: "ref", opts: CatalogArtifactVerifyOptions{Ref: partnerCatalogRepo + "@" + testCatalogManifest.String()},
+			want: defaults.OCIRecipeConstructionTimeout},
+		{name: "dir", opts: CatalogArtifactVerifyOptions{Dir: t.TempDir(), Policy: "policy.yaml"},
+			want: defaults.VerifyOperationTimeout},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := catalogArtifactTimeout(tt.opts); got != tt.want {
+				t.Errorf("catalogArtifactTimeout() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+	t.Run("the staged pull runs under the Ref cap", func(t *testing.T) {
+		var remaining time.Duration
+		deps := defaultClientDependencies()
+		deps.stageCatalog = func(ctx context.Context, _ oci.RecipePullOptions) (stagedCatalogArtifact, error) {
+			if deadline, ok := ctx.Deadline(); ok {
+				remaining = time.Until(deadline)
+			}
+			return nil, errors.New(errors.ErrCodeUnavailable, "registry unavailable")
+		}
+		client := embeddedCatalogClient(t, deps)
+
+		_, err := client.VerifyCatalogArtifact(t.Context(), tests[0].opts)
+		errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
+		if want := defaults.OCIRecipeConstructionTimeout; remaining > want || remaining < want-time.Minute {
+			t.Errorf("staging deadline in %v, want ~%v", remaining, want)
+		}
+	})
 }
