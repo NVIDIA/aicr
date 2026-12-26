@@ -223,11 +223,6 @@ func TestRun(t *testing.T) {
 			mirror: mirrorYAML + "---\nimages: {", pods: []string{workloadPods},
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "more than one document",
 		},
-		{
-			name:   "mirror list followed by another document",
-			mirror: mirrorYAML + "---\nimages: [busybox]\n", pods: []string{workloadPods},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "more than one document",
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

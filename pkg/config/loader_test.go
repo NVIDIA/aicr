@@ -213,6 +213,23 @@ func TestLoad_RejectsUnknownJSONField(t *testing.T) {
 	}
 }
 
+func TestLoad_RejectsSecondDocument(t *testing.T) {
+	tests := []struct {
+		name, file, body, want string
+	}{
+		{"yaml", "config.yaml", validYAML + "---\n" + validYAML, "AICRConfig accepts a single document"},
+		{"json", "config.json", validJSON + validJSON, "unexpected trailing data after JSON document"},
+		{"yaml malformed", "config.yaml", validYAML + "---\nkind: [\n", "trailing YAML data is not valid"},
+		{"json malformed", "config.json", validJSON + "]", "trailing JSON data is not valid"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := config.Load(t.Context(), writeTempFile(t, tt.file, tt.body))
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+		})
+	}
+}
+
 // TestLoad_RejectsUnknownSnapshotField guards spec.snapshot against typos.
 // Schema parity with the other sections: unknown keys must surface a
 // decode error rather than silently dropping the field.

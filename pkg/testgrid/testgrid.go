@@ -17,8 +17,6 @@ package testgrid
 import (
 	"bytes"
 	_ "embed"
-	stderrors "errors"
-	"io"
 	"slices"
 	"sort"
 	"strings"
@@ -27,6 +25,7 @@ import (
 
 	"aicr.run/pkg/corroborate"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/recipe"
 )
 
@@ -94,15 +93,16 @@ func parsePresence(manifest []byte) (*Presence, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(manifest))
 	dec.KnownFields(true)
 	var doc presenceDoc
-	if err := dec.Decode(&doc); err != nil {
+	switch found, err := fileformat.DecodeOne(dec, &doc, new(presenceDoc)); found {
+	case fileformat.NoDocument, fileformat.BadDocument:
 		return nil, errors.Wrap(errors.ErrCodeInternal, "parse testgrid presence manifest", err)
-	}
 	// The manifest is a single document. A trailing `---` with extra (possibly
 	// malformed) content would otherwise be silently ignored after the first
 	// doc decodes, so require the stream to end here.
-	if err := dec.Decode(new(presenceDoc)); !stderrors.Is(err, io.EOF) {
+	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
 		return nil, errors.New(errors.ErrCodeInternal,
 			"testgrid presence manifest must contain exactly one YAML document")
+	case fileformat.OneDocument:
 	}
 	if len(doc.Coordinates) == 0 {
 		return nil, errors.New(errors.ErrCodeInternal,

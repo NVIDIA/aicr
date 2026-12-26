@@ -17,13 +17,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	stderrors "errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 )
 
 // ociPURLPrefix is the purl scheme+type every product identifier in
@@ -320,7 +319,8 @@ func decodeDocument(source []byte) (map[string]any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(source))
 	decoder.UseNumber()
 	var doc map[string]any
-	if err := decoder.Decode(&doc); err != nil {
+	found, err := fileformat.DecodeOne(decoder, &doc, new(any))
+	if found == fileformat.NoDocument || found == fileformat.BadDocument {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "source is not a JSON object", err)
 	}
 	if doc == nil {
@@ -329,8 +329,7 @@ func decodeDocument(source []byte) (map[string]any, error) {
 	// json.Decoder stops at the end of the first value, so a document followed
 	// by a second one would be silently truncated to the first. Input that
 	// ambiguous must not become signed evidence.
-	var trailing any
-	if err := decoder.Decode(&trailing); !stderrors.Is(err, io.EOF) {
+	if found != fileformat.OneDocument {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"source must hold exactly one JSON object")
 	}

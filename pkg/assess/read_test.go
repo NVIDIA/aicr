@@ -91,6 +91,9 @@ func TestReadAssessmentRejects(t *testing.T) {
 		{"unknown JSON field", `{"apiVersion": "aicr.run/v1beta1", "kind": "ImageAssessment", "imagez": []}`, 0, "imagez"},
 		{"unknown YAML field", "apiVersion: aicr.run/v1beta1\nkind: ImageAssessment\nimagez: []\n", 0, "imagez"},
 		{"two YAML documents", "apiVersion: aicr.run/v1beta1\nkind: ImageAssessment\n---\nkind: x\n", 0, "one document"},
+		{"malformed second YAML document", "apiVersion: aicr.run/v1beta1\nkind: ImageAssessment\n---\nkind: [\n", 0, "one document"},
+		{"two JSON documents", `{"apiVersion": "aicr.run/v1beta1", "kind": "ImageAssessment"} {}`, 0, "one document"},
+		{"malformed trailing JSON", `{"apiVersion": "aicr.run/v1beta1", "kind": "ImageAssessment"} ]`, 0, "one document"},
 		{"not a document", "{", 0, "decode"},
 		{"too large", `{"apiVersion": "aicr.run/v1beta1", "kind": "ImageAssessment"}`, 16, "exceeds 16 bytes"},
 	}

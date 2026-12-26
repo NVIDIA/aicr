@@ -81,6 +81,7 @@ func TestParsePresenceRejectsMalformed(t *testing.T) {
 		{"malformed coordinate path", "coordinates:\n  - eks/h100-ubuntu\n", true},
 		{"duplicate coordinate", "coordinates:\n  - eks/h100-ubuntu/training\n  - eks/h100-ubuntu/training\n", true},
 		{"trailing second document", "coordinates:\n  - eks/h100-ubuntu/training\n---\ngarbage: [\n", true},
+		{"well-formed second document", "coordinates:\n  - eks/h100-ubuntu/training\n---\ncoordinates:\n  - eks/h100-ubuntu/training\n", true},
 		{"not yaml", "\t- : :\n", true},
 	}
 	for _, tt := range tests {

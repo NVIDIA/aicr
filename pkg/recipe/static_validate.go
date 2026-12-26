@@ -32,6 +32,7 @@ import (
 	"aicr.run/pkg/chainsaw/validation"
 	"aicr.run/pkg/defaults"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"gopkg.in/yaml.v3"
 )
 
@@ -842,15 +843,14 @@ func validateStaticRegistry(ctx context.Context, registry *ComponentRegistry, dp
 func decodeStaticYAML(data []byte, target any) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
-	if err := decoder.Decode(target); err != nil {
+	switch found, err := fileformat.DecodeOne(decoder, target, new(any)); found {
+	case fileformat.NoDocument, fileformat.BadDocument:
 		return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "invalid YAML", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !stderrors.Is(err, io.EOF) {
-		if err != nil {
-			return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "invalid trailing YAML", err)
-		}
+	case fileformat.BadExtraDocument:
+		return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "invalid trailing YAML", err)
+	case fileformat.ExtraDocument:
 		return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "multiple YAML documents are not supported")
+	case fileformat.OneDocument:
 	}
 	return nil
 }

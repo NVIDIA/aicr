@@ -19,9 +19,7 @@ package sizing
 import (
 	"bytes"
 	"context"
-	stderrors "errors"
 	"fmt"
-	"io"
 	"slices"
 	"time"
 
@@ -30,6 +28,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
 )
@@ -162,16 +161,15 @@ func parse(data []byte, path string) (*File, error) {
 	var s File
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(&s); err != nil {
+	switch found, err := fileformat.DecodeOne(dec, &s, new(File)); found {
+	case fileformat.NoDocument, fileformat.BadDocument:
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("failed to parse sizing file %q", path), err)
-	}
-	switch err := dec.Decode(new(File)); {
-	case stderrors.Is(err, io.EOF):
-	case err == nil:
+	case fileformat.OneDocument:
+	case fileformat.ExtraDocument:
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"%s contains more than one YAML document; a %s file holds exactly one", path, Kind))
-	default:
+	case fileformat.BadExtraDocument:
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("failed to parse %s past its first document", path), err)
 	}

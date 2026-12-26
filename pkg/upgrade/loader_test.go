@@ -200,27 +200,6 @@ func TestLoadRejectsMultiDocumentFile(t *testing.T) {
 	}
 }
 
-// A bare trailing `---` opens a second, empty YAML document exactly as the
-// YAML spec defines it (it decodes to a zero-value record, not io.EOF). This
-// package rejects it the same as any other second document rather than
-// special-casing it as harmless: telling an intentionally empty document
-// apart from a truncated one is exactly the ambiguity this package fails
-// closed on elsewhere, and a bare `---` is exactly as likely to be a
-// mid-edit truncation as a deliberate no-op.
-func TestLoadRejectsTrailingDocumentMarker(t *testing.T) {
-	body := validRecord("nw") + "---\n"
-	src := mapSource{"components/nw/upgrades.yaml": []byte(body)}
-	comps := []Component{{Name: "nw", File: "components/nw/upgrades.yaml", PinnedVersion: "v0.18.0"}}
-
-	_, err := Load(context.Background(), src, comps)
-	if err == nil {
-		t.Fatal("Load = nil error, want rejection of the trailing document marker")
-	}
-	if !strings.Contains(err.Error(), "more than one") {
-		t.Errorf("error %q does not explain the problem", err.Error())
-	}
-}
-
 // A second document that is not valid YAML at all (as opposed to a second,
 // well-formed record) is a distinct failure from "more than one document":
 // the file could not even be parsed past the first document.

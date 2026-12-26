@@ -340,43 +340,45 @@ func (r *Reader) Deserialize(v any) error {
 	switch r.format {
 	case FormatJSON:
 		decoder := json.NewDecoder(r.input)
-		if strict {
-			decoder.DisallowUnknownFields()
-		}
-		if err := decoder.Decode(v); err != nil {
-			return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode JSON", err)
-		}
-		if strict {
-			var trailing any
-			if err := decoder.Decode(&trailing); !stderrors.Is(err, io.EOF) {
-				if err == nil {
-					return errors.New(errors.ErrCodeInvalidRequest,
-						"strict JSON input contains a trailing document")
-				}
-				return errors.Wrap(errors.ErrCodeInvalidRequest,
-					"failed to validate trailing JSON input", err)
+		if !strict {
+			if err := decoder.Decode(v); err != nil {
+				return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode JSON", err)
 			}
+			return nil
+		}
+		decoder.DisallowUnknownFields()
+		switch found, err := fileformat.DecodeOne(decoder, v, new(any)); found {
+		case fileformat.NoDocument, fileformat.BadDocument:
+			return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode JSON", err)
+		case fileformat.ExtraDocument:
+			return errors.New(errors.ErrCodeInvalidRequest,
+				"strict JSON input contains a trailing document")
+		case fileformat.BadExtraDocument:
+			return errors.Wrap(errors.ErrCodeInvalidRequest,
+				"failed to validate trailing JSON input", err)
+		case fileformat.OneDocument:
 		}
 		return nil
 
 	case FormatYAML:
 		decoder := yaml.NewDecoder(r.input)
-		if strict {
-			decoder.KnownFields(true)
-		}
-		if err := decoder.Decode(v); err != nil {
-			return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode YAML", err)
-		}
-		if strict {
-			var trailing any
-			if err := decoder.Decode(&trailing); !stderrors.Is(err, io.EOF) {
-				if err == nil {
-					return errors.New(errors.ErrCodeInvalidRequest,
-						"strict YAML input contains a trailing document")
-				}
-				return errors.Wrap(errors.ErrCodeInvalidRequest,
-					"failed to validate trailing YAML input", err)
+		if !strict {
+			if err := decoder.Decode(v); err != nil {
+				return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode YAML", err)
 			}
+			return nil
+		}
+		decoder.KnownFields(true)
+		switch found, err := fileformat.DecodeOne(decoder, v, new(any)); found {
+		case fileformat.NoDocument, fileformat.BadDocument:
+			return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode YAML", err)
+		case fileformat.ExtraDocument:
+			return errors.New(errors.ErrCodeInvalidRequest,
+				"strict YAML input contains a trailing document")
+		case fileformat.BadExtraDocument:
+			return errors.Wrap(errors.ErrCodeInvalidRequest,
+				"failed to validate trailing YAML input", err)
+		case fileformat.OneDocument:
 		}
 		return nil
 
