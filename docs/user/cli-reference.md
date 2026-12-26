@@ -3808,6 +3808,8 @@ Use `--retries 0` to disable retries (fail-fast behavior). When `--best-effort` 
 
 `deploy.sh` does not `kubectl apply` component manifests itself. A component's pre-install manifests (`preManifestFiles`) are wrapped in an injected `NNN-<name>-pre/` local chart that installs just before the component's chart, and its raw manifests (`manifestFiles`) in an injected `NNN-<name>-post/` local chart that installs just after it, so the chart's CRDs are registered before the custom resources that use them. Both are ordinary folders in the install loop, installed by their own `install.sh` with `helm upgrade --install`.
 
+The `NNN-<name>-post/` folder is omitted from the bundle when none of its manifests renders an object at bundle time, so the loop simply has no folder to install. A manifest-only component keeps its manifests in the primary chart, and under `flux` a component with `--dynamic` value paths or a manifest that cannot be rendered at bundle time keeps `-post`.
+
 **Async components:**
 
 Components that use operator patterns with custom resources that reconcile asynchronously (e.g., `kai-scheduler`) are installed without `--wait` to avoid Helm timing out on CR readiness. A component opts in with `deploy.wait: false` in its registry entry, so a component an external catalog adds can too.

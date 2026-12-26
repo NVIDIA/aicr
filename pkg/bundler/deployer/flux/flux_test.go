@@ -4515,3 +4515,131 @@ func TestPostOmissionFailOpenAndFailRefusal(t *testing.T) {
 		t.Errorf("Generate() error = %v, want fail message from trial render", err)
 	}
 }
+
+// TestPostOmissionDynamicValuesKeepsPostRelease pins the --dynamic exception:
+// a chart-backed component that declares dynamic value paths keeps its -post
+// release even when every post manifest renders no object at bundle time,
+// because Flux completes those values from the valuesFrom ConfigMap when it
+// reconciles the release. The control case — the same all-empty post manifest
+// on a chart-backed component with no dynamic paths — omits the release.
+func TestPostOmissionDynamicValuesKeepsPostRelease(t *testing.T) {
+	const name = "nets"
+	// create stays a static value so the gate renders empty at bundle time;
+	// only driver.version is dynamic.
+	emptyPost := `{{- if .Values.nets.create }}` + fluxPostProbeObject + `{{- end }}`
+	values := map[string]any{"create": false, "driver": map[string]any{"version": "580"}}
+
+	newGenerator := func(dynamicPaths []string) *Generator {
+		rr := &recipe.RecipeResult{}
+		rr.Metadata.Version = testVersion
+		rr.ComponentRefs = []recipe.ComponentRef{{
+			Name:      name,
+			Namespace: name,
+			Chart:     "upstream",
+			Version:   "v1.2.3",
+			Type:      recipe.ComponentTypeHelm,
+			Source:    "https://charts.example.com",
+		}}
+		rr.DeploymentOrder = []string{name}
+		g := &Generator{
+			RecipeResult:       rr,
+			Version:            "v0.9.0",
+			ComponentValues:    map[string]map[string]any{name: values},
+			ComponentManifests: map[string]map[string][]byte{name: {"post.yaml": []byte(emptyPost)}},
+		}
+		if dynamicPaths != nil {
+			g.DynamicValues = map[string][]string{name: dynamicPaths}
+		}
+		return g
+	}
+
+	g := newGenerator([]string{"driver.version"})
+	post, err := g.postManifestsFor(context.Background(), g.RecipeResult.ComponentRefs)
+	if err != nil {
+		t.Fatalf("postManifestsFor() error = %v", err)
+	}
+	if len(post[name]) == 0 {
+		t.Fatal("postManifestsFor() dropped the all-empty post manifests of a component with dynamic value paths")
+	}
+	outDir := t.TempDir()
+	out, err := g.Generate(context.Background(), outDir)
+	if err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	var found bool
+	for _, rel := range out.Releases {
+		if rel.Name == name+"-post" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("release entry %q missing for a component with dynamic value paths; releases = %v", name+"-post", out.Releases)
+	}
+	if _, statErr := os.Stat(filepath.Join(outDir, name+"-post", fileHelmRelease)); statErr != nil {
+		t.Errorf("%s-post HelmRelease missing: %v", name, statErr)
+	}
+
+	g = newGenerator(nil)
+	post, err = g.postManifestsFor(context.Background(), g.RecipeResult.ComponentRefs)
+	if err != nil {
+		t.Fatalf("postManifestsFor() error = %v", err)
+	}
+	if len(post[name]) != 0 {
+		t.Errorf("postManifestsFor() kept %d all-empty post manifests without dynamic value paths, want none", len(post[name]))
+	}
+	if fluxPostTestHasRelease(t, g, name+"-post") {
+		t.Errorf("expected %s-post to be omitted without dynamic value paths", name)
+	}
+}
+
+// TestPostOmissionManifestOnlyKeepsManifests pins the manifest-only
+// exception: a manifest-only component keeps its manifests in its primary
+// chart even when every one of them renders no object at bundle time, so the
+// omission filter must not probe it, and no separate -post release is emitted.
+func TestPostOmissionManifestOnlyKeepsManifests(t *testing.T) {
+	const comp = "networks"
+	emptyPost := `{{- if .Values.networks.create }}` + fluxPostProbeObject + `{{- end }}`
+	rr := &recipe.RecipeResult{}
+	rr.Metadata.Version = testVersion
+	rr.ComponentRefs = []recipe.ComponentRef{{Name: comp, Namespace: "net", Type: recipe.ComponentTypeHelm}}
+	rr.DeploymentOrder = []string{comp}
+	g := &Generator{
+		RecipeResult:       rr,
+		Version:            "v0.9.0",
+		RepoURL:            "https://github.com/my-org/gitops.git",
+		ComponentValues:    map[string]map[string]any{comp: {"create": false}},
+		ComponentManifests: map[string]map[string][]byte{comp: {"post.yaml": []byte(emptyPost)}},
+	}
+
+	post, err := g.postManifestsFor(context.Background(), rr.ComponentRefs)
+	if err != nil {
+		t.Fatalf("postManifestsFor() error = %v", err)
+	}
+	if len(post[comp]) == 0 {
+		t.Fatal("postManifestsFor() dropped the all-empty manifests of a manifest-only component")
+	}
+
+	outputDir := t.TempDir()
+	out, err := g.Generate(context.Background(), outputDir)
+	if err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(outputDir, comp, "templates", "post.yaml")); statErr != nil {
+		t.Errorf("manifest-only primary chart is missing templates/post.yaml: %v", statErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(outputDir, comp, fileChart)); statErr != nil {
+		t.Errorf("manifest-only primary chart is missing Chart.yaml: %v", statErr)
+	}
+	content := readFile(t, filepath.Join(outputDir, comp, fileHelmRelease))
+	if !strings.Contains(content, "kind: GitRepository") {
+		t.Errorf("manifest-only HelmRelease should reference GitRepository source, got:\n%s", content)
+	}
+	for _, rel := range out.Releases {
+		if rel.Name == comp+"-post" {
+			t.Errorf("manifest-only component emitted a separate %s-post release", comp)
+		}
+	}
+	if _, statErr := os.Stat(filepath.Join(outputDir, comp+"-post")); !os.IsNotExist(statErr) {
+		t.Errorf("%s-post directory exists (stat = %v), want none", comp, statErr)
+	}
+}

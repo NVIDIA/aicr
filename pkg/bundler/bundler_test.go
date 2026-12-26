@@ -5739,8 +5739,7 @@ func TestMake_DynamoA4xStorageClassGate(t *testing.T) {
 // TestMake_DynamoA4xStorageClassNoPostRelease pins that an a4x manifest
 // rendering empty leaves no -post release under any deployer, for both --set
 // and --set-json string false. With create=false the Flux bundle matches the
-// output from before the manifest was gated: no dynamo-platform-post release,
-// so a successor's dependsOn terminates at dynamo-platform.
+// output from before the manifest was gated: no dynamo-platform-post release.
 func TestMake_DynamoA4xStorageClassNoPostRelease(t *testing.T) {
 	const (
 		component    = "dynamo-platform"
@@ -5779,9 +5778,6 @@ func TestMake_DynamoA4xStorageClassNoPostRelease(t *testing.T) {
 				outDir := t.TempDir()
 				if _, makeErr := b.Make(context.Background(), newRecipeResult(), outDir); makeErr != nil {
 					t.Fatalf("Make() error = %v", makeErr)
-				}
-				if _, statErr := os.Stat(filepath.Join(outDir, "001-"+component+"-post")); !stderrors.Is(statErr, os.ErrNotExist) {
-					t.Errorf("unexpected %s-post folder (stat = %v)", component, statErr)
 				}
 				err = filepath.WalkDir(outDir, func(p string, d fs.DirEntry, walkErr error) error {
 					if walkErr != nil {

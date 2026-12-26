@@ -884,6 +884,8 @@ func (g *Generator) postManifestsFor(
 // wrapper chart, and the emptiness criterion is localformat's HasYAMLObjects.
 // A render error counts as an object: the release stays, and
 // trialRenderManifests remains the authoritative check for fail.
+// postManifestsFor calls it only for chart-backed components with no dynamic
+// value paths, having already kept manifest-only and --dynamic components.
 func (g *Generator) anyPostManifestRendersObject(ref recipe.ComponentRef, manifests map[string][]byte) bool {
 	input := g.manifestRenderInput(ref, ManifestChartName(ref, false))
 	for _, name := range slices.Sorted(maps.Keys(manifests)) {
