@@ -4132,7 +4132,7 @@ func TestTrialRenderManifests_ContextCanceled(t *testing.T) {
 				ComponentManifests:    map[string]map[string][]byte{comp: tt.main},
 			}
 			ctx := &doneAfter{Context: context.Background(), live: tt.liveChecks, err: tt.ctxErr}
-			err := g.trialRenderManifests(ctx, []recipe.ComponentRef{{Name: comp, Chart: comp, Type: recipe.ComponentTypeHelm}})
+			err := g.trialRenderManifests(ctx, []recipe.ComponentRef{{Name: comp, Chart: comp, Type: recipe.ComponentTypeHelm}}, g.ComponentManifests)
 			errorstest.WantReportedCode(t, err, tt.wantCode)
 		})
 	}
@@ -4231,6 +4231,119 @@ func TestManifestChartName(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := ManifestChartName(tt.ref, tt.pre); got != tt.want {
 				t.Errorf("ManifestChartName() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestGenerate_EmptyPostManifestsEmitNoPostRelease pins the release set of a
+// mixed component whose every post manifest renders no object: Flux emits no
+// <name>-post HelmRelease, directory or release entry, and a successor's
+// dependsOn terminates at the primary release in both the declared DAG and the
+// --serial chain. A post manifest that renders an object keeps its release.
+func TestGenerate_EmptyPostManifestsEmitNoPostRelease(t *testing.T) {
+	const (
+		component   = "dynamo-platform"
+		successor   = "dynamo-consumer"
+		manifestRel = "components/dynamo-platform/manifests/a4x-storage-class.yaml"
+	)
+	tmpl, err := recipe.GetEmbeddedFS().ReadFile(manifestRel)
+	if err != nil {
+		t.Fatalf("read %s: %v", manifestRel, err)
+	}
+
+	generate := func(t *testing.T, values map[string]any, serial bool) (*deployer.Output, string) {
+		t.Helper()
+		rr := &recipe.RecipeResult{}
+		rr.Metadata.Version = testVersion
+		rr.ComponentRefs = []recipe.ComponentRef{
+			{
+				Name: component, Namespace: component, Chart: "dynamo-platform",
+				Version: "v1.6.2", Type: recipe.ComponentTypeHelm,
+				Source: "https://helm.ngc.nvidia.com/nvidia/ai-dynamo",
+			},
+			{
+				Name: successor, Namespace: "dynamo", Chart: "consumer",
+				Version: "v1.0.0", Type: recipe.ComponentTypeHelm,
+				Source:         "https://charts.example.com",
+				DependencyRefs: []string{component},
+			},
+		}
+		rr.DeploymentOrder = []string{component, successor}
+		g := &Generator{
+			RecipeResult:       rr,
+			Version:            "v0.9.0",
+			ComponentValues:    map[string]map[string]any{component: values},
+			ComponentManifests: map[string]map[string][]byte{component: {manifestRel: tmpl}},
+			Serial:             serial,
+		}
+		outDir := t.TempDir()
+		out, genErr := g.Generate(context.Background(), outDir)
+		if genErr != nil {
+			t.Fatalf("Generate() error = %v", genErr)
+		}
+		return out, outDir
+	}
+
+	empty := []struct {
+		name   string
+		values map[string]any
+	}{
+		{"create false", map[string]any{"a4xStorageClass": map[string]any{"create": false}}},
+		{"create string false", map[string]any{"a4xStorageClass": map[string]any{"create": "false"}}},
+	}
+	for _, mode := range []struct {
+		name   string
+		serial bool
+	}{{"dag", false}, {"serial", true}} {
+		for _, tt := range empty {
+			t.Run(mode.name+"/"+tt.name, func(t *testing.T) {
+				out, outDir := generate(t, tt.values, mode.serial)
+				postDir := filepath.Join(outDir, component+"-post")
+				if _, statErr := os.Stat(postDir); !os.IsNotExist(statErr) {
+					t.Errorf("%s-post directory exists (stat = %v), want none", component, statErr)
+				}
+				for _, rel := range out.Releases {
+					if rel.Name == component+"-post" {
+						t.Errorf("release entry %q emitted for an all-empty post manifest", rel.Name)
+					}
+				}
+				hr := readFile(t, filepath.Join(outDir, successor, "helmrelease.yaml"))
+				if !strings.Contains(hr, "- name: "+component+"\n") {
+					t.Errorf("successor dependsOn should terminate at %s, got:\n%s", component, hr)
+				}
+				if strings.Contains(hr, component+"-post") {
+					t.Errorf("successor dependsOn names %s-post, got:\n%s", component, hr)
+				}
+				readme := readFile(t, filepath.Join(outDir, "README.md"))
+				if strings.Contains(readme, component+"-post") {
+					t.Errorf("README lists %s-post, got:\n%s", component, readme)
+				}
+			})
+		}
+	}
+
+	for _, mode := range []struct {
+		name   string
+		serial bool
+	}{{"dag", false}, {"serial", true}} {
+		t.Run(mode.name+"/create true keeps the post release", func(t *testing.T) {
+			out, outDir := generate(t, map[string]any{"a4xStorageClass": map[string]any{"create": true}}, mode.serial)
+			if _, statErr := os.Stat(filepath.Join(outDir, component+"-post")); statErr != nil {
+				t.Errorf("%s-post directory missing for a rendering post manifest: %v", component, statErr)
+			}
+			var found bool
+			for _, rel := range out.Releases {
+				if rel.Name == component+"-post" {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("release entry %q missing for a rendering post manifest", component+"-post")
+			}
+			hr := readFile(t, filepath.Join(outDir, successor, "helmrelease.yaml"))
+			if !strings.Contains(hr, "- name: "+component+"-post\n") {
+				t.Errorf("successor dependsOn should terminate at %s-post, got:\n%s", component, hr)
 			}
 		})
 	}

@@ -3338,7 +3338,7 @@ bundles/
 - Each folder is one of two **kinds**, distinguished by the presence of `Chart.yaml`:
   - **upstream-helm** — no `Chart.yaml`; `upstream.env` carries `CHART`/`REPO`/`VERSION`; `install.sh` installs the upstream chart.
   - **local-helm** — `Chart.yaml` + `templates/`; `install.sh` installs the local chart (`helm upgrade --install <name> ./`).
-- **Mixed components** (Helm chart + raw manifests) emit **two adjacent folders**: a primary upstream-helm `NNN-<name>/` and an injected `(NNN+1)-<name>-post/` local-helm wrapper carrying the raw manifests. Subsequent components shift by one.
+- **Mixed components** (Helm chart + raw manifests) emit **two adjacent folders** when at least one of those manifests renders an object: a primary upstream-helm `NNN-<name>/` and an injected `(NNN+1)-<name>-post/` local-helm wrapper carrying the raw manifests. Subsequent components shift by one. When every post manifest renders no object, no `-post` folder is emitted and the primary stands alone.
 - Components with pre-install manifests (`preManifestFiles`) also get an injected `NNN-<name>-pre/` local-helm wrapper immediately before the primary folder.
 - Manifest-only components (no upstream Helm chart, just raw manifests) become a single local-helm wrapped chart.
 - Kustomize-typed components run `kustomize build` at bundle time; the output becomes a single `templates/manifest.yaml` inside a local-helm folder.

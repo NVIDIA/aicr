@@ -5736,9 +5736,11 @@ func TestMake_DynamoA4xStorageClassGate(t *testing.T) {
 	}
 }
 
-// TestMake_DynamoA4xStorageClassNoPostRelease covers the maintainer CR: the
-// a4x manifest rendering empty must not leave an empty -post release in any
-// localformat deployer, for both --set and --set-json string false.
+// TestMake_DynamoA4xStorageClassNoPostRelease pins that an a4x manifest
+// rendering empty leaves no -post release under any deployer, for both --set
+// and --set-json string false. With create=false the Flux bundle matches the
+// output from before the manifest was gated: no dynamo-platform-post release,
+// so a successor's dependsOn terminates at dynamo-platform.
 func TestMake_DynamoA4xStorageClassNoPostRelease(t *testing.T) {
 	const (
 		component    = "dynamo-platform"
@@ -5766,9 +5768,6 @@ func TestMake_DynamoA4xStorageClassNoPostRelease(t *testing.T) {
 			{Component: component, Path: "a4xStorageClass.create", Value: "false"}})}},
 	}
 	for _, tt := range allDeployerCases() {
-		if tt.deployer == config.DeployerFlux {
-			continue // Flux packages unrendered templates and retains its runtime post release.
-		}
 		for _, form := range falseForms {
 			t.Run(tt.name+"/"+form.name, func(t *testing.T) {
 				cfg := tt.configFor(

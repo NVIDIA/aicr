@@ -529,6 +529,25 @@ func TestValidateSplitHelmIdentities(t *testing.T) {
 			t.Fatalf("validateSplitHelmIdentities() error = %v, want the reserved suffix rejected", err)
 		}
 	})
+
+	t.Run("post manifest rendering no object injects no -post release", func(t *testing.T) {
+		t.Parallel()
+		// gpu-operator's post manifest is gated on
+		// driver.kernelModuleConfig.name, which these values leave unset, so
+		// it renders no object and the writer emits no gpu-operator-post
+		// release. The declared component of that name is then not a
+		// collision; counting the unfiltered post manifest would claim a
+		// release the writer never writes.
+		rr := splitTestRecipe()
+		rr.ComponentRefs = append(rr.ComponentRefs, gpuOperator, recipe.ComponentRef{
+			Name: "gpu-operator-post", Namespace: "gpu-operator", Version: "1.0.0", Type: "helm",
+			Source: "https://charts.example.com", Chart: "shim",
+		})
+		values := map[string]map[string]any{"gpu-operator": {}}
+		if err := b.validateSplitHelmIdentities(t.Context(), rr, values); err != nil {
+			t.Fatalf("validateSplitHelmIdentities() error = %v, want no collision", err)
+		}
+	})
 }
 
 // TestMake_SplitUpgradeNoticeLinksSetRootGuide pins that a class README's

@@ -171,6 +171,11 @@ func renderInputFor(c Component) manifest.RenderInput {
 // dropping those that render no objects for their component. Callers that
 // must know the emitted release set before writing (the ADR-018 whole-set
 // identity check) use it so they count the same releases the writer emits.
+//
+// The omission applies to chart-backed components only: a mixed component
+// whose post manifests all render empty gets no <name>-post release. A
+// manifest-only component (Repository == "") keeps its post manifests, which
+// its primary chart carries, so it never had a separate release to omit.
 func FilterEmptyManifests(
 	ctx context.Context,
 	components []Component,
@@ -267,7 +272,7 @@ func filterEmptyManifests(
 				return nil, errors.Wrap(code,
 					fmt.Sprintf("render manifest %s for %s", path, component.Name), err)
 			}
-			if hasYAMLObjects(rendered) {
+			if HasYAMLObjects(rendered) {
 				kept[path] = manifests[path]
 			}
 		}

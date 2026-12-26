@@ -38,11 +38,13 @@ import (
 // that namespace lacks the release's ownership annotations.
 var kindNamespaceRE = regexp.MustCompile(`(?m)^kind:\s+Namespace\s*$`)
 
-// hasYAMLObjects returns true if content contains at least one YAML object
+// HasYAMLObjects returns true if content contains at least one YAML object
 // (a non-comment, non-blank, non-separator line). Used to skip writing
 // fully-conditional manifests that rendered to nothing once values were
-// applied. Mirrors the helper that lived in the old helm deployer.
-func hasYAMLObjects(content []byte) bool {
+// applied. Mirrors the helper that lived in the old helm deployer. Exported
+// so every deployer that decides whether an empty-rendering manifest still
+// gets a release of its own applies the same criterion.
+func HasYAMLObjects(content []byte) bool {
 	for line := range strings.SplitSeq(string(content), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") || trimmed == "---" {
@@ -207,8 +209,8 @@ func writeLocalHelmFolder(
 		// Skip writing if the rendered output has no YAML objects (only
 		// comments / blanks / separators) — typical for fully-conditional
 		// manifests when the relevant value was set false at bundle time.
-		// Mirrors the OLD helm deployer's hasYAMLObjects check.
-		if !hasYAMLObjects(rendered) {
+		// Mirrors the OLD helm deployer's HasYAMLObjects check.
+		if !HasYAMLObjects(rendered) {
 			slog.Debug("skipping empty manifest after render",
 				"component", c.Name, "manifest", baseName)
 			continue

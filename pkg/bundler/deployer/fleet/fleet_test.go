@@ -436,6 +436,37 @@ func TestGenerate_HelmOpModeWithEmptyPostManifests(t *testing.T) {
 	}
 }
 
+// TestGenerate_BundleNameLenIgnoresOmittedPostRelease pins that the planned
+// release set the name-length check reads counts only the releases the writer
+// emits: a component whose post manifest renders no object gets no
+// <name>-post bundle, so its own name may sit within the label-value limit
+// that the omitted release would have exceeded.
+func TestGenerate_BundleNameLenIgnoresOmittedPostRelease(t *testing.T) {
+	name := strings.Repeat("a", 56)
+	if len(bundleName(DefaultAppName, name)) > maxBundleNameLen {
+		t.Fatalf("primary bundle name %q already exceeds the limit; adjust the test", bundleName(DefaultAppName, name))
+	}
+	if len(bundleName(DefaultAppName, name+"-post")) <= maxBundleNameLen {
+		t.Fatalf("post bundle name %q fits the limit; adjust the test", bundleName(DefaultAppName, name+"-post"))
+	}
+	g := &Generator{
+		RecipeResult:    recipeWith(ref(name, name, "chart", "v1.0.0", "https://charts.example.com")),
+		ComponentValues: map[string]map[string]any{name: {}},
+		Version:         testBundlerVersion,
+		ComponentPostManifests: map[string]map[string][]byte{name: {
+			"optional.yaml": []byte(
+				"{{- if false }}\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: never\n{{- end }}\n"),
+		}},
+	}
+	out := t.TempDir()
+	if _, err := g.Generate(context.Background(), out); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "001-"+name+"-post")); !os.IsNotExist(err) {
+		t.Errorf("unexpected -post folder (stat = %v)", err)
+	}
+}
+
 func TestGenerate_HelmOpModeRejects(t *testing.T) {
 	gpu := ref("gpu-operator", "gpu-operator", "gpu-operator", "v25.3.3", "https://helm.ngc.nvidia.com/nvidia")
 	tests := []struct {

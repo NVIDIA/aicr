@@ -258,10 +258,15 @@ func (g *Generator) chartDataFor(dirName, payloadVersion string) ChartData {
 // key is logged as Helm would fail it, not rendered as "<no value>". A
 // template that stops at such a key is rendered again under the default
 // rule, and a fail it reaches there still refuses the bundle.
-func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.ComponentRef) error {
+func (g *Generator) trialRenderManifests(
+	ctx context.Context,
+	refs []recipe.ComponentRef,
+	postManifests map[string]map[string][]byte,
+) error {
+
 	for _, ref := range refs {
 		if dynamicPaths := g.DynamicValues[ref.Name]; len(dynamicPaths) > 0 {
-			if len(g.ComponentPreManifests[ref.Name])+len(g.ComponentManifests[ref.Name]) > 0 {
+			if len(g.ComponentPreManifests[ref.Name])+len(postManifests[ref.Name]) > 0 {
 				// The paths arrive in no fixed order and may repeat.
 				paths := slices.Clone(dynamicPaths)
 				slices.Sort(paths)
@@ -282,7 +287,7 @@ func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.Comp
 			manifests map[string][]byte
 		}{
 			{ManifestChartName(ref, true), g.ComponentPreManifests[ref.Name]},
-			{terminalReleaseNameFor(ref, g.ComponentManifests), g.ComponentManifests[ref.Name]},
+			{terminalReleaseNameFor(ref, postManifests), postManifests[ref.Name]},
 		} {
 			data := g.chartDataFor(chart.name, ref.Version)
 			input := manifest.RenderInput{
