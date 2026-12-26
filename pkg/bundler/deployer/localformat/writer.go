@@ -167,42 +167,62 @@ func renderInputFor(c Component) manifest.RenderInput {
 	}
 }
 
-// FilterEmptyPreManifests returns the pre-manifests Write would inject a
-// <name>-pre folder for: those that render at least one object for their
-// component. Callers that must know the emitted release set before writing
-// (the ADR-018 whole-set identity check) use it so they count the same
-// -pre releases the writer emits.
-func FilterEmptyPreManifests(
+// FilterEmptyManifests returns the pre- and post-manifests Write uses,
+// dropping those that render no objects for their component. Callers that
+// must know the emitted release set before writing (the ADR-018 whole-set
+// identity check) use it so they count the same releases the writer emits.
+//
+// The omission applies to chart-backed components only: a mixed component
+// whose post manifests all render empty gets no <name>-post release. A
+// manifest-only component (Repository == "") keeps its post manifests, which
+// its primary chart carries, so it never had a separate release to omit.
+func FilterEmptyManifests(
 	ctx context.Context,
 	components []Component,
 	preManifests map[string]map[string][]byte,
-) (map[string]map[string][]byte, error) {
+	postManifests map[string]map[string][]byte,
+) (map[string]map[string][]byte, map[string]map[string][]byte, error) {
 
-	return filterEmptyPreManifests(ctx, components, preManifests)
+	pre, err := filterEmptyManifests(ctx, components, preManifests)
+	if err != nil {
+		return nil, nil, err
+	}
+	post, err := filterEmptyManifests(ctx, components, postManifests)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, component := range components {
+		if component.Repository == "" {
+			post[component.Name] = postManifests[component.Name]
+		}
+	}
+	return pre, post, nil
 }
 
 // ReleaseNames returns the release names Write emits for opts, in folder
 // order, without touching the filesystem. Deployers that derive names from
 // them (Argo CD child Applications) validate before writing, so a rejected
-// bundle leaves no partial output. It renders pre-manifests to drop the ones
-// that inject no folder, so it takes a context.
+// bundle leaves no partial output. It renders pre- and post-manifests to drop
+// the ones that inject no folder, so it takes a context.
 func ReleaseNames(ctx context.Context, opts Options) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "release name planning canceled")
 	}
-	pre, err := filterEmptyPreManifests(ctx, opts.Components, opts.ComponentPreManifests)
+	pre, post, err := FilterEmptyManifests(ctx, opts.Components,
+		opts.ComponentPreManifests, opts.ComponentPostManifests)
 	if err != nil {
 		return nil, err
 	}
 	opts.ComponentPreManifests = pre
+	opts.ComponentPostManifests = post
 	return opts.releaseNames(), nil
 }
 
 // releaseNames applies Write's folder emission rules. ComponentPreManifests
-// must already be filtered by filterEmptyPreManifests. A -post folder is
-// injected only for mixed components (helm repository + raw manifests);
-// manifest-only and kustomize primaries wrap their manifests in the primary.
-// The readiness gate applies to every component kind.
+// and ComponentPostManifests must already be filtered by FilterEmptyManifests.
+// A -post folder is injected only for mixed components (helm repository +
+// raw manifests); manifest-only and kustomize primaries wrap their manifests
+// in the primary. The readiness gate applies to every component kind.
 func (opts *Options) releaseNames() []string {
 	names := make([]string, 0, len(opts.Components))
 	for _, c := range opts.Components {
@@ -220,15 +240,15 @@ func (opts *Options) releaseNames() []string {
 	return names
 }
 
-func filterEmptyPreManifests(
+func filterEmptyManifests(
 	ctx context.Context,
 	components []Component,
-	preManifests map[string]map[string][]byte,
+	manifestsByComponent map[string]map[string][]byte,
 ) (map[string]map[string][]byte, error) {
 
-	filtered := make(map[string]map[string][]byte, len(preManifests))
+	filtered := make(map[string]map[string][]byte, len(manifestsByComponent))
 	for _, component := range components {
-		manifests := preManifests[component.Name]
+		manifests := manifestsByComponent[component.Name]
 		if len(manifests) == 0 {
 			continue
 		}
@@ -245,10 +265,14 @@ func filterEmptyPreManifests(
 			}
 			rendered, err := manifest.Render(manifests[path], renderInputFor(component))
 			if err != nil {
-				return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
-					fmt.Sprintf("render pre-manifest %s for %s", path, component.Name))
+				code := errors.ErrCodeInternal
+				if se, ok := stderrors.AsType[*errors.StructuredError](err); ok {
+					code = se.Code
+				}
+				return nil, errors.Wrap(code,
+					fmt.Sprintf("render manifest %s for %s", path, component.Name), err)
 			}
-			if hasYAMLObjects(rendered) {
+			if HasYAMLObjects(rendered) {
 				kept[path] = manifests[path]
 			}
 		}
@@ -366,11 +390,13 @@ func Write(ctx context.Context, opts Options) (WriteResult, error) {
 	if err := ctx.Err(); err != nil {
 		return WriteResult{}, errors.Wrap(errors.ErrCodeTimeout, "context cancelled", err)
 	}
-	filteredPreManifests, err := filterEmptyPreManifests(ctx, opts.Components, opts.ComponentPreManifests)
+	filteredPreManifests, filteredPostManifests, err := FilterEmptyManifests(ctx, opts.Components,
+		opts.ComponentPreManifests, opts.ComponentPostManifests)
 	if err != nil {
 		return WriteResult{}, err
 	}
 	opts.ComponentPreManifests = filteredPreManifests
+	opts.ComponentPostManifests = filteredPostManifests
 
 	if err := rejectBundleTimeDynamicPaths(opts); err != nil {
 		return WriteResult{}, err

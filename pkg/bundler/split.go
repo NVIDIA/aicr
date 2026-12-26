@@ -237,22 +237,23 @@ func (b *DefaultBundler) validateSplitHelmIdentities(ctx context.Context, enable
 	if err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to collect component pre-manifests")
 	}
-	// Count only the -pre releases the writer emits: a pre-manifest that
-	// renders no object injects no folder.
+	// Count only the -pre and -post releases the writer emits: a manifest
+	// that renders no object injects no folder.
 	lfComponents := make([]localformat.Component, 0, len(enabled.ComponentRefs))
 	for _, ref := range enabled.ComponentRefs {
 		lfComponents = append(lfComponents, localformat.Component{
-			Name: ref.Name, Namespace: ref.Namespace, ChartName: ref.EffectiveChart(),
-			Version: ref.Version, Values: componentValues[ref.Name],
+			Name: ref.Name, Namespace: ref.Namespace, Repository: ref.Source,
+			ChartName: ref.EffectiveChart(), Version: ref.Version, Tag: ref.Tag,
+			Path: ref.Path, Values: componentValues[ref.Name],
 		})
-	}
-	pre, err := localformat.FilterEmptyPreManifests(ctx, lfComponents, rawPre)
-	if err != nil {
-		return err
 	}
 	post, err := b.collectComponentManifests(ctx, enabled)
 	if err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to collect component post-manifests")
+	}
+	pre, post, err := localformat.FilterEmptyManifests(ctx, lfComponents, rawPre, post)
+	if err != nil {
+		return err
 	}
 	readiness, err := b.collectComponentReadiness(ctx, enabled)
 	if err != nil {

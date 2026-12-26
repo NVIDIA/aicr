@@ -502,7 +502,12 @@ func TestValidateSplitHelmIdentities(t *testing.T) {
 			Name: "gpu-operator-post", Namespace: "gpu-operator", Version: "1.0.0", Type: "helm",
 			Source: "https://charts.example.com", Chart: "shim",
 		})
-		err := b.validateSplitHelmIdentities(t.Context(), rr, nil)
+		values := map[string]map[string]any{
+			"gpu-operator": {
+				"driver": map[string]any{"kernelModuleConfig": map[string]any{"name": "kernel-module-params"}},
+			},
+		}
+		err := b.validateSplitHelmIdentities(t.Context(), rr, values)
 		if err == nil {
 			t.Fatal("validateSplitHelmIdentities() = nil, want the release collision")
 		}
@@ -522,6 +527,25 @@ func TestValidateSplitHelmIdentities(t *testing.T) {
 		err := b.validateSplitHelmIdentities(t.Context(), rr, nil)
 		if err == nil || !strings.Contains(err.Error(), "reserved") {
 			t.Fatalf("validateSplitHelmIdentities() error = %v, want the reserved suffix rejected", err)
+		}
+	})
+
+	t.Run("post manifest rendering no object injects no -post release", func(t *testing.T) {
+		t.Parallel()
+		// gpu-operator's post manifest is gated on
+		// driver.kernelModuleConfig.name, which these values leave unset, so
+		// it renders no object and the writer emits no gpu-operator-post
+		// release. The declared component of that name is then not a
+		// collision; counting the unfiltered post manifest would claim a
+		// release the writer never writes.
+		rr := splitTestRecipe()
+		rr.ComponentRefs = append(rr.ComponentRefs, gpuOperator, recipe.ComponentRef{
+			Name: "gpu-operator-post", Namespace: "gpu-operator", Version: "1.0.0", Type: "helm",
+			Source: "https://charts.example.com", Chart: "shim",
+		})
+		values := map[string]map[string]any{"gpu-operator": {}}
+		if err := b.validateSplitHelmIdentities(t.Context(), rr, values); err != nil {
+			t.Fatalf("validateSplitHelmIdentities() error = %v, want no collision", err)
 		}
 	})
 }

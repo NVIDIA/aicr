@@ -107,7 +107,11 @@ in `recipes/components/my-operator/images.yaml` so the BOM and
 - `manifestFiles:` — manifest YAMLs (paths relative to the recipes data
   root) bundled with the component whenever a recipe references it and the
   componentRef declares none; shipped in the injected `-post` local chart
-  after the main release. Ref-declared lists take precedence.
+  after the main release. The injected `-post` chart is omitted for a
+  chart-backed component whose manifests all render empty at bundle time; a
+  manifest-only component keeps them in its primary chart, and under `flux` a
+  component with `--dynamic` value paths or a manifest that cannot be rendered
+  at bundle time keeps `-post`. Ref-declared lists take precedence.
 - `storageClassPaths:` — where `--storage-class` is injected
 - `sharedStorageClassPaths:` — where `--shared-storage-class` is injected
 - `podScheduling.workload.workloadSelectorPaths` — for workload-pod placement
@@ -437,6 +441,12 @@ Classification (single source of truth in `localformat.classify`):
 | `helm.defaultRepository` set + `manifestFiles` | `KindUpstreamHelm` + `KindLocalHelm` (`-post` injected) |
 | `helm.defaultRepository == ""` + `manifestFiles` | `KindLocalHelm` |
 | `kustomize.*Tag` or `*Path` set | `KindLocalHelm` (`kustomize build` → `templates/manifest.yaml`) |
+
+For a mixed component the `-post` local chart is emitted only when at least
+one `manifestFiles` entry renders an object at bundle time; when they all
+render empty, `-post` is omitted and the primary stands alone. A manifest-only
+component never emits a `-post` folder — its manifests stay in the primary
+chart even when they all render empty.
 
 If both `helm` and `kustomize` fields are populated, `Validate`
 rejects the registry entry — there is no precedence rule because the

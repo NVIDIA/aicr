@@ -268,15 +268,22 @@ order, and that ordering is normative: there is no ordinal field, so a
 consumer reads sequence from list position rather than from a number. A
 release injected alongside a component — a `-pre` folder when it declares
 pre-install manifests, a `-post` folder when a component that also ships an
-upstream chart declares post-install manifests, or a `-readiness` folder
-under `--readiness-hooks` (none of the three tied to `--vendor-charts`) — has
-no recipe component of its own, so it names its parent in `component` while
-`name` carries its own suffixed name. One collision is deliberately left
-undefined: a recipe that declares a component whose own name ends in `-pre`,
-`-post` or `-readiness` alongside the matching base name makes `component`
-deployer-dependent for that release, so do not rely on its value there. No
-component in the shipped registry has such a name, and resolving this is a
-reserved additive change — a later release may add an explicit field
+upstream chart declares post-install manifests and at least one of them
+renders an object, or a `-readiness` folder under `--readiness-hooks` (none of
+the three tied to `--vendor-charts`) — has no recipe component of its own, so
+it names its parent in `component` while `name` carries its own suffixed name.
+A component whose post-install manifests all render empty gets no `-post`
+folder; a manifest-only component never gets one, since its manifests stay in
+its primary chart even when they all render empty. Under `flux`, two cases keep
+the `-post` release anyway: the component declares `--dynamic` value paths,
+which Flux completes from the valuesFrom ConfigMap at reconciliation time, and
+a post manifest cannot be rendered at bundle time (render error, kept
+fail-open for Flux to render on the cluster). One collision is
+deliberately left undefined: a recipe that declares a component whose own name
+ends in `-pre`, `-post` or `-readiness` alongside the matching base name makes
+`component` deployer-dependent for that release, so do not rely on its value
+there. No component in the shipped registry has such a name, and resolving
+this is a reserved additive change — a later release may add an explicit field
 distinguishing a primary release from an injected one.
 
 `bundle-info.yaml` deliberately carries no component *inventory*:
@@ -1011,7 +1018,17 @@ completed in the ConfigMap at install time, and logs a warning that names
 the component and its `--dynamic` paths. Flux reports a template that
 rejects the result when it reconciles the release.
 
-That check uses AICR's own renderer, not Helm, and only a template's own
+Separately from that refusal, the bundle-time render decides release
+emission for a mixed component, one that ships both an upstream chart and
+manifests and declares no `--dynamic` path: when none of its post manifests
+renders an object, the bundle carries no `<name>-post` HelmRelease and a
+successor's `dependsOn` references the primary release instead. A
+manifest-only component keeps its manifests in the primary chart. A post
+manifest the renderer cannot evaluate keeps its `-post` HelmRelease, so the
+release set never turns on a template Flux has not rendered yet. The bundle
+layout section states the same rule for the folders.
+
+The `fail` check uses AICR's own renderer, not Helm, and only a template's own
 `fail` refuses the bundle. For the check alone, `default` follows Helm's rule
 and returns its fallback for `false`, `0` and an empty list or map, so that
 `default` does not steer the check away from what Helm does; the other

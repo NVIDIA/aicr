@@ -62,6 +62,7 @@
 //	Helm repository set, no manifests             → KindUpstreamHelm
 //	Helm repository set, with raw manifests       → KindUpstreamHelm primary +
 //	                                                 KindLocalHelm "-post" injection
+//	                                                 when a manifest renders an object
 //	Helm repository empty, manifests only         → KindLocalHelm (wrapped)
 //	Kustomize (Tag/Path set)                      → KindLocalHelm (kustomize build
 //	                                                 output wrapped as templates/manifest.yaml)
@@ -71,9 +72,14 @@
 // When a single recipe component declares both an upstream Helm chart and raw
 // manifests, Write emits two adjacent folders: the primary NNN-<name>/ as
 // KindUpstreamHelm, immediately followed by (NNN+1)-<name>-post/ as
-// KindLocalHelm wrapping the raw manifests. Subsequent components shift by
-// one. The "mixed" concept does not appear in the recipe types, deployment
-// order, or bundle result — it exists only in the bundle layout.
+// KindLocalHelm wrapping the raw manifests, when at least one of those
+// manifests renders an object; when they all render empty, no -post folder is
+// emitted and the primary stands alone. Subsequent components shift by one
+// only when a -post folder precedes them. The "mixed" concept does not appear
+// in the recipe types, deployment order, or bundle result — it exists only in
+// the bundle layout. A manifest-only component never emits a -post folder at
+// all: its manifests stay in the primary chart even when they all render
+// empty.
 //
 // The -post folder deploys after the upstream chart, so raw manifests that
 // reference the chart's CRDs apply against a cluster where those CRDs already

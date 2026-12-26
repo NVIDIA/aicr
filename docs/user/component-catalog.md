@@ -4494,8 +4494,9 @@ aicr bundle --recipe recipes/overlays/gb200-gke-cos-inference-dynamo.yaml \
   --output ./bundle
 ```
 
-`a4xStorageClass.create` is a bundling-time toggle read by AICR itself, not
-an `ai-dynamo` chart value. It never reaches the rendered Helm values.
+`a4xStorageClass.create` is a `dynamo-platform` component value (default
+`true`). It gates the manifest at render time and is passed through to the
+`ai-dynamo` chart values like any other component value.
 
 ### `gpu-operator` and `nvidia-dra-driver-gpu`: shared ComputeDomain CRD
 

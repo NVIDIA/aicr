@@ -74,7 +74,7 @@ func NormalizeYAMLDocs(rendered []byte) ([]byte, error) {
 // rewriteYAMLDocs decodes a multi-doc YAML stream, applies transform to each
 // document, and re-encodes. Separator-only and null documents are dropped so
 // re-encoding does not emit `null` content that would later defeat the
-// hasYAMLObjects check; empty input passes through unchanged.
+// HasYAMLObjects check; empty input passes through unchanged.
 func rewriteYAMLDocs(rendered []byte, transform func(*yaml.Node)) ([]byte, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(rendered))
 	var docs []*yaml.Node
