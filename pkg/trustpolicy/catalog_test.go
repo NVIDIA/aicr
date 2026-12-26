@@ -142,7 +142,7 @@ func TestCatalogRuleForRepository(t *testing.T) {
 	}{
 		{"under the prefix", "ghcr.io/partner/catalogs/x", true},
 		{"nested under the prefix", "ghcr.io/partner/catalogs/x/y", true},
-		{"sibling sharing the text", "ghcr.io/partner/catalogs-evil/x", false},
+		{"sibling sharing the text", "ghcr.io/partner/catalogs-other/x", false},
 		{"prefix without its slash", "ghcr.io/partner/catalogs", false},
 		{"other registry", "example.com/partner/catalogs/x", false},
 		{"empty", "", false},

@@ -332,7 +332,7 @@ func TestCheckEvidenceRegistry(t *testing.T) {
 		wantMsg  string
 	}{
 		{name: "reference under a prefix", ref: "ghcr.io/example/aicr-evidence" + digest, prefixes: prefixes},
-		{name: "reference sharing a prefix's text only", ref: "ghcr.io/example-evil/x" + digest, prefixes: prefixes,
+		{name: "reference sharing a prefix's text only", ref: "ghcr.io/example-other/x" + digest, prefixes: prefixes,
 			wantMsg: "registries.evidence"},
 		{name: "directory input", ref: "", prefixes: prefixes, wantMsg: "directory"},
 		{name: "no prefixes admit any reference", ref: "docker.io/anyone/x" + digest},

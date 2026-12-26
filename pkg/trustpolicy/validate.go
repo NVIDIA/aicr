@@ -218,7 +218,7 @@ func (r EvidenceRule) check(path string) error {
 }
 
 // checkPrefixes requires the trailing "/" so that "ghcr.io/example" cannot
-// also admit "ghcr.io/example-evil".
+// also admit "ghcr.io/example-other".
 func checkPrefixes(path string, prefixes []string) error {
 	for i, prefix := range prefixes {
 		entry := fmt.Sprintf("%s[%d]", path, i)

@@ -375,7 +375,7 @@ func TestReadRejects(t *testing.T) {
 		{"identity missing ^", keyless("i", "a$"), signer + ".keyless.identity"},
 		{"identity missing $", keyless("i", "^a"), signer + ".keyless.identity"},
 		{"identity not compiling", keyless("i", "^($"), signer + ".keyless.identity"},
-		{"identity top-level alternation", keyless("i", "^good$|evil$"), signer + ".keyless.identity"},
+		{"identity top-level alternation", keyless("i", "^good$|other$"), signer + ".keyless.identity"},
 		{"identity anchored per alternative", keyless("i", "^a$|^b$"), signer + ".keyless.identity"},
 		{"identity escaped end", keyless("i", `^https://x/a\$`), signer + ".keyless.identity"},
 		{"identity multi-line anchors", keyless("i", "(?m)^https://x/a$"), signer + ".keyless.identity"},
