@@ -1018,7 +1018,17 @@ completed in the ConfigMap at install time, and logs a warning that names
 the component and its `--dynamic` paths. Flux reports a template that
 rejects the result when it reconciles the release.
 
-That check uses AICR's own renderer, not Helm, and only a template's own
+Separately from that refusal, the bundle-time render decides release
+emission for a mixed component, one that ships both an upstream chart and
+manifests and declares no `--dynamic` path: when none of its post manifests
+renders an object, the bundle carries no `<name>-post` HelmRelease and a
+successor's `dependsOn` references the primary release instead. A
+manifest-only component keeps its manifests in the primary chart. A post
+manifest the renderer cannot evaluate keeps its `-post` HelmRelease, so the
+release set never turns on a template Flux has not rendered yet. The bundle
+layout section states the same rule for the folders.
+
+The `fail` check uses AICR's own renderer, not Helm, and only a template's own
 `fail` refuses the bundle. For the check alone, `default` follows Helm's rule
 and returns its fallback for `false`, `0` and an empty list or map, so that
 `default` does not steer the check away from what Helm does; the other
