@@ -38,6 +38,7 @@ OUT="${STUB_DIR}/out"
 #                  before it reports it gone, per node group (default 1);
 #                  "forever" keeps every group present; "throttled" fails
 #                  every call with a non-NotFound error
+#   DESCRIBE_SLEEP seconds each describe-nodegroup call takes (default 0)
 cat >"${STUB_DIR}/aws" <<STUB
 #!/usr/bin/env bash
 echo "aws \$*" >>"${TRACE}"
@@ -58,6 +59,7 @@ case "\${op}" in
     delete-nodegroup)
         exit "\${DELETE_RC:-0}" ;;
     describe-nodegroup)
+        sleep "\${DESCRIBE_SLEEP:-0}"
         if [ "\${DESCRIBE_LIVE:-1}" = throttled ]; then
             echo "An error occurred (ThrottlingException): Rate exceeded" >&2; exit 254
         fi
@@ -168,6 +170,13 @@ check "describe throttled: ::warning:: names it as still present" "1" \
 LIST_STUB="ok:aicr-uat-7-system aicr-uat-7-gpu-worker" DESCRIBE_LIVE=forever TIMEOUT=0 run_helper aicr-uat-7
 check "past the deadline: no describe starts"  "0" "$(calls describe-nodegroup)"
 check "past the deadline: both still reported" "1" \
+    "$(grep -c '^::warning::nodegroups: aicr-uat-7-system aicr-uat-7-gpu-worker on aicr-uat-7 still present' "${OUT}")"
+# The deadline passes during the first describe of a pass. A check made once
+# per pass would still describe the second group; a check before every call
+# does not.
+LIST_STUB="ok:aicr-uat-7-system aicr-uat-7-gpu-worker" DESCRIBE_LIVE=forever DESCRIBE_SLEEP=3 TIMEOUT=2 run_helper aicr-uat-7
+check "deadline passes mid-pass: one describe only" "1" "$(calls describe-nodegroup)"
+check "deadline passes mid-pass: both still reported" "1" \
     "$(grep -c '^::warning::nodegroups: aicr-uat-7-system aicr-uat-7-gpu-worker on aicr-uat-7 still present' "${OUT}")"
 
 if [[ "${FAILED}" -eq 0 ]]; then
