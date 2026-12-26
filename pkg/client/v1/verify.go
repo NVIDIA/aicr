@@ -74,6 +74,12 @@ const (
 // could not check this" from "the run was canceled".
 const EvidenceCauseCanceled = evverifier.CauseCanceled
 
+// EvidenceCausePolicy is the EvidenceVerification.FailureCause.Class value
+// marking a signer or bundle that EvidenceVerifyOptions.Policy refuses, as
+// opposed to a signature that does not verify. It comes with
+// EvidenceExitInvalid.
+const EvidenceCausePolicy = evverifier.CausePolicy
+
 // BundleVerifyOptions configures Client.VerifyBundle.
 //
 // The fields mirror pkg/config.VerifySpec one-for-one so a caller holding an
@@ -305,9 +311,11 @@ type EvidenceVerifyOptions struct {
 	IgnoreTLog bool
 
 	// Policy is a path to an EvidenceTrustPolicy that names who may sign
-	// evidence. It excludes ExpectedIssuer, ExpectedIdentityRegexp, Key and
-	// IgnoreTLog. A signer or bundle the policy refuses is verdict
-	// EvidenceExitInvalid with failure class "policy".
+	// evidence; "" means no policy. It excludes ExpectedIssuer,
+	// ExpectedIdentityRegexp, Key and IgnoreTLog. A policy file that cannot
+	// be loaded returns an ErrCodeInvalidRequest error rather than a
+	// verdict. A signer or bundle the policy refuses is verdict
+	// EvidenceExitInvalid with failure class EvidenceCausePolicy.
 	Policy string
 
 	// PlainHTTP forces HTTP for registry traffic (local-registry tests).

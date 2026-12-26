@@ -704,4 +704,7 @@ func TestEvidenceExitConstants(t *testing.T) {
 	if aicr.EvidenceCauseCanceled != "canceled" {
 		t.Errorf("EvidenceCauseCanceled = %q, want canceled", aicr.EvidenceCauseCanceled)
 	}
+	if aicr.EvidenceCausePolicy != "policy" {
+		t.Errorf("EvidenceCausePolicy = %q, want policy", aicr.EvidenceCausePolicy)
+	}
 }

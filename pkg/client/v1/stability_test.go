@@ -590,6 +590,7 @@ func TestStability_Verification(t *testing.T) {
 	const (
 		_ string = aicr.TrustedIdentityPattern
 		_ string = aicr.EvidenceCauseCanceled
+		_ string = aicr.EvidenceCausePolicy
 		_ int    = aicr.EvidenceExitValidPassed
 		_ int    = aicr.EvidenceExitValidPhaseFailures
 		_ int    = aicr.EvidenceExitInvalid
