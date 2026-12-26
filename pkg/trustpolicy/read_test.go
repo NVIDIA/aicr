@@ -24,6 +24,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -340,6 +341,58 @@ func TestReadRejects(t *testing.T) {
 				evidence("registries: {"+list+": ["+bad.input+"]}"),
 				ev+"registries."+list+bad.want)
 		}
+	}
+}
+
+// TestCheckJSONKeys covers the key walk apart from Policy, whose strict decode
+// refuses unknown keys before the walk sees them.
+func TestCheckJSONKeys(t *testing.T) {
+	type inner struct {
+		Value string `json:"value"`
+	}
+	type doc struct {
+		Named    string `json:"named"`
+		Untagged string
+		Skipped  string         `json:"-"`
+		Inner    *inner         `json:"inner"`
+		List     []inner        `json:"list"`
+		Free     map[string]any `json:"free"`
+	}
+	// A want of "" expects success; malformed input expects any error.
+	tests := []struct {
+		name, input, want string
+		malformed         bool
+	}{
+		{"valid", `{"named": "a", "Untagged": "b", "inner": {"value": "c"}, "list": [{"value": "d"}], "free": {"x": {"y": [1]}}}`, "", false},
+		{"unnamed field in another case", `{"untagged": "b"}`, `untagged: is not a field; use "Untagged"`, false},
+		{"skipped field", `{"Skipped": "x"}`, "Skipped: is not a field", false},
+		{"unknown field", `{"other": 1}`, "other: is not a field", false},
+		{"repeat in a pointer field", `{"inner": {"value": "a", "value": "b"}}`, "inner.value: is repeated", false},
+		{"repeat in a list item", `{"list": [{"value": "a"}, {"value": "a", "value": "b"}]}`, "list[1].value: is repeated", false},
+		{"repeat in a free-form object", `{"free": {"x": 1, "x": 2}}`, "free.x: is repeated", false},
+		{"case in a free-form object", `{"free": {"a": {"x": 1, "X": 2}}}`, `free.a.X: differs from "x" only in case`, false},
+		{"empty input", ``, "", true},
+		{"non-string key", `{1: 2}`, "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkJSONKeys([]byte(tt.input), reflect.TypeFor[*doc]())
+			if tt.malformed {
+				if err == nil {
+					t.Error("checkJSONKeys() error = nil, want one")
+				}
+				return
+			}
+			if tt.want == "" {
+				if err != nil {
+					t.Errorf("checkJSONKeys() error = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("checkJSONKeys() error = %v, want it to contain %q", err, tt.want)
+			}
+		})
 	}
 }
 
