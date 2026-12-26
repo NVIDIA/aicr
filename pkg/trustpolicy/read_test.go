@@ -116,6 +116,14 @@ func policyWith(evidence string) string {
 
 func signerPolicy(signer string) string { return policyWith("{signers: [" + signer + "]}") }
 
+// flowPolicy returns a valid policy written as one YAML flow mapping, which
+// starts with "{" but is not JSON. extra is appended to its top level.
+func flowPolicy(extra string) string {
+	return "{kind: EvidenceTrustPolicy, apiVersion: aicr.run/v1beta1, metadata: {name: t}, spec: {catalogs: [" +
+		"{match: {name: nvidia, source: embedded}, evidence: {signers: [{class: partner, key: {publicKey: " +
+		testKeyPath + "}}]}}]}" + extra + "}\n"
+}
+
 func TestReadAccepts(t *testing.T) {
 	dir := t.TempDir()
 	absKey := writeKey(t, dir)
@@ -135,6 +143,9 @@ func TestReadAccepts(t *testing.T) {
 			signerPolicy("{class: partner, keyless: {issuer: i, identity: '^(?:https://x/a|https://x/b)$'}}"), "", 1, -1},
 		{"defaults filled",
 			signerPolicy("{class: community, key: {publicKey: keys/partner.pub}}"), dir, 1, 0},
+		{"tab-indented JSON", strings.ReplaceAll(exampleJSON, "  ", "\t") + "\n", dir, 4, 2},
+		{"JSON with escaped slashes", strings.ReplaceAll(exampleJSON, "https://", `https:\/\/`), dir, 4, 2},
+		{"YAML flow mapping document", flowPolicy(""), dir, 1, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -223,6 +234,19 @@ func TestReadRejects(t *testing.T) {
 		{"unknown top-level field", valid + "extra: 1\n", "extra"},
 		{"unknown signer field", signerPolicy("{class: community, kms: 'awskms://k', tlog: x}"), "tlog"},
 		{"unknown signer field JSON", strings.Replace(exampleJSON, `"class": "community",`, `"class": "community", "tlog": 1,`, 1), "tlog"},
+		{"unknown field YAML flow mapping", flowPolicy(", extra: 1"), "extra"},
+		{"JSON keys differing only in case", strings.Replace(exampleJSON, `main$"}},`, `main$", "Identity": "^.*$"}},`, 1),
+			`spec.catalogs[0].evidence.signers[1].keyless.Identity: differs from "identity" only in case`},
+		{"JSON key repeated", strings.Replace(exampleJSON, `main$"}},`, `main$", "identity": "^.*$"}},`, 1),
+			`spec.catalogs[0].evidence.signers[1].keyless.identity: is repeated`},
+		{"JSON objects differing only in case",
+			strings.Replace(exampleJSON, `"release/*"]}},`, `"release/*"]}, "FirstParty": {"branches": ["*"]}},`, 1),
+			`spec.catalogs[0].evidence.signers[0].FirstParty: differs from "firstParty" only in case`},
+		{"JSON kind repeated", strings.Replace(exampleJSON, `"kind":`, `"kind": "RecipeResult", "kind":`, 1),
+			`kind: is repeated`},
+		{"JSON Kind", strings.Replace(exampleJSON, `"kind":`, `"Kind":`, 1), `Kind: is not a field; use "kind"`},
+		{"JSON KMS", strings.Replace(exampleJSON, `"kms":`, `"KMS":`, 1),
+			`spec.catalogs[0].evidence.signers[3].KMS: is not a field; use "kms"`},
 		{"match digest", catalog("{name: nvidia, source: embedded, digest: x}"), "digest"},
 		{"match signer", catalog("{name: nvidia, source: embedded, signer: x}"), "signer"},
 
