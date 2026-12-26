@@ -639,13 +639,16 @@ them.
 
 **Directory catalogs.** A `dir` rule pins a directory by its content digest, the
 `metadata.catalog.digest` that a recipe resolved with
-`--data <dir> --external-only` records with mode `standalone` (see
-[Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes)).
-Every file counts, VCS metadata included, so changing any file changes the
-digest. Only `aicr recipe verify-catalog --dir` and the SDK's
-`VerifyCatalogArtifact` check a `dir` rule. The digest cannot be computed on a
-case-insensitive filesystem, such as the macOS default, so both refuse a
-directory there.
+`--data <dir> --external-only` records with mode `standalone`. The digest
+covers the path, size and content of every regular file, VCS metadata
+included, with one exception: `artifacts/bindings.yaml` counts only when
+another catalog file uses it as data. Empty directories and file modes do not
+count. See
+[Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes)
+for the full rules. Only `aicr recipe verify-catalog --dir` and the SDK's
+`VerifyCatalogArtifact` check a `dir` rule. Both refuse a directory that holds
+`artifacts/inventory.yaml`, and a directory on a case-insensitive filesystem,
+such as the macOS default, where the digest cannot be computed.
 
 ```shell
 # Verify an OCI catalog pinned by its manifest digest, and keep the record.
