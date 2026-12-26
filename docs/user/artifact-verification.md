@@ -386,7 +386,9 @@ cloud account and cannot be recovered from the signature.
 Verify with `--key`, supplying the KMS URI or an exported PEM public key. The
 key is the signer pin, so `--expected-issuer` and `--expected-identity-regexp`
 are rejected alongside it, and a pointer whose `signer` block names another key
-fails the cross-check:
+fails the cross-check. A
+[trust policy](#evidence-trust-policy) can instead list `key` or `kms` signers,
+and `--policy` then verifies the bundle without `--key`:
 
 ```shell
 # Sign and push with a KMS key.
