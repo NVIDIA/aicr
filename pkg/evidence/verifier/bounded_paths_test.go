@@ -80,7 +80,7 @@ func TestVerifierFilesystemPathsAreBounded(t *testing.T) {
 			return err
 		}},
 		{"checkInventoryCaptureRecipe", func(ctx context.Context) error {
-			_, _, err := checkInventoryCaptureRecipe(ctx, mat, "sha256:deadbeef")
+			_, _, _, err := checkInventoryCaptureRecipe(ctx, mat, "sha256:deadbeef")
 			return err
 		}},
 		{"VerifySignature", func(ctx context.Context) error {

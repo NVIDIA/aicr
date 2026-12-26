@@ -658,7 +658,7 @@ validators.Run(map[string]validators.CheckFunc{
 | `1` | failed | `failed` |
 | `2` | skipped | `skipped` — return `validators.Skip(reason)` |
 | `3` | interrupted by SIGTERM | `other` — written by `validators.Run` whenever SIGTERM arrived before the check returned, whatever it returned (see [Cancellation and cleanup lifecycle](#cancellation-and-cleanup-lifecycle)) |
-| `4` | panicked | `other`. `validators.Run` recovers a panic in the check function and writes `check panicked: <value>`, even when SIGTERM arrived first. At the Job deadline the Job controller deletes the pod, so the result stays `failed` and `check panicked` appears only in its message (see [Cancellation and cleanup lifecycle](#cancellation-and-cleanup-lifecycle)). A panic in a goroutine the check starts is not recovered and exits `2`, which reads as `skipped`. |
+| `4` | panicked | `other`. `validators.Run` recovers a panic in the check function and writes `check panicked: <value>`, even when SIGTERM arrived first. At the Job deadline the Job controller deletes the pod, so the result stays `failed` and `check panicked` appears only in its message (see [Cancellation and cleanup lifecycle](#cancellation-and-cleanup-lifecycle)). A panic in a goroutine the check starts is not recovered and exits `2`, which reads as `skipped`; the orchestrator records it as [`crashed` or `unattributed`](#orchestrator-reason-codes). |
 
 Any other exit code also maps to CTRF `other`.
 
@@ -1186,7 +1186,7 @@ fails its key's shape (an IP under `nodesTotal`, `305.44` under
 | signed decimal (`+1.8`, `-12.3`) | `passMargin` (percent above or below `thresholdGbps`) |
 | `true` or `false` | `nodeLocal`, `versionSatisfied`, `observationOnly` |
 | `v` plus one to three numeric parts, optional `-alpha`, `-beta`, or `-rc` suffix (`v25.3.0-rc.1`) | `detectedVersion` |
-| closed set | `skipReason` (below), `runtimeSource` (`delivered-artifact`, `recipe-supplied-runtime`, `cluster-capability`), `transport` (`default`, `net`, `nvls`), `fabric` (`efa`), `configuredPolicy` (every GPU allocation policy), `resolvedMode` (`device-plugin-extended-resource`, `dra-resource-claim`), `resultSchema` (the versions a reader knows, today `1` and `2`) |
+| closed set | `skipReason` (below), `runtimeSource` (`delivered-artifact`, `recipe-supplied-runtime`, `cluster-capability`), `transport` (`default`, `net`, `nvls`), `fabric` (`efa`), `configuredPolicy` (every GPU allocation policy), `resolvedMode` (`device-plugin-extended-resource`, `dra-resource-claim`), `failReason` (`deadline-exceeded`), `resultSchema` (the versions a reader knows, today `1` and `2`) |
 
 Codes are closed sets rather than a shape regex, because a kebab-case regex
 would still pass an identifier like `customer-prod-cluster`. The `skipReason`
@@ -1201,6 +1201,9 @@ codes are:
 
 `named-in-skip-checks` is the one code minted by a *caller* (`--skip-check`)
 rather than a check.
+
+The orchestrator records its own `skipReason` codes, and `failReason`; see
+[Orchestrator reason codes](#orchestrator-reason-codes).
 
 A new key (with its value validator) or `skipReason` code goes into the
 allowlist, with a `redact.PolicyVersion` bump, in the same change that emits
@@ -1223,6 +1226,7 @@ page are the contract.
 | `secondary-network-attachment` | `nodesValidated`, `nodesTotal`, `nodesFailed`, `nodesSkipped`, counting networks |
 | `cluster-autoscaling`, on every passing path | `observationOnly` |
 | any check, on an in-pod skip | `skipReason` |
+| any check, recorded by the orchestrator | `skipReason`, `failReason` |
 | any check, on every result whose stamp write succeeded, whose logs the orchestrator read, and whose log the kubelet did not rotate past the stamp | `resultSchema`, stamped by the runner before the check starts |
 
 - NCCL publishes `transport`, `workerNodes`, and `gpusInvolved` before the
@@ -2109,7 +2113,7 @@ re-derives that file also moves the pins. `nccl-cre-all-reduce-bw` is qualified 
 cluster's TCPXO plugin release, and `TestCREQualifiedImagesMatchWorkloadClosure` requires it to stay
 unpinned. `cre-training-goodput` is qualified on `eks` x `h100`, `eks` x `gb300`, `gke` x `h100` and `aks` x `h100` with
 `training/nemotron5-8b`; the `eks` entries pin `pytorch:25.08-py3` by digest from their closures, and the `gke`
-entry stays unpinned because no committed closure covers `gcp`. The `aks` entries pin
+entry stays unpinned for the same reason as its NCCL entry. The `aks` entries pin
 `pytorch:26.01-py3` (NCCL) and `pytorch:25.08-py3` (goodput) from
 `recipes/components/nvcre/workload-images-azure.yaml`, and set `NicResource` so
 the Certification carries `spec.nicResourceName: rdma/hca_shared_devices_a`;
@@ -2130,6 +2134,47 @@ budgets that whole serial path — Certification wait, measurement finalize, the
 teardown — because the Job's `activeDeadlineSeconds` is the catalog timeout plus
 only `ValidatorJobDeadlineHeadroom`, and a pod killed partway through teardown
 leaves the `TrainJob`s holding GPUs with nothing reporting it.
+
+`make nvcre-closure` writes four closures: `workload-images.yaml` (`aws` x
+`h100`), `workload-images-gb300.yaml`, `workload-images-azure.yaml` and
+`workload-images-gcp.yaml`. The gcp one records the images CRE renders for the
+TCPXO plugin release the `gke-nccl-tcpxo` installer pins (v1.0.15); the tool
+takes those images from that release's entry in upstream `pkg/catalog/tcpxo.go`
+at the same commit as the catalog. Like every closure it is a union, so it also
+keeps the images the entries' base blocks name before the gcp override replaces
+them. It takes the auth-gated `tcpxo-daemon` digest from AICR's own runtime
+manifest rather than a registry lookup; no qualification entry pins from it.
+
+The catalog scanner reads only the image forms the catalog uses today: a lone
+literal reference or a single template field, and fails on any other value
+it finds under an image key. An image written in a form it does not recognize
+as one at all could still drop out unnoticed, so the tool runs only on an
+NVCRE version listed in `supportedVersions` in
+`tools/nvcre-closure/supported.go`, at the commit recorded there. After an
+NVCRE bump, `make nvcre-closure` stops and prints the line to add. Before
+adding it, read the catalog changes since the last supported version
+(`git diff <last supported commit> <new commit> -- pkg/catalog` in a full clone
+of NVIDIA/cluster-readiness-engine, since the tool's own clone is shallow and
+temporary; the tool prints both commits), confirm every
+image in a catalog entry is in one of those two forms and that `tcpxo.go`'s
+profile for each plugin release AICR ships names the intended images, and
+update the tool if not. Also add the new version to `nvcreBaseWorkloadImages`
+in `recipes/gke_tcpxo_pairing_test.go` with the images the entries' base
+blocks name, and, if the new `tcpxo.go` changes the NCCL or training image of
+the installer's plugin release, update that release in
+`gkeTCPXOProfileWorkloadImage` there too;
+`TestGKETCPXOClosureHoldsProfileImages` holds the gcp closure to both. Then
+run `make nvcre-closure` again, which now writes the closures, and
+`make bom-docs`, and give every image the regenerated closures record a
+`closure: nvcre` leg in `.github/workflows/vuln-scan-images.yaml`, removing
+legs whose image no closure records any more. The runtime manifest the daemon
+digest comes from is held to a reviewed template shape:
+`gatedPinFiles` in `tools/nvcre-closure/tcpxo.go` and `tcpxoRuntimeShape` in
+`recipes/gke_tcpxo_pairing_test.go` list its template actions, and no text
+inside a template branch and no action may mention an image. Both checks
+guard against honest mistakes and upstream drift that reach CODEOWNERS
+review; neither tries to catch a template written to evade it, which that
+review is for.
 
 A terminal Certification does not mean its measurements are readable. CRE marks
 the Job Succeeded before the final log read, and only a measurement with
@@ -2942,6 +2987,160 @@ constraints, and the readiness pre-flight gate. The evaluation flow:
 Tolerance and range semantics (e.g. NCCL's 10% slack) live in the
 **check** that produces the measurement, not in the operator. The
 operator vocabulary stays minimal on purpose.
+
+## Result classification
+
+`pkg/validator/outcome` is the one classifier of
+[ADR-034](https://github.com/NVIDIA/aicr/blob/main/docs/design/034-validation-results-and-evidence-trust.md).
+It gives every declared check one result word, every requested phase a state,
+and the run a verdict. It reads only what minimal redaction keeps: the test
+name, its status, and the `observationOnly`, `skipReason` and `failReason`
+extras. So every consumer computes the same outcome from the same report, and
+none keeps its own copy of the rules. Classification never changes a CTRF status
+or an exit code; only [strict results](#strict-results) turns it into a failure.
+
+A list of requested phases is deduped by `validator.UniquePhases`, keeping the
+first occurrence, before it is run or classified.
+
+The classifier is called from:
+
+- `Client.CombinedReport`, which writes the `--output` report;
+- the evidence emitter, after redaction, which stamps the full run outcome on
+  each bundled `ctrf/<phase>.json` before it is digested;
+- CNCF aggregation and the corroboration dashboard, which read "observed" from
+  it;
+- the SDK facade's CNCF rendering, which refuses a report with a `withheld`
+  check.
+
+The outcome is the `ctrf.Outcome` type at
+`results.environment.extra.outcome`. `outcome.ResultVocabulary` (`1`) versions
+the observation-only list and the mapping from reason codes to result words;
+changing either bumps it.
+
+### Result words
+
+| Result | CTRF result it comes from |
+|--------|---------------------------|
+| `demonstrated` | `passed` |
+| `observed` | `passed` with `observationOnly: "true"`, or any pass of a listed observation-only check (today `cluster-autoscaling`) |
+| `failed` | `failed` |
+| `indeterminate` | `other`, `pending` or an unknown status; `failed` with `failReason: deadline-exceeded`; `skipped` with `crashed` |
+| `withheld` | `skipped` with `named-in-skip-checks` |
+| `not-run` | `skipped` with `fail-fast`, `canceled`, `timed-out` or `no-cluster`; or the phase has no report |
+| `not-applicable` | `skipped` with `not-applicable` |
+| `unsupported` | `skipped` with `unsupported` |
+| `skipped` | `skipped` with any other code, including `unattributed`, or none |
+| `missing` | a declared check with no result in its phase's report |
+| `unexpected` | a result for a check the phase does not declare |
+
+A check entry carries the `reason` code that decided its word, when there is
+one. A check with more than one result keeps the first word in this order:
+`failed`; `indeterminate`; `unsupported`, `withheld` or `not-run`; `observed`;
+`demonstrated`; `skipped` or `not-applicable`. So one observation keeps a
+check from being `demonstrated`.
+
+A phase takes the first state that applies, and the verdict is the first of
+these among the requested phases:
+
+| State | Applies when |
+|-------|--------------|
+| `failed` | a check is `failed` |
+| `indeterminate` | a check is `indeterminate` or `missing`, or the phase was interrupted |
+| `incomplete` | a check is `unsupported`, `withheld` or `not-run` |
+| `demonstrated` | a check is `demonstrated` |
+| `observed` | a check is `observed` |
+| `skipped` | none of the above, including a phase that declares no checks |
+
+The synthetic `validation-interrupted` entry is not a check. It sets the
+phase's `interrupted` field. The orchestrator records it only when no check
+result already blocks the interrupted phase, so an interrupted phase can read
+`indeterminate` without the field.
+
+### Strict results
+
+`outcome.StrictFindings` is the one copy of the ADR-034 strict rule. It reads
+only the `ctrf.Outcome`, never test statuses or the recipe, and returns a
+finding for each requested phase that fails, or one `run` finding when no phase
+was requested. A phase passes when it is
+`demonstrated`, `observed`, or `skipped` with no check that applies (a result
+other than `unexpected` or `not-applicable`), and has no `unexpected` check.
+Every other state fails, including an empty or unknown one. A nil outcome
+returns `ok == false`, which callers must not read as a pass.
+
+The evidence verifier calls it on the outcome it recomputes, for
+`aicr evidence verify --strict-results`.
+
+`aicr.StrictResultsError` wraps it for the SDK. The CLI calls that function for
+both the `--strict-results` exit and the notice printed when the mode is unset,
+so the three cannot disagree. See
+[Exit modes](../user/validation.md#exit-modes) for the user-facing behavior.
+
+### Orchestrator reason codes
+
+The orchestrator records why a check has no verdict of its own as a code, never
+as free text. The codes are constants in `pkg/validator/ctrf/extra_keys.go`.
+
+| Key and code | Recorded when |
+|--------------|---------------|
+| `skipReason: named-in-skip-checks` | The caller withheld the check with `--skip-check`. It keeps this code under `--fail-fast` and `--no-cluster`. |
+| `skipReason: fail-fast` | An earlier phase failed under `--fail-fast`. |
+| `skipReason: canceled` | The run was canceled before the check started, in the phase it was interrupted in; checks in phases never reached are `not-run` with no `reason`. |
+| `skipReason: timed-out` | The run's deadline passed before the check started, in the phase it was interrupted in; checks in phases never reached are `not-run` with no `reason`. |
+| `skipReason: no-cluster` | The run used `--no-cluster`. |
+| `skipReason: crashed` | Exit `2` with an empty termination message, from a result carrying the trusted `resultSchema` stamp and the Job's nonce. `validators.Run` writes a message on every deliberate skip, so this is a crash. |
+| `skipReason: unattributed` | Exit `2` with an empty termination message and no such stamp: a crash and a skip look the same. |
+| `failReason: deadline-exceeded` | The check's Job outlived its deadline. The status stays `failed`. |
+
+`crashed` and `unattributed` replace any `skipReason` the check printed, and
+leave the status `skipped`. `not-applicable` and `unsupported` are defined and
+publishable, but nothing records them yet.
+
+A phase the run never started under `--fail-fast` or `--no-cluster` lists only
+the checks the recipe declares for it.
+
+## Validation baseline
+
+The validation baseline pins what today's code reports for a fixed set of runs, so that every change to validation results or evidence shows up as a reviewed diff in committed golden files. It is step 2 of the [ADR-034](https://github.com/NVIDIA/aicr/blob/main/docs/design/034-validation-results-and-evidence-trust.md) adoption plan ([#3923](https://github.com/NVIDIA/aicr/issues/3923)). Nothing in it touches a cluster, the network or a GPU, and `make test` runs all of it.
+
+**What is pinned, and where.**
+
+| Golden | Location | Built from |
+|---|---|---|
+| Every stock leaf recipe's declared checks per phase | `pkg/validator/v1/testdata/baseline/declared-checks.yaml` | The embedded catalog, resolved live |
+| Phase results: per-check CTRF results, extras, skip codes, phase status, and the run's error | `pkg/validator/testdata/baseline/<scenario>/phases.json` | The scenario, run through the real orchestration against a fake cluster |
+| Exit code, and the combined report `--output` writes | `pkg/cli/testdata/baseline/<scenario>/{exit,report}.json` | `phases.json` |
+| The default (minimal) evidence predicate and the redacted reports the bundle carries | `pkg/evidence/attestation/testdata/baseline/<scenario>/` | `phases.json` |
+| `aicr evidence verify` output for that unsigned bundle | `pkg/evidence/verifier/testdata/baseline/<scenario>/verify.json` | `phases.json` |
+| CNCF requirement outcomes for the run's combined report, on the checklist the snapshot's Kubernetes minor selects | `pkg/evidence/cncf/testdata/baseline/<scenario>/requirements.json` | `phases.json` |
+
+The scenarios, defined in `pkg/validator/testdata/baseline/scenarios.yaml`, run on one representative recipe, `h100-eks-ubuntu-training-kubeflow`. Its resolved form is frozen in `pkg/validator/testdata/baseline/recipe.yaml`, because the live recipe changes with every chart bump. A test fails if the frozen copy's declared checks drift from the live leaf's. Stage 1 also writes `snapshot.yaml` beside it, the snapshot the runs were checked against, which the evidence goldens build from. The shared helpers (loading a scenario, comparing a golden, normalizing a report) live in `pkg/validator/baselinetest`. Each scenario's fake validator checks print what an image built on `validators.Run` prints: the result stamp with the Job's nonce, and a termination message on a deliberate skip. The scenarios are:
+
+- `all-pass`, `check-fails` and `fail-fast`: the normal paths, and a deployment failure with and without fail-fast.
+- `self-skip-reason`: a check that skips itself with a reason code.
+- `all-skipped-live-phase`: every performance check skips itself ([#4621](https://github.com/NVIDIA/aicr/issues/4621)).
+- `goroutine-panic-stamped` and `exit-2-unstamped`: exit 2 after the stamp with no termination message, and exit 2 with no stamp ([#4622](https://github.com/NVIDIA/aicr/issues/4622)).
+- `recovered-panic`: a check panics and `validators.Run` exits 4.
+- `timeout`: a check outlives its Job deadline, and the Job fails with `DeadlineExceeded` after its pod is gone. The SIGTERM variant, where the check reports exit 3 before its pod goes, and the orchestrator's own wait expiring are not pinned.
+- `no-cluster` and `skip-check`: `--no-cluster` ([#4623](https://github.com/NVIDIA/aicr/issues/4623)) and a check withheld with `--skip-check`.
+- `observation-only`: an observation-only check passes without its `observationOnly` marker.
+- `interrupted`: the run is canceled once a conformance check's Job is created, before its pod starts.
+
+**Tokens.** Values that move between runs or with the frozen recipe's canonical form are replaced: report timestamps by `2026-01-01T00:00:00Z` and durations by 0, and the catalog digest, the recipe and manifest digests, the bundle's temporary directory and the attestation time by `<catalog-digest>`, `<recipe-digest>`, `<manifest-digest>`, `<bundle>` and `<attested-at>`. CTRF and BOM digests are kept: their inputs are fixed.
+
+**Regenerating.** A golden that differs fails its test. When the change is intended, regenerate in this order, read the diff, and add a line under [Deltas](#deltas):
+
+```shell
+AICR_UPDATE_GOLDEN=1 go test -count=1 ./pkg/validator/ ./pkg/validator/v1/ -run Baseline
+AICR_UPDATE_GOLDEN=1 go test -count=1 ./pkg/cli/ ./pkg/evidence/... -run Baseline
+```
+
+Downstream goldens are built from the committed `phases.json`, so the first command must run before the second. To refresh the frozen recipe after its declared checks change, run `AICR_REFREEZE_BASELINE_RECIPE=1 go test -count=1 ./pkg/validator/v1/ -run TestBaselineFrozenRecipeMatchesLiveLeaf`, then regenerate.
+
+### Deltas
+
+Each pull request that changes a baseline golden on purpose adds one line here: the pull request, the scenarios it changes, and why.
+
+- #4694, ADR-034 step 3: reason codes and the outcome field. `fail-fast` and `no-cluster` list only declared checks, with those codes; `goroutine-panic-stamped` records `crashed` (outcome `indeterminate`), `exit-2-unstamped` `unattributed` (`skipped`), `interrupted` `canceled`, and `timeout` `failReason: deadline-exceeded` (`indeterminate`); `all-skipped-live-phase` performance reads `skipped`. Every `report.json` and bundled CTRF report carries the outcome, predicates record redaction `v18` with new CTRF digests, and CNCF requirement reasons change with the codes. No exit code changes.
 
 ## Testing checklist
 

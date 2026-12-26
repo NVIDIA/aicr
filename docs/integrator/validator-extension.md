@@ -40,6 +40,17 @@ incomplete. Validators built on `validators.Run` do this automatically, and exit
 `4` when the check function panics. A Go program that panics without recovering
 exits `2`, which reads as a skip.
 
+Write a reason to `/dev/termination-log` whenever you exit `2`. An exit `2`
+with an empty termination message is not treated as a deliberate skip. The
+CTRF status stays `skipped`, but the orchestrator sets `extra.skipReason`,
+replacing any value the check printed:
+
+- `crashed`, when the result carries the `validators.Run` stamp with the Job's
+  nonce. The [run outcome](../user/cli-reference.md#run-outcome) reports the
+  check as `indeterminate`.
+- `unattributed` otherwise, including for any validator not built on
+  `validators.Run`. The outcome reports the check as `skipped`.
+
 The container receives:
 
 - Snapshot at `/data/snapshot/snapshot.yaml`

@@ -80,6 +80,7 @@ const (
 	flagVerifyKey          = "key"
 	flagTrustRoot          = "trust-root"
 	flagInsecureIgnoreTLog = "insecure-ignore-tlog"
+	flagEvidencePolicy     = "policy"
 	flagInsecureTLS        = "insecure-tls"
 	flagPlainHTTP          = "plain-http"
 	flagPush               = "push"

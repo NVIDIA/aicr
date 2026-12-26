@@ -907,10 +907,10 @@ func (c *Client) criteriaRegistry(
 // manifests with no error.
 //
 // A nil owner means the RecipeResult did not come from a Client (e.g.,
-// WrapResolved or a struct literal). The bundle, validate, preflight, and
-// evidence methods reject such a result, so the check rejects nil owner as
-// well; MirrorInventory does not call this and accepts an unowned result
-// by design.
+// WrapResolved or a struct literal). The bundle, validate, preflight,
+// CombinedReport and evidence methods reject such a result, so the check
+// rejects nil owner as well; MirrorInventory does not call this and accepts an
+// unowned result by design.
 //
 // The error embeds %p of both pointers; in controller logs that lets an
 // operator distinguish "wrong Client" from "no Client at all" without
@@ -3055,14 +3055,19 @@ func (c *Client) ValidateState(
 	// typo like aicr.Phase("deploymnt") would otherwise reach ValidatePhases
 	// and surface as an empty/skipped result instead of an error. Fail
 	// closed with ErrCodeInvalidRequest.
-	if len(cfg.phases) > 0 {
+	internalPhases := make([]validator.Phase, len(cfg.phases))
+	for i, p := range cfg.phases {
+		internalPhases[i] = validator.Phase(p)
+	}
+	internalPhases = validator.UniquePhases(internalPhases)
+	if len(internalPhases) > 0 {
 		valid := make([]string, 0, len(validator.PhaseNames))
 		for _, name := range validator.PhaseNames {
 			if name != validator.PhaseAll {
 				valid = append(valid, name)
 			}
 		}
-		for _, p := range cfg.phases {
+		for _, p := range internalPhases {
 			if _, ok := validator.ParsePhase(string(p)); !ok {
 				return nil, errors.New(errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("invalid validation phase %q (valid: %s)",
@@ -3096,10 +3101,6 @@ func (c *Client) ValidateState(
 	// whole-GPU allocation policy from the recipe's hydrated values (#1327)
 	// — an invalid allocation configuration fails closed here, before any
 	// validator Job is deployed.
-	internalPhases := make([]validator.Phase, len(cfg.phases))
-	for i, p := range cfg.phases {
-		internalPhases[i] = validator.Phase(p)
-	}
 	validationInput, err := validatorv1.ToValidationInputWithContext(ctx, recipe.internal)
 	if err != nil {
 		return nil, err

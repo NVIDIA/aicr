@@ -157,6 +157,31 @@ expect "slack nothing scanned" "• Critical: 0
 • Incomplete: 1" \
   "$(echo "no image was scanned" | "${SUMMARY}" "${WORK_DIR}/empty")"
 
+# A leg on an auth-gated registry is listed as not scanned, neither clean nor
+# incomplete; any other "not scanned" wording is an unreadable line.
+dir="${WORK_DIR}/gated"
+result "${dir}" aicr 0 0 0
+echo "daemon: not scanned (auth-gated)" > "${dir}/daemon.txt"
+echo "other: not scanned (no reason)" > "${dir}/other.txt"
+expect "slack not scanned" "• Critical: 0
+• High: 0
+• Images: 0 with findings, 1 clean
+• VEX-suppressed: 0
+• Incomplete: 1
+• Not scanned: 1" "$("${SUMMARY}" "${dir}" </dev/null)"
+expect "markdown not scanned" "| Image | Critical | High | Medium | Low | Negligible | VEX-suppressed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| aicr | 0 | 0 | 2 | 0 | 1 | 0 |
+| **Total** | **0** | **0** | **2** | **0** | **1** | **0** |
+
+### Incomplete scans
+
+- other: unreadable result line
+
+### Not scanned
+
+- daemon: auth-gated registry" "$("${SUMMARY}" --markdown "${dir}" </dev/null)"
+
 # A missing directory or an unknown flag is a usage error.
 for args in "" "--markdown" "--bogus ${WORK_DIR}/empty" "${WORK_DIR}/empty extra"; do
   # shellcheck disable=SC2086 # word splitting builds the argument list

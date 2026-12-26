@@ -3,8 +3,42 @@
   "@id": "https://github.com/NVIDIA/aicr/.openvex.json",
   "author": "AICR maintainers",
   "role": "document creator",
-  "timestamp": "2026-11-24T19:23:16Z",
-  "version": 26,
+  "timestamp": "2026-12-24T12:21:29Z",
+  "version": 27,
   "tooling": "manual curation (.agents/skills/aicr-managing-openvex)",
-  "statements": []
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "GHSA-p9cj-vqc4-6qf6",
+        "description": "Hugging Face Transformers `serve` command: the /load_model and /v1/audio/transcriptions handlers do not enforce the --force-model pin, so an unauthenticated client of a running `transformers serve` can load arbitrary local directories or Hub repositories, exhausting host or GPU memory and, with trust_remote_code, running repository code (CVE-2026-145808, High). Fixed in transformers 5.25.0, which requires huggingface-hub>=2.4.0; aiperf 0.15.0, the newest release, pins huggingface-hub<2.0, so pip resolves transformers 5.24.1."
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/aicr-aiperf-bench",
+          "identifiers": {
+            "purl": "pkg:oci/aicr-aiperf-bench"
+          },
+          "subcomponents": [
+            {
+              "@id": "pkg:pypi/transformers@5.24.1"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/aiperf-bench",
+          "identifiers": {
+            "purl": "pkg:oci/aiperf-bench"
+          },
+          "subcomponents": [
+            {
+              "@id": "pkg:pypi/transformers@5.24.1"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The vulnerable handlers (POST /load_model and POST /v1/audio/transcriptions in transformers/cli/serving/server.py) exist only in the FastAPI app that the `transformers serve` CLI command (class Serve in transformers/cli/serve.py) builds and binds with uvicorn. That command cannot start in this image: Serve.__init__ raises ImportError unless transformers.utils.import_utils.is_serve_available() is true, which requires the openai package, and /opt/venv has no openai package (and no torch, which loading any model needs) on linux/amd64 or linux/arm64. Nothing in the image invokes it either: `grep -rn -E 'transformers\\.cli|transformers serve|transformers\\[serving\\]'` over the aiperf 0.15.0 package (1057 Python files) returns zero hits. aiperf imports transformers only for AutoTokenizer, AutoConfig, DeepseekV3Config, CONFIG_MAPPING, BatchEncoding and __version__ (common/tokenizer.py, common/tokenizer_display.py, api/api_service.py) to tokenize prompts client-side; the `from transformers import` line in dataset/generator/coding_content.py is text inside a synthetic-prompt template, not executed. AICR runs the image only from buildAIPerfJob in validators/performance/inference_perf_constraint.go, whose Command runs aiperf_entrypoint.py, which execs `aiperf profile --model <text-LLM> --url <endpoint> --endpoint-type chat ...` with no shell; the `transformers` console script is never run and no transformers server listens in the pod."
+    }
+  ]
 }

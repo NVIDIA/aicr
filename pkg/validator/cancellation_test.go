@@ -539,7 +539,7 @@ func TestRunPhasesPreservesInterruptedPhase(t *testing.T) {
 			return partial, errors.WrapCtxErr(context.Canceled, errors.ErrCodeTimeout, "interrupted")
 		}
 		return &PhaseResult{Phase: p, Status: ctrf.StatusPassed}, nil
-	}, nil, PhaseOrder)
+	}, nil, PhaseOrder, nil)
 	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 	if calls != 2 || len(results) != 2 || results[1] != partial {
 		t.Fatalf("calls=%d results=%v", calls, results)
@@ -567,7 +567,7 @@ func TestRunPhasesCanceledBetweenPhases(t *testing.T) {
 					return &PhaseResult{Phase: p, Status: ctrf.StatusPassed}, nil
 				}
 				return &PhaseResult{Phase: p, Status: ctrf.StatusOther}, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "interrupted")
-			}, nil, PhaseOrder)
+			}, nil, PhaseOrder, nil)
 			errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 			if len(ran) != 2 || len(results) != 2 || results[1].Phase != PhaseOrder[1] {
 				t.Fatalf("ran=%v results=%v", ran, results)

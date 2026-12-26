@@ -79,7 +79,7 @@ entirely (nil) inherits the compiled-in defaults (`tolerations` defaults to
 *tolerate all taints*), while an explicit empty value (`{}` / `[]`) clears the
 default. Several booleans are tri-state for the same reason: absent means
 "inherit the CLI default", an explicit `false` is an opt-out
-(`spec.validate.execution.failOnError`, `failFast`,
+(`spec.validate.execution.failOnError`, `strictResults`, `failFast`,
 `spec.snapshot.execution.privileged`, `spec.recipe.criteriaStrict`,
 `spec.validate.evidence.*`). `spec.recipe.requireEvidence` is tri-state too,
 but an explicit `false` does not turn off `AICR_REQUIRE_EVIDENCE` when that
@@ -227,6 +227,7 @@ spec:
       phases: [deployment, conformance, performance]
       skipChecks: []                 # checks this run cannot satisfy; empty = run them all
       failOnError: true              # tri-state; absent = CLI default (true)
+      strictResults: false           # tri-state; absent = CLI default (false)
       failFast: false
       noCluster: false
       noCleanup: false
@@ -357,6 +358,7 @@ Inputs to `aicr validate`.
 | `execution.phases` | []string | e.g. `[deployment, conformance, performance]` |
 | `execution.skipChecks` | []string | Checks to withhold from every phase that runs, one level below `phases`. For a caller that cannot satisfy a check the recipe declares, e.g. a lane deploying a subset of the recipe. Each named check is **reported as skipped**, not dropped, so the CTRF report and the recipe-evidence bundle still account for it. Rejected before any validation resource is created when a name matches no check, when the list would leave a requested phase with nothing to run, or when it is set alongside `evidence.cncf.dir` (a withheld check leaves its requirement `NOT TESTED`, so the run is narrower than the recipe and cannot evidence it). A `cm://` recipe is read from the cluster first, so that form contacts the API server before the list is judged. Mirrors `--skip-check` |
 | `execution.failOnError` | bool (tri-state) | Absent = CLI default (`true`); explicit `false` opts out |
+| `execution.strictResults` | bool (tri-state) | Absent = CLI default (`false`); explicit `false` also silences the strict-results notice. `true` is rejected with `noCluster: true` or `failOnError: false`. Mirrors `--strict-results`, see [Strict results](cli-reference.md#strict-results) |
 | `execution.failFast` | bool (tri-state) | Stop after the first failed phase |
 | `execution.noCluster` | bool | Test mode: no cluster access, constraints evaluated inline |
 | `execution.noCleanup` | bool | Keep validation Jobs after completion, and the workload namespaces a check leaves behind when the run gives up waiting on it or its pod is killed |

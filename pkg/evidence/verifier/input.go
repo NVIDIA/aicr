@@ -21,8 +21,8 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
-	"aicr.run/pkg/evidence/internal/boundedio"
 	"aicr.run/pkg/fileformat"
+	"aicr.run/pkg/internal/boundedio"
 )
 
 // DetectInputForm classifies a user-supplied input string into one of

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 
 	bundleattest "aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/defaults"
@@ -29,6 +30,8 @@ import (
 	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/catalog"
 	"aicr.run/pkg/validator/ctrf"
+	"aicr.run/pkg/validator/outcome"
+	validatorv1 "aicr.run/pkg/validator/v1"
 )
 
 // OIDCResolveOptions selects how a pushed evidence bundle is signed: with the
@@ -74,6 +77,34 @@ type EvidenceOptions struct {
 	// payloads instead of the redacted defaults).
 	Full bool
 
+	// Phases are the phases the run requested, in order, for the outcome each
+	// bundled report carries; it is a pointer so EvidenceOptions stays
+	// comparable. Nil or empty means the phases that have a report, in
+	// PhaseOrder, so a caller that validated only some phases does not sign a
+	// bundle reporting the rest as not-run. A list that names a phase outside
+	// deployment, conformance and performance, or leaves out a phase with a
+	// report, is rejected with ErrCodeInvalidRequest, and so is a requested
+	// phase with no report: a run that did not finish is not evidence. A
+	// repeated phase counts once, at its first occurrence.
+	Phases *[]Phase
+
+	// FailFast records in the predicate whether the run stopped at the first
+	// failed phase. Nil omits it.
+	FailFast *bool
+
+	// FailOnError records in the predicate whether failed checks failed the
+	// run. Nil omits it.
+	FailOnError *bool
+
+	// StrictResults records in the predicate whether the run applied strict
+	// results. Nil omits it.
+	StrictResults *bool
+
+	// ChecklistVersion records in the predicate the CNCF AI Conformance
+	// checklist version ("v1.36") the run rendered a submission for. Empty
+	// omits it.
+	ChecklistVersion string
+
 	// AllowMutableValidatorTags permits emission when a validator image
 	// lacks a recorded digest or platform and has a moving tag (`:edge`,
 	// `:latest`, anything not a release, `:sha-<commit>` or `:uat-<run_id>`
@@ -111,6 +142,68 @@ func (c *Client) MergeReports(results []*PhaseResult) *ctrf.Report {
 		version = c.version
 	}
 	return ctrf.MergeReports("aicr", version, reports)
+}
+
+// CombinedReport is MergeReports with the run's classified outcome (ADR-034)
+// set at results.environment.extra.outcome. phases are the phases the run
+// requested, in order; empty means validator.PhaseOrder, and a repeated phase
+// counts once, at its first occurrence. A requested phase with no report in
+// results never started. It returns ErrCodeInvalidRequest when rec is nil,
+// unresolved or not produced by this Client, or when phases names an unknown
+// phase or leaves out a phase with a report in results.
+// It leaves the reports in results unmodified.
+func (c *Client) CombinedReport(rec *RecipeResult, phases []Phase, results []*PhaseResult) (*ctrf.Report, error) {
+	if rec == nil || rec.internal == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			"nil or unresolved RecipeResult — call Client.ResolveRecipe to obtain one")
+	}
+	if err := c.assertOwns(rec); err != nil {
+		return nil, err
+	}
+	if len(phases) == 0 {
+		phases = nil // never append into the caller's backing array
+		for _, p := range validator.PhaseOrder {
+			phases = append(phases, fromInternalPhase(p))
+		}
+	}
+	if err := checkRequestedPhases(phases, results); err != nil {
+		return nil, err
+	}
+
+	requested := make([]validatorv1.Phase, len(phases))
+	for i, p := range phases {
+		requested[i] = validatorv1.Phase(p)
+	}
+	requested = validator.UniquePhases(requested)
+	reports := make(map[validatorv1.Phase]*ctrf.Report, len(results))
+	for _, pr := range results {
+		if pr != nil && pr.Report != nil {
+			reports[validatorv1.Phase(pr.Phase)] = pr.Report
+		}
+	}
+
+	// MergeReports can return a phase's own report, or share its environment.
+	return ctrf.WithOutcome(c.MergeReports(results),
+		validatorv1.ClassifyRun(validatorv1.ToValidationInput(rec.Resolved()), requested, reports)), nil
+}
+
+// checkRequestedPhases rejects a requested phase list naming a phase that is
+// not a validation phase, or leaving out a phase with a report in results: the
+// outcome would cover other phases than the report.
+func checkRequestedPhases(phases []Phase, results []*PhaseResult) error {
+	for _, p := range phases {
+		if _, ok := validator.ParsePhase(string(p)); !ok {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("requested phase %q is not a validation phase", p))
+		}
+	}
+	for _, pr := range results {
+		if pr != nil && pr.Report != nil && !slices.Contains(phases, pr.Phase) {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("phase %q has a report but is not a requested phase", pr.Phase))
+		}
+	}
+	return nil
 }
 
 // EvidenceEmission reports what Client.EmitRecipeEvidenceWithResult pushed.
@@ -202,6 +295,13 @@ func (c *Client) EmitRecipeEvidenceWithResult(
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to load validator catalog for evidence")
 	}
 
+	var phases []validator.Phase
+	if opts.Phases != nil {
+		for _, p := range *opts.Phases {
+			phases = append(phases, validator.Phase(p))
+		}
+	}
+
 	res, err := evattest.Emit(ctx, evattest.EmitOptions{
 		OutDir:      opts.OutDir,
 		BOMPath:     opts.BOMPath,
@@ -214,8 +314,16 @@ func (c *Client) EmitRecipeEvidenceWithResult(
 
 		AllowMutableValidatorTags: opts.AllowMutableValidatorTags,
 
+		Run: evattest.RunSettings{
+			FailFast:         opts.FailFast,
+			FailOnError:      opts.FailOnError,
+			StrictResults:    opts.StrictResults,
+			ChecklistVersion: opts.ChecklistVersion,
+		},
+
 		Snapshot:     toInternalSnapshot(snap),
 		PhaseResults: toInternalPhaseResults(results),
+		Phases:       phases,
 		Catalog:      cat,
 		AICRVersion:  clientVersion,
 		AICRCommit:   opts.Commit,
@@ -511,7 +619,7 @@ func rejectWithheldChecks(report *ctrf.Report) error {
 		return nil
 	}
 	for _, t := range report.Results.Tests {
-		if t.Status == ctrf.StatusSkipped && t.Extra["skipReason"] == validator.SkipCheckReasonCode {
+		if r, _ := outcome.ClassifyTest(t); r == outcome.Withheld {
 			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 				"check %q was withheld by WithValidationSkipChecks: a run with withheld checks is narrower than "+
 					"the recipe by construction, so its CNCF evidence cannot stand for the recipe", t.Name))

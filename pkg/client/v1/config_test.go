@@ -20,6 +20,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -2029,6 +2030,37 @@ func TestConfig_ValidateInputOptions_FoldsValues(t *testing.T) {
 	}
 }
 
+func TestConfig_ValidateInputOptions_StrictResults(t *testing.T) {
+	t.Parallel()
+
+	tr, fa := true, false
+	tests := []struct {
+		name string
+		line string
+		want *bool
+	}{
+		{"true", "      strictResults: true\n", &tr},
+		{"false", "      strictResults: false\n", &fa},
+		{"absent", "", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := aicr.LoadConfig(context.Background(), writeConfig(t, validateInputConfig+tt.line))
+			if err != nil {
+				t.Fatalf("LoadConfig: %v", err)
+			}
+			got, err := cfg.ValidateInputOptions()
+			if err != nil {
+				t.Fatalf("ValidateInputOptions: %v", err)
+			}
+			if !reflect.DeepEqual(got.StrictResults, tt.want) {
+				t.Errorf("StrictResults = %v, want %v", got.StrictResults, tt.want)
+			}
+		})
+	}
+}
+
 func TestConfig_ValidateInputOptions_NilConfig(t *testing.T) {
 	t.Parallel()
 
@@ -2037,7 +2069,7 @@ func TestConfig_ValidateInputOptions_NilConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ValidateInputOptions on nil Config: %v", err)
 	}
-	if got.RecipePath != "" || got.SnapshotPath != "" || got.FailOnError != nil {
+	if got.RecipePath != "" || got.SnapshotPath != "" || got.FailOnError != nil || got.StrictResults != nil {
 		t.Errorf("got %+v, want zero value", got)
 	}
 }

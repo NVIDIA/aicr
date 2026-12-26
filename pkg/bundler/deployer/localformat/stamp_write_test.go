@@ -27,6 +27,7 @@ import (
 
 	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/header"
 )
 
 // chartMetadata mirrors the subset of Helm's chart.Metadata the generated
@@ -224,6 +225,24 @@ func TestAnnotationKeysMatchTemplates(t *testing.T) {
 				t.Errorf("%s does not spell annotation key %q; template and constant have drifted\n%s",
 					path, key, content)
 			}
+		}
+	}
+}
+
+// TestLabelComponentKeyMatchesTemplate is the label counterpart of
+// TestAnnotationKeysMatchTemplates: both install.sh shapes spell the key out
+// as a literal, so a change to header.LabelComponent that misses them would
+// leave the writer and the inventory reader looking for different labels.
+func TestLabelComponentKeyMatchesTemplate(t *testing.T) {
+	for _, variant := range installScriptVariants() {
+		_, installPath := variant.write(t)
+		content, err := os.ReadFile(installPath) //nolint:gosec // test-controlled path under t.TempDir()
+		if err != nil {
+			t.Fatalf("read %s: %v", installPath, err)
+		}
+		if !strings.Contains(string(content), header.LabelComponent+"=") {
+			t.Errorf("%s does not spell label key %q; template and constant have drifted\n%s",
+				installPath, header.LabelComponent, content)
 		}
 	}
 }

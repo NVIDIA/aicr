@@ -94,11 +94,26 @@ func NewKeyVerificationIdentity(ctx context.Context, keyRef string, src TrustedR
 			fingerprint: fingerprint, src: src}, nil
 	}
 
-	pub, fp, err := loadPEMPublicKey(keyRef)
+	pub, err := loadPEMPublicKey(keyRef)
 	if err != nil {
 		return nil, err
 	}
-	return &keyVerificationIdentity{pub: pub, identity: "pem:" + fp, fingerprint: "sha256:" + fp, src: src}, nil
+	return NewPublicKeyVerificationIdentity(pub, src)
+}
+
+// NewPublicKeyVerificationIdentity returns the key-based VerificationIdentity
+// for an already parsed public key, identified as "pem:<sha256 hex>". A nil
+// src means the public-good root.
+func NewPublicKeyVerificationIdentity(pub crypto.PublicKey, src TrustedRootSource) (VerificationIdentity, error) {
+	if src == nil {
+		src = PublicGoodTrustedRoot
+	}
+	fingerprint, err := PublicKeyFingerprint(pub)
+	if err != nil {
+		return nil, err
+	}
+	return &keyVerificationIdentity{pub: pub, identity: "pem:" + strings.TrimPrefix(fingerprint, "sha256:"),
+		fingerprint: fingerprint, src: src}, nil
 }
 
 // KeyFingerprint returns the PublicKeyFingerprint of the verifying key, so a
@@ -135,17 +150,16 @@ func (k *keyVerificationIdentity) TrustedMaterial(ctx context.Context) (root.Tru
 // certificate identity, the key-based dual of WithCertificateIdentity.
 func (k *keyVerificationIdentity) PolicyOption() verify.PolicyOption { return verify.WithKey() }
 
-// loadPEMPublicKey reads a PEM-encoded public key from path and returns the
-// parsed key plus the hex SHA-256 fingerprint of its DER (PKIX) encoding. The
+// loadPEMPublicKey reads a PEM-encoded public key from path. The
 // read is bounded by defaults.MaxPublicKeyPEMBytes so an attacker-influenced
 // path (a /proc symlink, an NFS mount) cannot OOM the process the way
 // os.ReadFile would. A missing file or unparseable content is a user error
 // (a bad --key argument), classified ErrCodeInvalidRequest, mirroring how an
 // unrecognized KMS scheme is treated.
-func loadPEMPublicKey(path string) (crypto.PublicKey, string, error) {
+func loadPEMPublicKey(path string) (crypto.PublicKey, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, "", errors.Wrap(errors.ErrCodeInvalidRequest, "failed to open public key file", err)
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to open public key file", err)
 	}
 	// Read-only handle: a deferred Close without an error check is acceptable
 	// per project rules (Close errors only matter for writable handles).
@@ -154,20 +168,15 @@ func loadPEMPublicKey(path string) (crypto.PublicKey, string, error) {
 	limited := io.LimitReader(f, defaults.MaxPublicKeyPEMBytes+1)
 	data, err := io.ReadAll(limited)
 	if err != nil {
-		return nil, "", errors.Wrap(errors.ErrCodeInvalidRequest, "failed to read public key file", err)
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to read public key file", err)
 	}
 	if int64(len(data)) > defaults.MaxPublicKeyPEMBytes {
-		return nil, "", errors.New(errors.ErrCodeInvalidRequest, "public key file exceeds size limit")
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "public key file exceeds size limit")
 	}
 
 	pub, err := cryptoutils.UnmarshalPEMToPublicKey(data)
 	if err != nil {
-		return nil, "", errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse PEM public key", err)
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse PEM public key", err)
 	}
-
-	fingerprint, err := PublicKeyFingerprint(pub)
-	if err != nil {
-		return nil, "", err
-	}
-	return pub, strings.TrimPrefix(fingerprint, "sha256:"), nil
+	return pub, nil
 }

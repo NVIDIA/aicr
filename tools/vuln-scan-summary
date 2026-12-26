@@ -28,6 +28,9 @@
 #   <image>: N critical, N high, N medium, N low, N negligible (N VEX-suppressed)
 # optionally followed by
 #   HIGH+: <pkg> <primary-id>[ (<alias>,<alias>)], <pkg> <primary-id>...
+# or, for a leg on a registry the workflow cannot pull from, exactly
+#   <image>: not scanned (auth-gated)
+# which is listed as not scanned: neither clean nor incomplete.
 #
 # Usage: tools/vuln-scan-summary [--markdown] <scan-results-dir> [< incomplete-lines]
 set -euo pipefail
@@ -47,6 +50,7 @@ count() { sed -nE "s/.* ([0-9]+) $1.*/\\1/p" <<<"$2"; }
 
 rows=""
 incomplete=()
+not_scanned=()
 with_findings=0
 clean=0
 total_critical=0 total_high=0 total_medium=0 total_low=0 total_negligible=0 total_vex=0
@@ -54,6 +58,10 @@ shopt -s nullglob
 for f in "${dir}"/*.txt; do
   header="$(head -n 1 "${f}")"
   name="${header%%:*}"
+  if [[ "${header}" == "${name}: not scanned (auth-gated)" ]]; then
+    not_scanned+=("${name}: auth-gated registry")
+    continue
+  fi
   critical="$(count critical "${header}")"
   high="$(count high "${header}")"
   medium="$(count medium "${header}")"
@@ -89,6 +97,9 @@ if [[ "${markdown}" != "true" ]]; then
   if (( ${#incomplete[@]} > 0 )); then
     echo "• Incomplete: ${#incomplete[@]}"
   fi
+  if (( ${#not_scanned[@]} > 0 )); then
+    echo "• Not scanned: ${#not_scanned[@]}"
+  fi
   exit 0
 fi
 
@@ -110,6 +121,13 @@ if (( ${#incomplete[@]} > 0 )); then
   echo "### Incomplete scans"
   echo
   printf -- '- %s\n' "${incomplete[@]}"
+fi
+
+if (( ${#not_scanned[@]} > 0 )); then
+  [[ -n "${sorted}" || ${#incomplete[@]} -gt 0 ]] && echo
+  echo "### Not scanned"
+  echo
+  printf -- '- %s\n' "${not_scanned[@]}"
 fi
 
 (( with_findings > 0 )) || exit 0

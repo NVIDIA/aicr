@@ -313,6 +313,72 @@ daemon. Google also advises that workloads should not be running while the
 installer is upgraded. This is a sequence, not a statement that a mismatched
 pair is supported to run.
 
+**Bumping the pair in AICR:** NVCRE's `pkg/catalog/tcpxo.go` at the NVCRE
+version AICR pins must already map the new plugin release exactly; if it does
+not, bump NVCRE first, because the closure tool has no fallback. Then:
+
+1. Move the installer image and every daemon pin. Pin the installer and the
+   daemon each by the new tag and the digest that tag resolves to on Google's
+   registry, checked independently: the tests compare tags and check the daemon
+   digest for consistency across AICR's files, but none resolves a tag. The
+   daemon in the kubeflow-trainer `torch-distributed-tcpxo` runtime manifest
+   must stay pinned by digest (`tcpgpudmarxd-dev:<tag>@sha256:<digest>`),
+   because the closure takes the daemon's digest from it. If you change that
+   manifest's template actions, check the change cannot alter which image a
+   container runs, then update its shape in `gatedPinFiles`
+   (`tools/nvcre-closure/tcpxo.go`) and `tcpxoRuntimeShape`
+   (`recipes/gke_tcpxo_pairing_test.go`). In the same manifest, bring the
+   GPUDirect-TCPXO NCCL variables in the `env` block to the set Google's
+   release notes give for the new pair, keeping the two AICR additions
+   (`LD_LIBRARY_PATH` and `NCCL_FASTRAK_LLCM_DEVICE_DIRECTORY`) and
+   `NCCL_DEBUG=WARN` unless you revalidate them, and update every comment in
+   the manifest that names the pair. Update the release the comment on
+   `ctrfFabricEnvNames` in `pkg/evidence/redact/redact.go` names, and if a
+   variable name is added or removed, make the same change to that list. If the
+   release renames or drops `NCCL_FASTRAK_IFNAME` or `NCCL_SOCKET_IFNAME`, also
+   update `checkShippedWorkerBaseline` in
+   `validators/performance/nccl_derived_runtime.go`, which rejects a runtime
+   without them, and its tests, `TestCTRFBoundsRuntimeProvenance` in
+   `pkg/evidence/redact/redact_test.go`,
+   `TestTCPXORuntimeRendersRecordedMapping` in
+   `recipes/gke_tcpxo_pairing_test.go`, and the redaction example in
+   `docs/contributor/validator.md` that names `NCCL_FASTRAK_IFNAME`.
+2. In `recipes/gke_tcpxo_pairing_test.go`, add the new pair to
+   `gkeTCXOPluginToDaemonPair` and the release's NCCL and training images to
+   `gkeTCPXOProfileWorkloadImage`, and update the daemon tag
+   `TestTCPXORuntimeRendersRecordedMapping` expects. Update the real-manifest
+   rows of `TestPinnedTCPXOPlugin` and `TestGatedPins` in
+   `tools/nvcre-closure/tcpxo_test.go`, and move the plugin and daemon in
+   `demos/workloads/training/gke-nccl-test-tcpxo.yaml`.
+3. Run `make nvcre-closure`, `make bom-docs` and `make update-goldens` (the
+   stock-render golden records both manifests' digests); review the golden's
+   diff before committing it.
+4. In `.github/workflows/vuln-scan-images.yaml`, give every image the
+   regenerated `workload-images-gcp.yaml` records a `closure: nvcre` leg and
+   remove legs whose image no closure records any more. Keep
+   `auth_gated: true`, and no `large`, on the `tcpxo-daemon` leg: the workflow has no
+   credentials for Google's registry, so that leg is reported as not scanned
+   instead of failing the weekly run.
+5. Update every mention of the pair on this page (the NRI Pod example, the
+   demo sentence, the pair table above and the benchmark note) and the docs
+   that name the release the gcp closure covers: `docs/user/air-gap-mirror.md`,
+   `docs/user/validation.md`, `docs/user/component-catalog.md` and
+   `docs/contributor/validator.md`.
+6. Commit the regenerated `recipes/components/nvcre/workload-images-gcp.yaml`
+   and `docs/user/container-images.md` with the rest.
+
+`make test` catches a missed installer or daemon tag in step 1, and a missed
+step 2, 3 (the closure) or 4, but not whether the installer and daemon digests
+belong to the new tags, the NCCL `env` block or `ctrfFabricEnvNames` in step 1,
+or step 5:
+`TestGKETCPXODaemonPluginPairing`, `TestGKETCPXOClosureMatchesInstaller` and
+`TestGKETCPXOClosureHoldsProfileImages` compare the closure with the pins and
+tables, the `tcpxo_test.go` rows read the real manifests, and
+`TestWeeklyScanCoversWorkloadClosures` compares the scan legs with every
+closure. Nothing at PR time checks that `make bom-docs` ran, that the two
+digests, the `env` block and `ctrfFabricEnvNames` match the new release, or
+that the docs in step 5 moved.
+
 [tcpxo-releases]: https://github.com/GoogleCloudPlatform/container-engine-accelerators/blob/master/gpudirect-tcpxo/README.md
 
 ## Running the NCCL Benchmark

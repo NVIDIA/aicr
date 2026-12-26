@@ -68,9 +68,9 @@ func TestWritePhasesRendersOther(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var b strings.Builder
-			writePhases(&b, &attestation.Predicate{Phases: map[attestation.Phase]attestation.PhaseSummary{
+			writePhases(&b, &VerifyResult{Predicate: &attestation.Predicate{Phases: map[attestation.Phase]attestation.PhaseSummary{
 				attestation.PhasePerformance: tt.summary,
-			}})
+			}}})
 			if !strings.Contains(b.String(), tt.want) {
 				t.Errorf("rendered:\n%s\nwant line %q", b.String(), tt.want)
 			}
@@ -136,6 +136,11 @@ func TestVerify_PredicateWithoutOtherStillVerifies(t *testing.T) {
 		t.Fatalf("schemaVersion = %v, want %s", got, attestation.PredicateSchemaVersion)
 	}
 	stmt.Predicate["schemaVersion"] = "1.0.0"
+	delete(stmt.Predicate, "resultVocabulary")
+	delete(stmt.Predicate, "run")
+	delete(phase, "state")
+	delete(phase, "expected")
+	delete(phase, "results")
 	legacy, err := json.Marshal(stmt)
 	if err != nil {
 		t.Fatal(err)
@@ -150,5 +155,31 @@ func TestVerify_PredicateWithoutOtherStillVerifies(t *testing.T) {
 	}
 	if res.Exit != ExitValidPassed || res.Predicate == nil || res.Predicate.SchemaVersion != "1.0.0" {
 		t.Errorf("exit=%d predicate=%+v, want a passing 1.0.0 predicate", res.Exit, res.Predicate)
+	}
+}
+
+func TestVerifyResultHasPhaseFailures(t *testing.T) {
+	result := func(s attestation.PhaseSummary) *VerifyResult {
+		return &VerifyResult{Predicate: &attestation.Predicate{
+			Phases: map[attestation.Phase]attestation.PhaseSummary{attestation.PhaseDeployment: s},
+		}}
+	}
+	tests := []struct {
+		name   string
+		result *VerifyResult
+		want   bool
+	}{
+		{"nil result", nil, false},
+		{"nil predicate", &VerifyResult{}, false},
+		{"passed and skipped", result(attestation.PhaseSummary{Passed: 1, Skipped: 1}), false},
+		{"failed", result(attestation.PhaseSummary{Failed: 1}), true},
+		{"other", result(attestation.PhaseSummary{Other: 1}), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.result.HasPhaseFailures(); got != tt.want {
+				t.Errorf("HasPhaseFailures() = %t, want %t", got, tt.want)
+			}
+		})
 	}
 }

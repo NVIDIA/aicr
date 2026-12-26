@@ -488,6 +488,13 @@ func deployAgentForValidation(ctx context.Context, client *aicr.Client, cfg *val
 	return snap, nil
 }
 
+// requestedPhases returns the phases the run requested, in the facade's Phase
+// type. It is empty when --phase is unset, and the facade resolves the
+// default.
+func requestedPhases(cfg validationConfig) []aicr.Phase {
+	return facadePhases(cfg.phases)
+}
+
 // facadePhases converts resolved validator phases into the facade's Phase
 // type. Shared by the skip-list preflight and the validation run so the two
 // cannot disagree about which phases they are talking about.
@@ -639,6 +646,11 @@ type validationConfig struct {
 	// Behavior
 	failOnError bool
 	failFast    bool
+	// strictResults applies the ADR-034 rule to the exit.
+	// strictResultsExplicit is set when the flag or the config chose a value,
+	// which silences the notice.
+	strictResults         bool
+	strictResultsExplicit bool
 
 	// Evidence
 	evidenceDir string
@@ -718,7 +730,7 @@ func (c *validationCancellation) outputContext(ctx context.Context) (context.Con
 //
 // The validator run is driven through the aicr.Client facade (ValidateState),
 // which owns the per-command DataProvider. Report merging and recipe-evidence
-// emission also go through the facade (Client.MergeReports /
+// emission also go through the facade (Client.CombinedReport /
 // Client.EmitRecipeEvidence), so the catalog resolves against the Client's
 // source and no internal validator types are reconstructed CLI-side.
 func runValidation(
@@ -837,6 +849,30 @@ func logCleanupDisabled(cfg validationConfig) {
 	slog.Info("to cleanup manually: kubectl delete jobs -l app.kubernetes.io/name=aicr -n " + cfg.validationNamespace)
 }
 
+// logPhaseResults logs one summary line per phase and reports whether any phase
+// has a failing status. The skipped count is printed alongside the status
+// because a phase can report passed while several of its checks never ran:
+// --skip-check withholds them deliberately, and an operator reading only
+// "status=passed" would have no way to see that from here.
+func logPhaseResults(results []*aicr.PhaseResult) bool {
+	anyFailed := false
+	for _, pr := range results {
+		skipped := 0
+		if pr.Report != nil {
+			skipped = pr.Report.Results.Summary.Skipped
+		}
+		slog.Info("phase result",
+			"phase", pr.Phase,
+			"status", pr.Status,
+			"skipped", skipped,
+			"duration", pr.Duration)
+		if ctrf.IsFailingStatus(pr.Status) {
+			anyFailed = true
+		}
+	}
+	return anyFailed
+}
+
 func finishValidation(
 	ctx context.Context,
 	cancellation *validationCancellation,
@@ -873,7 +909,14 @@ func finishValidation(
 	// Merge the per-phase CTRF reports into a single combined report via the
 	// facade, so a library/server caller of ValidateState produces the same
 	// combined document without reimplementing the merge.
-	combined := client.MergeReports(results)
+	combined, combineErr := client.CombinedReport(rec, requestedPhases(cfg), results)
+	if combineErr != nil {
+		if validationErr != nil {
+			slog.Warn("failed to build partial CTRF report", "error", combineErr)
+			return validationErr
+		}
+		return errors.Wrap(errors.ErrCodeInternal, "failed to build combined CTRF report", combineErr)
+	}
 
 	// Serialize combined report; thread kubeconfig so ConfigMap writes
 	// target the same cluster used for snapshot/recipe reads.
@@ -901,25 +944,8 @@ func finishValidation(
 		return errors.Wrap(errors.ErrCodeInternal, "failed to serialize CTRF report", writeErr)
 	}
 
-	// Log per-phase summary. The skipped count is printed alongside the status
-	// because a phase can report passed while several of its checks never ran:
-	// --skip-check withholds them deliberately, and an operator reading only
-	// "status=passed" would have no way to see that from here.
-	anyFailed := false
-	for _, pr := range results {
-		skipped := 0
-		if pr.Report != nil {
-			skipped = pr.Report.Results.Summary.Skipped
-		}
-		slog.Info("phase result",
-			"phase", pr.Phase,
-			"status", pr.Status,
-			"skipped", skipped,
-			"duration", pr.Duration)
-		if ctrf.IsFailingStatus(pr.Status) {
-			anyFailed = true
-		}
-	}
+	anyFailed := logPhaseResults(results)
+	logOutcomeSummary(combined)
 
 	if !cfg.cleanup {
 		logCleanupDisabled(cfg)
@@ -954,6 +980,7 @@ func finishValidation(
 	// outcome.
 	var outcome error
 	var decided bool
+	var checklistVersion string
 	if cfg.cncfSubmission {
 		opts := aicr.CNCFSubmissionOptions{
 			ConformanceVersion: cfg.cncfConformanceVersion,
@@ -966,6 +993,7 @@ func finishValidation(
 			opts.Vendor = *cfg.cncfVendor
 		}
 		res, err := client.WriteCNCFSubmission(ctx, combined, cfg.evidenceDir, snap, rec, opts)
+		checklistVersion = submissionChecklistVersion(res)
 		switch {
 		case err != nil:
 			renderErr = err
@@ -990,7 +1018,13 @@ func finishValidation(
 	// source), and attestation.Emit; the CLI shim only adds the interactive
 	// signing-disclosure prompt.
 	if cfg.evidence != nil {
-		emission, err := emitRecipeEvidence(ctx, client, rec, snap, results, cfg.evidence)
+		emission, err := emitRecipeEvidence(ctx, client, rec, snap, results, requestedPhases(cfg), cfg.evidence,
+			evidenceRunSettings{
+				failFast:         cfg.failFast,
+				failOnError:      cfg.failOnError,
+				strictResults:    cfg.strictResults,
+				checklistVersion: checklistVersion,
+			})
 		if err != nil {
 			return err
 		}
@@ -999,7 +1033,113 @@ func finishValidation(
 		}
 	}
 
-	return validationExit(decided, outcome, cfg.failOnError && anyFailed, renderErr)
+	return strictExit(cfg, combined, validationExit(decided, outcome, cfg.failOnError && anyFailed, renderErr))
+}
+
+// submissionChecklistVersion returns the checklist version a CNCF submission
+// was rendered for, or "" when the write produced no aggregate.
+func submissionChecklistVersion(res *aicr.CNCFSubmissionResult) string {
+	if res == nil || res.Aggregate == nil {
+		return ""
+	}
+	return string(res.Aggregate.Version)
+}
+
+// reportOutcome returns the outcome a combined report carries, or nil.
+func reportOutcome(report *ctrf.Report) *ctrf.Outcome {
+	if report == nil || report.Results.Environment == nil || report.Results.Environment.Extra == nil {
+		return nil
+	}
+	return report.Results.Environment.Extra.Outcome
+}
+
+// logOutcomeSummary logs the report's verdict and each requested phase's state.
+func logOutcomeSummary(report *ctrf.Report) {
+	o := reportOutcome(report)
+	if o == nil {
+		return
+	}
+	attrs := []any{"verdict", o.Verdict}
+	for _, p := range o.Phases {
+		attrs = append(attrs, p.Phase, p.State)
+	}
+	slog.Info("validation outcome", attrs...)
+}
+
+// strictExit applies strict results to the exit the run would otherwise have.
+// An existing exit error always stands. With strict results unset, a clean run
+// the rule would fail is only warned about.
+func strictExit(cfg validationConfig, combined *ctrf.Report, exitErr error) error {
+	strictErr := aicr.StrictResultsError(combined)
+	if strictErr == nil {
+		return exitErr
+	}
+	// An error without findings (no outcome) is logged by its message.
+	var findings any = strictErr.Error()
+	if se, ok := stderrors.AsType[*errors.StructuredError](strictErr); ok {
+		findings = se.Message
+		if f, found := se.Context["findings"]; found {
+			findings = f
+		}
+	}
+
+	if cfg.strictResults {
+		if exitErr == nil {
+			return strictErr
+		}
+		slog.Warn("strict results also failed; the run's own exit error stands", "findings", findings)
+		return exitErr
+	}
+
+	o := reportOutcome(combined)
+	if o == nil || cfg.strictResultsExplicit || exitErr != nil || cfg.noCluster || !cfg.failOnError {
+		return exitErr
+	}
+	slog.Warn("this run would fail under --strict-results, which becomes the default in v2.0.0; "+
+		"pass --strict-results=false to keep today's rule",
+		"verdict", o.Verdict, "findings", findings)
+	return nil
+}
+
+// resolveStrictResults returns the strict-results choice (flag over config) and
+// whether either one made it.
+func resolveStrictResults(cmd *cli.Command, input aicr.ValidateInputOptions) (strict, explicit bool) {
+	strict = boolFlagOrConfig(cmd, "strict-results", derefBoolOr(input.StrictResults, false))
+	explicit = cmd.IsSet("strict-results") || input.StrictResults != nil
+	return strict, explicit
+}
+
+// resolveExitRules returns a validationConfig holding the fields that decide
+// the run's exit, for the caller to complete. It rejects the combinations
+// validateStrictResults does.
+func resolveExitRules(cmd *cli.Command, input aicr.ValidateInputOptions, noCluster bool) (validationConfig, error) {
+	cfg := validationConfig{
+		noCluster:   noCluster,
+		failOnError: boolFlagOrConfig(cmd, "fail-on-error", derefBoolOr(input.FailOnError, true)),
+	}
+	cfg.strictResults, cfg.strictResultsExplicit = resolveStrictResults(cmd, input)
+	if err := validateStrictResults(cfg.strictResults, cfg.noCluster, cfg.failOnError); err != nil {
+		return validationConfig{}, err
+	}
+	return cfg, nil
+}
+
+// validateStrictResults rejects the combinations under which strict results
+// cannot decide the exit.
+func validateStrictResults(strict, noCluster, failOnError bool) error {
+	switch {
+	case !strict:
+		return nil
+	case noCluster:
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--strict-results (spec.validate.execution.strictResults) cannot be used with "+
+				"--no-cluster (spec.validate.execution.noCluster): no check runs")
+	case !failOnError:
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--strict-results (spec.validate.execution.strictResults) cannot be used with "+
+				"--fail-on-error=false (spec.validate.execution.failOnError: false)")
+	}
+	return nil
 }
 
 // validationExit picks the run's exit error. A submission run whose
@@ -1133,6 +1273,15 @@ func validateCmdFlags() []cli.Flag {
 				"(crash/OOM/timeout). Does not affect the readiness pre-flight, which always " +
 				"fails closed with exit 2 when a prerequisite constraint (e.g. K8s version) is not met, " +
 				"nor the --cncf-submission verdict, which fails the run on an unestablished MUST regardless of this flag",
+			Category: catValidationControl,
+		},
+		&cli.BoolFlag{
+			Name:  "strict-results",
+			Value: false,
+			Usage: "Also exit non-zero when a requested phase is failed, indeterminate or incomplete, " +
+				"is skipped although a check applies, or has an unexpected check. " +
+				"Becomes the default in v2.0.0; pass --strict-results=false to keep today's rule. " +
+				"Cannot be combined with --no-cluster or --fail-on-error=false",
 			Category: catValidationControl,
 		},
 		&cli.BoolFlag{
@@ -1438,6 +1587,42 @@ func classifyIgnoredProjection(args []string, envValue, poolsPath, snapshotFileP
 	return true, true
 }
 
+// loadValidateSnapshot reads the snapshot file, or deploys the capture agent
+// under runID when there is none.
+func loadValidateSnapshot(
+	ctx context.Context,
+	cmd *cli.Command,
+	client *aicr.Client,
+	opts aicr.ValidateSettings,
+	shared validateSharedResolved,
+	snapshotFilePath, kubeconfig, runID string,
+	noCluster bool,
+) (*aicr.Snapshot, error) {
+
+	// --no-cluster means "do not touch the cluster". The agent-deploy branch
+	// below contradicts that (it creates a Job and captures a snapshot from
+	// the live API), so a snapshot file is the only valid data source in that
+	// mode. Called after recipe.LoadFromFile so recipe kind-check and
+	// auto-hydration still run for CLI coverage.
+	if snapshotFilePath == "" && noCluster {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			"--no-cluster requires --snapshot (or set spec.validate.input.snapshot in --config); cannot deploy the snapshot-capture agent without cluster access")
+	}
+
+	if snapshotFilePath != "" {
+		slog.Info("loading snapshot", "uri", snapshotFilePath)
+		return client.LoadSnapshot(ctx, snapshotFilePath, kubeconfig)
+	}
+
+	slog.Info("deploying agent to capture snapshot")
+	snap, err := deployAgentForValidation(ctx, client, parseValidateAgentConfig(cmd, opts, shared, runID))
+	if err != nil {
+		return nil, err
+	}
+	warnGPUNodeLabelsMissing(snap)
+	return snap, nil
+}
+
 func validateCmd() *cli.Command {
 	return &cli.Command{
 		Name:     "validate",
@@ -1536,12 +1721,18 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			warnIgnoredProjections(cmd, snapshotFilePath)
 			kubeconfig := cmd.String("kubeconfig")
 
+			// Before the --recipe check, so a rejected combination is reported
+			// without one.
+			runCfg, err := resolveExitRules(cmd, input, noCluster)
+			if err != nil {
+				return err
+			}
+
 			if recipeFilePath == "" {
 				return errors.New(errors.ErrCodeInvalidRequest,
 					"--recipe is required (or set spec.validate.input.recipe in --config)")
 			}
 
-			failOnError := boolFlagOrConfig(cmd, "fail-on-error", derefBoolOr(input.FailOnError, true))
 			failFast := boolFlagOrConfig(cmd, "fail-fast", derefBoolOr(opts.FailFast, false))
 
 			logValidationModeBanner(noCluster)
@@ -1609,7 +1800,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			// runValidation means a single `aicr validate` no longer risks
 			// splitting its correlation ID across two independent
 			// v1.GenerateRunID() calls. The same runID is also threaded into
-			// parseValidateAgentConfig below, so the live-capture branch's
+			// loadValidateSnapshot below, so the live-capture branch's
 			// snapshot agent shares this run's id with the validator Jobs
 			// rather than defaulting its own inside DeployAndCollect —
 			// ADR-020 requires one RunID per `aicr validate` invocation.
@@ -1617,12 +1808,12 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			// WARNING, not enforced by an automated test: this line must
 			// stay the ONLY v1.GenerateRunID() call in this Action. Adding a
 			// second call — e.g. generating a fresh id inline for the
-			// parseValidateAgentConfig call below, or for the
+			// loadValidateSnapshot call below, or for the
 			// validationConfig{runID: ...} literal further down — silently
 			// splits a single `aicr validate` invocation back into two
 			// uncorrelated runs. The two consumer sites are NOT mutually
 			// exclusive: with neither --snapshot nor --no-cluster, the
-			// live-capture branch below and runValidation both consume this
+			// live-capture branch and runValidation both consume this
 			// id in the same invocation — which is exactly the case the
 			// invariant protects. What blocks a unit test is that reaching
 			// both requires live-cluster I/O (deployAgentForValidation
@@ -1634,35 +1825,9 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			// function boundary only) and what is not.
 			runID := v1.GenerateRunID()
 
-			var snap *aicr.Snapshot
-
-			// --no-cluster means "do not touch the cluster". The agent-deploy
-			// branch below contradicts that (it creates a Job and captures a
-			// snapshot from the live API), so a snapshot file is the only valid
-			// data source in that mode. Placed after recipe.LoadFromFile so
-			// recipe kind-check and auto-hydration still run for CLI coverage.
-			if snapshotFilePath == "" && noCluster {
-				return errors.New(errors.ErrCodeInvalidRequest,
-					"--no-cluster requires --snapshot (or set spec.validate.input.snapshot in --config); cannot deploy the snapshot-capture agent without cluster access")
-			}
-
-			if snapshotFilePath != "" {
-				slog.Info("loading snapshot", "uri", snapshotFilePath)
-				snap, err = client.LoadSnapshot(ctx, snapshotFilePath, kubeconfig)
-				if err != nil {
-					return err
-				}
-			} else {
-				slog.Info("deploying agent to capture snapshot")
-
-				agentCfg := parseValidateAgentConfig(cmd, opts, shared, runID)
-
-				var deployErr error
-				snap, deployErr = deployAgentForValidation(ctx, client, agentCfg)
-				if deployErr != nil {
-					return deployErr
-				}
-				warnGPUNodeLabelsMissing(snap)
+			snap, err := loadValidateSnapshot(ctx, cmd, client, opts, shared, snapshotFilePath, kubeconfig, runID, noCluster)
+			if err != nil {
+				return err
 			}
 
 			// Advisory: warn when the running binary, the recipe-producing
@@ -1682,34 +1847,32 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 
 			warnRetainedValidatorBinding(shared, validatorSA)
 
-			return runValidation(ctx, client, rec, snap, validationConfig{
-				phases:                      phases,
-				skipChecks:                  skipChecks,
-				bundleDir:                   cmd.String(flagBundle),
-				runID:                       runID,
-				kubeconfig:                  kubeconfig,
-				output:                      cmd.String("output"),
-				outFormat:                   serializer.FormatJSON,
-				failOnError:                 failOnError,
-				failFast:                    failFast,
-				validationNamespace:         shared.namespace,
-				validatorServiceAccountName: validatorSA,
-				cleanup:                     !shared.noCleanup,
-				imagePullSecrets:            shared.imagePullSecrets,
-				noCluster:                   noCluster,
-				nodeSelector:                shared.nodeSelector,
-				tolerations:                 shared.tolerations,
-				imageRegistryOverride:       os.Getenv("AICR_VALIDATOR_IMAGE_REGISTRY"),
-				imageTagOverride:            os.Getenv("AICR_VALIDATOR_IMAGE_TAG"),
-				evidenceDir:                 evidenceDir,
-				cncfSubmission:              cncfSubmission,
-				cncfNotApplicable:           cncfOpts.NotApplicable,
-				cncfDocumented:              cncfOpts.Documented,
-				cncfVendor:                  cncfOpts.Vendor,
-				cncfConformanceVersion:      cncfOpts.ConformanceVersion,
-				evidence:                    evidenceCfg,
-				imageRefs:                   imageRefs,
-			})
+			runCfg.phases = phases
+			runCfg.skipChecks = skipChecks
+			runCfg.bundleDir = cmd.String(flagBundle)
+			runCfg.runID = runID
+			runCfg.kubeconfig = kubeconfig
+			runCfg.output = cmd.String("output")
+			runCfg.outFormat = serializer.FormatJSON
+			runCfg.failFast = failFast
+			runCfg.validationNamespace = shared.namespace
+			runCfg.validatorServiceAccountName = validatorSA
+			runCfg.cleanup = !shared.noCleanup
+			runCfg.imagePullSecrets = shared.imagePullSecrets
+			runCfg.nodeSelector = shared.nodeSelector
+			runCfg.tolerations = shared.tolerations
+			runCfg.imageRegistryOverride = os.Getenv("AICR_VALIDATOR_IMAGE_REGISTRY")
+			runCfg.imageTagOverride = os.Getenv("AICR_VALIDATOR_IMAGE_TAG")
+			runCfg.evidenceDir = evidenceDir
+			runCfg.cncfSubmission = cncfSubmission
+			runCfg.cncfNotApplicable = cncfOpts.NotApplicable
+			runCfg.cncfDocumented = cncfOpts.Documented
+			runCfg.cncfVendor = cncfOpts.Vendor
+			runCfg.cncfConformanceVersion = cncfOpts.ConformanceVersion
+			runCfg.evidence = evidenceCfg
+			runCfg.imageRefs = imageRefs
+
+			return runValidation(ctx, client, rec, snap, runCfg)
 		},
 	}
 }
