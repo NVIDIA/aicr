@@ -37,21 +37,32 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
+	"aicr.run/pkg/internal/boundedio"
 )
 
 // Load reads the policy file at path, as Read does. A relative key.publicKey
 // resolves against the directory of path. A file that cannot be opened is
-// ErrCodeInvalidRequest.
+// ErrCodeInvalidRequest. A file read that outlasts ctx, or
+// defaults.FileReadTimeout, is ErrCodeTimeout, or ErrCodeCanceled when ctx was
+// canceled.
 func Load(ctx context.Context, path string) (*Policy, error) {
 	if ctx.Err() != nil {
 		return nil, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "load evidence trust policy "+path)
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "open evidence trust policy "+path, err)
+	var data []byte
+	// Not boundedio.ReadFile, which refuses symlinks: a mounted ConfigMap is one.
+	if err := boundedio.Do(ctx, "evidence trust policy "+path, func() error {
+		f, err := os.Open(path)
+		if err != nil {
+			return errors.Wrap(errors.ErrCodeInvalidRequest, "open evidence trust policy "+path, err)
+		}
+		defer func() { _ = f.Close() }()
+		data, err = readDocument(path, f)
+		return err
+	}); err != nil {
+		return nil, err
 	}
-	defer func() { _ = f.Close() }()
-	return Read(ctx, path, f, filepath.Dir(path))
+	return parse(ctx, path, data, filepath.Dir(path))
 }
 
 // Read reads one EvidenceTrustPolicy document, JSON or YAML. name labels it in
@@ -61,21 +72,36 @@ func Load(ctx context.Context, path string) (*Policy, error) {
 // then validates the policy, reads each key.publicKey file (relative to
 // baseDir unless absolute) and fills in the defaults, so callers read
 // effective values. Every refusal of the policy or its keys is
-// ErrCodeInvalidRequest.
+// ErrCodeInvalidRequest; a key read that ctx cuts short is coded as in Load.
 func Read(ctx context.Context, name string, r io.Reader, baseDir string) (*Policy, error) {
 	if ctx.Err() != nil {
 		return nil, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "read evidence trust policy "+name)
 	}
+	data, err := readDocument(name, r)
+	if err != nil {
+		return nil, err
+	}
+	return parse(ctx, name, data, baseDir)
+}
+
+// readDocument reads at most one byte past defaults.MaxTrustPolicyBytes, so
+// parse can tell an oversized policy from one at the cap.
+func readDocument(name string, r io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, defaults.MaxTrustPolicyBytes+1))
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "read evidence trust policy "+name, err)
 	}
+	return data, nil
+}
+
+func parse(ctx context.Context, name string, data []byte, baseDir string) (*Policy, error) {
 	if int64(len(data)) > defaults.MaxTrustPolicyBytes {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"evidence trust policy %s exceeds %d bytes", name, defaults.MaxTrustPolicyBytes))
 	}
 	isJSON := isJSONDocument(data)
 
+	var err error
 	var head struct {
 		APIVersion string `json:"apiVersion" yaml:"apiVersion"`
 		Kind       string `json:"kind" yaml:"kind"`
@@ -277,7 +303,12 @@ func (p *Policy) readKeys(ctx context.Context, name, baseDir string) error {
 			if !filepath.IsAbs(path) {
 				path = filepath.Join(baseDir, path)
 			}
-			if err := signer.Key.read(field, path); err != nil {
+			if err := signer.Key.read(ctx, field, path); err != nil {
+				// A boundary error keeps its own code.
+				var boundary *errors.StructuredError
+				if stderrors.As(err, &boundary) {
+					return err
+				}
 				return errors.Wrap(errors.ErrCodeInvalidRequest, "evidence trust policy "+name, err)
 			}
 		}
@@ -289,17 +320,23 @@ func (p *Policy) readKeys(ctx context.Context, name, baseDir string) error {
 // defaults.MaxPublicKeyPEMBytes. It refuses a key that parses but that no
 // signature verifier accepts, such as X25519, which verification would
 // otherwise reject only once a bundle reaches this signer. field names
-// PublicKey in errors.
-func (k *KeyRule) read(field, path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return refuse(field, "%v", err)
-	}
-	defer func() { _ = f.Close() }()
-
-	data, err := io.ReadAll(io.LimitReader(f, defaults.MaxPublicKeyPEMBytes+1))
-	if err != nil {
-		return refuse(field, "read %s: %v", path, err)
+// PublicKey in errors. A read that outlasts ctx returns a
+// *errors.StructuredError; every other error is plain.
+func (k *KeyRule) read(ctx context.Context, field, path string) error {
+	var data []byte
+	if err := boundedio.Do(ctx, "public key "+path, func() error {
+		f, err := os.Open(path)
+		if err != nil {
+			return refuse(field, "%v", err)
+		}
+		defer func() { _ = f.Close() }()
+		data, err = io.ReadAll(io.LimitReader(f, defaults.MaxPublicKeyPEMBytes+1))
+		if err != nil {
+			return refuse(field, "read %s: %v", path, err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	if int64(len(data)) > defaults.MaxPublicKeyPEMBytes {
 		return refuse(field, "%s exceeds %d bytes", path, defaults.MaxPublicKeyPEMBytes)

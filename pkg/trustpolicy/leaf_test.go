@@ -22,7 +22,7 @@ import (
 )
 
 // Catalog code imports this package, so it may reach no aicr.run package but
-// these, none of which imports another.
+// these, which import none outside this list.
 func TestPackageStaysLeaf(t *testing.T) {
 	out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "aicr.run/pkg/trustpolicy").Output()
 	if err != nil {
@@ -30,6 +30,7 @@ func TestPackageStaysLeaf(t *testing.T) {
 	}
 	allowed := []string{
 		"aicr.run/pkg/trustpolicy", "aicr.run/pkg/errors", "aicr.run/pkg/header", "aicr.run/pkg/defaults",
+		"aicr.run/pkg/internal/boundedio",
 	}
 	for _, dep := range strings.Fields(string(out)) {
 		if strings.HasPrefix(dep, "aicr.run/") && !slices.Contains(allowed, dep) {

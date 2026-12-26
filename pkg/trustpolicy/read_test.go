@@ -267,6 +267,12 @@ func TestReadRejects(t *testing.T) {
 			`spec.catalogs[0].evidence.signers[1].keyless.Identity: differs from "identity" only in case`},
 		{"JSON key repeated", strings.Replace(exampleJSON, `main$"}},`, `main$", "identity": "^.*$"}},`, 1),
 			`spec.catalogs[0].evidence.signers[1].keyless.identity: is repeated`},
+		{"flow YAML key repeated", signerPolicy("{class: partner, keyless: {issuer: i, identity: '^a$', identity: '^b$'}}"),
+			`mapping key "identity" already defined`},
+		{"block YAML key repeated",
+			policyWith("\n        signers:\n          - class: partner\n            keyless:\n" +
+				"              issuer: i\n              identity: '^a$'\n              identity: '^b$'"),
+			`mapping key "identity" already defined`},
 		{"JSON objects differing only in case",
 			strings.Replace(exampleJSON, `"release/*"]}},`, `"release/*"]}, "FirstParty": {"branches": ["*"]}},`, 1),
 			`spec.catalogs[0].evidence.signers[0].FirstParty: differs from "firstParty" only in case`},
