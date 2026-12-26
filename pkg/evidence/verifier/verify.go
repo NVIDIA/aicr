@@ -218,7 +218,8 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 // stepSignatureCheck runs step 2, returning the cryptographically anchored
 // pred and predType when the bundle is signed. pending reports whether the
 // bundle is unsigned instead (a candidate "pending signature" state). catalog
-// is the catalog rule opts.Policy selected for step 3, nil when none was. It
+// is the catalog rule whose step 3 rules apply: the one opts.Policy selected,
+// and nil without a policy or when this step did not pass. It
 // also records the step row, sets r.Signer and r.Trust, and may update r.Exit.
 // The caller decides whether to surface Pending on VerifyResult, since that is
 // only valid once the final exit is known.
@@ -255,7 +256,7 @@ func stepSignatureCheck(
 			if ccErr := CrossCheckPointerSigner(claimedSigner, nil); ccErr != nil {
 				record(r, stepSignature, StepFailed, ccErr.Error(), nil)
 				recordFailure(r, stepSignature, ccErr)
-				return nil, "", false, catalog
+				return nil, "", false, nil
 			}
 		}
 		if opts.Policy != nil {
@@ -265,18 +266,18 @@ func stepSignatureCheck(
 				"sign the evidence bundle (aicr evidence sign), or verify it without --policy")
 			record(r, stepSignature, StepFailed, refusal.Error(), nil)
 			recordFailure(r, stepSignature, refusal)
-			return nil, "", false, catalog
+			return nil, "", false, nil
 		}
 		// Unsigned with no signer claim: a candidate "pending signature"
 		// state, not a failure. The bundle was pushed (often via --no-sign)
 		// and awaits the signing leg; verification of the rest of the bundle
 		// continues. The caller sets r.Pending only if the final exit is 0.
 		record(r, stepSignature, StepSkipped, "no signature attached (unsigned bundle — pending signature)", nil)
-		return nil, "", true, catalog
+		return nil, "", true, nil
 	case sigErr != nil:
 		record(r, stepSignature, StepFailed, sigErr.Error(), nil)
 		recordFailure(r, stepSignature, sigErr)
-		return nil, "", false, catalog
+		return nil, "", false, nil
 	default:
 		r.Signer = sig.Signer
 		// verifyUnderFlags logs the same warning on the same condition.
@@ -286,7 +287,7 @@ func stepSignatureCheck(
 		if ccErr := CrossCheckPointerSigner(comparableSignerClaim(claimedSigner, ignoresTLog(opts, catalog)), sig.Signer); ccErr != nil {
 			record(r, stepSignature, StepFailed, ccErr.Error(), nil)
 			recordFailure(r, stepSignature, ccErr)
-			return nil, "", false, catalog
+			return nil, "", false, nil
 		}
 		r.Trust.recordSigner(opts, sig)
 		detail := "signer " + sig.Signer.Identity + " (issuer " + sig.Signer.Issuer + ")"

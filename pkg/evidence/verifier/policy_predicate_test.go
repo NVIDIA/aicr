@@ -15,6 +15,7 @@
 package verifier
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -135,5 +136,26 @@ func TestPolicyValidatorImages(t *testing.T) {
 			}
 			wantPredicateStep(t, res, tt.wantDetail)
 		})
+	}
+}
+
+// TestPolicyRulesSkippedForRefusedSigner pins that a bundle step 2 refused is
+// not also judged by the step 3 policy rules, so the later steps still run.
+func TestPolicyRulesSkippedForRefusedSigner(t *testing.T) {
+	legacy := legacyBundle(t, "all-pass")
+	signSummaryWithKey(t, legacy, newLocalKeypair(t))
+	other := writePublicKeyPEM(t, newLocalKeypair(t))
+	doc := keyPolicyDoc("ignore", keySigner(other)) + "        legacyEvidence: reject\n"
+
+	res, err := Verify(t.Context(), VerifyOptions{Input: legacy, Policy: readPolicy(t, doc)})
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	wantFailureClass(t, res, CauseSignature)
+	if step := predicateStep(t, res); step.Status == StepFailed {
+		t.Errorf("step 3 = failed %q, want the policy rules skipped", step.Detail)
+	}
+	if !slices.ContainsFunc(res.Steps, func(s StepResult) bool { return s.Step == stepInventory }) {
+		t.Errorf("manifest-hash-check did not run; steps = %+v", res.Steps)
 	}
 }

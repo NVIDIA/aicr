@@ -432,20 +432,24 @@ func TestStepSignatureCatalog(t *testing.T) {
 		dir      string
 		opts     VerifyOptions
 		wantRule *trustpolicy.CatalogRule
-		wantPred bool
+		// wantCatalog is Trust.Catalog, which names the selected rule even
+		// when its signers refuse the bundle.
+		wantCatalog string
+		wantPred    bool
 	}{
 		{
-			name:     "accepted signer",
-			dir:      buildKeylessSignedBundle(t, vs, firstPartySAN, trustpolicy.FirstPartyIssuer),
-			opts:     VerifyOptions{Policy: policy, trustedRoot: virtualRoot(vs)},
-			wantRule: selected,
-			wantPred: true,
+			name:        "accepted signer",
+			dir:         buildKeylessSignedBundle(t, vs, firstPartySAN, trustpolicy.FirstPartyIssuer),
+			opts:        VerifyOptions{Policy: policy, trustedRoot: virtualRoot(vs)},
+			wantRule:    selected,
+			wantCatalog: selected.String(),
+			wantPred:    true,
 		},
 		{
-			name:     "refused signer",
-			dir:      buildKeylessSignedBundle(t, vs, partnerSAN, googleIssuer),
-			opts:     VerifyOptions{Policy: policy, trustedRoot: virtualRoot(vs)},
-			wantRule: selected,
+			name:        "refused signer",
+			dir:         buildKeylessSignedBundle(t, vs, partnerSAN, googleIssuer),
+			opts:        VerifyOptions{Policy: policy, trustedRoot: virtualRoot(vs)},
+			wantCatalog: selected.String(),
 		},
 		{
 			name: "unsigned bundle",
@@ -453,10 +457,11 @@ func TestStepSignatureCatalog(t *testing.T) {
 			opts: VerifyOptions{Policy: policy},
 		},
 		{
-			name:     "no policy",
-			dir:      buildKeylessSignedBundle(t, vs, firstPartySAN, trustpolicy.FirstPartyIssuer),
-			opts:     VerifyOptions{trustedRoot: virtualRoot(vs)},
-			wantPred: true,
+			name:        "no policy",
+			dir:         buildKeylessSignedBundle(t, vs, firstPartySAN, trustpolicy.FirstPartyIssuer),
+			opts:        VerifyOptions{trustedRoot: virtualRoot(vs)},
+			wantCatalog: "any catalog",
+			wantPred:    true,
 		},
 	}
 	for _, tt := range tests {
@@ -473,15 +478,8 @@ func TestStepSignatureCatalog(t *testing.T) {
 			if rule != tt.wantRule {
 				t.Errorf("catalog rule = %v, want %v", rule, tt.wantRule)
 			}
-			wantCatalog := "any catalog"
-			switch {
-			case tt.wantRule != nil:
-				wantCatalog = tt.wantRule.String()
-			case tt.opts.Policy != nil:
-				wantCatalog = ""
-			}
-			if r.Trust == nil || r.Trust.Catalog != wantCatalog {
-				t.Errorf("Trust = %+v, want catalog %q", r.Trust, wantCatalog)
+			if r.Trust == nil || r.Trust.Catalog != tt.wantCatalog {
+				t.Errorf("Trust = %+v, want catalog %q", r.Trust, tt.wantCatalog)
 			}
 		})
 	}
