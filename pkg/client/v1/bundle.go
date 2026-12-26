@@ -127,7 +127,9 @@ type BundleOptions struct {
 
 	// Repo is the deployment repository URL: the Argo CD Application source,
 	// or (for --deployer argocd with OCI output) the origin baked into
-	// argocd-helm's values.yaml default repoURL.
+	// argocd-helm's values.yaml default repoURL. A Repo that holds an "@" is
+	// refused, except one that ends a plain ssh login such as
+	// ssh://git@host/org/repo, since it can carry a credential.
 	Repo string
 
 	// ValueOverrides are parsed "component:path=value" Helm value overrides.

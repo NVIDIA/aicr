@@ -536,11 +536,14 @@ strip a leading `v` for non-OCI outputs (Helm resolves the empty remainder as
 vendored wrappers substitute a fabricated default; a bare `v` is rejected
 uniformly to avoid output-dependent chart identities. Also,
 `chart`, `source`, and `version` values carrying surrounding whitespace are
-rejected outright, since deployers consume those fields verbatim. Manifest-only Helm components are exempt: a ref
-whose chart and source are both empty and that ships at least one primary
-`manifestFiles` entry has no chart version to pin. `preManifestFiles` alone
-do not qualify — pre-manifests are auxiliary to a primary release, so a ref
-with only pre-manifests is rejected as having no deployable primary.
+rejected outright, since deployers consume those fields verbatim. A Kustomize
+`source` that holds an `@`, which can carry a credential, is rejected too,
+except one that ends a plain ssh login with it, such as `git@host:org/repo`.
+Manifest-only Helm components are exempt: a ref whose chart and source are
+both empty and that ships at least one primary `manifestFiles` entry has no
+chart version to pin. `preManifestFiles` alone do not qualify — pre-manifests
+are auxiliary to a primary release, so a ref with only pre-manifests is
+rejected as having no deployable primary.
 
 ## Declaring the inference gateway
 

@@ -29,12 +29,14 @@ production. The exception is a behavior with no identifier to mark, such as
 a fallback inside `NewClient`; that one warns through `slog` at run time, so
 keep `slog` warnings from an SDK caller visible.
 
-That announcement is the contract. The one exception is a control that belongs
-to a preview component and goes in the release that removes the component: it
-gets no runtime warning, and is announced on this page and in the release notes
+That announcement is the contract. One exception is a control that belongs to a
+preview component and goes in the release that removes the component: it gets
+no runtime warning, and is announced on this page and in the release notes
 instead (see
 [RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)).
-Anything else removed without an announcement is a bug worth
+Another is input that would write a credential into a generated file. It is
+refused with no runtime warning first, and is announced on this page. Anything
+else removed without an announcement is a bug worth
 [filing](https://github.com/NVIDIA/aicr/issues/new/choose).
 
 ## Active
@@ -678,6 +680,44 @@ accepts runs that used to fail.
 for example `--node-selector nvidia.com/gpu.product=NVIDIA-H100-80GB-HBM3`,
 `spec.validate.agent.nodeSelector`, or `WithValidationNodeSelector`. See
 [Where the NCCL workers run](validation.md#where-the-nccl-workers-run).
+
+### Credentials in Kustomize source and GitOps repository URLs
+
+**Surface:** CLI, REST, Go SDK, bundle and artifact schemas ·
+**Deprecated in:** none (refuses a credential bound for a generated file) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+From v1.6.0, AICR rejects two URLs with `INVALID_REQUEST` (HTTP 400) when they
+hold an `@` that can carry a credential. The deployers write both into the
+bundle, so a credential there ended up in files meant for a Git repository,
+and in errors and logs that quoted the URL.
+
+- **A Kustomize component's `source`.** Rejected when the recipe is loaded,
+  on every Kustomize component in it, enabled or not. A component that sets
+  `tag` or `path` counts as Kustomize whatever its `type`.
+- **The GitOps repository URL.** `aicr bundle --repo`,
+  `spec.bundle.deployment.repo`, the `repo` query on `POST /v1/bundle` and
+  `BundleOptions.Repo` are rejected when the bundle is made. So is the OCI
+  parent namespace of an SDK `BundleConfig`, which takes no ssh login.
+
+Both accept one `@` that ends a plain ssh login, as in `git@host:org/repo` or
+`ssh://git@host/org/repo`. Any other `@` is rejected, including one that holds
+no credential, such as an `@` in a repository path or an email address used as
+an ssh login. The error names the component or the field and does not quote
+the value.
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+refusing input that would write a credential into a generated file has no
+notice window.
+
+**What to do.**
+
+- For a Kustomize source, clone over ssh with a key, or give git the
+  credential through a credential helper. Drop the user name from a copied
+  HTTPS clone URL such as `https://user@bitbucket.org/team/repo.git`.
+- For the GitOps repository URL, give Argo CD, Flux or Fleet the repository
+  credential in their own configuration, and write an ssh login as
+  `ssh://git@host/org/repo`.
 
 ### `aicr validate` passing runs that strict results would fail
 

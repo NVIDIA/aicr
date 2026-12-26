@@ -319,7 +319,7 @@ Inputs to `aicr bundle`.
 | `output.target` | string | Local directory, `oci://` URI, or `oci-layout:<dir>[:tag]` OCI image layout (see [OCI Layout Output](cli-reference.md#oci-layout-output)) |
 | `output.imageRefs` | string | Optional external image-reference output file for an OCI `output.target` only. Local output is rejected. Its parent must be an existing real directory, and the target must be outside and not aliased to the planned or completed bundle. The target, including that it can be written, is checked before the bundle is generated. |
 | `deployment.deployer` | string | Deployer choice (same values as `--deployer`) |
-| `deployment.repo` | string | GitOps repo for repo-shaped deployers |
+| `deployment.repo` | string | GitOps repo for repo-shaped deployers. Same rules as `--repo`, so it cannot carry a credential |
 | `deployment.set` / `.dynamic` | []string | Value overrides, `key:path=value`. The `deployer:<key>` spelling is deprecated in favor of `deployment.argocd`; see [Deprecations](deprecations.md#argo-cd-options-as-deployer-value-overrides) |
 | `deployment.vendorCharts` | bool | Vendor charts into the bundle |
 | `deployment.appName` | string | Argo CD parent `Application` name override (multi-bundle installs sharing a namespace) |

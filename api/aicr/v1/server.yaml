@@ -1442,7 +1442,10 @@ components:
       name: repo
       in: query
       required: false
-      description: Git repository URL for supported GitOps deployers.
+      description: >-
+        Git repository URL for supported GitOps deployers. An "@" is refused,
+        except to end a plain ssh login such as ssh://git@host/org/repo, so
+        the URL carries no credential.
       schema:
         type: string
         format: uri
@@ -2063,7 +2066,10 @@ components:
                   ssh or file URL, `user@host:path`, or `github.com/org/repo`,
                   naming the repository after the host. One that begins with
                   `-`, or contains whitespace, a control character, `?`, or
-                  `//` after the scheme, is rejected.
+                  `//` after the scheme, is rejected. A Kustomize source that
+                  holds an `@` is rejected with 400 and not quoted, since it
+                  can carry a credential, except one that ends a plain ssh
+                  login with it, such as `git@host:org/repo`.
               chart:
                 type: string
                 description: >-

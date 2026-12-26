@@ -183,6 +183,24 @@ type bundleRun struct {
 // Option defines a functional option for configuring DefaultBundler.
 type Option func(*DefaultBundler)
 
+// validateConfig returns an error if cfg is invalid, or if its repository URL
+// or OCI parent namespace carries a credential, which the deployers would write
+// into the bundle. The error never quotes the URL.
+func validateConfig(cfg *config.Config) error {
+	if err := cfg.Validate(); err != nil {
+		return errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
+			"invalid bundler configuration")
+	}
+	if recipe.URLCarriesCredential(cfg.RepoURL()) || strings.Contains(cfg.OCIParentNamespace(), "@") {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"the GitOps repository URL (repo) has an \"@\" that is not a plain ssh login such as "+
+				"ssh://git@host/org/repo, so it is refused and not shown, since it can carry a credential. "+
+				"Remove the user name and password from the URL, and give the repository credential "+
+				"to Argo CD, Flux or Fleet instead")
+	}
+	return nil
+}
+
 // WithConfig sets the bundler configuration.
 // The config contains value overrides, node selectors, tolerations, etc.
 func WithConfig(cfg *config.Config) Option {
@@ -241,9 +259,8 @@ func New(opts ...Option) (*DefaultBundler, error) {
 	for _, opt := range opts {
 		opt(db)
 	}
-	if err := db.Config.Validate(); err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
-			"invalid bundler configuration")
+	if err := validateConfig(db.Config); err != nil {
+		return nil, err
 	}
 
 	// Fail fast: if attestation is requested, verify that the binary attestation
@@ -325,9 +342,8 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"bundler config is required; construct the bundler with New")
 	}
-	if err := r.Config.Validate(); err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
-			"invalid bundler configuration")
+	if err := validateConfig(r.Config); err != nil {
+		return nil, err
 	}
 	if err := r.validateDeployerConfig(); err != nil {
 		return nil, err

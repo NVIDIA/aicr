@@ -662,11 +662,14 @@ func walkStrings(node any, maxDepth int, visit func(path []string, s string) (st
 //     deployers (see #1615);
 //   - no deployer applies ComponentRef.Patches, so a ref that declares patch
 //     files is rejected rather than silently producing an unpatched bundle
-//     (see #1588); and
+//     (see #1588);
 //   - an archiveDigest is a well-formed sha256 digest on a Helm ref with a
-//     chart source, the only ref that names a chart archive.
+//     chart source, the only ref that names a chart archive; and
+//   - a Kustomize ref's source carries no credential (see
+//     URLCarriesCredential), since the deployers write it into the bundle.
 //
-// Keep these in lockstep with the localformat rules.
+// Keep these in lockstep with the localformat rules, except the last, which
+// localformat does not check.
 func (ref *ComponentRef) coherenceProblem() string {
 	// Patches are unsupported for every deployment type: the field is carried
 	// through resolution but no deployer applies it (localformat's Component has
@@ -674,6 +677,10 @@ func (ref *ComponentRef) coherenceProblem() string {
 	if len(ref.Patches) > 0 {
 		return fmt.Sprintf("component %q declares patches, but no deployer applies patch files; "+
 			"remove `patches` (removing it does not change the generated bundle). See #1588.", ref.Name)
+	}
+
+	if p := sourceCredentialProblem(ref); p != "" {
+		return p
 	}
 
 	if ref.ArchiveDigest != "" {
@@ -857,6 +864,36 @@ func KustomizeFieldProblem(source, path, tag string) string {
 		return fmt.Sprintf("tag %q, which is not a git ref name or commit ID", tag)
 	}
 	return ""
+}
+
+// sourceCredentialProblem reports why ref's Kustomize source carries a
+// credential, or "" if it carries none or ref is not Kustomize. The problem
+// never quotes the source. A tag or path makes ref Kustomize whatever its
+// type, as it does in localformat.
+func sourceCredentialProblem(ref *ComponentRef) string {
+	kustomize := strings.EqualFold(string(ref.Type), string(ComponentTypeKustomize)) || ref.Tag != "" || ref.Path != ""
+	if !kustomize || !URLCarriesCredential(ref.Source) {
+		return ""
+	}
+	return fmt.Sprintf("Kustomize component %q has a source with \"@\" that is not a plain ssh login "+
+		"such as git@host:org/repo, so the source is refused and not shown, since it can carry a credential. "+
+		"Remove the user name and password from the URL, and clone over ssh with a key "+
+		"or give git the credential through a credential helper", ref.Name)
+}
+
+// URLCarriesCredential reports whether raw, a git repository URL, can carry a
+// credential. Any "@" counts except a single one that ends a plain ssh login
+// name, as in ssh://git@host/org/repo or git@host:org/repo, since ssh never
+// sends that name as a secret. The name may not be empty or hold ":" or
+// "/". A leading "git::" is ignored.
+func URLCarriesCredential(raw string) bool {
+	login, rest, found := strings.Cut(raw, "@")
+	if !found {
+		return false
+	}
+	login, _ = cutPrefixFold(login, "git::")
+	login, _ = cutPrefixFold(login, "ssh://")
+	return login == "" || strings.ContainsAny(login, ":/") || strings.Contains(rest, "@")
 }
 
 // kustomizeGitRootMarker is the path element kustomize reads as the parent of
@@ -1266,8 +1303,9 @@ func validateRefNames(refs []ComponentRef) error {
 // ValidateCoherence rejects enabled ComponentRefs whose deployment-shape fields
 // are internally inconsistent (see coherenceProblem), aggregating every
 // offender into one ErrCodeInvalidRequest so the author sees all problems at
-// once. Disabled refs are skipped: they are excluded from the bundle, so their
-// shape never reaches a deployer.
+// once. A disabled ref is checked only for a Kustomize source that carries a
+// credential. It is excluded from the bundle, so its shape never reaches a
+// deployer.
 //
 // It is invoked at every boundary that produces a RecipeResult — criteria
 // resolution (finalizeRecipeResult), file load (LoadFromFileWithProvider), and
@@ -1292,6 +1330,12 @@ func (r *RecipeResult) ValidateCoherence() error {
 	var problems []string
 	for i := range r.ComponentRefs {
 		if !r.ComponentRefs[i].IsEnabled() {
+			// A disabled ref stays in recipe output, and a profile-gated one
+			// in the bundle's recipe.yaml, so its Kustomize source is checked
+			// too.
+			if p := sourceCredentialProblem(&r.ComponentRefs[i]); p != "" {
+				problems = append(problems, p)
+			}
 			continue
 		}
 		if p := r.ComponentRefs[i].coherenceProblem(); p != "" {

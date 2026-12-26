@@ -107,6 +107,15 @@ scanner already rejected (ADR-022 §3,
 tightening validation that both paths previously accepted, which is an ordinary
 breaking change and owes the full notice.
 
+**Refusing a credential bound for a generated file owes no notice.** Input that
+would write a credential into a bundle, or into any other file AICR generates,
+may be refused in any release. A warning would keep writing the credential
+until the next major, and one committed to Git cannot be taken back. The
+refusal may include a form that AICR cannot reliably tell from a credential.
+Its error says what to use instead and does not show the value. Record the
+change in [`docs/user/deprecations.md`](docs/user/deprecations.md) with its
+real release.
+
 **A preview component takes its own controls with it.** A preview component
 here is one that AICR ships beside the four frozen surfaces and whose own
 documentation declares it a preview. A [Preview](ROADMAP.md#maturity) recipe

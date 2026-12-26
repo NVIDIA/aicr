@@ -188,6 +188,54 @@ func TestNew(t *testing.T) {
 	})
 }
 
+// TestRepoURLCredentialRefused checks that New and Make refuse a repository
+// URL that can carry a credential, without quoting it, and accept a plain ssh
+// login.
+func TestRepoURLCredentialRefused(t *testing.T) {
+	tests := []struct {
+		repo    string
+		refused bool
+	}{
+		{"", false},
+		{"https://github.com/org/gitops.git", false},
+		{"git@github.com:org/gitops.git", false},
+		{"ssh://git@github.com/org/gitops.git", false},
+		{"oci://registry.example.com/org/bundles", false},
+		{"https://zuser:ZFAKESECRET@git.example.com/org/gitops.git", true},
+		{"https://zfaketoken@github.com/org/gitops.git", true},
+		{"ssh://zuser:ZFAKESECRET@git.example.com/org/gitops.git", true},
+	}
+	const want = "the GitOps repository URL (repo) has an"
+	wantRefused := func(t *testing.T, err error) {
+		t.Helper()
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, want)
+		if err != nil && (strings.Contains(err.Error(), "ZFAKE") || strings.Contains(err.Error(), "zuser")) {
+			t.Errorf("error %v holds the credential", err)
+		}
+	}
+	for _, tt := range tests {
+		t.Run(tt.repo, func(t *testing.T) {
+			cfg := config.NewConfig(config.WithRepoURL(tt.repo))
+			_, err := New(WithConfig(cfg))
+			if !tt.refused {
+				if err != nil {
+					t.Fatalf("New() = %v, want nil", err)
+				}
+				return
+			}
+			wantRefused(t, err)
+			rec := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "a"}}}
+			_, err = (&DefaultBundler{Config: cfg}).Make(context.Background(), rec, t.TempDir())
+			wantRefused(t, err)
+		})
+	}
+	t.Run("OCI parent namespace", func(t *testing.T) {
+		_, err := New(WithConfig(config.NewConfig(
+			config.WithOCIParentNamespace("oci://zuser:ZFAKESECRET@registry.example.com/org"))))
+		wantRefused(t, err)
+	})
+}
+
 func TestRunDeployer_ClosedWorld(t *testing.T) {
 	newRun := func(t *testing.T) *bundleRun {
 		t.Helper()

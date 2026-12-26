@@ -198,7 +198,7 @@ func TestKustomizeFieldProblem(t *testing.T) {
 		{name: "ssh address on another host", source: "git@example.com:org/repo.git", path: "deploy", tag: "v1"},
 		{name: "http source", source: "http://example.com/org/repo", path: "deploy"},
 		{name: "uppercase scheme", source: "HTTPS://example.com/org/repo", path: "deploy"},
-		{name: "source with a user and password", source: "https://user:example@example.com/org/repo", path: "deploy"},
+		{name: "source with a user and password, which coherence refuses", source: "https://user:example@example.com/org/repo", path: "deploy"},
 		{name: "source with a trailing slash", source: source + "/", path: "deploy"},
 		{name: "GitHub shorthand", source: "github.com/example/my-app", path: "deploy", tag: "v1"},
 		{name: "GitHub shorthand with a colon", source: "github.com:example/my-app", path: "deploy", tag: "v1"},
@@ -337,6 +337,111 @@ func TestKustomizeFieldProblemLeavesOutTheSource(t *testing.T) {
 			}
 			if strings.Contains(got, password) || strings.Contains(got, "example.com") {
 				t.Errorf("KustomizeFieldProblem() = %q, which repeats the source", got)
+			}
+		})
+	}
+}
+
+func TestURLCarriesCredential(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want bool
+	}{
+		{"", false},
+		{"https://github.com/org/repo", false},
+		{"github.com/org/repo", false},
+		{"git@github.com:org/repo", false},
+		{"ssh://git@github.com/org/repo", false},
+		{"ssh://git@host.example:22/org/repo", false},
+		{"SSH://git@host.example/org/repo", false},
+		{"git::git@github.com:org/repo", false},
+		{"git::ssh://git@host.example/org/repo", false},
+		{"ssh://zfaketoken@github.com/org/repo", false},
+		{"https://zuser:ZFAKESECRET@host.example/org/repo", true},
+		{"https://zfaketoken@github.com/org/repo", true},
+		{"ssh://zuser:ZFAKESECRET@host.example/org/repo", true},
+		{"ssh://@host.example/org/repo", true},
+		{"git@host.example:org/a@b", true},
+		{"github.com/org/repo@v1", true},
+		{"file:///srv/git/a@b", true},
+		{"oci://zuser@registry.example.com/org/repo", true},
+	}
+	for _, tt := range tests {
+		if got := URLCarriesCredential(tt.raw); got != tt.want {
+			t.Errorf("URLCarriesCredential(%q) = %v, want %v", tt.raw, got, tt.want)
+		}
+	}
+}
+
+// TestComponentRefCoherenceProblemRefusesSourceCredentials checks that a
+// Kustomize source that can carry a credential is refused without being
+// quoted, and that a plain ssh login is not refused.
+func TestComponentRefCoherenceProblemRefusesSourceCredentials(t *testing.T) {
+	kustomize := func(source string) ComponentRef {
+		return ComponentRef{Name: "a", Type: ComponentTypeKustomize, Source: source, Path: "deploy"}
+	}
+	const refusal = `Kustomize component "a" has a source with "@" that is not a plain ssh login`
+	tests := []struct {
+		name string
+		ref  ComponentRef
+		want string
+	}{
+		{"password", kustomize("https://zuser:ZFAKESECRET@git.example.com/org/repo"), refusal},
+		{"ssh password", kustomize("ssh://zuser:ZFAKESECRET@git.example.com/org/repo"), refusal},
+		{"lowercase type", ComponentRef{Name: "a", Type: "kustomize",
+			Source: "https://zuser:ZFAKESECRET@git.example.com/org/repo", Path: "deploy"}, refusal},
+		{"ssh login", kustomize("git@github.com:org/repo"), ""},
+		{"ssh URL login", kustomize("ssh://git@github.com/org/repo"), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.ref.coherenceProblem()
+			if tt.want == "" {
+				if got != "" {
+					t.Fatalf("coherenceProblem() = %q, want none", got)
+				}
+				return
+			}
+			if !strings.HasPrefix(got, tt.want) {
+				t.Errorf("coherenceProblem() = %q, want it to begin %q", got, tt.want)
+			}
+			if strings.Contains(got, "ZFAKE") || strings.Contains(got, "zuser") {
+				t.Errorf("coherenceProblem() = %q, which holds the credential", got)
+			}
+		})
+	}
+}
+
+// TestValidateCoherenceRefusesDisabledSourceCredential checks that a disabled
+// ref, which stays in recipe output, is refused for a Kustomize source that
+// can carry a credential, and otherwise skipped.
+func TestValidateCoherenceRefusesDisabledSourceCredential(t *testing.T) {
+	disabled := map[string]any{"enabled": false}
+	tests := []struct {
+		name    string
+		ref     ComponentRef
+		refused bool
+	}{
+		{"Kustomize with a password", ComponentRef{Name: "a", Type: ComponentTypeKustomize, Overrides: disabled,
+			Source: "https://zuser:ZFAKESECRET@git.example.com/org/repo"}, true},
+		{"no type, with a path", ComponentRef{Name: "a", Overrides: disabled, Path: "deploy",
+			Source: "https://zuser:ZFAKESECRET@git.example.com/org/repo"}, true},
+		{"incoherent without a credential", ComponentRef{Name: "a", Type: ComponentTypeKustomize, Overrides: disabled,
+			Source: "https://git.example.com/org/repo"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := &RecipeResult{APIVersion: RecipeResultAPIVersion, ComponentRefs: []ComponentRef{tt.ref}}
+			err := r.ValidateCoherence()
+			if !tt.refused {
+				if err != nil {
+					t.Fatalf("ValidateCoherence() = %v, want nil", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `Kustomize component "a" has a source with "@"`)
+			if strings.Contains(err.Error(), "ZFAKE") || strings.Contains(err.Error(), "zuser") {
+				t.Errorf("ValidateCoherence() = %v, which holds the credential", err)
 			}
 		})
 	}
