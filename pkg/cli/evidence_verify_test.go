@@ -323,7 +323,12 @@ spec:
 		{name: "issuer", args: []string{"--expected-issuer", "i"}, wantMsg: refusal("expected-issuer")},
 		{name: "identity", args: []string{"--expected-identity-regexp", "r"}, wantMsg: refusal("expected-identity-regexp")},
 		{name: "key", args: []string{"--key", "k"}, wantMsg: refusal("key")},
-		{name: "ignore tlog", args: []string{"--insecure-ignore-tlog"}, wantMsg: refusal("insecure-ignore-tlog")},
+		{
+			name: "ignore tlog",
+			args: []string{"--insecure-ignore-tlog"},
+			wantMsg: "--policy cannot be combined with --insecure-ignore-tlog: " +
+				"the policy sets the transparency log per catalog rule (transparencyLog: ignore)",
+		},
 		{
 			name:    "first conflict wins",
 			args:    []string{"--insecure-ignore-tlog", "--key", "k", "--expected-issuer", "i"},

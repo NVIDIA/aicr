@@ -229,21 +229,23 @@ func checkPolicyFlagConflicts(cmd *cli.Command) error {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"--"+flagEvidencePolicy+" requires a path to an EvidenceTrustPolicy file")
 	}
-	var flag string
+	const signers = "the policy names the signers"
+	var flag, reason string
 	switch {
 	case cmd.String("expected-issuer") != "":
-		flag = "expected-issuer"
+		flag, reason = "expected-issuer", signers
 	case cmd.String("expected-identity-regexp") != "":
-		flag = "expected-identity-regexp"
+		flag, reason = "expected-identity-regexp", signers
 	case cmd.String(flagVerifyKey) != "":
-		flag = flagVerifyKey
+		flag, reason = flagVerifyKey, signers
 	case cmd.Bool(flagInsecureIgnoreTLog):
-		flag = flagInsecureIgnoreTLog
+		flag, reason = flagInsecureIgnoreTLog,
+			"the policy sets the transparency log per catalog rule (transparencyLog: ignore)"
 	default:
 		return nil
 	}
 	return errors.New(errors.ErrCodeInvalidRequest,
-		"--"+flagEvidencePolicy+" cannot be combined with --"+flag+": the policy names the signers")
+		"--"+flagEvidencePolicy+" cannot be combined with --"+flag+": "+reason)
 }
 
 // warnStrictVerify warns that a bundle which verifies cleanly would fail under
