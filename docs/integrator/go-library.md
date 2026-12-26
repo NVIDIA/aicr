@@ -2257,6 +2257,19 @@ the key's `sha256:` fingerprint. `Key` is the signer pin, so setting it with
 evidence signed against a private Fulcio/Rekor. A bad key or trust root
 returns an error, not a verdict.
 
+Set `Policy` to the path of an
+[EvidenceTrustPolicy](../user/artifact-verification.md#evidence-trust-policy)
+file to name who may sign evidence. It cannot be combined with
+`ExpectedIssuer`, `ExpectedIdentityRegexp`, `Key` or `IgnoreTLog`; empty means
+no policy. A file that cannot be loaded returns an `ErrCodeInvalidRequest`
+error, not a verdict, while a signer or bundle the policy refuses is
+`EvidenceExitInvalid` with `FailureCause.Class` `"policy"`.
+
+`EvidenceVerification.Trust` records the trust the run applied, with or without
+a policy: `Source` (`policy`, `flags` or `none`), `Policy`, `Catalog`, `Signer`,
+`Class` and `Warnings`. It is nil when the bundle could not be read. See
+[Flags and the trust block](../user/artifact-verification.md#flags-and-the-trust-block).
+
 Pair it with `RecipeDigest` to detect evidence that has gone stale
 against the recipe on your branch:
 
