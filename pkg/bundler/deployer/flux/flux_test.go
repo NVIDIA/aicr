@@ -4348,3 +4348,170 @@ func TestGenerate_EmptyPostManifestsEmitNoPostRelease(t *testing.T) {
 		})
 	}
 }
+
+const fluxPostProbeObject = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: kept\n"
+
+func fluxPostTestGenerator(tmpl string, values map[string]any) *Generator {
+	const name = "nets"
+	ref := recipe.ComponentRef{
+		Name:      name,
+		Namespace: name,
+		Chart:     "upstream",
+		Version:   "v1.2.3",
+		Type:      recipe.ComponentTypeHelm,
+		Source:    "https://charts.example.com",
+	}
+	rr := &recipe.RecipeResult{}
+	rr.Metadata.Version = testVersion
+	rr.ComponentRefs = []recipe.ComponentRef{ref}
+	rr.DeploymentOrder = []string{name}
+	return &Generator{
+		RecipeResult:       rr,
+		Version:            "v0.9.0",
+		ComponentValues:    map[string]map[string]any{name: values},
+		ComponentManifests: map[string]map[string][]byte{name: {"post.yaml": []byte(tmpl)}},
+	}
+}
+
+func fluxPostTestHasRelease(t *testing.T, g *Generator, postName string) bool {
+	t.Helper()
+	out, err := g.Generate(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	found := false
+	for _, rel := range out.Releases {
+		if rel.Name == postName {
+			found = true
+		}
+	}
+	return found
+}
+
+// TestPostOmissionProbeUsesPostWrapperChartIdentity pins that the bundle-time
+// probe renders a post manifest with the -post wrapper chart identity, not the
+// component's upstream chart name and version.
+func TestPostOmissionProbeUsesPostWrapperChartIdentity(t *testing.T) {
+	const tmpl = `{{- if and (eq .Chart.Name "nets-post") (eq .Chart.Version "0.9.0") }}` + fluxPostProbeObject + `{{- end }}`
+	g := fluxPostTestGenerator(tmpl, map[string]any{})
+	if !fluxPostTestHasRelease(t, g, "nets-post") {
+		t.Error("expected nets-post to be kept when the template gates on the -post wrapper chart")
+	}
+
+	upstreamTmpl := `{{- if and (eq .Chart.Name "upstream") (eq .Chart.Version "1.2.3") }}` + fluxPostProbeObject + `{{- end }}`
+	g = fluxPostTestGenerator(upstreamTmpl, map[string]any{})
+	if fluxPostTestHasRelease(t, g, "nets-post") {
+		t.Error("expected nets-post to be omitted when the template gates on the upstream chart")
+	}
+
+	createTmpl := `{{- if .Values.nets.create }}` + fluxPostProbeObject + `{{- end }}`
+	g = fluxPostTestGenerator(createTmpl,
+		map[string]any{"create": true})
+	if !fluxPostTestHasRelease(t, g, "nets-post") {
+		t.Error("expected nets-post to be kept when create is true")
+	}
+	g = fluxPostTestGenerator(createTmpl,
+		map[string]any{"create": false})
+	if fluxPostTestHasRelease(t, g, "nets-post") {
+		t.Error("expected nets-post to be omitted when create is false")
+	}
+}
+
+// TestPostOmissionProbeUsesSprigDefault pins that the probe uses Helm's sprig
+// default semantics, where an explicit false falls back to the default.
+func TestPostOmissionProbeUsesSprigDefault(t *testing.T) {
+	tmpl := `{{- if default true .Values.nets.create }}` + fluxPostProbeObject + `{{- end }}`
+	g := fluxPostTestGenerator(tmpl,
+		map[string]any{"create": false})
+	if !fluxPostTestHasRelease(t, g, "nets-post") {
+		t.Error("expected nets-post to be kept when sprig default renders an object for false")
+	}
+}
+
+// TestPostOmissionProbeUsesResolvedNamespace pins that the probe resolves an
+// empty component namespace to the effective Flux install namespace, and
+// honors an explicitly declared namespace.
+func TestPostOmissionProbeUsesResolvedNamespace(t *testing.T) {
+	const defaultNS = "flux-system"
+	const customNS = "custom-ns"
+	tmplFor := func(ns string) string {
+		return `{{- if eq .Release.Namespace "` + ns + `" }}` + fluxPostProbeObject + `{{- end }}`
+	}
+
+	g := fluxPostTestGenerator(tmplFor(defaultNS), map[string]any{})
+	g.RecipeResult.ComponentRefs[0].Namespace = ""
+	if !fluxPostTestHasRelease(t, g, "nets-post") {
+		t.Errorf("expected nets-post to be kept for default namespace %q", defaultNS)
+	}
+
+	g = fluxPostTestGenerator(tmplFor(customNS), map[string]any{})
+	g.RecipeResult.ComponentRefs[0].Namespace = customNS
+	if !fluxPostTestHasRelease(t, g, "nets-post") {
+		t.Errorf("expected nets-post to be kept for explicit namespace %q", customNS)
+	}
+
+	g = fluxPostTestGenerator(tmplFor(defaultNS), map[string]any{})
+	g.RecipeResult.ComponentRefs[0].Namespace = customNS
+	if fluxPostTestHasRelease(t, g, "nets-post") {
+		t.Errorf("expected nets-post to be omitted when template gates on %q but release namespace is %q", defaultNS, customNS)
+	}
+}
+
+// TestPostOmissionCollisionUsesRawManifests pins that an empty-render post
+// manifest still reserves <name>-post against a declared component of that
+// name, while an uncontested empty post manifest omits the release.
+func TestPostOmissionCollisionUsesRawManifests(t *testing.T) {
+	emptyPost := map[string]map[string][]byte{"foo": {
+		"post.yaml": []byte(`{{- if false }}` + fluxPostProbeObject + `{{- end }}`),
+	}}
+	rr := &recipe.RecipeResult{}
+	rr.Metadata.Version = testVersion
+	rr.ComponentRefs = []recipe.ComponentRef{
+		{Name: "foo", Namespace: "foo", Chart: "foo", Version: "v1.0.0",
+			Type: recipe.ComponentTypeHelm, Source: "https://charts.example.com"},
+		{Name: "foo-post", Namespace: "foo", Chart: "foo-post", Version: "v1.0.0",
+			Type: recipe.ComponentTypeHelm, Source: "https://charts.example.com"},
+	}
+	rr.DeploymentOrder = []string{"foo", "foo-post"}
+	g := &Generator{
+		RecipeResult:       rr,
+		Version:            "v0.9.0",
+		ComponentValues:    map[string]map[string]any{"foo": {}, "foo-post": {}},
+		ComponentManifests: emptyPost,
+	}
+	_, err := g.Generate(context.Background(), t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), `would inject "foo"-post`) {
+		t.Errorf("Generate() error = %v, want collision naming foo-post", err)
+	}
+
+	rr.ComponentRefs = rr.ComponentRefs[:1]
+	rr.DeploymentOrder = []string{"foo"}
+	g = &Generator{
+		RecipeResult:       rr,
+		Version:            "v0.9.0",
+		ComponentValues:    map[string]map[string]any{"foo": {}},
+		ComponentManifests: emptyPost,
+	}
+	if fluxPostTestHasRelease(t, g, "foo-post") {
+		t.Error("expected foo-post to be omitted when no component declares it")
+	}
+}
+
+// TestPostOmissionFailOpenAndFailRefusal pins that a render error in the
+// omission probe keeps the -post release, while a template that calls fail is
+// still refused by the authoritative trial render.
+func TestPostOmissionFailOpenAndFailRefusal(t *testing.T) {
+	missingKeyTmpl := `{{- if .Values.nets.missing.nested }}` + fluxPostProbeObject + `{{- end }}`
+	g := fluxPostTestGenerator(missingKeyTmpl, map[string]any{})
+	if !fluxPostTestHasRelease(t, g, "nets-post") {
+		t.Error("expected nets-post to be kept for a missing-key render error")
+	}
+
+	failTmpl := `{{- if not .Values.nets.create }}{{ fail "create must be enabled" }}{{ end }}` + fluxPostProbeObject
+	g = fluxPostTestGenerator(failTmpl,
+		map[string]any{"create": false})
+	_, err := g.Generate(context.Background(), t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "create must be enabled") {
+		t.Errorf("Generate() error = %v, want fail message from trial render", err)
+	}
+}

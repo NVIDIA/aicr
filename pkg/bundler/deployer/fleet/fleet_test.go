@@ -427,7 +427,7 @@ func TestGenerate_HelmOpModeWithEmptyPostManifests(t *testing.T) {
 	if _, err := g.Generate(context.Background(), out); err != nil {
 		t.Fatalf("Generate() error = %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(out, "001-cert-manager-post")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(out, "002-cert-manager-post")); !os.IsNotExist(err) {
 		t.Errorf("unexpected -post folder (stat = %v)", err)
 	}
 	hos := readHelmOps(t, out)
@@ -462,7 +462,7 @@ func TestGenerate_BundleNameLenIgnoresOmittedPostRelease(t *testing.T) {
 	if _, err := g.Generate(context.Background(), out); err != nil {
 		t.Fatalf("Generate() error = %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(out, "001-"+name+"-post")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(out, "002-"+name+"-post")); !os.IsNotExist(err) {
 		t.Errorf("unexpected -post folder (stat = %v)", err)
 	}
 }

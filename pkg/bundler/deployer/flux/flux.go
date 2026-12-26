@@ -34,7 +34,6 @@ import (
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/errors"
-	helmutil "aicr.run/pkg/helm"
 	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 )
@@ -308,10 +307,8 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		}
 	}
 
-	// Decide which post manifests still get a release of their own, before
-	// any consumer reads the set: the collision check, the trial render, the
-	// dependsOn graph, the per-component writer and the README must all agree
-	// on the emitted releases.
+	// Decide which post manifests still get a release of their own. Release
+	// emission, dependsOn, README and trial render all use this filtered set.
 	postManifests, filterErr := g.postManifestsFor(ctx, sortedRefs)
 	if filterErr != nil {
 		return nil, filterErr
@@ -323,7 +320,10 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		return nil, ownerErr
 	}
 
-	if err := g.detectInjectedReleaseCollisions(sortedRefs, postManifests); err != nil {
+	// Collision detection intentionally reads the raw post manifests: omitting
+	// an empty -post from release output must not admit a recipe that also
+	// declares a <name>-post component beside its base component.
+	if err := g.detectInjectedReleaseCollisions(sortedRefs, g.ComponentManifests); err != nil {
 		return nil, err
 	}
 
@@ -800,8 +800,9 @@ func filterEnabled(refs []recipe.ComponentRef) []recipe.ComponentRef {
 // detectInjectedReleaseCollisions rejects recipes that declare both a
 // component "foo" (with pre- or post-manifests) and a separate component
 // "foo-pre" / "foo-post". The injection rule would synthesize a HelmRelease
-// that collides with the explicitly-declared one. Mirrors the rule in
-// pkg/bundler/deployer/localformat/writer.go.
+// that collides with the explicitly-declared one. postManifests is the raw
+// post-manifest set, so empty-render omission cannot mask the name overlap
+// (bundling.md documents -pre/-post name overlap as deployer-dependent).
 func (g *Generator) detectInjectedReleaseCollisions(sortedRefs []recipe.ComponentRef, postManifests map[string]map[string][]byte) error {
 	declared := make(map[string]struct{}, len(sortedRefs))
 	for _, ref := range sortedRefs {
@@ -836,6 +837,9 @@ func (g *Generator) detectInjectedReleaseCollisions(sortedRefs []recipe.Componen
 // values. Such a component gets no <name>-post HelmRelease, so a successor's
 // dependsOn terminates at the primary release, as it does under the
 // localformat deployers.
+//
+// Collision detection is deliberately excluded from this filtered set: it
+// reads the raw post-manifest map passed by the caller (g.ComponentManifests).
 //
 // Manifest-only components keep their templates: the primary chart carries
 // them, so there is no separate release to omit.
@@ -876,19 +880,16 @@ func (g *Generator) postManifestsFor(
 
 // anyPostManifestRendersObject reports whether at least one of ref's post
 // templates renders a YAML object under the bundle-time component values.
-// The render input and the emptiness criterion mirror localformat's
-// renderInputFor and HasYAMLObjects, so both deployer families omit a release
-// for the same templates. A render error counts as an object: the release
-// stays.
+// The render input is the same one trialRenderManifests uses for the -post
+// wrapper chart, and the emptiness criterion is localformat's HasYAMLObjects.
+// A render error counts as an object: the release stays, and
+// trialRenderManifests remains the authoritative check for fail.
 func (g *Generator) anyPostManifestRendersObject(ref recipe.ComponentRef, manifests map[string][]byte) bool {
-	input := manifest.RenderInput{
-		ComponentName: ref.Name,
-		Namespace:     ref.Namespace,
-		ChartName:     ref.EffectiveChart(),
-		ChartVersion:  deployer.NormalizeVersionWithDefault(helmutil.ChartVersion(ref.Source, ref.Version)),
-		Values:        g.ComponentValues[ref.Name],
-	}
+	input := g.manifestRenderInput(ref, ManifestChartName(ref, false))
 	for _, name := range slices.Sorted(maps.Keys(manifests)) {
+		if strings.HasPrefix(filepath.Base(name), "_") {
+			continue
+		}
 		rendered, err := manifest.Render(manifests[name], input)
 		if err != nil {
 			slog.Warn("post manifest not checked for an empty render at bundle time; keeping its -post release",
@@ -900,6 +901,26 @@ func (g *Generator) anyPostManifestRendersObject(ref recipe.ComponentRef, manife
 		}
 	}
 	return false
+}
+
+// manifestRenderInput builds the RenderInput for a chart Flux generates from
+// ref's pre- or post-manifests, using the chart's name and the release's
+// effective namespace.
+func (g *Generator) manifestRenderInput(ref recipe.ComponentRef, chartName string) manifest.RenderInput {
+	namespace := ref.Namespace
+	if namespace == "" {
+		namespace = g.resolveNamespace()
+	}
+	data := g.chartDataFor(chartName, ref.Version)
+	return manifest.RenderInput{
+		ComponentName:  ref.Name,
+		Namespace:      namespace,
+		ChartName:      data.Name,
+		ChartVersion:   data.AICRVersion,
+		Values:         g.ComponentValues[ref.Name],
+		SprigDefault:   true,
+		HelmMissingKey: true,
+	}
 }
 
 // buildPrimaryDependsOn returns the dependsOn references for the head of a

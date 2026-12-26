@@ -274,7 +274,11 @@ the three tied to `--vendor-charts`) — has no recipe component of its own, so
 it names its parent in `component` while `name` carries its own suffixed name.
 A component whose post-install manifests all render empty gets no `-post`
 folder; a manifest-only component never gets one, since its manifests stay in
-its primary chart even when they all render empty. One collision is
+its primary chart even when they all render empty. Under `flux`, two cases keep
+the `-post` release anyway: the component declares `--dynamic` value paths,
+which Flux completes from the valuesFrom ConfigMap at reconciliation time, and
+a post manifest cannot be rendered at bundle time (render error, kept
+fail-open for Flux to render on the cluster). One collision is
 deliberately left undefined: a recipe that declares a component whose own name
 ends in `-pre`, `-post` or `-readiness` alongside the matching base name makes
 `component` deployer-dependent for that release, so do not rely on its value

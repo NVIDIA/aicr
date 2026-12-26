@@ -275,13 +275,6 @@ func (g *Generator) trialRenderManifests(
 			}
 			continue
 		}
-		values := g.ComponentValues[ref.Name]
-		// helm-controller installs a release with no spec.targetNamespace
-		// into its HelmRelease's namespace.
-		namespace := ref.Namespace
-		if namespace == "" {
-			namespace = g.resolveNamespace()
-		}
 		for _, chart := range []struct {
 			name      string
 			manifests map[string][]byte
@@ -289,16 +282,7 @@ func (g *Generator) trialRenderManifests(
 			{ManifestChartName(ref, true), g.ComponentPreManifests[ref.Name]},
 			{terminalReleaseNameFor(ref, postManifests), postManifests[ref.Name]},
 		} {
-			data := g.chartDataFor(chart.name, ref.Version)
-			input := manifest.RenderInput{
-				ComponentName:  ref.Name,
-				Namespace:      namespace,
-				ChartName:      data.Name,
-				ChartVersion:   data.AICRVersion,
-				Values:         values,
-				SprigDefault:   true,
-				HelmMissingKey: true,
-			}
+			input := g.manifestRenderInput(ref, chart.name)
 			names := make([]string, 0, len(chart.manifests))
 			for name := range chart.manifests {
 				names = append(names, name)
