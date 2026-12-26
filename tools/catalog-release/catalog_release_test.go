@@ -16,11 +16,12 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	stderrors "errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,14 +30,18 @@ import (
 
 	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	evattest "aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
+	"aicr.run/pkg/trustpolicy/sigverify/sigverifytest"
 )
 
 const testDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 
 type fakePublishDeps struct {
+	resolved *attestation.ResolveOptions
 	pkgOpts  oci.PackageOptions
 	pushTag  string
 	attested *attestation.AttestSubject
@@ -54,15 +59,25 @@ func (f *fakePublishDeps) deps() publishDeps {
 			f.pushTag = opts.Tag
 			return &oci.PushResult{Digest: desc.Digest.String(), MediaType: desc.MediaType, Size: desc.Size}, nil
 		},
-		attest: func(_ context.Context, s attestation.AttestSubject) ([]byte, error) {
-			f.attested = &s
-			return []byte(`{"bundle": true}`), nil
+		attester: func(_ context.Context, opts attestation.ResolveOptions) (attestation.Attester, error) {
+			f.resolved = &opts
+			return &fakeAttester{Attester: attestation.NewNoOpAttester(), deps: f}, nil
 		},
 		attach: func(_ context.Context, opts evattest.AttachReferrerOptions) (*evattest.PushResult, error) {
 			f.attached = &opts
 			return &evattest.PushResult{}, nil
 		},
 	}
+}
+
+type fakeAttester struct {
+	attestation.Attester
+	deps *fakePublishDeps
+}
+
+func (a *fakeAttester) Attest(_ context.Context, s attestation.AttestSubject) ([]byte, error) {
+	a.deps.attested = &s
+	return []byte(`{"bundle": true}`), nil
 }
 
 func TestPublish(t *testing.T) {
@@ -147,12 +162,84 @@ func TestPublishRejects(t *testing.T) {
 	}
 }
 
+func TestPublishSigningKey(t *testing.T) {
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://token.example.test")
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "fake-request-token")
+	tests := []struct {
+		name    string
+		key     string
+		sign    bool
+		wantErr string
+		wantTUF bool
+	}{
+		{name: "KMS key", key: "awskms:///alias/x", sign: true, wantTUF: true},
+		{name: "keyless", sign: true},
+		{name: "key file", key: "file.pem", sign: true, wantErr: "KMS key URI"},
+		{name: "key without -sign", key: "awskms:///alias/x", wantErr: "-signing-key requires -sign"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakePublishDeps{}
+			err := publish(context.Background(), publishOptions{
+				dir: t.TempDir(), repository: "ghcr.io/nvidia/aicr/catalog", tag: "candidate-42",
+				version: "v1.6.0", aicrVersions: ">=1.6.0 <1.7.0", sign: tt.sign, signingKey: tt.key,
+				out: filepath.Join(t.TempDir(), "publish.json"),
+			}, fake.deps())
+			if tt.wantErr != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
+				if fake.pkgOpts.SourceDir != "" || fake.resolved != nil {
+					t.Error("packaged or resolved an attester despite invalid input")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("publish: %v", err)
+			}
+			got := fake.resolved
+			if got == nil {
+				t.Fatal("no attester resolved")
+			}
+			if !got.Attest || got.SigningKey != tt.key || got.UseTUFSigningConfig != tt.wantTUF ||
+				got.AmbientURL != "https://token.example.test" || got.AmbientToken != "fake-request-token" {
+
+				t.Errorf("resolve options = Attest %v, SigningKey %q, UseTUFSigningConfig %v, AmbientURL %q",
+					got.Attest, got.SigningKey, got.UseTUFSigningConfig, got.AmbientURL)
+			}
+			if fake.attached == nil {
+				t.Error("no signature attached")
+			}
+		})
+	}
+}
+
+// The refusals below happen before publish touches a registry, so run can use
+// its real dependencies.
+func TestRunPublishSigningKeyFlag(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{"empty value", []string{"-sign", "-signing-key", " "}, "must not be empty"},
+		{"key file", []string{"-sign", "-signing-key", "file.pem"}, "KMS key URI"},
+		{"without -sign", []string{"-signing-key", "awskms:///alias/x"}, "-signing-key requires -sign"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := append([]string{"publish", "-repository", "ghcr.io/nvidia/aicr/catalog", "-tag", "t",
+				"-version", "v1.6.0", "-aicr-versions", ">=1.6.0"}, tt.args...)
+			errorstest.WantError(t, run(context.Background(), args), errors.ErrCodeInvalidRequest, tt.wantErr)
+		})
+	}
+}
+
 type fakeStaged struct {
 	annotations  map[string]string
 	bundles      [][]byte
 	authorized   bool
 	materialized bool
 	dir          string
+	keyless      *sigverifytest.Keyless
 }
 
 func (f *fakeStaged) Descriptor() ociv1.Descriptor {
@@ -172,75 +259,154 @@ func (f *fakeStaged) Materialize(context.Context) (string, error) {
 }
 func (f *fakeStaged) Close() error { return nil }
 
+const (
+	releaseIdentity = "https://github.com/NVIDIA/aicr/.github/workflows/catalog-release.yaml@refs/tags/v1.6.0"
+	branchIdentity  = "https://github.com/NVIDIA/aicr/.github/workflows/catalog-release.yaml@refs/heads/main"
+	testIdentity    = `^https://github\.com/NVIDIA/aicr/\.github/workflows/catalog-release\.yaml@refs/tags/.*`
+)
+
+// signedBy returns a keyless Sigstore bundle over the statement publish signs
+// for testDigest.
+func (f *fakeStaged) signedBy(t *testing.T, identity string) []byte {
+	t.Helper()
+	statement, err := attestation.BuildStatement(attestation.AttestSubject{
+		Name:   "ghcr.io/nvidia/aicr/catalog",
+		Digest: map[string]string{"sha256": strings.TrimPrefix(testDigest, "sha256:")},
+	}, attestation.StatementMetadata{
+		Recipe: "recipe-catalog", BuildType: attestation.CatalogBuildType, BuilderID: identity,
+		ToolVersion: "v1.6.0", Deterministic: true,
+	})
+	if err != nil {
+		t.Fatalf("BuildStatement: %v", err)
+	}
+	return f.keyless.Sign(t, statement, identity, "https://token.actions.githubusercontent.com",
+		"https://github.com/NVIDIA/aicr")
+}
+
+// newFakeStaged returns a signed catalog. Its content digest is read as on a
+// case-sensitive filesystem on every host, so its users must not run in parallel.
 func newFakeStaged(t *testing.T) *fakeStaged {
 	t.Helper()
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "registry.yaml"), []byte("components: []\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return &fakeStaged{
+	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return false }))
+	staged := &fakeStaged{
 		annotations: map[string]string{annotationSchema: metadataSchema, annotationVersion: "v1.6.0",
 			annotationAICRVersions: ">=1.6.0 <1.7.0"},
-		bundles: [][]byte{[]byte("bad"), []byte("good")},
-		dir:     dir,
+		dir: providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(
+			"apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\nmetadata:\n  name: nvidia\ncomponents: []\n")}),
+		keyless: sigverifytest.NewKeyless(t),
 	}
+	staged.bundles = [][]byte{[]byte("not a bundle"), staged.signedBy(t, releaseIdentity)}
+	return staged
 }
 
 func fetchDepsFor(staged *fakeStaged) fetchDeps {
 	return fetchDeps{
-		stage: func(context.Context, oci.RecipePullOptions) (stagedCatalog, error) { return staged, nil },
-		verify: func(_ context.Context, bundle []byte, identity string, sum []byte) (string, error) {
-			if string(bundle) != "good" || hex.EncodeToString(sum) != strings.TrimPrefix(testDigest, "sha256:") {
-				return "", errors.New(errors.ErrCodeUnauthorized, "signature does not verify")
-			}
-			return "https://github.com/NVIDIA/aicr/.github/workflows/catalog-release.yaml@refs/tags/v1.6.0", nil
-		},
-		identify: func(context.Context, string) (string, error) { return "sha256:content", nil },
+		stage:       func(context.Context, oci.RecipePullOptions) (stagedCatalog, error) { return staged, nil },
+		trustedRoot: staged.keyless.TrustedRoot(),
 	}
 }
 
-const testIdentity = `^https://github\.com/NVIDIA/aicr/\.github/workflows/catalog-release\.yaml@refs/tags/.*`
+func fetchOptionsFor(t *testing.T) fetchOptions {
+	t.Helper()
+	return fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest, identity: testIdentity,
+		aicrVersion: "v1.6.2", out: filepath.Join(t.TempDir(), "catalog"), report: filepath.Join(t.TempDir(), "r.json")}
+}
+
+func readReport(t *testing.T, path string) map[string]string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read report: %v", err)
+	}
+	var r map[string]string
+	if err = json.Unmarshal(data, &r); err != nil {
+		t.Fatalf("decode report: %v", err)
+	}
+	return r
+}
 
 func TestFetch(t *testing.T) {
 	staged := newFakeStaged(t)
-	out := filepath.Join(t.TempDir(), "catalog")
-	report := filepath.Join(t.TempDir(), "report.json")
-	err := fetch(context.Background(), fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest,
-		identity: testIdentity, aicrVersion: "v1.6.2", out: out, report: report}, fetchDepsFor(staged))
-	if err != nil {
+	opts := fetchOptionsFor(t)
+	if err := fetch(context.Background(), opts, fetchDepsFor(staged)); err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
 	if !staged.authorized || !staged.materialized {
 		t.Error("fetch did not authorize and materialize the digest")
 	}
-	if _, err = os.Stat(filepath.Join(out, "registry.yaml")); err != nil {
-		t.Errorf("catalog not extracted to %s: %v", out, err)
+	if _, err := os.Stat(filepath.Join(opts.out, "registry.yaml")); err != nil {
+		t.Errorf("catalog not extracted to %s: %v", opts.out, err)
 	}
-	var r fetchReport
-	data, err := os.ReadFile(report)
-	if err != nil || json.Unmarshal(data, &r) != nil {
-		t.Fatalf("read report: %v", err)
+	r := readReport(t, opts.report)
+	want := map[string]string{"manifestDigest": testDigest, "catalogVersion": "v1.6.0", "aicrVersion": "v1.6.2",
+		"signer": releaseIdentity, "rule": "built-in nvidia"}
+	for k, v := range want {
+		if r[k] != v {
+			t.Errorf("report %s = %q, want %q", k, r[k], v)
+		}
 	}
-	reportOK := r.ManifestDigest == testDigest && r.ContentDigest == "sha256:content" && r.CatalogVersion == "v1.6.0" &&
-		r.AICRVersion == "v1.6.2" && strings.Contains(r.Signer, "catalog-release.yaml")
-	if !reportOK {
-		t.Errorf("report = %+v", r)
+	if !strings.HasPrefix(r["contentDigest"], "sha256:") || r["contentDigest"] == testDigest {
+		t.Errorf("report contentDigest = %q, want the extracted tree's identity", r["contentDigest"])
+	}
+}
+
+// The release workflow reads the report, so its v1 keys do not change.
+func TestFetchReportKeys(t *testing.T) {
+	opts := fetchOptionsFor(t)
+	if err := fetch(context.Background(), opts, fetchDepsFor(newFakeStaged(t))); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	got := slices.Sorted(maps.Keys(readReport(t, opts.report)))
+	want := []string{"aicrVersion", "aicrVersions", "catalogVersion", "contentDigest", "manifestDigest",
+		"reference", "rule", "signer"}
+	if !slices.Equal(got, want) {
+		t.Errorf("report keys = %q, want %q", got, want)
+	}
+}
+
+func TestFetchSchemePrefixedReference(t *testing.T) {
+	staged := newFakeStaged(t)
+	deps := fetchDepsFor(staged)
+	var pulled oci.RecipePullOptions
+	deps.stage = func(_ context.Context, o oci.RecipePullOptions) (stagedCatalog, error) {
+		pulled = o
+		return staged, nil
+	}
+	opts := fetchOptionsFor(t)
+	opts.reference = "oci://" + opts.reference
+	if err := fetch(context.Background(), opts, deps); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if pulled.Repository != "oci://ghcr.io/nvidia/aicr/catalog" || pulled.Selector != testDigest {
+		t.Errorf("staged %s %s", pulled.Repository, pulled.Selector)
+	}
+	if got := readReport(t, opts.report)["reference"]; got != opts.reference {
+		t.Errorf("report reference = %q, want %q as given", got, opts.reference)
 	}
 }
 
 func TestFetchRemovesOutOnFailureAfterExtraction(t *testing.T) {
 	deps := fetchDepsFor(newFakeStaged(t))
-	deps.identify = func(context.Context, string) (string, error) {
-		return "", errors.New(errors.ErrCodeInternal, "catalog does not load")
+	opts := fetchOptionsFor(t)
+	opts.report = filepath.Join(t.TempDir(), "missing", "r.json")
+	errorstest.WantError(t, fetch(context.Background(), opts, deps), errors.ErrCodeInternal, "write ")
+	if _, statErr := os.Stat(opts.out); !os.IsNotExist(statErr) {
+		t.Errorf("-out %s survived a failed fetch (stat error %v), so the next fetch refuses it", opts.out, statErr)
 	}
-	out := filepath.Join(t.TempDir(), "catalog")
-	err := fetch(context.Background(), fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest,
-		identity: testIdentity, aicrVersion: "v1.6.2", out: out, report: filepath.Join(t.TempDir(), "r.json")}, deps)
-	if err == nil {
-		t.Fatal("fetch succeeded with a catalog that does not load")
-	}
-	if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
-		t.Errorf("-out %s survived a failed fetch (stat error %v), so the next fetch refuses it", out, statErr)
+}
+
+// The release workflow compares contentDigest, so a report without one must
+// not be written.
+func TestFetchRefusesWithoutAContentDigest(t *testing.T) {
+	staged := newFakeStaged(t)
+	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return true }))
+	opts := fetchOptionsFor(t)
+	errorstest.WantError(t, fetch(context.Background(), opts, fetchDepsFor(staged)),
+		errors.ErrCodeInvalidRequest, "content digest")
+	for _, path := range []string{opts.out, opts.report} {
+		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+			t.Errorf("%s exists after a refused fetch (stat error %v)", path, statErr)
+		}
 	}
 }
 
@@ -250,28 +416,30 @@ func TestFetchRejects(t *testing.T) {
 		ref      string
 		identity string
 		aicr     string
-		edit     func(*fakeStaged)
+		edit     func(*testing.T, *fakeStaged)
 		wantCode errors.ErrorCode
 	}{
 		{name: "tag instead of a digest", ref: "ghcr.io/nvidia/aicr/catalog:v1.6.0", wantCode: errors.ErrCodeInvalidRequest},
-		{name: "identity outside NVIDIA/aicr", identity: `^https://github\.com/evil/.*`, wantCode: errors.ErrCodeInvalidRequest},
-		{name: "unsigned", edit: func(f *fakeStaged) { f.bundles = nil }, wantCode: errors.ErrCodeUnauthorized},
-		{name: "no signature verifies", edit: func(f *fakeStaged) { f.bundles = [][]byte{[]byte("bad")} },
-			wantCode: errors.ErrCodeUnauthorized},
-		{name: "AICR version outside the range", aicr: "v1.7.0", wantCode: errors.ErrCodeInvalidRequest},
-		{name: "unknown metadata schema", edit: func(f *fakeStaged) { f.annotations[annotationSchema] = "9" },
+		{name: "repository that does not parse", ref: "ghcr.io/NVIDIA/aicr/catalog@" + testDigest,
 			wantCode: errors.ErrCodeInvalidRequest},
-		{name: "no supported range", edit: func(f *fakeStaged) { delete(f.annotations, annotationAICRVersions) },
+		{name: "identity outside NVIDIA/aicr", identity: `^https://github\.com/evil/.*`, wantCode: errors.ErrCodeInvalidRequest},
+		{name: "unsigned", edit: func(_ *testing.T, f *fakeStaged) { f.bundles = nil }, wantCode: errors.ErrCodeUnauthorized},
+		{name: "wrong signer identity", edit: func(t *testing.T, f *fakeStaged) {
+			f.bundles = [][]byte{f.signedBy(t, branchIdentity)}
+		}, wantCode: errors.ErrCodeUnauthorized},
+		{name: "AICR version outside the range", aicr: "v1.7.0", wantCode: errors.ErrCodeInvalidRequest},
+		{name: "unknown metadata schema", edit: func(_ *testing.T, f *fakeStaged) { f.annotations[annotationSchema] = "9" },
+			wantCode: errors.ErrCodeInvalidRequest},
+		{name: "no supported range", edit: func(_ *testing.T, f *fakeStaged) { delete(f.annotations, annotationAICRVersions) },
 			wantCode: errors.ErrCodeInvalidRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			staged := newFakeStaged(t)
 			if tt.edit != nil {
-				tt.edit(staged)
+				tt.edit(t, staged)
 			}
-			opts := fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest, identity: testIdentity,
-				aicrVersion: "v1.6.2", out: filepath.Join(t.TempDir(), "catalog"), report: filepath.Join(t.TempDir(), "r.json")}
+			opts := fetchOptionsFor(t)
 			if tt.ref != "" {
 				opts.reference = tt.ref
 			}
@@ -281,34 +449,14 @@ func TestFetchRejects(t *testing.T) {
 			if tt.aicr != "" {
 				opts.aicrVersion = tt.aicr
 			}
-			err := fetch(context.Background(), opts, fetchDepsFor(staged))
-			if !stderrors.Is(err, errors.New(tt.wantCode, "")) {
-				t.Errorf("error = %v, want %s", err, tt.wantCode)
-			}
+			errorstest.WantReportedCode(t, fetch(context.Background(), opts, fetchDepsFor(staged)), tt.wantCode)
 			if staged.materialized {
 				t.Error("materialized a catalog that should have been refused")
 			}
+			if _, statErr := os.Stat(opts.out); !os.IsNotExist(statErr) {
+				t.Errorf("-out %s exists after a refusal (stat error %v)", opts.out, statErr)
+			}
 		})
-	}
-}
-
-// The content digest is the standalone identity of the extracted tree, so the
-// same tree always gives the same digest.
-func TestContentDigestOfTheCatalogTree(t *testing.T) {
-	// contentDigest reads the tree external-only, which NewCatalogSnapshot
-	// refuses on a case-insensitive filesystem, so the probe reports a
-	// case-sensitive one on every host.
-	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return false }))
-	first, err := contentDigest(context.Background(), filepath.Join("..", "..", "recipes"))
-	if err != nil {
-		t.Fatalf("contentDigest: %v", err)
-	}
-	if !strings.HasPrefix(first, "sha256:") {
-		t.Errorf("digest = %q, want sha256:<hex>", first)
-	}
-	second, err := contentDigest(context.Background(), filepath.Join("..", "..", "recipes"))
-	if err != nil || second != first {
-		t.Errorf("second digest = %q, err %v; want %q", second, err, first)
 	}
 }
 
