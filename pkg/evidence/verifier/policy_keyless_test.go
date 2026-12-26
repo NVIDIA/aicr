@@ -22,12 +22,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
-
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/trustpolicy"
+	"aicr.run/pkg/trustpolicy/sigverify/sigverifytest"
 )
 
 const (
@@ -170,12 +169,12 @@ func TestPolicyKeyless(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			vs := newVirtualSigstore(t)
+			vs := sigverifytest.NewKeyless(t)
 			policy := readPolicy(t, tt.policy)
 			res, err := Verify(t.Context(), VerifyOptions{
 				Input:       summaryDirOf(t, buildKeylessSignedBundle(t, vs, tt.cert)),
 				Policy:      policy,
-				trustedRoot: virtualRoot(vs),
+				trustedRoot: vs.TrustedRoot(),
 			})
 			if err != nil {
 				t.Fatalf("Verify: %v", err)
@@ -242,19 +241,19 @@ func TestPolicyRefusesUnsigned(t *testing.T) {
 }
 
 func TestPolicyKeylessWrongRoot(t *testing.T) {
-	signer, other := newVirtualSigstore(t), newVirtualSigstore(t)
+	signer, other := sigverifytest.NewKeyless(t), sigverifytest.NewKeyless(t)
 	input := summaryDirOf(t, buildKeylessSignedBundle(t, signer, firstPartyCert()))
 
 	tests := []struct {
 		name  string
-		trust *virtualSigstore
+		trust *sigverifytest.Keyless
 		// wantDetail, when set, is in the step 2 detail.
 		wantDetail string
 	}{
 		{name: "another trust root", trust: other},
 		{
 			name:       "the signer's log and timestamp with another Fulcio CA",
-			trust:      &virtualSigstore{VirtualSigstore: signer.VirtualSigstore, fulcio: other.fulcio},
+			trust:      signer.WithFulcio(other),
 			wantDetail: "failed to verify leaf certificate",
 		},
 	}
@@ -263,7 +262,7 @@ func TestPolicyKeylessWrongRoot(t *testing.T) {
 			res, err := Verify(t.Context(), VerifyOptions{
 				Input:       input,
 				Policy:      readPolicy(t, keylessPolicyYAML),
-				trustedRoot: virtualRoot(tt.trust),
+				trustedRoot: tt.trust.TrustedRoot(),
 			})
 			if err != nil {
 				t.Fatalf("Verify: %v", err)
@@ -280,7 +279,7 @@ func TestPolicyKeylessWrongRoot(t *testing.T) {
 }
 
 func TestPolicyKeylessNoKeylessSigner(t *testing.T) {
-	keyPath := writePublicKeyPEM(t, newLocalKeypair(t))
+	keyPath := sigverifytest.WritePublicKeyPEM(t, sigverifytest.NewKeypair(t))
 	policy := readPolicy(t, `kind: EvidenceTrustPolicy
 apiVersion: aicr.run/v1beta1
 metadata: {name: key-only}
@@ -292,11 +291,11 @@ spec:
           - class: partner
             key: {publicKey: `+keyPath+`}
 `)
-	vs := newVirtualSigstore(t)
+	vs := sigverifytest.NewKeyless(t)
 	res, err := Verify(t.Context(), VerifyOptions{
 		Input:       summaryDirOf(t, buildKeylessSignedBundle(t, vs, firstPartyCert())),
 		Policy:      policy,
-		trustedRoot: virtualRoot(vs),
+		trustedRoot: vs.TrustedRoot(),
 	})
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
@@ -308,7 +307,7 @@ spec:
 }
 
 func TestPolicyKeySignedBundleNoKeySigner(t *testing.T) {
-	dir, _ := buildKeySignedBundle(t, newLocalKeypair(t))
+	dir, _ := buildKeySignedBundle(t, sigverifytest.NewKeypair(t))
 	res, err := Verify(t.Context(), VerifyOptions{
 		Input:  summaryDirOf(t, dir),
 		Policy: readPolicy(t, keylessPolicyYAML),
@@ -365,11 +364,11 @@ func TestCheckEvidenceRegistry(t *testing.T) {
 func TestPolicyDirectoryInputWithRegistries(t *testing.T) {
 	policy := readPolicy(t, strings.Replace(keylessPolicyYAML, "        signers:\n",
 		"        registries: {evidence: [ghcr.io/example/]}\n        signers:\n", 1))
-	vs := newVirtualSigstore(t)
+	vs := sigverifytest.NewKeyless(t)
 	res, err := Verify(t.Context(), VerifyOptions{
 		Input:       summaryDirOf(t, buildKeylessSignedBundle(t, vs, firstPartyCert())),
 		Policy:      policy,
-		trustedRoot: virtualRoot(vs),
+		trustedRoot: vs.TrustedRoot(),
 	})
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
@@ -386,19 +385,19 @@ func TestPolicyDirectoryInputWithRegistries(t *testing.T) {
 // TestVerifySignatureEnforcesPolicy pins that the exported entry point applies
 // a policy too, and still reports an unsigned bundle as ErrUnsignedBundle.
 func TestVerifySignatureEnforcesPolicy(t *testing.T) {
-	vs := newVirtualSigstore(t)
+	vs := sigverifytest.NewKeyless(t)
 	policy := readPolicy(t, keylessPolicyYAML)
 
 	signed := &MaterializedBundle{BundleDir: summaryDirOf(t,
 		buildKeylessSignedBundle(t, vs, keylessCert{identity: partnerSAN, issuer: googleIssuer}))}
-	_, err := VerifySignature(t.Context(), signed, VerifyOptions{Policy: policy, trustedRoot: virtualRoot(vs)})
+	_, err := VerifySignature(t.Context(), signed, VerifyOptions{Policy: policy, trustedRoot: vs.TrustedRoot()})
 	if err == nil || classifyFailure(stepSignature, err).Class != CausePolicy {
 		t.Errorf("VerifySignature = %v, want a policy refusal", err)
 	}
 
 	accepted := &MaterializedBundle{BundleDir: summaryDirOf(t,
 		buildKeylessSignedBundle(t, vs, keylessCert{identity: partnerSAN, issuer: trustpolicy.FirstPartyIssuer}))}
-	sig, err := VerifySignature(t.Context(), accepted, VerifyOptions{Policy: policy, trustedRoot: virtualRoot(vs)})
+	sig, err := VerifySignature(t.Context(), accepted, VerifyOptions{Policy: policy, trustedRoot: vs.TrustedRoot()})
 	if err != nil {
 		t.Fatalf("VerifySignature: %v", err)
 	}
@@ -415,7 +414,7 @@ func TestVerifySignatureEnforcesPolicy(t *testing.T) {
 // TestTrustSignerFollowsPointerCrossCheck pins that a signer the pointer
 // contradicts is never reported as accepted, with or without a policy.
 func TestTrustSignerFollowsPointerCrossCheck(t *testing.T) {
-	vs := newVirtualSigstore(t)
+	vs := sigverifytest.NewKeyless(t)
 	mat := &MaterializedBundle{BundleDir: summaryDirOf(t,
 		buildKeylessSignedBundle(t, vs, firstPartyCert()))}
 	pointer := &attestation.Pointer{Attestations: []attestation.PointerAttestation{{
@@ -427,9 +426,9 @@ func TestTrustSignerFollowsPointerCrossCheck(t *testing.T) {
 		opts         VerifyOptions
 		wantWarnings []string
 	}{
-		{name: "flags", opts: VerifyOptions{ExpectedIssuer: trustpolicy.FirstPartyIssuer, trustedRoot: virtualRoot(vs)}},
-		{name: "no pins", opts: VerifyOptions{trustedRoot: virtualRoot(vs)}, wantWarnings: []string{warnNoSignerPinned}},
-		{name: "policy", opts: VerifyOptions{Policy: readPolicy(t, keylessPolicyYAML), trustedRoot: virtualRoot(vs)}},
+		{name: "flags", opts: VerifyOptions{ExpectedIssuer: trustpolicy.FirstPartyIssuer, trustedRoot: vs.TrustedRoot()}},
+		{name: "no pins", opts: VerifyOptions{trustedRoot: vs.TrustedRoot()}, wantWarnings: []string{warnNoSignerPinned}},
+		{name: "policy", opts: VerifyOptions{Policy: readPolicy(t, keylessPolicyYAML), trustedRoot: vs.TrustedRoot()}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -465,7 +464,7 @@ func TestTrustSignerFollowsPointerCrossCheck(t *testing.T) {
 // rule the policy selected, even when it refused the signer, and nil when no
 // rule was selected.
 func TestStepSignatureCatalog(t *testing.T) {
-	vs := newVirtualSigstore(t)
+	vs := sigverifytest.NewKeyless(t)
 	policy := readPolicy(t, keylessPolicyYAML)
 	selected := &policy.Spec.Catalogs[0]
 
@@ -482,7 +481,7 @@ func TestStepSignatureCatalog(t *testing.T) {
 		{
 			name:        "accepted signer",
 			dir:         buildKeylessSignedBundle(t, vs, firstPartyCert()),
-			opts:        VerifyOptions{Policy: policy, trustedRoot: virtualRoot(vs)},
+			opts:        VerifyOptions{Policy: policy, trustedRoot: vs.TrustedRoot()},
 			wantRule:    selected,
 			wantCatalog: selected.String(),
 			wantPred:    true,
@@ -490,7 +489,7 @@ func TestStepSignatureCatalog(t *testing.T) {
 		{
 			name:        "refused signer",
 			dir:         buildKeylessSignedBundle(t, vs, keylessCert{identity: partnerSAN, issuer: googleIssuer}),
-			opts:        VerifyOptions{Policy: policy, trustedRoot: virtualRoot(vs)},
+			opts:        VerifyOptions{Policy: policy, trustedRoot: vs.TrustedRoot()},
 			wantCatalog: selected.String(),
 		},
 		{
@@ -501,7 +500,7 @@ func TestStepSignatureCatalog(t *testing.T) {
 		{
 			name:        "no policy",
 			dir:         buildKeylessSignedBundle(t, vs, firstPartyCert()),
-			opts:        VerifyOptions{trustedRoot: virtualRoot(vs)},
+			opts:        VerifyOptions{trustedRoot: vs.TrustedRoot()},
 			wantCatalog: "any catalog",
 			wantPred:    true,
 		},
@@ -531,12 +530,12 @@ func TestStepSignatureCatalog(t *testing.T) {
 // the evidence's catalog refuses it, naming spec.catalogs. Read never returns
 // such a policy, but an SDK caller can build one.
 func TestPolicyWithoutMatchingCatalog(t *testing.T) {
-	vs := newVirtualSigstore(t)
+	vs := sigverifytest.NewKeyless(t)
 	mat := &MaterializedBundle{BundleDir: summaryDirOf(t,
 		buildKeylessSignedBundle(t, vs, firstPartyCert()))}
 	policy := &trustpolicy.Policy{Metadata: trustpolicy.Metadata{Name: "no-catalogs"}}
 
-	_, err := VerifySignature(t.Context(), mat, VerifyOptions{Policy: policy, trustedRoot: virtualRoot(vs)})
+	_, err := VerifySignature(t.Context(), mat, VerifyOptions{Policy: policy, trustedRoot: vs.TrustedRoot()})
 	errorstest.WantError(t, err, errors.ErrCodeUnauthorized, "spec.catalogs")
 	if err == nil {
 		return
@@ -546,34 +545,5 @@ func TestPolicyWithoutMatchingCatalog(t *testing.T) {
 	}
 	if c := classifyFailure(stepSignature, err); c.Class != CausePolicy || c.Hint == "" {
 		t.Errorf("classified as %+v, want class %q with a hint", c, CausePolicy)
-	}
-}
-
-// TestMatchKeylessSignerMalformedRule pins that a signer rule Read would have
-// refused, in a policy an SDK caller built, fails the match instead of being
-// skipped.
-func TestMatchKeylessSignerMalformedRule(t *testing.T) {
-	cert := certificate.Summary{SubjectAlternativeName: firstPartySAN,
-		Extensions: certificate.Extensions{Issuer: trustpolicy.FirstPartyIssuer}}
-	tests := []struct {
-		name   string
-		signer trustpolicy.EvidenceSigner
-	}{
-		{"identity that does not compile", trustpolicy.EvidenceSigner{Class: trustpolicy.ClassPartner,
-			SignerRule: trustpolicy.SignerRule{Keyless: &trustpolicy.KeylessRule{
-				Issuer: trustpolicy.FirstPartyIssuer, Identity: "^(unclosed$"}}}},
-		{"firstParty without workflows", trustpolicy.EvidenceSigner{Class: trustpolicy.ClassFirstParty,
-			SignerRule: trustpolicy.SignerRule{FirstParty: &trustpolicy.FirstPartyRule{Branches: []string{"main"}}}}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			policy := &trustpolicy.Policy{Metadata: trustpolicy.Metadata{Name: "built"}}
-			rule := &trustpolicy.CatalogRule{
-				Match:    trustpolicy.CatalogMatch{Name: trustpolicy.CatalogNVIDIA, Source: trustpolicy.CatalogSourceEmbedded},
-				Evidence: &trustpolicy.EvidenceRule{Signers: []trustpolicy.EvidenceSigner{tt.signer}},
-			}
-			_, _, err := matchKeylessSigner(policy, rule, cert)
-			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "evidence.signers[0]")
-		})
 	}
 }
