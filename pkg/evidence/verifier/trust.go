@@ -1,0 +1,84 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package verifier
+
+import (
+	"cmp"
+
+	"aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/trustpolicy"
+)
+
+// The TrustResult.Source values: what decided which signer to accept.
+const (
+	TrustSourcePolicy = "policy"
+	TrustSourceFlags  = "flags"
+	TrustSourceNone   = "none"
+)
+
+const (
+	trustAnyCatalog       = "any catalog"
+	trustAnyKeylessSigner = "any keyless identity"
+	warnNoSignerPinned    = "signature verified but no signer pinned — any Fulcio identity will pass"
+)
+
+// TrustResult records the trust a verification run applied. Every run whose
+// bundle materialized carries one.
+type TrustResult struct {
+	// Source is one of the TrustSource* constants.
+	Source string `json:"source" yaml:"source"`
+	// Policy is the applied policy's metadata.name.
+	Policy string `json:"policy,omitempty" yaml:"policy,omitempty"`
+	// Catalog is the validator catalog the signer is accepted for.
+	Catalog string `json:"catalog,omitempty" yaml:"catalog,omitempty"`
+	// Signer is the rule that accepted the verified signer. Empty until a
+	// signature verifies.
+	Signer string `json:"signer,omitempty" yaml:"signer,omitempty"`
+	// Class is the trust class that rule grants.
+	Class    string   `json:"class,omitempty" yaml:"class,omitempty"`
+	Warnings []string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
+}
+
+// newTrustResult returns what is known about opts' trust before any signature
+// is checked.
+func newTrustResult(opts VerifyOptions) *TrustResult {
+	if opts.Policy != nil {
+		return &TrustResult{Source: TrustSourcePolicy, Policy: opts.Policy.Metadata.Name}
+	}
+	source := TrustSourceNone
+	if opts.ExpectedIssuer != "" || opts.ExpectedIdentityRegexp != "" || opts.Key != "" {
+		source = TrustSourceFlags
+	}
+	return &TrustResult{Source: source, Catalog: trustAnyCatalog}
+}
+
+// recordSigner records how the verified signer was accepted. It records
+// nothing for a policy run.
+func (t *TrustResult) recordSigner(opts VerifyOptions, signer *SignerClaims) {
+	if t.Source == TrustSourcePolicy {
+		return
+	}
+	t.Class = string(trustpolicy.ClassCommunity)
+	switch {
+	case signer.Issuer == attestation.KeySignerIssuer:
+		t.Signer = "flags: key " + signer.Identity
+	case t.Source == TrustSourceFlags:
+		t.Signer = "flags: keyless issuer " + cmp.Or(opts.ExpectedIssuer, "any issuer") +
+			", identity " + cmp.Or(opts.ExpectedIdentityRegexp, "any identity")
+	default:
+		t.Signer = trustAnyKeylessSigner
+		t.Warnings = append(t.Warnings, warnNoSignerPinned)
+	}
+}

@@ -78,6 +78,9 @@ type signerPolicy struct {
 // root and, in key mode, the public key. A KMS key URI makes a live
 // GetPublicKey call here.
 func resolveSignerPolicy(ctx context.Context, opts VerifyOptions) (*signerPolicy, error) {
+	if err := checkPolicyExclusions(opts); err != nil {
+		return nil, err
+	}
 	if opts.IgnoreTLog && opts.Key == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"ignoring the transparency log requires a key: "+
@@ -117,6 +120,28 @@ func resolveSignerPolicy(ctx context.Context, opts VerifyOptions) (*signerPolicy
 	}
 	p.key, p.keyFingerprint = id, fp.KeyFingerprint()
 	return p, nil
+}
+
+// checkPolicyExclusions refuses the options that would compete with a policy.
+func checkPolicyExclusions(opts VerifyOptions) error {
+	if opts.Policy == nil {
+		return nil
+	}
+	const signers = "the policy names the signers"
+	var field, reason string
+	switch {
+	case opts.ExpectedIssuer != "":
+		field, reason = "ExpectedIssuer", signers
+	case opts.ExpectedIdentityRegexp != "":
+		field, reason = "ExpectedIdentityRegexp", signers
+	case opts.Key != "":
+		field, reason = "Key", signers
+	case opts.IgnoreTLog:
+		field, reason = "IgnoreTLog", "the policy's transparencyLog field decides that"
+	default:
+		return nil
+	}
+	return errors.New(errors.ErrCodeInvalidRequest, "Policy cannot be combined with "+field+": "+reason)
 }
 
 // identity returns the verification identity for this run: the resolved key,
@@ -272,8 +297,8 @@ func verifySignature(ctx context.Context, mat *MaterializedBundle, opts VerifyOp
 	// about *who* signed. Operators reviewing the report need to know
 	// that default verification accepts every signer. A key is itself
 	// the pin, so key mode never warns.
-	if policy.key == nil && opts.ExpectedIssuer == "" && opts.ExpectedIdentityRegexp == "" {
-		slog.Warn("signature verified but no signer pinned — any Fulcio identity will pass",
+	if opts.Policy == nil && policy.key == nil && opts.ExpectedIssuer == "" && opts.ExpectedIdentityRegexp == "" {
+		slog.Warn(warnNoSignerPinned,
 			"identity", claims.Identity,
 			"issuer", claims.Issuer,
 			"hint", "consider --expected-issuer / --expected-identity-regexp to fail on unexpected signers")

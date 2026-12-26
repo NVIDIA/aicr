@@ -22,6 +22,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 func TestClassifyFailure_RegistryStatusTakesPrecedence(t *testing.T) {
@@ -176,6 +177,27 @@ func TestWriteVerdict_PendingAndCause(t *testing.T) {
 				if !strings.Contains(got, want) {
 					t.Errorf("verdict missing %q:\n%s", want, got)
 				}
+			}
+		})
+	}
+}
+
+func TestClassifyPolicyRefusal(t *testing.T) {
+	for _, step := range []int{stepSignature, stepPredicate} {
+		t.Run(stepNames[step], func(t *testing.T) {
+			err := newPolicyRefusal("m", "h")
+			errorstest.WantReportedCode(t, err, errors.ErrCodeUnauthorized)
+			if got := err.Error(); got != "[UNAUTHORIZED] m" {
+				t.Errorf("Error() = %q, want the message once", got)
+			}
+			c := classifyFailure(step, err)
+			if c.Class != CausePolicy || c.Hint != "h" || c.Detail != err.Error() {
+				t.Errorf("cause = %+v, want class %q hint %q", c, CausePolicy, "h")
+			}
+			r := &VerifyResult{}
+			recordFailure(r, step, err)
+			if r.Exit != ExitInvalid {
+				t.Errorf("Exit = %d, want %d", r.Exit, ExitInvalid)
 			}
 		})
 	}

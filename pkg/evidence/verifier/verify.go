@@ -212,7 +212,7 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 // stepSignatureCheck runs step 2, returning the cryptographically anchored
 // pred and predType when the bundle is signed. pending reports whether the
 // bundle is unsigned instead (a candidate "pending signature" state). It
-// also records the step row, sets r.Signer, and may update r.Exit. The
+// also records the step row, sets r.Signer and r.Trust, and may update r.Exit. The
 // caller decides whether to surface Pending on VerifyResult, since that is
 // only valid once the final exit is known.
 //
@@ -220,6 +220,7 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 // cross-checks the pointer's claim against the verified signer. A malicious
 // pointer that names a different signer than the bundle fails here.
 func stepSignatureCheck(ctx context.Context, r *VerifyResult, mat *MaterializedBundle, opts VerifyOptions, policy *signerPolicy) (pred *attestation.Predicate, predType string, pending bool) {
+	r.Trust = newTrustResult(opts)
 	sig, sigErr := verifySignature(ctx, mat, opts, policy)
 
 	var claimedSigner *attestation.PointerSigner
@@ -249,6 +250,7 @@ func stepSignatureCheck(ctx context.Context, r *VerifyResult, mat *MaterializedB
 		return nil, "", false
 	default:
 		r.Signer = sig.Signer
+		r.Trust.recordSigner(opts, sig.Signer)
 		if ccErr := CrossCheckPointerSigner(comparableSignerClaim(claimedSigner, opts.IgnoreTLog), sig.Signer); ccErr != nil {
 			record(r, stepSignature, StepFailed, ccErr.Error(), nil)
 			recordFailure(r, stepSignature, ccErr)

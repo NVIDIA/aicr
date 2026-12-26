@@ -16,6 +16,7 @@ package verifier
 
 import (
 	"aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/trustpolicy"
 	"aicr.run/pkg/validator/ctrf"
 )
 
@@ -113,6 +114,10 @@ type VerifyOptions struct {
 	// pin and is cross-checked against the actual pulled digest).
 	AllowUnpinnedTag bool
 
+	// Policy decides which signers are trusted. It names them itself, so it
+	// excludes ExpectedIssuer, ExpectedIdentityRegexp, Key and IgnoreTLog.
+	Policy *trustpolicy.Policy
+
 	// StrictResults turns a valid bundle whose results fail strict results
 	// (outcome.StrictFindings) from ExitValidPassed into
 	// ExitValidPhaseFailures. It changes no other verdict. The findings are
@@ -159,6 +164,7 @@ const (
 	CauseTransient         = "transient"          // bundle not readable or recount past its deadline, NOT invalid
 	CauseCanceled          = "canceled"           // operator aborted the run — no verdict reached
 	CauseUnknown           = "unknown"            // unclassified
+	CausePolicy            = "policy"             // the signer or bundle is outside the --policy trust policy
 )
 
 // FailureCause is the structured, machine-readable reason a verification
@@ -187,6 +193,7 @@ type VerifyResult struct {
 	// canonicalization algorithm was used to bind Predicate.Recipe.Digest.
 	PredicateType string        `json:"predicateType,omitempty" yaml:"predicateType,omitempty"`
 	Signer        *SignerClaims `json:"signer,omitempty" yaml:"signer,omitempty"`
+	Trust         *TrustResult  `json:"trust,omitempty" yaml:"trust,omitempty"`
 	RecipeName    string        `json:"recipeName,omitempty" yaml:"recipeName,omitempty"`
 	BundleDigest  string        `json:"bundleDigest,omitempty" yaml:"bundleDigest,omitempty"`
 	Steps         []StepResult  `json:"steps" yaml:"steps"`
