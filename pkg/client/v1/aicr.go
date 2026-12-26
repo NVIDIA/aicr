@@ -181,6 +181,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/ocisource"
 	"aicr.run/pkg/snapshotter"
+	"aicr.run/pkg/trustpolicy"
 	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/sweep"
 	validatorv1 "aicr.run/pkg/validator/v1"
@@ -280,6 +281,14 @@ type Client struct {
 	// Options are recorded independently of source so their order is
 	// irrelevant; NewClient rejects them when the final source is not OCI.
 	ociSource ociSourceConfig
+
+	// trustPolicyPath is the WithTrustPolicy path, nil when the option is not
+	// given.
+	trustPolicyPath *string
+
+	// catalogArtifact is an OCISource's provider, which keeps the record of
+	// its catalog check. Nil for any other source.
+	catalogArtifact catalogArtifactRecorder
 
 	// inflight tracks in-flight cache-using operations so Close
 	// can drain them before evicting the per-Client metadata-store
@@ -430,7 +439,7 @@ func newClientWithContextAndDependencies(
 			c.catalogDir = info
 		}
 	}
-	dp, err := buildDataProvider(ctx, c.source, c.ociSource, deps)
+	dp, err := c.buildSource(ctx, deps)
 	if err != nil {
 		return nil, err
 	}
@@ -1708,12 +1717,14 @@ func (c *Client) ResolveRecipeFromSnapshotWithOptions(
 // FilesystemSource: layered provider over the embedded data and the
 // external directory.
 //
-// OCISource: digest-authorized and materialized into an owned private
-// workspace before the provider is returned.
+// OCISource: signature-checked (under policy, when it is non-nil),
+// digest-authorized and materialized into an owned private workspace before
+// the provider is returned. Other sources ignore policy.
 func buildDataProvider(
 	ctx context.Context,
 	s recipeSource,
 	sourceConfig ociSourceConfig,
+	policy *trustpolicy.Policy,
 	deps clientDependencies,
 ) (recipe.DataProvider, error) {
 
@@ -1737,7 +1748,7 @@ func buildDataProvider(
 	case sourceKindComposed:
 		return buildComposedDataProvider(ctx, s)
 	case sourceKindOCI:
-		return buildOCIDataProvider(ctx, s, sourceConfig, deps)
+		return buildOCIDataProvider(ctx, s, sourceConfig, policy, deps)
 	default:
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "unknown recipe source kind")
 	}
@@ -1829,6 +1840,7 @@ func buildOCIDataProvider(
 	ctx context.Context,
 	s recipeSource,
 	sourceConfig ociSourceConfig,
+	policy *trustpolicy.Policy,
 	deps clientDependencies,
 ) (recipe.DataProvider, error) {
 
@@ -1841,6 +1853,8 @@ func buildOCIDataProvider(
 			Repository: s.registry,
 			Selector:   s.selector,
 		},
+		Policy:    policy,
+		Reference: s.registry + "@" + s.selector,
 	}
 	if sourceConfig.tempDir != nil {
 		config.PullOptions.TempDir = *sourceConfig.tempDir

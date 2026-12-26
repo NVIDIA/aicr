@@ -2101,10 +2101,11 @@ const (
 // network, memory, and filesystem use by an untrusted registry artifact.
 const (
 	// OCIRecipeConstructionTimeout bounds complete OCI recipe-source
-	// construction: staging, digest authorization, materialization, layered
-	// provider creation, and catalog validation. Eight minutes reserves more
-	// than three minutes for local materialization and validation after the
-	// maximum-jitter registry retry budget is exhausted.
+	// construction: staging, digest authorization, the signature check,
+	// materialization, layered provider creation, and catalog validation.
+	// Eight minutes reserves more than three minutes for the signature check,
+	// materialization and validation after the maximum-jitter registry retry
+	// budget is exhausted.
 	OCIRecipeConstructionTimeout = 8 * time.Minute
 
 	// OCIRecipePullTimeout bounds each OCI recipe-source phase independently,

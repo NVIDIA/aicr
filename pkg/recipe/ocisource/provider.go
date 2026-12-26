@@ -21,13 +21,20 @@ import (
 	stderrors "errors"
 	"io"
 	"io/fs"
+	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/distribution/reference"
+
+	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/defaults"
 	apperrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/catalog"
+	"aicr.run/pkg/trustpolicy"
 )
 
 const closedSource = "OCI recipe source (closed)"
@@ -36,6 +43,13 @@ const closedSource = "OCI recipe source (closed)"
 // the artifact with an immutable sha256 manifest digest.
 type Config struct {
 	PullOptions oci.RecipePullOptions
+	// Policy is the caller's trust policy. With one, construction fails unless
+	// catalog.VerifyArtifact admits the artifact; without one, the artifact
+	// loads whatever the check finds, and each of its warnings is logged.
+	Policy *trustpolicy.Policy
+	// Reference names the artifact, as the caller gave it, in the record and
+	// in messages. It is required.
+	Reference string
 }
 
 // Provider owns one staged OCI recipe artifact and delegates recipe reads to
@@ -46,17 +60,17 @@ type Provider struct {
 	mu       sync.Mutex
 	inflight sync.WaitGroup
 
-	delegate recipe.DataProvider
-	artifact stagedRecipeArtifact
-	closed   bool
+	delegate     recipe.DataProvider
+	artifact     stagedRecipeArtifact
+	verification *catalog.ArtifactVerification
+	closed       bool
 
 	closeOnce sync.Once
 	closeErr  error
 }
 
 type stagedRecipeArtifact interface {
-	AuthorizeDigestMaterialization(context.Context) error
-	Materialize(context.Context) (string, error)
+	catalog.StagedArtifact
 	Close() error
 }
 
@@ -65,6 +79,8 @@ type dependencies struct {
 	newLayered      func(*recipe.EmbeddedDataProvider, recipe.LayeredProviderConfig) (recipe.DataProvider, error)
 	validateCatalog func(context.Context, recipe.DataProvider) error
 	timeout         time.Duration
+	// trustedRoot is the Sigstore trust root; nil is the public-good root.
+	trustedRoot attestation.TrustedRootSource
 }
 
 var (
@@ -73,10 +89,11 @@ var (
 	_ stagedRecipeArtifact = (*oci.StagedRecipeArtifact)(nil)
 )
 
-// New stages, digest-authorizes, and materializes one OCI artifact, then
-// validates and exposes it as an overlay over embedded. One shared operation
-// deadline bounded by defaults.OCIRecipeConstructionTimeout covers every
-// phase; nested low-level phase deadlines can only shorten it.
+// New stages one OCI artifact, checks who signed it and materializes it with
+// catalog.VerifyArtifact, then validates and exposes it as an overlay over
+// embedded. One shared operation deadline bounded by
+// defaults.OCIRecipeConstructionTimeout covers every phase; nested low-level
+// phase deadlines can only shorten it.
 func New(
 	ctx context.Context,
 	embedded *recipe.EmbeddedDataProvider,
@@ -125,6 +142,14 @@ func newWithDependencies(
 	if err := validateDependencies(deps); err != nil {
 		return nil, err
 	}
+	if config.Reference == "" {
+		return nil, apperrors.New(apperrors.ErrCodeInvalidRequest,
+			"OCI recipe source reference is required")
+	}
+	repository, err := catalogRepository(config.PullOptions.Repository)
+	if err != nil {
+		return nil, err
+	}
 
 	operationCtx, cancel := context.WithTimeout(ctx, deps.timeout)
 	defer cancel()
@@ -141,16 +166,15 @@ func newWithDependencies(
 		return nil, joinArtifactCleanup(contextErr, artifact)
 	}
 
-	if authorizationErr := artifact.AuthorizeDigestMaterialization(operationCtx); authorizationErr != nil {
-		return nil, joinArtifactCleanup(authorizationErr, artifact)
-	}
-	if contextErr := operationContextError(operationCtx); contextErr != nil {
-		return nil, joinArtifactCleanup(contextErr, artifact)
-	}
-
-	materialized, materializeErr := artifact.Materialize(operationCtx)
-	if materializeErr != nil {
-		return nil, joinArtifactCleanup(materializeErr, artifact)
+	materialized, verification, verifyErr := catalog.VerifyArtifact(operationCtx, artifact, catalog.ArtifactOptions{
+		Reference:   config.Reference,
+		Repository:  repository,
+		Policy:      config.Policy,
+		Enforce:     config.Policy != nil,
+		TrustedRoot: deps.trustedRoot,
+	})
+	if verifyErr != nil {
+		return nil, joinArtifactCleanup(verifyErr, artifact)
 	}
 	if contextErr := operationContextError(operationCtx); contextErr != nil {
 		return nil, joinArtifactCleanup(contextErr, artifact)
@@ -177,7 +201,7 @@ func newWithDependencies(
 				"layered OCI recipe data provider is incomplete"), artifact)
 	}
 
-	provider := &Provider{delegate: delegate, artifact: artifact}
+	provider := &Provider{delegate: delegate, artifact: artifact, verification: verification}
 	if validationErr := deps.validateCatalog(operationCtx, provider); validationErr != nil {
 		primary := operationContextError(operationCtx)
 		if primary == nil {
@@ -189,7 +213,22 @@ func newWithDependencies(
 	if err := operationContextError(operationCtx); err != nil {
 		return nil, stderrors.Join(err, provider.Close())
 	}
+	for _, warning := range verification.Warnings {
+		slog.Warn(warning)
+	}
 	return provider, nil
+}
+
+// catalogRepository returns the canonical "registry/repository" of
+// repository, which may carry the oci:// scheme and be in short form, as
+// catalog rules match it.
+func catalogRepository(repository string) (string, error) {
+	named, err := reference.ParseNormalizedNamed(oci.TrimScheme(repository))
+	if err != nil {
+		return "", apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
+			"invalid OCI recipe repository "+repository, err)
+	}
+	return named.Name(), nil
 }
 
 func validateDependencies(deps dependencies) error {
@@ -307,6 +346,21 @@ func (p *Provider) ExternalFiles() []string {
 		return lister.ExternalFiles()
 	}
 	return nil
+}
+
+// ArtifactVerification returns a copy of the record of the check construction
+// ran: who signed the artifact, what was extracted, and the warnings logged.
+func (p *Provider) ArtifactVerification() *catalog.ArtifactVerification {
+	if p == nil || p.verification == nil {
+		return nil
+	}
+	v := *p.verification
+	v.Warnings = slices.Clone(v.Warnings)
+	if v.RekorLogIndex != nil {
+		index := *v.RekorLogIndex
+		v.RekorLogIndex = &index
+	}
+	return &v
 }
 
 // Close drains in-flight recipe reads and walks, evicts every cache keyed by
