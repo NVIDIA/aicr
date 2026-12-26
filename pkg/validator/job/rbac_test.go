@@ -460,25 +460,47 @@ func TestVerifyServiceAccountRequest(t *testing.T) {
 // ServiceAccount whose pods would get no token is refused before any review:
 // the validator pod spec does not override the ServiceAccount's setting.
 func TestVerifyServiceAccountRejectsDisabledTokenAutomount(t *testing.T) {
-	const ns, name = "validation", "admin-sa"
-	automount := false
-	cs := k8sfake.NewSimpleClientset(&corev1.ServiceAccount{
-		ObjectMeta:                   metav1.ObjectMeta{Name: name, Namespace: ns},
-		AutomountServiceAccountToken: &automount,
-	})
+	const (
+		ns              = "validation"
+		enableAdvice    = "set it to true"
+		dedicatedAdvice = "name a dedicated ServiceAccount"
+	)
+	tests := []struct {
+		name       string
+		account    string
+		wantAdvice string
+		banAdvice  string
+	}{
+		{"dedicated account may enable automount", "admin-sa", enableAdvice, dedicatedAdvice},
+		{"default is told to use a dedicated account", "default", dedicatedAdvice, enableAdvice},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			automount := false
+			cs := k8sfake.NewSimpleClientset(&corev1.ServiceAccount{
+				ObjectMeta:                   metav1.ObjectMeta{Name: tt.account, Namespace: ns},
+				AutomountServiceAccountToken: &automount,
+			})
 
-	err := VerifyServiceAccount(context.Background(), cs, ns, name)
-	if err == nil {
-		t.Fatal("VerifyServiceAccount() error = nil, want ErrCodeInvalidRequest")
-	}
-	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
-	if !strings.Contains(err.Error(), "automountServiceAccountToken") {
-		t.Errorf("error = %v, want it to name automountServiceAccountToken", err)
-	}
-	for _, a := range cs.Actions() {
-		if a.GetResource().Resource == "subjectaccessreviews" {
-			t.Error("a review was issued for a ServiceAccount that had already been refused")
-		}
+			err := VerifyServiceAccount(context.Background(), cs, ns, tt.account)
+			if err == nil {
+				t.Fatal("VerifyServiceAccount() error = nil, want ErrCodeInvalidRequest")
+			}
+			errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+			for _, want := range []string{"automountServiceAccountToken", tt.wantAdvice} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %v, want it to contain %q", err, want)
+				}
+			}
+			if strings.Contains(err.Error(), tt.banAdvice) {
+				t.Errorf("error = %v, want it not to contain %q", err, tt.banAdvice)
+			}
+			for _, a := range cs.Actions() {
+				if a.GetResource().Resource == "subjectaccessreviews" {
+					t.Error("a review was issued for a ServiceAccount that had already been refused")
+				}
+			}
+		})
 	}
 }
 

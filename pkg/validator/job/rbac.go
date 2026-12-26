@@ -266,9 +266,15 @@ func VerifyServiceAccount(ctx context.Context, clientset kubernetes.Interface, n
 	// a ServiceAccount that disables it yields pods with no credential to
 	// reach the apiserver at all.
 	if sa.AutomountServiceAccountToken != nil && !*sa.AutomountServiceAccountToken {
+		// Enabling automount on "default" would give its token to every pod in
+		// the namespace that names no ServiceAccount.
+		remedy := "remove the field or set it to true"
+		if name == defaults.KubeDefaultServiceAccount {
+			remedy = "leave it as is and name a dedicated ServiceAccount bound to cluster-admin instead"
+		}
 		return errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("ServiceAccount %q in namespace %q sets automountServiceAccountToken: false, so validator pods "+
-				"would get no token to reach the API server; remove the field or set it to true", name, namespace))
+				"would get no token to reach the API server; %s", name, namespace, remedy))
 	}
 
 	review := &authorizationv1.SubjectAccessReview{

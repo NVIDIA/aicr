@@ -1377,6 +1377,9 @@ func (v *Validator) cleanupDataConfigMaps(ctx context.Context, clientset kuberne
 // shared cluster don't race each other into update-conflict failures the way
 // a get-then-update sequence would. Namespace names are immutable; only the
 // labels are reconciled.
+//
+// In defaults.ValidationNamespace it also stops the default ServiceAccount from
+// mounting API tokens (CIS 5.1.5).
 func ensureNamespace(ctx context.Context, clientset kubernetes.Interface, namespace string) error {
 	ns := applycorev1.Namespace(namespace).
 		WithLabels(map[string]string{
@@ -1389,6 +1392,27 @@ func ensureNamespace(ctx context.Context, clientset kubernetes.Interface, namesp
 	)
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "failed to apply namespace", err)
+	}
+
+	// A caller-chosen namespace may be shared with workloads that rely on the
+	// default ServiceAccount's token, so only AICR's own namespace is changed.
+	if namespace != defaults.ValidationNamespace {
+		return nil
+	}
+	return disableDefaultTokenAutomount(ctx, clientset, namespace)
+}
+
+// disableDefaultTokenAutomount sets automountServiceAccountToken: false on the
+// namespace's default ServiceAccount. Server-side apply creates the account if
+// Kubernetes has not done so yet, so a new namespace needs no wait.
+func disableDefaultTokenAutomount(ctx context.Context, clientset kubernetes.Interface, namespace string) error {
+	sa := applycorev1.ServiceAccount(defaults.KubeDefaultServiceAccount, namespace).
+		WithAutomountServiceAccountToken(false)
+	_, err := clientset.CoreV1().ServiceAccounts(namespace).Apply(
+		ctx, sa, metav1.ApplyOptions{FieldManager: validatorFieldManager, Force: true},
+	)
+	if err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "failed to disable token automount on the default ServiceAccount", err)
 	}
 	return nil
 }
