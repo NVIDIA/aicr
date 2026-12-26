@@ -257,8 +257,8 @@ func matchKeylessSigner(policy *trustpolicy.Policy, rule *trustpolicy.CatalogRul
 		"signer "+cert.SubjectAlternativeName+" (issuer "+cert.Issuer+
 			", source repository "+cmp.Or(cert.SourceRepositoryURI, "none")+") matches no signer rule of catalog rule "+
 			rule.String()+" in evidence trust policy "+policy.Metadata.Name,
-		"add a signer for this identity and issuer to evidence.signers of catalog rule "+rule.String()+
-			", or have the evidence signed by a signer the rule lists")
+		"add a signer rule to evidence.signers of catalog rule "+rule.String()+
+			" that admits this identity, issuer and source repository, or check that the evidence came from the expected signer")
 }
 
 // certificateIdentity returns the certificate identity a keyless or

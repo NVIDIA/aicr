@@ -196,8 +196,12 @@ func TestPolicyKeyless(t *testing.T) {
 						t.Errorf("step 2 detail %q does not contain %q", step.Detail, part)
 					}
 				}
-				if res.FailureCause != nil && res.FailureCause.Hint == "" {
-					t.Error("a policy refusal carries no hint")
+				if res.FailureCause != nil {
+					for _, part := range []string{"evidence.signers", "identity, issuer and source repository"} {
+						if !strings.Contains(res.FailureCause.Hint, part) {
+							t.Errorf("hint %q does not contain %q", res.FailureCause.Hint, part)
+						}
+					}
 				}
 				return
 			}
@@ -239,17 +243,39 @@ func TestPolicyRefusesUnsigned(t *testing.T) {
 
 func TestPolicyKeylessWrongRoot(t *testing.T) {
 	signer, other := newVirtualSigstore(t), newVirtualSigstore(t)
-	res, err := Verify(t.Context(), VerifyOptions{
-		Input:       summaryDirOf(t, buildKeylessSignedBundle(t, signer, firstPartyCert())),
-		Policy:      readPolicy(t, keylessPolicyYAML),
-		trustedRoot: virtualRoot(other),
-	})
-	if err != nil {
-		t.Fatalf("Verify: %v", err)
+	input := summaryDirOf(t, buildKeylessSignedBundle(t, signer, firstPartyCert()))
+
+	tests := []struct {
+		name  string
+		trust *virtualSigstore
+		// wantDetail, when set, is in the step 2 detail.
+		wantDetail string
+	}{
+		{name: "another trust root", trust: other},
+		{
+			name:       "the signer's log and timestamp with another Fulcio CA",
+			trust:      &virtualSigstore{VirtualSigstore: signer.VirtualSigstore, fulcio: other.fulcio},
+			wantDetail: "failed to verify leaf certificate",
+		},
 	}
-	wantFailureClass(t, res, CauseSignature)
-	if res.Trust == nil || res.Trust.Signer != "" || res.Trust.Class != "" {
-		t.Errorf("Trust = %+v, want no accepted signer", res.Trust)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := Verify(t.Context(), VerifyOptions{
+				Input:       input,
+				Policy:      readPolicy(t, keylessPolicyYAML),
+				trustedRoot: virtualRoot(tt.trust),
+			})
+			if err != nil {
+				t.Fatalf("Verify: %v", err)
+			}
+			wantFailureClass(t, res, CauseSignature)
+			if step := signatureStep(t, res); !strings.Contains(step.Detail, tt.wantDetail) {
+				t.Errorf("step 2 detail %q does not contain %q", step.Detail, tt.wantDetail)
+			}
+			if res.Trust == nil || res.Trust.Signer != "" || res.Trust.Class != "" {
+				t.Errorf("Trust = %+v, want no accepted signer", res.Trust)
+			}
+		})
 	}
 }
 

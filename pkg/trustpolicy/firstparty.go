@@ -43,15 +43,15 @@ const (
 
 var workflowName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-// KeylessRule pins a keyless signer: an exact OIDC issuer and an anchored SAN
-// regexp.
+// KeylessRule pins a keyless signer: an exact OIDC issuer, an anchored SAN
+// regexp and, optionally, an exact source repository, which only FirstParty
+// sets and the policy format does not carry.
 type KeylessRule struct {
 	Issuer   string `json:"issuer" yaml:"issuer"`
 	Identity string `json:"identity" yaml:"identity"`
 
 	// SourceRepository, when set, must equal the signing certificate's Source
-	// Repository URI extension exactly. Only FirstParty sets it; a policy
-	// document cannot.
+	// Repository URI extension exactly.
 	SourceRepository string `json:"-" yaml:"-"`
 }
 
