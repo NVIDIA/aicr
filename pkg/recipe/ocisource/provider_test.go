@@ -1268,6 +1268,10 @@ func TestOCISourceTrust(t *testing.T) {
 	otherSigned := keyless.Sign(t, catalogStatement(t), otherIdentity, githubIssuer, otherSourceRepo)
 	referrersDown := apperrors.New(apperrors.ErrCodeUnavailable, "referrers API unavailable")
 	ref := partnerRepository + "@" + testManifestDigest.String()
+	// overCap is how oci.StagedRecipeArtifact.ReferrerLayers refuses a listing
+	// over defaults.MaxOCIRecipeReferrers.
+	overCap := apperrors.New(apperrors.ErrCodeInvalidRequest, ref+" has more than 32 referrers of type "+
+		"application/vnd.dev.sigstore.bundle.v0.3+json")
 
 	tests := []struct {
 		name        string
@@ -1304,6 +1308,15 @@ func TestOCISourceTrust(t *testing.T) {
 		{
 			name: "a policy with referrers that error refuses", policy: true, declared: "partner-x",
 			referrerErr: referrersDown, wantCode: apperrors.ErrCodeUnavailable,
+		},
+		{
+			name: "no policy with referrers over the cap loads unchecked", declared: "partner-x",
+			referrerErr: overCap, wantMaterialize: 1,
+			wantWarnings: []string{uncheckedWarning(ref, overCap)},
+		},
+		{
+			name: "a policy with referrers over the cap refuses", policy: true, declared: "partner-x",
+			referrerErr: overCap, wantCode: apperrors.ErrCodeInvalidRequest,
 		},
 		{
 			name:   "a policy admitting the signer of a catalog with another name refuses after extraction",

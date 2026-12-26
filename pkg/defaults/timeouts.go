@@ -2143,6 +2143,12 @@ const (
 
 	// MaxOCIRecipeFiles caps all materialized filesystem nodes.
 	MaxOCIRecipeFiles = 4096
+
+	// MaxOCIRecipeReferrers caps the referrers of one type an artifact lists.
+	MaxOCIRecipeReferrers = 32
+
+	// MaxOCIRecipeReferrerBytes caps all referrer manifests and layers read.
+	MaxOCIRecipeReferrerBytes int64 = 16 * 1024 * 1024
 )
 
 // Image digest lookup bounds.
