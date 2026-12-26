@@ -293,6 +293,112 @@ func TestEvidenceVerifyStrictFlag(t *testing.T) {
 	}
 }
 
+func TestEvidenceVerifyPolicyConflicts(t *testing.T) {
+	bundleDir := buildCLITestBundle(t)
+	policy := filepath.Join(t.TempDir(), "policy.yaml")
+	body := `kind: EvidenceTrustPolicy
+apiVersion: aicr.run/v1beta1
+metadata: {name: test-policy}
+spec:
+  catalogs:
+    - match: {name: nvidia, source: embedded}
+      evidence:
+        signers:
+          - class: first-party
+            firstParty: {workflows: [uat-aws], branches: ["*"]}
+`
+	if err := os.WriteFile(policy, []byte(body), 0o600); err != nil {
+		t.Fatalf("write policy: %v", err)
+	}
+	refusal := func(flag string) string {
+		return "--policy cannot be combined with --" + flag + ": the policy names the signers"
+	}
+
+	tests := []struct {
+		name     string
+		args     []string
+		wantMsg  string
+		wantExit float64
+	}{
+		{name: "issuer", args: []string{"--expected-issuer", "i"}, wantMsg: refusal("expected-issuer")},
+		{name: "identity", args: []string{"--expected-identity-regexp", "r"}, wantMsg: refusal("expected-identity-regexp")},
+		{name: "key", args: []string{"--key", "k"}, wantMsg: refusal("key")},
+		{
+			name: "ignore tlog",
+			args: []string{"--insecure-ignore-tlog"},
+			wantMsg: "--policy cannot be combined with --insecure-ignore-tlog: " +
+				"the policy sets the transparency log per catalog rule (transparencyLog: ignore)",
+		},
+		{
+			name:    "first conflict wins",
+			args:    []string{"--insecure-ignore-tlog", "--key", "k", "--expected-issuer", "i"},
+			wantMsg: refusal("expected-issuer"),
+		},
+		{
+			name:     "tlog explicitly off reaches the verdict",
+			args:     []string{"--insecure-ignore-tlog=false"},
+			wantMsg:  "bundle verification failed",
+			wantExit: 2,
+		},
+		{name: "policy twice", args: []string{"--policy", policy}, wantMsg: "flag --policy can only be specified once"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := evidenceVerifyCmd()
+			var out bytes.Buffer
+			cmd.Writer = &out
+
+			args := append([]string{"verify", "--format", "json", "--policy", policy}, tt.args...)
+			err := cmd.Run(t.Context(), append(args, bundleDir))
+
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
+			if tt.wantExit == 0 {
+				if out.Len() != 0 {
+					t.Errorf("output = %q, want none before verification", out.String())
+				}
+				return
+			}
+			var result map[string]any
+			if jsonErr := json.Unmarshal(out.Bytes(), &result); jsonErr != nil {
+				t.Fatalf("decode the result: %v", jsonErr)
+			}
+			if result["exit"] != tt.wantExit {
+				t.Errorf("exit = %v, want %v", result["exit"], tt.wantExit)
+			}
+			if cause, ok := result["failureCause"].(map[string]any); !ok || cause["class"] != "policy" {
+				t.Errorf("failureCause = %v, want class policy", result["failureCause"])
+			}
+		})
+	}
+}
+
+func TestEvidenceVerifyEmptyPolicy(t *testing.T) {
+	bundleDir := buildCLITestBundle(t)
+
+	tests := []struct {
+		name  string
+		value string
+	}{
+		{name: "empty"},
+		{name: "whitespace", value: "  "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := evidenceVerifyCmd()
+			var out bytes.Buffer
+			cmd.Writer = &out
+
+			err := cmd.Run(t.Context(), []string{"verify", "--policy", tt.value, bundleDir})
+
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest,
+				"--policy requires a path to an EvidenceTrustPolicy file")
+			if out.Len() != 0 {
+				t.Errorf("output = %q, want none before verification", out.String())
+			}
+		})
+	}
+}
+
 func TestVerdictErrorStrict(t *testing.T) {
 	err := verdictError(&aicr.EvidenceVerification{
 		Exit:           aicr.EvidenceExitValidPhaseFailures,

@@ -114,7 +114,7 @@ func wantAborted(t *testing.T, err error) {
 // an abandoned caller gets a coded error instead of an indefinite hang. The
 // code here is ErrCodeCanceled because the caller aborted; a mount that stalls
 // past the bound yields ErrCodeTimeout instead, covered separately in
-// pkg/evidence/internal/boundedio.
+// pkg/internal/boundedio.
 func TestBundleReaders_CanceledContextSurfacesAbort(t *testing.T) {
 	dir := emitUnsignedBundle(t)
 	summaryDir := filepath.Join(dir, SummaryBundleDirName)

@@ -486,6 +486,29 @@ both digests by name and what was compared.
 - If an unprofiled pointer's overlay digest cannot be computed but the bundle digest can, the row is compared against the bundle digest only. Only a stale cell says so; a match cell names the digest that matched. A profiled pointer whose overlay digest fails builds no bundle, because its profile cannot be recognized as the default, so its row reads "could not compute current digest".
 - A lane that bundles with settings that change `recipe.yaml` (for example `--dra-eviction-node-label`) can still read as stale. A bundle-digest match proves currentness only for the default bundle, and an overlay-digest match says only that the evidence matches the hydrated overlay.
 
+## Trust policy package
+
+`pkg/trustpolicy` holds the
+[EvidenceTrustPolicy](../user/artifact-verification.md#evidence-trust-policy)
+format behind `aicr evidence verify --policy`: its read gate (`Load`, `Read`),
+validation, catalog selection (`SelectCatalog`) and rule types, including
+`SignerRule`. It imports only leaf packages, so that
+[#4607](https://github.com/NVIDIA/aicr/issues/4607) can use it for catalog
+signer rules.
+
+`trustpolicy.FirstParty(workflows, branches)` builds the keyless rule for AICR's
+own GitHub Actions workflows. It pins the issuer, the workflow identity (an
+anchored regexp) and the source repository: as defense in depth for reusable
+workflows, the rule's `SourceRepository` requires the certificate's Source
+Repository URI extension to equal `trustpolicy.FirstPartySourceRepository`
+(`https://github.com/NVIDIA/aicr`). A `keyless` signer in a policy document
+cannot set a source repository. `FirstParty([]string{"uat-aws"}, []string{"*"})`
+yields exactly the identity regexp the UAT lanes pinned before. The classifier,
+ingest, publish and allowlist paths still carry their own copies of the
+first-party identity;
+[#3924](https://github.com/NVIDIA/aicr/issues/3924) moves them onto
+`FirstParty`.
+
 ## See also
 
 - [ADR-007: Verifiable Recipe Test Evidence](https://github.com/NVIDIA/aicr/blob/main/docs/design/007-recipe-evidence.md) — trust model and bundle format.

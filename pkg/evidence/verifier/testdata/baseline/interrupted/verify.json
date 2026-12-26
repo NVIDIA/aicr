@@ -169,6 +169,10 @@
     }
   },
   "predicateType": "https://aicr.run/recipe-evidence/v4",
+  "trust": {
+    "source": "none",
+    "catalog": "any catalog"
+  },
   "recipeName": "h100-eks-ubuntu-training-kubeflow",
   "steps": [
     {

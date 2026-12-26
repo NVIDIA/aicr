@@ -45,6 +45,7 @@ func RenderMarkdown(r *VerifyResult) string {
 	b.WriteString("\n\n")
 
 	writeHeader(&b, r)
+	writeTrust(&b, r.Trust)
 	writeFingerprint(&b, r.Predicate)
 	writePhases(&b, r)
 	writeBOM(&b, r.Predicate)
@@ -140,6 +141,27 @@ func writeHeader(b *strings.Builder, r *VerifyResult) {
 		fmt.Fprintf(b, "  •  **Bundle digest:** %s", escapeMD(r.BundleDigest))
 	}
 	b.WriteString("\n\n")
+}
+
+func writeTrust(b *strings.Builder, t *TrustResult) {
+	if t == nil {
+		return
+	}
+	b.WriteString("### Trust\n")
+	source := escapeMD(t.Source)
+	if t.Policy != "" {
+		source += " (" + escapeMD(t.Policy) + ")"
+	}
+	fmt.Fprintf(b, "- Source: %s\n", source)
+	for _, line := range []KV{{"Catalog", t.Catalog}, {"Signer", t.Signer}, {"Class", t.Class}} {
+		if line.Value != "" {
+			fmt.Fprintf(b, "- %s: %s\n", line.Key, escapeMD(line.Value))
+		}
+	}
+	for _, w := range t.Warnings {
+		fmt.Fprintf(b, "- Warning: %s\n", escapeMD(w))
+	}
+	b.WriteString("\n")
 }
 
 // recountRan reports whether the results-recount step was recorded as run.

@@ -386,7 +386,9 @@ cloud account and cannot be recovered from the signature.
 Verify with `--key`, supplying the KMS URI or an exported PEM public key. The
 key is the signer pin, so `--expected-issuer` and `--expected-identity-regexp`
 are rejected alongside it, and a pointer whose `signer` block names another key
-fails the cross-check:
+fails the cross-check. A
+[trust policy](#evidence-trust-policy) can instead list `key` or `kms` signers,
+and `--policy` then verifies the bundle without `--key`:
 
 ```shell
 # Sign and push with a KMS key.
@@ -409,6 +411,113 @@ against a private Fulcio/Rekor (`--fulcio-url`, `--rekor-url`,
 Key-signed evidence is for private use. The `Evidence Pointer Contract` gate
 rejects a committed key-signed pointer, because the signer allowlist pins
 keyless OIDC identities, not public keys.
+
+### Evidence Trust Policy
+
+An `EvidenceTrustPolicy` file names who may sign evidence, so the rule can be
+reviewed and committed instead of repeated as flags:
+
+```shell
+aicr evidence verify ./out/pointer.yaml --policy evidence-policy.yaml
+```
+
+The document has `kind: EvidenceTrustPolicy` and `apiVersion: aicr.run/v1beta1`,
+in YAML or JSON:
+
+```yaml
+kind: EvidenceTrustPolicy
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: example
+spec:
+  catalogs:
+    - match: {name: nvidia, source: embedded}
+      evidence:
+        signers:
+          # AICR's own GitHub Actions workflows.
+          - class: first-party
+            firstParty: {workflows: [uat-aws, uat-gcp], branches: [main, "release/*"]}
+          # A partner's keyless CI identity.
+          - class: partner
+            keyless:
+              issuer: https://token.actions.githubusercontent.com
+              identity: '^https://github\.com/example/validation/\.github/workflows/uat\.yaml@refs/heads/main$'
+          # A public key, relative to this file's directory.
+          - class: partner
+            key: {publicKey: keys/partner.pub}
+          # A KMS key.
+          - class: community
+            kms: awskms:///arn:aws:kms:us-east-1:111122223333:key/example
+        transparencyLog: required
+        registries:
+          evidence: [ghcr.io/nvidia/, ghcr.io/example/]
+          validatorImages: [ghcr.io/nvidia/aicr-validators/]
+        legacyEvidence: accept
+```
+
+The file must be a single document of at most 1 MiB. Unknown fields, repeated
+keys and keys spelled in another case (`Kind` for `kind`) are refused, in JSON
+as in YAML. A load error is `INVALID_REQUEST` and names the field, such as
+`spec.catalogs[0].evidence.signers[1].class`.
+
+| Field | Rule |
+|-------|------|
+| `metadata.name` | Required. |
+| `spec.catalogs` | At least one rule, with no duplicate `match`. |
+| `match` | Only `{name: nvidia, source: embedded}`. The `digest` and `signer` match fields are refused until catalog rules arrive with [#4607](https://github.com/NVIDIA/aicr/issues/4607). |
+| `evidence.signers` | At least one signer. Each sets exactly one of `keyless`, `key`, `kms` or `firstParty`, and a `class` of `first-party`, `partner` or `community`. |
+| `keyless` | `issuer` is matched exactly. `identity` is a regular expression anchored as a whole (`^…$`): write alternatives as `^(?:a\|b)$`, not `^a$\|^b$`. Checks the issuer and identity only; the first-party signer additionally requires the source repository `https://github.com/NVIDIA/aicr`, so use `firstParty` for AICR's own workflows. |
+| `key.publicKey` | Path to a PEM public key, relative to the policy file's directory unless absolute. Read when the policy loads, which refuses a key that cannot verify signatures, such as X25519. |
+| `kms` | An `awskms://`, `gcpkms://`, `azurekms://` or `hashivault://` URI. Not resolved when the policy loads. |
+| `firstParty` | Requires `class: first-party`. `workflows` are NVIDIA/aicr workflow names matching `^[a-z0-9]+(-[a-z0-9]+)*$` (`uat-aws` means `.github/workflows/uat-aws.yaml`), with the GitHub Actions issuer. As defense in depth for reusable workflows, the signing certificate's source repository (Fulcio extension `1.3.6.1.4.1.57264.1.12`) must also be exactly `https://github.com/NVIDIA/aicr`. `branches` are literal names or a prefix ending in `*` (`release/*`); `*` alone admits any branch. No `refs/` prefix and no other wildcards. |
+| `transparencyLog` | `required` (default) or `ignore`, per catalog rule. `ignore` is refused when the rule has a `keyless` or `firstParty` signer. |
+| `registries.evidence`, `registries.validatorImages` | Optional prefixes; an empty or absent list allows any. Each must end in `/`, have no scheme (`oci://` is refused) and not repeat. |
+| `legacyEvidence` | `accept` (default) or `reject`. |
+
+#### What a policy run checks
+
+The bundle is pulled first, and every policy check runs after that. The steps
+and their order do not change.
+
+- At the signature step, verify selects the catalog rule, checks the pulled
+  reference against `registries.evidence` (a directory input is refused when
+  that list is non-empty), verifies the signature, and matches the signer to the
+  signer rules in document order. The first match wins.
+- An unsigned bundle, which would otherwise be
+  [pending](cli-reference.md#aicr-evidence-verify), is refused.
+- `key` and `kms` signers are tried only for a key-signed bundle, so a KMS key
+  is resolved only then. An unreachable KMS signer adds a `trust.warnings` entry
+  and the next signer is tried. If nothing verifies and a KMS signer could not
+  be resolved, the run reports that resolution error, for example verdict `3`
+  with class `transient`.
+- At the predicate step, `legacyEvidence: reject` refuses a predicate schema
+  below `1.2.0`, and every recorded `validatorImages[].image` must start with a
+  `registries.validatorImages` prefix. A predicate that records no images passes.
+
+A refusal is verdict `2` with `failureCause.class: policy` and a hint naming
+what to change. A key-signed bundle that no listed key verifies stays class
+`signature`, because a key missing from the policy cannot be told apart from
+tampering.
+
+#### Flags and the trust block
+
+`--policy` cannot be combined with `--expected-issuer`,
+`--expected-identity-regexp`, `--key` or `--insecure-ignore-tlog`. It composes
+with `--trust-root`. Those signer flags act as an implicit one-rule `community`
+policy: any catalog, the one signer they pin, no registry limits, legacy
+evidence accepted and an unsigned bundle allowed.
+
+With or without a policy, the JSON output of a run whose bundle was read carries
+a `trust` block, and the Markdown summary a "Trust" section:
+
+| Field | Value |
+|-------|-------|
+| `source` | `policy`, `flags` or `none`. |
+| `policy` | The policy's `metadata.name`. |
+| `catalog` | `nvidia (embedded)` under a policy, or `any catalog` without one. |
+| `signer` | The rule that accepted the signer, such as `signers[0] first-party: uat-aws on any branch`, `flags: key sha256:…` or `any keyless identity`. |
+| `class` | The trust class that rule grants. |
+| `warnings` | For example, `signature verified but no signer pinned — any Fulcio identity will pass`, recorded when neither flags nor a policy restrict a keyless signer. |
 
 ## Per-Source Pointer Layout and the Signer Allowlist
 

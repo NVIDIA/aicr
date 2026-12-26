@@ -24,6 +24,7 @@ import (
 	evattest "aicr.run/pkg/evidence/attestation"
 	evverifier "aicr.run/pkg/evidence/verifier"
 	recipecat "aicr.run/pkg/recipe/catalog"
+	"aicr.run/pkg/trustpolicy"
 )
 
 // TrustedIdentityPattern is the default certificate-identity regexp that
@@ -72,6 +73,12 @@ const (
 // also produce EvidenceExitIncomplete. A CI gate branches on this to tell "we
 // could not check this" from "the run was canceled".
 const EvidenceCauseCanceled = evverifier.CauseCanceled
+
+// EvidenceCausePolicy is the EvidenceVerification.FailureCause.Class value
+// marking a signer or bundle that EvidenceVerifyOptions.Policy refuses, as
+// opposed to a signature that does not verify. It comes with
+// EvidenceExitInvalid.
+const EvidenceCausePolicy = evverifier.CausePolicy
 
 // BundleVerifyOptions configures Client.VerifyBundle.
 //
@@ -303,6 +310,14 @@ type EvidenceVerifyOptions struct {
 	// signature was made.
 	IgnoreTLog bool
 
+	// Policy is a path to an EvidenceTrustPolicy that names who may sign
+	// evidence; "" means no policy. It excludes ExpectedIssuer,
+	// ExpectedIdentityRegexp, Key and IgnoreTLog. A policy file that cannot
+	// be loaded returns an ErrCodeInvalidRequest error rather than a
+	// verdict. A signer or bundle the policy refuses is verdict
+	// EvidenceExitInvalid with failure class EvidenceCausePolicy.
+	Policy string
+
 	// PlainHTTP forces HTTP for registry traffic (local-registry tests).
 	PlainHTTP bool
 
@@ -393,6 +408,14 @@ func (c *Client) VerifyEvidence(ctx context.Context, opts EvidenceVerifyOptions)
 	ctx, cancel := applyVerifyCap(ctx, opts.Timeout)
 	defer cancel()
 
+	var policy *trustpolicy.Policy
+	if opts.Policy != "" {
+		var err error
+		if policy, err = trustpolicy.Load(ctx, opts.Policy); err != nil {
+			return nil, err
+		}
+	}
+
 	result, err := evverifier.Verify(ctx, evverifier.VerifyOptions{
 		Input:                  opts.Input,
 		BundleRef:              opts.BundleRef,
@@ -401,6 +424,7 @@ func (c *Client) VerifyEvidence(ctx context.Context, opts EvidenceVerifyOptions)
 		Key:                    opts.Key,
 		TrustRoot:              opts.TrustRoot,
 		IgnoreTLog:             opts.IgnoreTLog,
+		Policy:                 policy,
 		PlainHTTP:              opts.PlainHTTP,
 		InsecureTLS:            opts.InsecureTLS,
 		AllowUnpinnedTag:       opts.AllowUnpinnedTag,

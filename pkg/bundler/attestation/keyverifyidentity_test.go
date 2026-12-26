@@ -106,3 +106,44 @@ func TestNewKeyVerificationIdentity_OversizePEM(t *testing.T) {
 	_, err := NewKeyVerificationIdentity(context.Background(), path, nil)
 	requireErrCode(t, err, errors.ErrCodeInvalidRequest)
 }
+
+// TestNewPublicKeyVerificationIdentity pins that a parsed key and its PEM file
+// yield the same identity.
+func TestNewPublicKeyVerificationIdentity(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("failed to generate key: %v", err)
+	}
+	fromPEM, err := NewKeyVerificationIdentity(t.Context(), writeTempPubPEM(t, &priv.PublicKey), nil)
+	if err != nil {
+		t.Fatalf("NewKeyVerificationIdentity: %v", err)
+	}
+	fromKey, err := NewPublicKeyVerificationIdentity(&priv.PublicKey, nil)
+	if err != nil {
+		t.Fatalf("NewPublicKeyVerificationIdentity: %v", err)
+	}
+
+	fingerprint := func(id VerificationIdentity) string {
+		fp, ok := id.(interface{ KeyFingerprint() string })
+		if !ok {
+			t.Fatalf("%T carries no key fingerprint", id)
+		}
+		return fp.KeyFingerprint()
+	}
+	identity := func(id VerificationIdentity) string {
+		named, ok := id.(interface{ Identity() string })
+		if !ok {
+			t.Fatalf("%T carries no identity", id)
+		}
+		return named.Identity()
+	}
+	if identity(fromKey) != identity(fromPEM) {
+		t.Errorf("Identity() = %q, want %q", identity(fromKey), identity(fromPEM))
+	}
+	if fingerprint(fromKey) != fingerprint(fromPEM) {
+		t.Errorf("KeyFingerprint() = %q, want %q", fingerprint(fromKey), fingerprint(fromPEM))
+	}
+
+	_, err = NewPublicKeyVerificationIdentity(nil, nil)
+	requireErrCode(t, err, errors.ErrCodeInvalidRequest)
+}

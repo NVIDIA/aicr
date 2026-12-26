@@ -21,7 +21,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
 	"aicr.run/pkg/errors"
-	"aicr.run/pkg/evidence/internal/boundedio"
+	"aicr.run/pkg/internal/boundedio"
 )
 
 // recordFailure sets the exit code and the failure cause together, so the two
@@ -71,6 +71,22 @@ func isNonVerdictClass(class string) bool {
 	return class == CauseTransient || class == CauseCanceled
 }
 
+// policyRefusal is a trust policy's rejection of a signer or bundle.
+type policyRefusal struct {
+	err  *errors.StructuredError
+	hint string
+}
+
+func (p *policyRefusal) Error() string { return p.err.Error() }
+
+func (p *policyRefusal) Unwrap() error { return p.err }
+
+// newPolicyRefusal returns an ErrCodeUnauthorized error that classifyFailure
+// records as CausePolicy with hint.
+func newPolicyRefusal(msg, hint string) error {
+	return &policyRefusal{err: errors.New(errors.ErrCodeUnauthorized, msg), hint: hint}
+}
+
 // classifyFailure turns a step error into a structured, actionable cause.
 // A registry HTTP status (extracted from the oras error chain) takes
 // precedence over the step identity because a 403/404 pulling the bundle is
@@ -79,6 +95,10 @@ func isNonVerdictClass(class string) bool {
 func classifyFailure(step int, err error) *FailureCause {
 	if c := classifyRegistryError(err); c != nil {
 		return c
+	}
+	var refusal *policyRefusal
+	if stderrors.As(err, &refusal) {
+		return &FailureCause{Class: CausePolicy, Detail: err.Error(), Hint: refusal.hint}
 	}
 	// A read we could not complete says nothing about the bundle's contents,
 	// so it must not inherit the step's verdict (a timeout at stepInventory is

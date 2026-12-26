@@ -26,7 +26,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
-	"aicr.run/pkg/evidence/internal/boundedio"
+	"aicr.run/pkg/internal/boundedio"
 	"aicr.run/pkg/serializer"
 )
 

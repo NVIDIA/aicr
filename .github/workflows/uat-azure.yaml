@@ -19,8 +19,8 @@ name: UAT - Azure
 # DC1). It is intentionally NOT directly dispatchable or scheduled: the
 # nightly cron lives in uat-nightly-batch.yaml and ad-hoc runs go through
 # uat-run.yaml, so every run on the Azure quota pool serializes on the same
-# lease. The keyless-cosign signing identity (and the EXPECTED_IDENTITY_REGEXP
-# pin below) is uat-azure.yaml@…; kept in lockstep with uat-gcp.yaml /
+# lease. The keyless-cosign signing identity (and the evidence signer pin
+# below) is uat-azure.yaml@…; kept in lockstep with uat-gcp.yaml /
 # uat-aws.yaml.
 on:
   workflow_call:
@@ -1008,13 +1008,10 @@ jobs:
         env:
           AICR_BIN: ${{ github.workspace }}/aicr
           RUN_ID: ${{ github.run_id }}
-          # Pin the expected Sigstore signer to this workflow's OIDC
-          # identity so verify only passes for bundles signed by this
-          # workflow — without these, any Fulcio identity would verify
-          # and the security check becomes a no-op (see warning in
-          # https://github.com/NVIDIA/aicr/actions/runs/26194736809).
-          EXPECTED_ISSUER: https://token.actions.githubusercontent.com
-          EXPECTED_IDENTITY_REGEXP: '^https://github\.com/NVIDIA/aicr/\.github/workflows/uat-azure\.yaml@refs/heads/.+$'
+          # Verify admits only bundles this workflow signed, through a first-party
+          # trust policy (EVIDENCE_SIGNER_WORKFLOW), or the equivalent --expected-*
+          # pins on a release binary without --policy.
+          EVIDENCE_SIGNER_WORKFLOW: uat-azure
         run: ./tests/uat/azure/run verify "${TEST_CONFIG}"
 
       - name: "UAT - fault injection (NVSentinel, #2625)"
