@@ -570,7 +570,7 @@ func TestMatchKeylessSignerMalformedRule(t *testing.T) {
 			policy := &trustpolicy.Policy{Metadata: trustpolicy.Metadata{Name: "built"}}
 			rule := &trustpolicy.CatalogRule{
 				Match:    trustpolicy.CatalogMatch{Name: trustpolicy.CatalogNVIDIA, Source: trustpolicy.CatalogSourceEmbedded},
-				Evidence: trustpolicy.EvidenceRule{Signers: []trustpolicy.EvidenceSigner{tt.signer}},
+				Evidence: &trustpolicy.EvidenceRule{Signers: []trustpolicy.EvidenceSigner{tt.signer}},
 			}
 			_, _, err := matchKeylessSigner(policy, rule, cert)
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "evidence.signers[0]")

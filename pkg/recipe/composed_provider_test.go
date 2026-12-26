@@ -430,6 +430,16 @@ func TestComposedProviderCatalogNameGrammar(t *testing.T) {
 		})
 	}
 
+	t.Run("exported check", func(t *testing.T) {
+		t.Parallel()
+		if err := ValidateCatalogName("acme-2"); err != nil {
+			t.Errorf("ValidateCatalogName() = %v", err)
+		}
+		for _, name := range append(invalid, "") {
+			errorstest.WantError(t, ValidateCatalogName(name), aicrerrors.ErrCodeInvalidRequest, "lowercase DNS label")
+		}
+	})
+
 	t.Run("the built-in catalog is held to it too", func(t *testing.T) {
 		t.Parallel()
 		in := mapCatalog("embedded", true, map[string]string{"registry.yaml": registryDoc("NVIDIA")})
