@@ -156,7 +156,7 @@ func TestPolicyKeySignedKMSResolution(t *testing.T) {
 	keyDir, _ := buildKeySignedBundle(t, kpA)
 	keyA := writePublicKeyPEM(t, kpA)
 	vs := newVirtualSigstore(t)
-	keylessDir := buildKeylessSignedBundle(t, vs, firstPartySAN, trustpolicy.FirstPartyIssuer)
+	keylessDir := buildKeylessSignedBundle(t, vs, firstPartyCert())
 
 	kms := "kms: " + testKMSURI
 	unresolved := "signers[0] partner: kms " + testKMSURI + " could not be resolved"

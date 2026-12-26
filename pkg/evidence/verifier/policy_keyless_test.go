@@ -160,7 +160,7 @@ func TestPolicyKeyless(t *testing.T) {
 			vs := newVirtualSigstore(t)
 			policy := readPolicy(t, tt.policy)
 			res, err := Verify(t.Context(), VerifyOptions{
-				Input:       summaryDirOf(t, buildKeylessSignedBundle(t, vs, tt.identity, tt.issuer)),
+				Input:       summaryDirOf(t, buildKeylessSignedBundle(t, vs, keylessCert{identity: tt.identity, issuer: tt.issuer, sourceRepository: aicrRepository})),
 				Policy:      policy,
 				trustedRoot: virtualRoot(vs),
 			})
@@ -224,7 +224,7 @@ func TestPolicyRefusesUnsigned(t *testing.T) {
 func TestPolicyKeylessWrongRoot(t *testing.T) {
 	signer, other := newVirtualSigstore(t), newVirtualSigstore(t)
 	res, err := Verify(t.Context(), VerifyOptions{
-		Input:       summaryDirOf(t, buildKeylessSignedBundle(t, signer, firstPartySAN, trustpolicy.FirstPartyIssuer)),
+		Input:       summaryDirOf(t, buildKeylessSignedBundle(t, signer, firstPartyCert())),
 		Policy:      readPolicy(t, keylessPolicyYAML),
 		trustedRoot: virtualRoot(other),
 	})
@@ -252,7 +252,7 @@ spec:
 `)
 	vs := newVirtualSigstore(t)
 	res, err := Verify(t.Context(), VerifyOptions{
-		Input:       summaryDirOf(t, buildKeylessSignedBundle(t, vs, firstPartySAN, trustpolicy.FirstPartyIssuer)),
+		Input:       summaryDirOf(t, buildKeylessSignedBundle(t, vs, firstPartyCert())),
 		Policy:      policy,
 		trustedRoot: virtualRoot(vs),
 	})
@@ -325,7 +325,7 @@ func TestPolicyDirectoryInputWithRegistries(t *testing.T) {
 		"        registries: {evidence: [ghcr.io/example/]}\n        signers:\n", 1))
 	vs := newVirtualSigstore(t)
 	res, err := Verify(t.Context(), VerifyOptions{
-		Input:       summaryDirOf(t, buildKeylessSignedBundle(t, vs, firstPartySAN, trustpolicy.FirstPartyIssuer)),
+		Input:       summaryDirOf(t, buildKeylessSignedBundle(t, vs, firstPartyCert())),
 		Policy:      policy,
 		trustedRoot: virtualRoot(vs),
 	})
@@ -348,14 +348,14 @@ func TestVerifySignatureEnforcesPolicy(t *testing.T) {
 	policy := readPolicy(t, keylessPolicyYAML)
 
 	signed := &MaterializedBundle{BundleDir: summaryDirOf(t,
-		buildKeylessSignedBundle(t, vs, partnerSAN, googleIssuer))}
+		buildKeylessSignedBundle(t, vs, keylessCert{identity: partnerSAN, issuer: googleIssuer}))}
 	_, err := VerifySignature(t.Context(), signed, VerifyOptions{Policy: policy, trustedRoot: virtualRoot(vs)})
 	if err == nil || classifyFailure(stepSignature, err).Class != CausePolicy {
 		t.Errorf("VerifySignature = %v, want a policy refusal", err)
 	}
 
 	accepted := &MaterializedBundle{BundleDir: summaryDirOf(t,
-		buildKeylessSignedBundle(t, vs, partnerSAN, trustpolicy.FirstPartyIssuer))}
+		buildKeylessSignedBundle(t, vs, keylessCert{identity: partnerSAN, issuer: trustpolicy.FirstPartyIssuer}))}
 	sig, err := VerifySignature(t.Context(), accepted, VerifyOptions{Policy: policy, trustedRoot: virtualRoot(vs)})
 	if err != nil {
 		t.Fatalf("VerifySignature: %v", err)
@@ -375,7 +375,7 @@ func TestVerifySignatureEnforcesPolicy(t *testing.T) {
 func TestTrustSignerFollowsPointerCrossCheck(t *testing.T) {
 	vs := newVirtualSigstore(t)
 	mat := &MaterializedBundle{BundleDir: summaryDirOf(t,
-		buildKeylessSignedBundle(t, vs, firstPartySAN, trustpolicy.FirstPartyIssuer))}
+		buildKeylessSignedBundle(t, vs, firstPartyCert()))}
 	pointer := &attestation.Pointer{Attestations: []attestation.PointerAttestation{{
 		Signer: &attestation.PointerSigner{Identity: partnerSAN, Issuer: trustpolicy.FirstPartyIssuer},
 	}}}
@@ -439,7 +439,7 @@ func TestStepSignatureCatalog(t *testing.T) {
 	}{
 		{
 			name:        "accepted signer",
-			dir:         buildKeylessSignedBundle(t, vs, firstPartySAN, trustpolicy.FirstPartyIssuer),
+			dir:         buildKeylessSignedBundle(t, vs, firstPartyCert()),
 			opts:        VerifyOptions{Policy: policy, trustedRoot: virtualRoot(vs)},
 			wantRule:    selected,
 			wantCatalog: selected.String(),
@@ -447,7 +447,7 @@ func TestStepSignatureCatalog(t *testing.T) {
 		},
 		{
 			name:        "refused signer",
-			dir:         buildKeylessSignedBundle(t, vs, partnerSAN, googleIssuer),
+			dir:         buildKeylessSignedBundle(t, vs, keylessCert{identity: partnerSAN, issuer: googleIssuer}),
 			opts:        VerifyOptions{Policy: policy, trustedRoot: virtualRoot(vs)},
 			wantCatalog: selected.String(),
 		},
@@ -458,7 +458,7 @@ func TestStepSignatureCatalog(t *testing.T) {
 		},
 		{
 			name:        "no policy",
-			dir:         buildKeylessSignedBundle(t, vs, firstPartySAN, trustpolicy.FirstPartyIssuer),
+			dir:         buildKeylessSignedBundle(t, vs, firstPartyCert()),
 			opts:        VerifyOptions{trustedRoot: virtualRoot(vs)},
 			wantCatalog: "any catalog",
 			wantPred:    true,
@@ -491,7 +491,7 @@ func TestStepSignatureCatalog(t *testing.T) {
 func TestPolicyWithoutMatchingCatalog(t *testing.T) {
 	vs := newVirtualSigstore(t)
 	mat := &MaterializedBundle{BundleDir: summaryDirOf(t,
-		buildKeylessSignedBundle(t, vs, firstPartySAN, trustpolicy.FirstPartyIssuer))}
+		buildKeylessSignedBundle(t, vs, firstPartyCert()))}
 	policy := &trustpolicy.Policy{Metadata: trustpolicy.Metadata{Name: "no-catalogs"}}
 
 	_, err := VerifySignature(t.Context(), mat, VerifyOptions{Policy: policy, trustedRoot: virtualRoot(vs)})

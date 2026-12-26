@@ -16,19 +16,30 @@ package verifier
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"math/big"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/secure-systems-lab/go-securesystemslib/dsse"
 	protobundle "github.com/sigstore/protobuf-specs/gen/pb-go/bundle/v1"
 	protocommon "github.com/sigstore/protobuf-specs/gen/pb-go/common/v1"
 	protodsse "github.com/sigstore/protobuf-specs/gen/pb-go/dsse"
 	protorekor "github.com/sigstore/protobuf-specs/gen/pb-go/rekor/v1"
+	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/testing/ca"
 	"github.com/sigstore/sigstore-go/pkg/tlog"
@@ -40,29 +51,139 @@ import (
 	"aicr.run/pkg/trustpolicy"
 )
 
-const keylessBundleMediaType = "application/vnd.dev.sigstore.bundle.v0.3+json"
+const (
+	keylessBundleMediaType = "application/vnd.dev.sigstore.bundle.v0.3+json"
+	inTotoPayloadType      = "application/vnd.in-toto+json"
+	aicrRepository         = "https://github.com/NVIDIA/aicr"
+	forkRepository         = "https://github.com/example/fork"
+)
+
+// virtualSigstore is an in-memory Rekor and timestamp authority, the
+// VirtualSigstore, with a test Fulcio CA beside it. The VirtualSigstore's own
+// CA cannot add Fulcio extensions to the certificates it issues, so the test
+// CA issues every leaf.
+type virtualSigstore struct {
+	*ca.VirtualSigstore
+	fulcio *testFulcio
+}
+
+// testFulcio is a Fulcio certificate authority: an ECDSA P-256 root and
+// intermediate.
+type testFulcio struct {
+	root.BaseTrustedMaterial
+	authority       *root.FulcioCertificateAuthority
+	intermediateKey *ecdsa.PrivateKey
+}
+
+func (f *testFulcio) FulcioCertificateAuthorities() []root.CertificateAuthority {
+	return []root.CertificateAuthority{f.authority}
+}
+
+// keylessCert is what the leaf certificate of a keyless test bundle says.
+type keylessCert struct {
+	identity string
+	issuer   string
+	// sourceRepository is the Source Repository URI extension; empty omits it.
+	sourceRepository string
+}
+
+// firstPartyCert is the certificate of a run of the uat-aws workflow in
+// NVIDIA/aicr.
+func firstPartyCert() keylessCert {
+	return keylessCert{identity: firstPartySAN, issuer: trustpolicy.FirstPartyIssuer, sourceRepository: aicrRepository}
+}
 
 // newVirtualSigstore returns an in-memory Fulcio, Rekor and timestamp
 // authority, which signs keyless test bundles and is their trust root.
-func newVirtualSigstore(t *testing.T) *ca.VirtualSigstore {
+func newVirtualSigstore(t *testing.T) *virtualSigstore {
 	t.Helper()
 	vs, err := ca.NewVirtualSigstore()
 	if err != nil {
 		t.Fatalf("NewVirtualSigstore: %v", err)
 	}
-	return vs
+	rootCert, rootKey, err := ca.GenerateRootCa()
+	if err != nil {
+		t.Fatalf("GenerateRootCa: %v", err)
+	}
+	intermediate, intermediateKey, err := ca.GenerateFulcioIntermediate(rootCert, rootKey)
+	if err != nil {
+		t.Fatalf("GenerateFulcioIntermediate: %v", err)
+	}
+	return &virtualSigstore{
+		VirtualSigstore: vs,
+		fulcio: &testFulcio{
+			authority: &root.FulcioCertificateAuthority{
+				Root:                rootCert,
+				Intermediates:       []*x509.Certificate{intermediate},
+				ValidityPeriodStart: time.Now().Add(-5 * time.Hour),
+				ValidityPeriodEnd:   time.Now().Add(time.Hour),
+				URI:                 "https://fulcio.test",
+			},
+			intermediateKey: intermediateKey,
+		},
+	}
 }
 
 // virtualRoot returns vs as the trust root a VerifyOptions.trustedRoot takes.
-func virtualRoot(vs *ca.VirtualSigstore) bundleattest.TrustedRootSource {
-	return func(context.Context) (root.TrustedMaterial, error) { return vs, nil }
+func virtualRoot(vs *virtualSigstore) bundleattest.TrustedRootSource {
+	return func(context.Context) (root.TrustedMaterial, error) {
+		return root.TrustedMaterialCollection{vs.VirtualSigstore, vs.fulcio}, nil
+	}
+}
+
+// issueLeaf returns a leaf certificate for cert, and its key. It is valid from
+// a minute ago for ten minutes.
+func (vs *virtualSigstore) issueLeaf(t *testing.T, cert keylessCert) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
+	san, err := url.Parse(cert.identity)
+	if err != nil || san.Scheme == "" {
+		t.Fatalf("identity %q is not a URI: %v", cert.identity, err)
+	}
+	extensions := []pkix.Extension{derStringExtension(t, certificate.OIDIssuerV2, cert.issuer)}
+	if cert.sourceRepository != "" {
+		extensions = append(extensions, derStringExtension(t, certificate.OIDSourceRepositoryURI, cert.sourceRepository))
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate leaf key: %v", err)
+	}
+	now := time.Now()
+	template := &x509.Certificate{
+		SerialNumber:    big.NewInt(now.UnixNano()),
+		URIs:            []*url.URL{san},
+		NotBefore:       now.Add(-time.Minute),
+		NotAfter:        now.Add(10 * time.Minute),
+		KeyUsage:        x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:     []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+		ExtraExtensions: extensions,
+	}
+	intermediate := vs.fulcio.authority.Intermediates[0]
+	der, err := x509.CreateCertificate(rand.Reader, template, intermediate, &key.PublicKey, vs.fulcio.intermediateKey)
+	if err != nil {
+		t.Fatalf("issue leaf certificate: %v", err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("parse leaf certificate: %v", err)
+	}
+	return leaf, key
+}
+
+// derStringExtension encodes value as the DER UTF8String Fulcio writes.
+func derStringExtension(t *testing.T, id asn1.ObjectIdentifier, value string) pkix.Extension {
+	t.Helper()
+	der, err := asn1.MarshalWithParams(value, "utf8")
+	if err != nil {
+		t.Fatalf("encode extension %s: %v", id, err)
+	}
+	return pkix.Extension{Id: id, Value: der}
 }
 
 // buildKeylessSignedBundle builds an evidence bundle and signs its statement
-// keylessly through vs, with a certificate for identity and issuer, a Rekor
-// entry with an inclusion proof and promise, and an RFC 3161 timestamp.
-// Returns the bundle root, as buildKeySignedBundle does.
-func buildKeylessSignedBundle(t *testing.T, vs *ca.VirtualSigstore, identity, issuer string) string {
+// keylessly with a leaf certificate for cert, a Rekor entry with an inclusion
+// proof and promise, and an RFC 3161 timestamp, all from vs. Returns the
+// bundle root, as buildKeySignedBundle does.
+func buildKeylessSignedBundle(t *testing.T, vs *virtualSigstore, cert keylessCert) string {
 	t.Helper()
 	dir := buildTestBundle(t)
 	summary := summaryDirOf(t, dir)
@@ -70,13 +191,29 @@ func buildKeylessSignedBundle(t *testing.T, vs *ca.VirtualSigstore, identity, is
 	if err != nil {
 		t.Fatalf("read statement: %v", err)
 	}
-	// The leaf certificate is valid for ten minutes from now, so the entry is
-	// integrated inside that window.
-	entity, err := vs.AttestAtTime(identity, issuer, stmt, time.Now().Add(5*time.Minute), true)
+
+	leaf, key := vs.issueLeaf(t, cert)
+	digest := sha256.Sum256(dsse.PAE(inTotoPayloadType, stmt))
+	sig, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
 	if err != nil {
-		t.Fatalf("AttestAtTime: %v", err)
+		t.Fatalf("sign statement: %v", err)
 	}
-	data, err := protojson.Marshal(keylessProtoBundle(t, vs, entity))
+	env := &dsse.Envelope{
+		PayloadType: inTotoPayloadType,
+		Payload:     base64.StdEncoding.EncodeToString(stmt),
+		Signatures:  []dsse.Signature{{Sig: base64.StdEncoding.EncodeToString(sig)}},
+	}
+	// Integrated inside the leaf's validity window.
+	entry, err := vs.GenerateTlogEntry(leaf, env, sig, time.Now().Add(5*time.Minute).Unix(), true)
+	if err != nil {
+		t.Fatalf("GenerateTlogEntry: %v", err)
+	}
+	stamp, err := vs.TimestampResponse(sig)
+	if err != nil {
+		t.Fatalf("TimestampResponse: %v", err)
+	}
+
+	data, err := protojson.Marshal(keylessProtoBundle(t, vs, leaf, env, entry, stamp))
 	if err != nil {
 		t.Fatalf("marshal sigstore bundle: %v", err)
 	}
@@ -86,20 +223,19 @@ func buildKeylessSignedBundle(t *testing.T, vs *ca.VirtualSigstore, identity, is
 	return dir
 }
 
-// keylessProtoBundle converts e into a v0.3 Sigstore bundle. The tlog entries
-// of e carry neither the kind and version a bundle needs nor their inclusion
-// promise, so both are restored here, the promise signed by vs as Rekor.
-func keylessProtoBundle(t *testing.T, vs *ca.VirtualSigstore, e *ca.TestEntity) *protobundle.Bundle {
+// keylessProtoBundle assembles a v0.3 Sigstore bundle. The tlog entry carries
+// neither the kind and version a bundle needs nor its inclusion promise, so
+// both are restored here, the promise signed by vs as Rekor.
+func keylessProtoBundle(
+	t *testing.T,
+	vs *virtualSigstore,
+	leaf *x509.Certificate,
+	env *dsse.Envelope,
+	entry *tlog.Entry,
+	stamp []byte,
+) *protobundle.Bundle {
+
 	t.Helper()
-	content, err := e.VerificationContent()
-	if err != nil {
-		t.Fatalf("VerificationContent: %v", err)
-	}
-	sigContent, err := e.SignatureContent()
-	if err != nil {
-		t.Fatalf("SignatureContent: %v", err)
-	}
-	env := sigContent.EnvelopeContent().RawEnvelope()
 	payload, err := base64.StdEncoding.DecodeString(env.Payload)
 	if err != nil {
 		t.Fatalf("decode DSSE payload: %v", err)
@@ -113,54 +249,39 @@ func keylessProtoBundle(t *testing.T, vs *ca.VirtualSigstore, e *ca.TestEntity) 
 		signatures = append(signatures, &protodsse.Signature{Sig: sig, Keyid: s.KeyID})
 	}
 
-	entries, err := e.TlogEntries()
+	tle, ok := proto.Clone(entry.TransparencyLogEntry()).(*protorekor.TransparencyLogEntry)
+	if !ok {
+		t.Fatal("tlog entry clone is not a TransparencyLogEntry")
+	}
+	var kind struct {
+		Kind       string `json:"kind"`
+		APIVersion string `json:"apiVersion"`
+	}
+	if err = json.Unmarshal(tle.GetCanonicalizedBody(), &kind); err != nil {
+		t.Fatalf("decode tlog entry body: %v", err)
+	}
+	tle.KindVersion = &protorekor.KindVersion{Kind: kind.Kind, Version: kind.APIVersion}
+	set, err := vs.RekorSignPayload(tlog.RekorPayload{
+		Body:           base64.StdEncoding.EncodeToString(tle.GetCanonicalizedBody()),
+		IntegratedTime: tle.GetIntegratedTime(),
+		LogIndex:       tle.GetLogIndex(),
+		LogID:          hex.EncodeToString(tle.GetLogId().GetKeyId()),
+	})
 	if err != nil {
-		t.Fatalf("TlogEntries: %v", err)
+		t.Fatalf("sign inclusion promise: %v", err)
 	}
-	tles := make([]*protorekor.TransparencyLogEntry, 0, len(entries))
-	for _, entry := range entries {
-		tle, ok := proto.Clone(entry.TransparencyLogEntry()).(*protorekor.TransparencyLogEntry)
-		if !ok {
-			t.Fatal("tlog entry clone is not a TransparencyLogEntry")
-		}
-		var kind struct {
-			Kind       string `json:"kind"`
-			APIVersion string `json:"apiVersion"`
-		}
-		if jsonErr := json.Unmarshal(tle.GetCanonicalizedBody(), &kind); jsonErr != nil {
-			t.Fatalf("decode tlog entry body: %v", jsonErr)
-		}
-		tle.KindVersion = &protorekor.KindVersion{Kind: kind.Kind, Version: kind.APIVersion}
-		set, signErr := vs.RekorSignPayload(tlog.RekorPayload{
-			Body:           base64.StdEncoding.EncodeToString(tle.GetCanonicalizedBody()),
-			IntegratedTime: tle.GetIntegratedTime(),
-			LogIndex:       tle.GetLogIndex(),
-			LogID:          hex.EncodeToString(tle.GetLogId().GetKeyId()),
-		})
-		if signErr != nil {
-			t.Fatalf("sign inclusion promise: %v", signErr)
-		}
-		tle.InclusionPromise = &protorekor.InclusionPromise{SignedEntryTimestamp: set}
-		tles = append(tles, tle)
-	}
-
-	stamps, err := e.Timestamps()
-	if err != nil {
-		t.Fatalf("Timestamps: %v", err)
-	}
-	rfc3161 := make([]*protocommon.RFC3161SignedTimestamp, 0, len(stamps))
-	for _, ts := range stamps {
-		rfc3161 = append(rfc3161, &protocommon.RFC3161SignedTimestamp{SignedTimestamp: ts})
-	}
+	tle.InclusionPromise = &protorekor.InclusionPromise{SignedEntryTimestamp: set}
 
 	return &protobundle.Bundle{
 		MediaType: keylessBundleMediaType,
 		VerificationMaterial: &protobundle.VerificationMaterial{
 			Content: &protobundle.VerificationMaterial_Certificate{
-				Certificate: &protocommon.X509Certificate{RawBytes: content.Certificate().Raw},
+				Certificate: &protocommon.X509Certificate{RawBytes: leaf.Raw},
 			},
-			TlogEntries:               tles,
-			TimestampVerificationData: &protobundle.TimestampVerificationData{Rfc3161Timestamps: rfc3161},
+			TlogEntries: []*protorekor.TransparencyLogEntry{tle},
+			TimestampVerificationData: &protobundle.TimestampVerificationData{
+				Rfc3161Timestamps: []*protocommon.RFC3161SignedTimestamp{{SignedTimestamp: stamp}},
+			},
 		},
 		Content: &protobundle.Bundle_DsseEnvelope{DsseEnvelope: &protodsse.Envelope{
 			Payload:     payload,
@@ -173,7 +294,7 @@ func keylessProtoBundle(t *testing.T, vs *ca.VirtualSigstore, e *ca.TestEntity) 
 func TestKeylessFixtureUnderFlags(t *testing.T) {
 	const identity = "https://github.com/example/v/.github/workflows/uat.yaml@refs/heads/main"
 	vs := newVirtualSigstore(t)
-	input := summaryDirOf(t, buildKeylessSignedBundle(t, vs, identity, trustpolicy.FirstPartyIssuer))
+	input := summaryDirOf(t, buildKeylessSignedBundle(t, vs, keylessCert{identity: identity, issuer: trustpolicy.FirstPartyIssuer}))
 
 	tests := []struct {
 		name      string
