@@ -17,6 +17,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/urfave/cli/v3"
 
@@ -60,7 +61,13 @@ func runRecipeVerifyCatalogCmd(ctx context.Context, cmd *cli.Command) error {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"usage: aicr recipe verify-catalog <bundle-path>")
 	}
+	if err := validateSingleValueFlags(cmd, flagOutput); err != nil {
+		return err
+	}
 	bundlePath := cmd.Args().First()
+	if err := rejectOutputOverInput(cmd, bundlePath); err != nil {
+		return err
+	}
 
 	client, err := embeddedClient(ctx)
 	if err != nil {
@@ -75,7 +82,16 @@ func runRecipeVerifyCatalogCmd(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	fmt.Fprintf(cmd.Root().Writer, "catalog verified\n  digest:   sha256:%s\n  identity: %s\n",
-		result.Digest, result.Identity)
-	return nil
+	return writeCatalogVerification(ctx, cmd, result.Digest, result.Identity)
+}
+
+// writeCatalogVerification writes the successful verification as text to the
+// --output destination, or stdout by default.
+func writeCatalogVerification(ctx context.Context, cmd *cli.Command, digest, identity string) error {
+	return writeReport(ctx, cmd, verifyFormatText, nil, func(w io.Writer) error {
+		if _, err := fmt.Fprintf(w, "catalog verified\n  digest:   sha256:%s\n  identity: %s\n", digest, identity); err != nil {
+			return errors.Wrap(errors.ErrCodeInternal, "failed to write verification result", err)
+		}
+		return nil
+	})
 }

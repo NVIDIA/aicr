@@ -76,7 +76,6 @@ jobs:
           set -euo pipefail
           # Generated recipes stay out of the checked-in recipes/ tree.
           mkdir -p recipes-generated inventory
-          # recipe list writes to stdout; it does not honor --output.
           ./dist/aicr recipe list --format json >leaves.json
           bash tools/recipe-image-scan leaves leaves.json >leaves.txt
           total=0

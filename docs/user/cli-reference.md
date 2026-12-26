@@ -802,13 +802,13 @@ metadata:
 ### aicr recipe validate
 
 Check an overlay, mixin, registry, or entire catalog without connecting to a
-cluster. Diagnostics identify the source and field when available. An `error`
+cluster, unless `--output` names a ConfigMap to write the report to. Diagnostics identify the source and field when available. An `error`
 diagnostic causes a non-zero exit status; an `info` diagnostic does not.
 
 **Synopsis:**
 
 ```text
-aicr recipe validate [--data DIR] [--config FILE] [--external-only] [--format text|json] [FILE]
+aicr recipe validate [--data DIR] [--config FILE] [--external-only] [--format text|json] [--output DEST] [FILE]
 ```
 
 **Flags:**
@@ -819,6 +819,7 @@ aicr recipe validate [--data DIR] [--config FILE] [--external-only] [--format te
 | `--data` | | string | | Catalog directory used to resolve references; falls back to `spec.recipe.data`. Without FILE, supply a catalog directory or a configured inventory |
 | `--external-only` | | bool | false | Validate the file or complete external catalog without embedded fallback; requires a catalog directory |
 | `--format` | | string | text | Output format: `text` or `json` |
+| `--output` | `-o` | string | stdout | Report destination: file path, ConfigMap URI (`cm://namespace/name`, `json` only), or stdout. The report is written even when validation fails. The input FILE is rejected as a destination |
 
 **Examples:**
 
@@ -931,6 +932,7 @@ aicr recipe list [flags]
 | `--os` | | string | | Filter by worker-node OS (e.g. ubuntu, rhel, cos) |
 | `--platform` | | string | | Filter by platform/framework type (e.g. dynamo, kubeflow, nim) |
 | `--format` | `-t` | string | table | Output format: json, yaml, table |
+| `--output` | `-o` | string | stdout | List destination: file path, ConfigMap URI (`cm://namespace/name`, `json` or `yaml` only), or stdout. `spec.recipe.output.path` does not apply |
 | `--config` | | string | | AICRConfig path or URL; `spec.recipe.data` and `spec.recipe.externalOnly` select the catalog |
 | `--data` | | string | | External data directory to include alongside embedded overlays |
 | `--external-only` | | bool | false | Use only `--data`, without embedded catalog merging or fallback |
@@ -1057,6 +1059,7 @@ aicr recipe verify-catalog <bundle-path> [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--identity-pattern` | string | | Override the AICR release workflow certificate identity regexp. Must *begin with* `https://github.com/NVIDIA/aicr/` (a leading `^` is allowed; `github\.com` also accepted) and must not use top-level alternation, so the pattern stays confined to the repository. Put any alternatives after the prefix, e.g. `.../aicr/\.github/workflows/(on-tag\|release)\.yaml@.*`. Also reads `AICR_CATALOG_IDENTITY_PATTERN`. |
+| `--output`, `-o` | string | stdout | Result destination: file path or stdout. Written only on success. The bundle itself is rejected as a destination |
 
 **Examples:**
 

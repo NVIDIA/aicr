@@ -18,11 +18,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 
 	"github.com/urfave/cli/v3"
 
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/serializer"
 )
 
 // recipeValidateNoCompositionFmt is the rejection for a catalog composition
@@ -42,7 +44,8 @@ Use --external-only with --data to validate a complete working-tree catalog.
 
 Examples:
   aicr recipe validate --data recipes recipes/overlays/example.yaml
-  aicr recipe validate --data recipes --external-only --format json`,
+  aicr recipe validate --data recipes --external-only --format json
+  aicr recipe validate --data recipes --format json --output report.json`,
 		Flags: []cli.Flag{
 			dataFlag(),
 			externalOnlyFlag(),
@@ -57,7 +60,7 @@ Examples:
 			if cmd.IsSet("with") {
 				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(recipeValidateNoCompositionFmt, "--with"))
 			}
-			if err := validateSingleValueFlags(cmd, flagFormat, "data", "config"); err != nil {
+			if err := validateSingleValueFlags(cmd, flagFormat, "data", "config", flagOutput); err != nil {
 				return err
 			}
 			cfg, err := loadFacadeConfig(ctx, cmd)
@@ -81,6 +84,14 @@ Examples:
 			if format != verifyFormatText && format != verifyFormatJSON {
 				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("unknown output format %q, valid formats are: text, json", format))
 			}
+			if err = rejectOutputOverInput(cmd, cmd.Args().First()); err != nil {
+				return err
+			}
+			if output := serializerOutputPath(cmd.String(flagOutput)); output != "" {
+				if err = aicr.CheckCatalogOutputPath(dataDir, output); err != nil {
+					return err
+				}
+			}
 			var diagnostics []aicr.RecipeDiagnostic
 			if externalOnly {
 				diagnostics, err = aicr.ValidateExternalRecipeCatalogWithArtifacts(ctx, cmd.Args().First(), dataDir, cfg.RecipeArtifacts())
@@ -93,24 +104,12 @@ Examples:
 			if diagnostics == nil {
 				diagnostics = []aicr.RecipeDiagnostic{}
 			}
-			w := cmd.Root().Writer
-			switch {
-			case format == verifyFormatJSON:
-				encoder := json.NewEncoder(w)
-				encoder.SetIndent("", "  ")
-				if err := encoder.Encode(diagnostics); err != nil {
-					return errors.Wrap(errors.ErrCodeInternal, "failed to write validation report", err)
-				}
-			case len(diagnostics) == 0:
-				if _, err := fmt.Fprintln(w, "Recipe validation passed."); err != nil {
-					return errors.Wrap(errors.ErrCodeInternal, "failed to write validation report", err)
-				}
-			default:
-				for _, d := range diagnostics {
-					if _, err := fmt.Fprintf(w, "%s: %s: %s: %s\n", d.Severity, d.File, d.Field, d.Message); err != nil {
-						return errors.Wrap(errors.ErrCodeInternal, "failed to write validation report", err)
-					}
-				}
+			// Written before the severity check so a failed validation still
+			// leaves its report at --output.
+			if err := writeReport(ctx, cmd, serializer.Format(format), diagnostics, func(w io.Writer) error {
+				return writeRecipeDiagnostics(w, format, diagnostics)
+			}); err != nil {
+				return err
 			}
 			for _, d := range diagnostics {
 				if d.Severity == "error" {
@@ -120,4 +119,28 @@ Examples:
 			return nil
 		},
 	}
+}
+
+// writeRecipeDiagnostics renders diagnostics to w as text or JSON.
+func writeRecipeDiagnostics(w io.Writer, format string, diagnostics []aicr.RecipeDiagnostic) error {
+	if format == verifyFormatJSON {
+		encoder := json.NewEncoder(w)
+		encoder.SetIndent("", "  ")
+		if err := encoder.Encode(diagnostics); err != nil {
+			return errors.Wrap(errors.ErrCodeInternal, "failed to write validation report", err)
+		}
+		return nil
+	}
+	if len(diagnostics) == 0 {
+		if _, err := fmt.Fprintln(w, "Recipe validation passed."); err != nil {
+			return errors.Wrap(errors.ErrCodeInternal, "failed to write validation report", err)
+		}
+		return nil
+	}
+	for _, d := range diagnostics {
+		if _, err := fmt.Fprintf(w, "%s: %s: %s: %s\n", d.Severity, d.File, d.Field, d.Message); err != nil {
+			return errors.Wrap(errors.ErrCodeInternal, "failed to write validation report", err)
+		}
+	}
+	return nil
 }

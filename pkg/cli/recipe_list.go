@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -74,6 +75,9 @@ List all overlays (table format):
 List all overlays as JSON:
   aicr recipe list --format json
 
+Save the JSON list to a file:
+  aicr recipe list --format json --output list.json
+
 Filter to EKS training overlays:
   aicr recipe list --service eks --intent training
 
@@ -128,7 +132,7 @@ Include overlays from an external data directory:
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if err := validateSingleValueFlags(cmd, flagService, flagAccelerator, flagIntent, flagOS, flagPlatform, flagFormat); err != nil {
+			if err := validateSingleValueFlags(cmd, flagService, flagAccelerator, flagIntent, flagOS, flagPlatform, flagFormat, flagOutput); err != nil {
 				return err
 			}
 
@@ -188,7 +192,12 @@ Include overlays from an external data directory:
 				}
 			}
 
-			return writeCatalogEntries(ctx, cmd, entries, healthByName, showHealth, format)
+			if err := checkOutputPaths(client, serializerOutputPath(cmd.String(flagOutput))); err != nil {
+				return err
+			}
+			return writeReport(ctx, cmd, format, withHealth(entries, healthByName), func(w io.Writer) error {
+				return writeCatalogEntries(ctx, w, entries, healthByName, showHealth, format)
+			})
 		},
 	}
 }
@@ -243,8 +252,8 @@ func buildCatalogFilter(cmd *cli.Command, client *aicr.Client) (*aicr.Criteria, 
 	return filter, nil
 }
 
-// writeCatalogEntries writes catalog entries to the command's writer in the
-// requested format, pairing each entry with the structural-health verdict for
+// writeCatalogEntries writes catalog entries to w in the requested format,
+// pairing each entry with the structural-health verdict for
 // its leaf overlay (healthByName, keyed by overlay name; nil for non-leaf
 // overlays, which pkg/health does not score).
 //
@@ -256,9 +265,7 @@ func buildCatalogFilter(cmd *cli.Command, client *aicr.Client) (*aicr.Criteria, 
 // dropped entirely: the table omits the STATUS/COVERAGE columns and json/yaml
 // omit the health block, reproducing the pre-#1228 catalog shape. healthByName
 // is nil in that case.
-func writeCatalogEntries(ctx context.Context, cmd *cli.Command, entries []aicr.CatalogEntry, healthByName map[string]*health.StructureHealth, showHealth bool, format serializer.Format) error {
-	w := cmd.Root().Writer
-
+func writeCatalogEntries(ctx context.Context, w io.Writer, entries []aicr.CatalogEntry, healthByName map[string]*health.StructureHealth, showHealth bool, format serializer.Format) error {
 	switch format {
 	case serializer.FormatJSON:
 		data, err := json.MarshalIndent(withHealth(entries, healthByName), "", "  ")
