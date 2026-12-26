@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	stderrors "errors"
 	"slices"
 	"strings"
 	"testing"
@@ -61,6 +62,11 @@ const (
 	notSigned = "is not signed by AICR's release workflow; v2.0.0 refuses it. " +
 		"Pass aicr.WithTrustPolicy with a catalog rule that admits its signer."
 	couldNotBeChecked = "could not be checked"
+
+	builtInRefused = "bundles[0] under built-in nvidia: not signed by AICR's catalog release workflow"
+	noPolicyHint   = "To fix: pass a trust policy (verify-catalog --policy, aicr.WithTrustPolicy) with " +
+		`an oci catalog rule whose match.repository is a "/"-terminated prefix of ` + partnerRepository +
+		", such as ghcr.io/partner/catalogs/"
 )
 
 var _ catalog.StagedArtifact = (*oci.StagedRecipeArtifact)(nil)
@@ -238,18 +244,26 @@ func options(s *signers, repository string) catalog.ArtifactOptions {
 }
 
 // verify runs VerifyArtifact and checks that no message it returns has an
-// empty field spliced in.
+// empty field spliced in or asks for an edit to the built-in rule, which no
+// policy holds.
 func verify(t *testing.T, staged *fakeStaged, opts catalog.ArtifactOptions) (string, *catalog.ArtifactVerification, error) {
 	t.Helper()
 	dir, v, err := catalog.VerifyArtifact(t.Context(), staged, opts)
-	if err != nil && strings.Contains(err.Error(), "  ") {
-		t.Errorf("error has a double space: %q", err)
+	var messages []string
+	if err != nil {
+		messages = append(messages, err.Error())
 	}
 	if v != nil {
-		for _, w := range v.Warnings {
-			if strings.Contains(w, "  ") {
-				t.Errorf("warning has a double space: %q", w)
-			}
+		messages = append(messages, v.Warnings...)
+	}
+	for _, m := range messages {
+		if strings.Contains(m, "  ") {
+			t.Errorf("message has a double space: %q", m)
+		}
+		if strings.Contains(m, "catalog.signers of catalog rule built-in nvidia") ||
+			strings.Contains(m, "evidence trust policy built-in") {
+
+			t.Errorf("message names a field of the built-in rule: %q", m)
 		}
 	}
 	return dir, v, err
@@ -361,7 +375,7 @@ func TestVerifyArtifactPolicy(t *testing.T) {
 
 			_, v, err := verify(t, staged, opts)
 			wantRefused(t, staged, err, errors.ErrCodeUnauthorized,
-				partnerRepository, "built-in nvidia", "add an oci catalog rule for "+partnerRepository)
+				partnerRepository, "tried built-in nvidia;", builtInRefused, noPolicyHint)
 			if v != nil {
 				t.Errorf("record = %+v, want none on a refusal", v)
 			}
@@ -375,7 +389,9 @@ func TestVerifyArtifactPolicy(t *testing.T) {
 
 		_, _, err := verify(t, staged, opts)
 		wantRefused(t, staged, err, errors.ErrCodeUnauthorized, "tried built-in nvidia, "+partnerRule,
-			"add a signer that admits its signature to catalog.signers of catalog rule "+partnerRule)
+			builtInRefused+"; bundles[0] under "+partnerRule+": the bundle is signed with a key",
+			"(add a key or kms signer to catalog.signers of catalog rule "+partnerRule+", or sign keylessly)",
+			"To fix: add a signer that admits its signature to catalog.signers of catalog rule "+partnerRule)
 	})
 }
 
@@ -387,8 +403,10 @@ func TestVerifyArtifactRepository(t *testing.T) {
 		wantCode   errors.ErrorCode
 		wantPart   string
 	}{
-		{name: "outside the rule's prefix", repository: "ghcr.io/partner/catalogs-evil/x",
-			wantCode: errors.ErrCodeUnauthorized, wantPart: "add an oci catalog rule for ghcr.io/partner/catalogs-evil/x"},
+		{name: "outside the rule's prefix", repository: "ghcr.io/partner/catalogs-other/x",
+			wantCode: errors.ErrCodeUnauthorized, wantPart: "To fix: add to evidence trust policy artifact-test " +
+				`an oci catalog rule whose match.repository is a "/"-terminated prefix of ghcr.io/partner/catalogs-other/x, ` +
+				"such as ghcr.io/partner/catalogs-other/"},
 		{name: "scheme", repository: "oci://" + partnerRepository, wantCode: errors.ErrCodeInvalidRequest},
 		{name: "digest", repository: partnerRepository + "@" + manifestDigest.String(), wantCode: errors.ErrCodeInvalidRequest},
 		{name: "tag", repository: partnerRepository + ":v1", wantCode: errors.ErrCodeInvalidRequest},
@@ -602,6 +620,72 @@ func TestVerifyArtifactUncheckable(t *testing.T) {
 	}
 }
 
+// A bundle that does not parse leaves only that bundle unchecked: a catalog
+// signature beside it still admits the catalog.
+func TestVerifyArtifactUnparseableBesideASignature(t *testing.T) {
+	s := newSigners(t)
+	staged := newStaged(t, "nvidia", []byte("not a bundle"), s.nvidia(t, catalogStatement(t)))
+	opts := options(s, "ghcr.io/nvidia/aicr/catalog")
+	opts.Enforce = true
+
+	dir, v, err := verify(t, staged, opts)
+	wantAdmitted(t, staged, dir, v, err)
+	if v.Rule != "built-in nvidia" || len(v.Warnings) != 0 {
+		t.Errorf("record = %+v, want admitted under built-in nvidia with no warnings", v)
+	}
+}
+
+// A signer that cannot be resolved leaves the bundle unchecked, under the code
+// it reports, even when the cause it wraps is a refusal.
+func TestVerifyArtifactUnresolvedSignerWrappingARefusal(t *testing.T) {
+	s := newSigners(t)
+	orig := sigverify.ResolveKMSIdentity
+	sigverify.ResolveKMSIdentity = func(context.Context, string, attestation.TrustedRootSource) (attestation.VerificationIdentity, error) {
+		return nil, errors.Wrap(errors.ErrCodeUnavailable, "key service unreachable",
+			errors.New(errors.ErrCodeUnauthorized, "access denied"))
+	}
+	t.Cleanup(func() { sigverify.ResolveKMSIdentity = orig })
+	staged := newStaged(t, "partner-x", s.key(t, catalogStatement(t)))
+	opts := options(s, partnerRepository)
+	opts.Policy = partnerPolicy(t, trustpolicy.TransparencyLogIgnore, "kms: "+partnerKMS)
+
+	_, _, err := verify(t, staged, opts)
+	wantRefused(t, staged, err, errors.ErrCodeUnavailable, couldNotBeChecked, "key service unreachable")
+}
+
+// An extracted catalog that holds an artifact inventory is refused, enforced
+// or not, for the inventory, with the reason the SDK gives an OCI catalog that
+// supplies one.
+func TestVerifyArtifactInventory(t *testing.T) {
+	s := newSigners(t)
+	tests := []struct {
+		name    string
+		bundle  func(*testing.T, []byte) []byte
+		enforce bool
+	}{
+		{name: "admitted and enforced", bundle: s.nvidia, enforce: true},
+		{name: "not admitted or enforced", bundle: s.partner},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			staged := newStaged(t, "nvidia", tt.bundle(t, catalogStatement(t)))
+			staged.tree["artifacts/inventory.yaml"] = []byte("must not be interpreted\n")
+			opts := options(s, "ghcr.io/nvidia/aicr/catalog")
+			opts.Enforce = tt.enforce
+
+			dir, v, err := verify(t, staged, opts)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest,
+				"OCI catalogs cannot supply an artifact inventory: catalog "+opts.Reference+" holds artifacts/inventory.yaml")
+			if se, ok := stderrors.AsType[*errors.StructuredError](err); !ok || se.Context["reason"] != "artifact-source-unsupported" {
+				t.Errorf("error = %v, want reason artifact-source-unsupported", err)
+			}
+			if dir != "" || v != nil {
+				t.Errorf("VerifyArtifact = %q, %+v; want nothing on a refusal", dir, v)
+			}
+		})
+	}
+}
+
 func TestVerifyArtifactUnreadableCatalog(t *testing.T) {
 	s := newSigners(t)
 	tests := []struct {
@@ -675,7 +759,7 @@ spec:
 	opts.Enforce = true
 
 	_, _, err := verify(t, staged, opts)
-	wantRefused(t, staged, err, errors.ErrCodeUnauthorized, "add an oci catalog rule for "+partnerRepository)
+	wantRefused(t, staged, err, errors.ErrCodeUnauthorized, noPolicyHint)
 }
 
 func TestVerifyArtifactIdentityOverride(t *testing.T) {
@@ -687,7 +771,7 @@ func TestVerifyArtifactIdentityOverride(t *testing.T) {
 	}{
 		{name: "main branch pattern admits", identity: mainIdentityRule},
 		{name: "default pattern refuses a main-signed catalog", wantCode: errors.ErrCodeUnauthorized},
-		{name: "pattern outside NVIDIA/aicr", identity: `^https://github\.com/evil/.*`, wantCode: errors.ErrCodeInvalidRequest},
+		{name: "pattern outside NVIDIA/aicr", identity: `^https://github\.com/other/.*`, wantCode: errors.ErrCodeInvalidRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

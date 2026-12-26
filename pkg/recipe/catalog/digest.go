@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"slices"
 
 	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/errors"
@@ -88,15 +89,35 @@ func ComputeDigest(ctx context.Context, provider recipe.DataProvider) (attestati
 	}, nil
 }
 
+// artifactInventoryFile is the artifact inventory a catalog tree can hold.
+// Artifact composition, not NewCatalogSnapshot, identifies such a catalog.
+const artifactInventoryFile = "artifacts/inventory.yaml"
+
 // ContentDigest returns the standalone catalog identity of the catalog tree at
 // dir: the digest a recipe resolved from it with --data dir --external-only
 // records.
 func ContentDigest(ctx context.Context, dir string) (string, error) {
-	layered, err := openExternalOnly(dir)
+	snapshot, err := CaptureDir(ctx, dir)
 	if err != nil {
 		return "", err
 	}
-	return contentDigest(ctx, layered)
+	return snapshotDigest(snapshot)
+}
+
+// CaptureDir captures the catalog tree at dir alone, without the embedded
+// catalog under it, so that its name and its content digest can be read from
+// the same bytes. A tree that holds artifacts/inventory.yaml is
+// ErrCodeInvalidRequest: it has no content digest.
+func CaptureDir(ctx context.Context, dir string) (*recipe.CatalogSnapshot, error) {
+	layered, err := openExternalOnly(dir)
+	if err != nil {
+		return nil, err
+	}
+	if holdsInventory(layered) {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "catalog directory "+dir+" holds "+artifactInventoryFile+
+			"; a content digest is computed only for a catalog without an artifact inventory")
+	}
+	return capture(ctx, layered)
 }
 
 // openExternalOnly opens the catalog tree at dir alone, without the embedded
@@ -109,11 +130,30 @@ func openExternalOnly(dir string) (*recipe.LayeredDataProvider, error) {
 	return layered, nil
 }
 
+// holdsInventory reports whether the tree layered opened holds an artifact
+// inventory. Callers check it before capture: NewCatalogSnapshot takes an
+// inventory to have appeared after the tree was opened.
+func holdsInventory(layered *recipe.LayeredDataProvider) bool {
+	return slices.Contains(layered.ExternalFiles(), artifactInventoryFile)
+}
+
 func contentDigest(ctx context.Context, layered *recipe.LayeredDataProvider) (string, error) {
+	snapshot, err := capture(ctx, layered)
+	if err != nil {
+		return "", err
+	}
+	return snapshotDigest(snapshot)
+}
+
+func capture(ctx context.Context, layered *recipe.LayeredDataProvider) (*recipe.CatalogSnapshot, error) {
 	snapshot, err := recipe.NewCatalogSnapshot(ctx, layered)
 	if err != nil {
-		return "", errors.PropagateOrWrap(err, errors.ErrCodeInternal, "capture the catalog")
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "capture the catalog")
 	}
+	return snapshot, nil
+}
+
+func snapshotDigest(snapshot *recipe.CatalogSnapshot) (string, error) {
 	identity, err := snapshot.CatalogIdentity()
 	if err != nil {
 		return "", errors.PropagateOrWrap(err, errors.ErrCodeInternal, "identify the catalog")

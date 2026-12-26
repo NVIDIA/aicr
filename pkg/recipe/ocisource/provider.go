@@ -43,7 +43,8 @@ type Config struct {
 	PullOptions oci.RecipePullOptions
 	// Policy is the caller's trust policy. With one, construction fails unless
 	// catalog.VerifyArtifact admits the artifact; without one, the artifact
-	// loads whatever the check finds, and each of its warnings is logged.
+	// loads whatever the check finds. Either way, each warning in the record
+	// is logged.
 	Policy *trustpolicy.Policy
 	// Reference names the artifact, as the caller gave it, in the record and
 	// in messages. It is required.

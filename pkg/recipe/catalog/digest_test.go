@@ -191,4 +191,9 @@ func TestContentDigest(t *testing.T) {
 	}
 	_, err = catalog.ContentDigest(t.Context(), filepath.Join(t.TempDir(), "missing"))
 	errorstest.WantReportedCode(t, err, errors.ErrCodeNotFound)
+	// An inventory present when the tree is opened is the tree's content, not
+	// a change made while it was read.
+	tree["artifacts/inventory.yaml"] = []byte("must not be interpreted\n")
+	_, err = catalog.ContentDigest(t.Context(), providertest.WriteDir(t, tree))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "holds artifacts/inventory.yaml")
 }

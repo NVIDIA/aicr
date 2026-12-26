@@ -31,6 +31,7 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
 
+	"aicr.run/pkg/artifact"
 	bundleattest "aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/bundler/verifier"
 	"aicr.run/pkg/defaults"
@@ -55,6 +56,9 @@ const (
 )
 
 const inTotoPayloadType = "application/vnd.in-toto+json"
+
+// builtInRefusal is what a refusal under the built-in rule records.
+const builtInRefusal = "not signed by AICR's catalog release workflow"
 
 const (
 	notSignedNotice = " is not signed by AICR's release workflow; v2.0.0 refuses it."
@@ -120,6 +124,9 @@ type candidate struct {
 	signers sigverify.Signers
 	// name is the one metadata.name the rule admits.
 	name string
+	// builtIn marks the built-in nvidia rule, which no policy can change, so
+	// a refusal under it names no field to edit.
+	builtIn bool
 }
 
 // VerifyArtifact checks who signed a staged OCI catalog before extracting it,
@@ -140,7 +147,9 @@ type candidate struct {
 // its referrers could not be read, the trust root did not load, a bundle did
 // not parse or the extracted catalog could not be read, keeps that failure's
 // code. Otherwise the artifact is extracted anyway, and the record says it is
-// not admitted and why.
+// not admitted and why. Enforced or not, an extracted catalog that holds
+// artifacts/inventory.yaml is ErrCodeInvalidRequest with the reason
+// artifact-source-unsupported.
 func VerifyArtifact(ctx context.Context, staged StagedArtifact, opts ArtifactOptions) (string, *ArtifactVerification, error) {
 	if staged == nil {
 		return "", nil, errors.New(errors.ErrCodeInvalidRequest, "a staged catalog artifact is required")
@@ -235,7 +244,8 @@ func selectCandidates(opts ArtifactOptions) ([]candidate, *trustpolicy.CatalogRu
 	}
 	candidates := make([]candidate, 0, 2)
 	candidates = append(candidates, candidate{
-		name: recipe.NvidiaCatalogName,
+		name:    recipe.NvidiaCatalogName,
+		builtIn: true,
 		signers: sigverify.Signers{
 			List: []trustpolicy.EvidenceSigner{{
 				Class: trustpolicy.ClassFirstParty,
@@ -369,7 +379,7 @@ func checkSignatures(
 			if ctx.Err() != nil {
 				return nil, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "verify the catalog's signatures")
 			}
-			check.record(fmt.Sprintf("bundles[%d] under %s", s.index, c.signers.Rule), verifyErr, trust.err)
+			check.record(fmt.Sprintf("bundles[%d] under %s", s.index, c.signers.Rule), c.builtIn, verifyErr, trust.err)
 		}
 	}
 	return check, nil
@@ -377,9 +387,15 @@ func checkSignatures(
 
 // record files a failed verification of one bundle under one rule: a refusal
 // or a signature that does not verify is a verdict on the bundle, and anything
-// else, such as a trust root that did not load, left it unchecked.
-func (c *signatureCheck) record(attempt string, err, rootErr error) {
+// else, such as a trust root that did not load, left it unchecked. A refusal
+// under the built-in rule is recorded without the policy field its hint
+// names, which no policy can change.
+func (c *signatureCheck) record(attempt string, builtIn bool, err, rootErr error) {
 	if refusal, ok := stderrors.AsType[*sigverify.Refusal](err); ok {
+		if builtIn {
+			c.refusals = append(c.refusals, attempt+": "+builtInRefusal)
+			return
+		}
 		c.refusals = append(c.refusals, attempt+": "+refusal.Msg+" ("+refusal.Hint+")")
 		return
 	}
@@ -388,7 +404,7 @@ func (c *signatureCheck) record(attempt string, err, rootErr error) {
 			"load the Sigstore trust root"))
 		return
 	}
-	if stderrors.Is(err, errors.New(errors.ErrCodeUnauthorized, "")) {
+	if se, ok := stderrors.AsType[*errors.StructuredError](err); ok && se.Code == errors.ErrCodeUnauthorized {
 		c.refusals = append(c.refusals, attempt+": "+err.Error())
 		return
 	}
@@ -451,11 +467,17 @@ type statementSubject struct {
 }
 
 // checkExtracted reads the name and content digest of the catalog extracted
-// to dir into v, and checks the name against the admitting rule.
+// to dir into v, and checks the name against the admitting rule. A catalog
+// that holds an artifact inventory is refused whether or not the check is
+// enforced, as the SDK refuses such an OCI catalog after loading it.
 func checkExtracted(ctx context.Context, dir string, v *ArtifactVerification, admitted *candidate, enforce bool) error {
 	layered, err := openExternalOnly(dir)
 	if err != nil {
 		return unchecked(ctx, v, enforce, err)
+	}
+	if holdsInventory(layered) {
+		return artifact.Invalid("artifact-source-unsupported",
+			"OCI catalogs cannot supply an artifact inventory: catalog "+v.Reference+" holds "+artifactInventoryFile)
 	}
 	name, err := recipe.ReadCatalogName(ctx, layered)
 	if err != nil {
@@ -533,11 +555,23 @@ func notAdmittedError(opts ArtifactOptions, candidates []candidate, policyRule *
 	if len(attached) == 0 {
 		attached = []string{"no Sigstore bundle"}
 	}
-	hint := "add an oci catalog rule for " + opts.Repository
-	if policyRule != nil {
+	var hint string
+	switch {
+	case policyRule != nil:
 		hint = "add a signer that admits its signature to " + signersField + " of catalog rule " + policyRule.String()
+	case opts.Policy != nil:
+		hint = "add to evidence trust policy " + cmp.Or(opts.Policy.Metadata.Name, "(unnamed)") + " " + ociRuleFor(opts.Repository)
+	default:
+		hint = "pass a trust policy (verify-catalog --policy, aicr.WithTrustPolicy) with " + ociRuleFor(opts.Repository)
 	}
 	return errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
 		"no catalog rule admits catalog %s from repository %s: tried %s; attached: %s. To fix: %s",
 		opts.Reference, opts.Repository, strings.Join(tried, ", "), strings.Join(attached, "; "), hint))
+}
+
+// ociRuleFor describes the oci catalog rule that would select repository, with
+// its parent path as the example prefix.
+func ociRuleFor(repository string) string {
+	return `an oci catalog rule whose match.repository is a "/"-terminated prefix of ` + repository +
+		", such as " + repository[:strings.LastIndex(repository, "/")+1]
 }
