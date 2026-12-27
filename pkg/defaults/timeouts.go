@@ -225,6 +225,11 @@ const (
 	// an interactive run that works today.
 	VerifyOperationTimeout = 5 * time.Minute
 
+	// CatalogEvidenceTimeout bounds one Client.RequireCatalogEvidence or
+	// Client.AddCatalogEvidence call; each index entry also keeps its own
+	// VerifyOperationTimeout.
+	CatalogEvidenceTimeout = 10 * time.Minute
+
 	// ValidationSweepMinAge is the default minimum age an object must reach
 	// before `aicr sweep` will delete it (the --older-than default). It must
 	// exceed ValidationOperationTimeout, the facade-level cap on an entire

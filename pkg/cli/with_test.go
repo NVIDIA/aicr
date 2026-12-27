@@ -211,11 +211,13 @@ func TestWithFlagOnCatalogCommands(t *testing.T) {
 				hasWith = hasWith || name == "with"
 			}
 		}
-		// Only `recipe validate` is exempt, by its full path: it statically
-		// checks one directory and has no composition to build, so it has
-		// --external-only but not --with. The top-level `validate` command
-		// resolves recipes against a catalog and must take --with.
-		if hasExternal && !hasWith && path != root.Name+" recipe validate" {
+		// Exempt by full path, each with --external-only but not --with:
+		// `recipe validate` statically checks one directory and has no
+		// composition to build, and `evidence digest` computes the key of an
+		// evidence index, which cannot name a composed catalog. The top-level
+		// `validate` command resolves recipes against a catalog and must take
+		// --with.
+		if hasExternal && !hasWith && path != root.Name+" recipe validate" && path != root.Name+" evidence digest" {
 			t.Errorf("%s has --external-only without --with", path)
 		}
 		for _, child := range cmd.Commands {
