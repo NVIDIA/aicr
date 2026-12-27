@@ -17,12 +17,10 @@ package snapshotter
 import (
 	"context"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/deprecation/deprecationtest"
 	"aicr.run/pkg/logging/loggingtest"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -43,21 +41,9 @@ func gpuNode() *corev1.Node {
 const restrictedRequireGPUWarning = "--require-gpu no longer disables GPU node auto-targeting"
 
 func TestRestrictedRequireGPUAnchorResolves(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "deprecations.md"))
-	if err != nil {
-		t.Fatal(err)
+	if _, ok := deprecationtest.Entries(t)[restrictedRequireGPUAnchor]; !ok {
+		t.Errorf("no deprecations.md heading has anchor %q", restrictedRequireGPUAnchor)
 	}
-	drop := regexp.MustCompile(`[^a-z0-9 _-]`)
-	for _, line := range strings.Split(string(data), "\n") {
-		heading, ok := strings.CutPrefix(line, "### ")
-		if !ok {
-			continue
-		}
-		if strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-") == restrictedRequireGPUAnchor {
-			return
-		}
-	}
-	t.Errorf("no deprecations.md heading has anchor %q", restrictedRequireGPUAnchor)
 }
 
 func TestMaybeInjectGPUNodeSelector(t *testing.T) {

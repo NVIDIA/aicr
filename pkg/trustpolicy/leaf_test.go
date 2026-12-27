@@ -30,7 +30,7 @@ func TestPackageStaysLeaf(t *testing.T) {
 	}
 	allowed := []string{
 		"aicr.run/pkg/trustpolicy", "aicr.run/pkg/errors", "aicr.run/pkg/header", "aicr.run/pkg/defaults",
-		"aicr.run/pkg/internal/boundedio", "aicr.run/pkg/fileformat",
+		"aicr.run/pkg/internal/boundedio", "aicr.run/pkg/internal/strictdoc", "aicr.run/pkg/fileformat",
 	}
 	for _, dep := range strings.Fields(string(out)) {
 		if strings.HasPrefix(dep, "aicr.run/") && !slices.Contains(allowed, dep) {

@@ -36,3 +36,6 @@ const (
 
 // MaxTrustPolicyBytes bounds one EvidenceTrustPolicy document.
 const MaxTrustPolicyBytes int64 = 1 << 20
+
+// MaxEvidenceIndexBytes bounds one EvidenceIndex document.
+const MaxEvidenceIndexBytes int64 = 1 << 20

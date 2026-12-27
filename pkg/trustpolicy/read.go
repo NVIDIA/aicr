@@ -15,30 +15,24 @@
 package trustpolicy
 
 import (
-	"bytes"
 	"context"
 	"crypto"
-	"encoding/json"
+	"crypto/sha256"
+	"encoding/hex"
 	stderrors "errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
-	"slices"
-	"strings"
-	"unicode"
 
 	"github.com/sigstore/sigstore/pkg/cryptoutils"
 	"github.com/sigstore/sigstore/pkg/signature"
-	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
-	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/internal/boundedio"
+	"aicr.run/pkg/internal/strictdoc"
 )
 
 // Load reads the policy file at path, as Read does. A relative key.publicKey
@@ -100,14 +94,15 @@ func parse(ctx context.Context, name string, data []byte, baseDir string) (*Poli
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"evidence trust policy %s exceeds %d bytes", name, defaults.MaxTrustPolicyBytes))
 	}
-	isJSON := isJSONDocument(data)
-
 	var err error
 	var head struct {
 		APIVersion string `json:"apiVersion" yaml:"apiVersion"`
 		Kind       string `json:"kind" yaml:"kind"`
 	}
-	if err = decodeDocument(data, isJSON, false, &head); err != nil {
+	if err = strictdoc.DecodeLenient(data, &head); err != nil {
+		if stderrors.Is(err, strictdoc.ErrNotOneDocument) {
+			err = errNotOneDocument
+		}
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode evidence trust policy "+name, err)
 	}
 	if !header.IsSupportedEvidenceTrustPolicy(head.Kind, head.APIVersion) {
@@ -117,7 +112,7 @@ func parse(ctx context.Context, name string, data []byte, baseDir string) (*Poli
 	}
 
 	var p Policy
-	if err = decodeDocument(data, isJSON, true, &p); err != nil {
+	if err = strictdoc.Decode(data, &p); err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode evidence trust policy "+name, err)
 	}
 	if err = p.validate(name); err != nil {
@@ -127,190 +122,58 @@ func parse(ctx context.Context, name string, data []byte, baseDir string) (*Poli
 		return nil, err
 	}
 	p.applyDefaults()
+	p.contentDigest = contentDigest(data, &p)
 	return &p, nil
 }
 
-// errNotOneDocument refuses input that carries more than one document.
+// contentDigest is the sha256 of data and of each key file p read, each part
+// prefixed with its length so that no other split of the same bytes collides.
+func contentDigest(data []byte, p *Policy) string {
+	h := sha256.New()
+	write := func(part []byte) {
+		_, _ = fmt.Fprintf(h, "%d:", len(part))
+		_, _ = h.Write(part)
+	}
+	write(data)
+	for _, rule := range p.Spec.Catalogs {
+		for _, block := range rule.signerBlocks() {
+			for _, signer := range block.signers {
+				if signer.Key != nil {
+					write(signer.Key.pem)
+				}
+			}
+		}
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+// errNotOneDocument words strictdoc.ErrNotOneDocument for a policy.
 var errNotOneDocument = stderrors.New("a policy must be one document")
-
-// isJSONDocument reports whether data opens with a JSON object. A YAML flow
-// mapping also starts with "{", and is read as YAML.
-func isJSONDocument(data []byte) bool {
-	if !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
-		return false
-	}
-	return json.NewDecoder(bytes.NewReader(data)).Decode(&json.RawMessage{}) == nil
-}
-
-// decodeDocument decodes data, which must hold exactly one document, into v.
-// strict refuses a field v does not define, and in JSON also a repeated key or
-// one spelled in another case.
-func decodeDocument(data []byte, isJSON, strict bool, v any) error {
-	var found fileformat.Documents
-	var err error
-	if isJSON {
-		dec := json.NewDecoder(bytes.NewReader(data))
-		if strict {
-			dec.DisallowUnknownFields()
-		}
-		found, err = fileformat.DecodeOne(dec, v, &json.RawMessage{})
-	} else {
-		dec := yaml.NewDecoder(bytes.NewReader(data))
-		dec.KnownFields(strict)
-		found, err = fileformat.DecodeOne(dec, v, &yaml.Node{})
-	}
-	switch found {
-	case fileformat.NoDocument, fileformat.BadDocument:
-		return err
-	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
-		return errNotOneDocument
-	case fileformat.OneDocument:
-	}
-	if isJSON && strict {
-		return checkJSONKeys(data, reflect.TypeOf(v))
-	}
-	return nil
-}
-
-// checkJSONKeys refuses a key of the JSON object in data that repeats a
-// sibling, equals one under case folding, or names a field of t in another
-// case. encoding/json accepts all three, letting the last repeat win and
-// matching fields in any case, so a document could set a value other than the
-// one a reader sees; yaml.v3 refuses them, but it also refuses valid JSON such
-// as a "\/" escape. data has already decoded, so it is valid JSON within the
-// decoder's nesting limit.
-func checkJSONKeys(data []byte, t reflect.Type) error {
-	return walkJSONKeys(json.NewDecoder(bytes.NewReader(data)), t, "")
-}
-
-// walkJSONKeys checks the next value of dec, which decodes into t, at path. A
-// nil t is a value with no fields to match, whose objects are checked only for
-// keys that collide.
-func walkJSONKeys(dec *json.Decoder, t reflect.Type, path string) error {
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	tok, err := dec.Token()
-	if err != nil {
-		return err
-	}
-	switch tok {
-	case json.Delim('{'):
-		fields := jsonFields(t)
-		seen := make(map[string]string)
-		for dec.More() {
-			if tok, err = dec.Token(); err != nil {
-				return err
-			}
-			key, _ := tok.(string)
-			field := key
-			if path != "" {
-				field = path + "." + key
-			}
-			folded := foldKey(key)
-			if prev, ok := seen[folded]; ok {
-				if prev == key {
-					return refuse(field, "is repeated")
-				}
-				return refuse(field, "differs from %q only in case", prev)
-			}
-			seen[folded] = key
-			var next reflect.Type
-			if fields != nil {
-				ft, ok := fields[key]
-				if !ok {
-					for _, name := range slices.Sorted(maps.Keys(fields)) {
-						if strings.EqualFold(name, key) {
-							return refuse(field, "is not a field; use %q", name)
-						}
-					}
-					return refuse(field, "is not a field")
-				}
-				next = ft
-			}
-			if err = walkJSONKeys(dec, next, field); err != nil {
-				return err
-			}
-		}
-		_, err = dec.Token()
-		return err
-	case json.Delim('['):
-		var elem reflect.Type
-		if t != nil && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) {
-			elem = t.Elem()
-		}
-		for i := 0; dec.More(); i++ {
-			if err = walkJSONKeys(dec, elem, fmt.Sprintf("%s[%d]", path, i)); err != nil {
-				return err
-			}
-		}
-		_, err = dec.Token()
-		return err
-	}
-	return nil
-}
-
-// jsonFields maps the JSON name of each field of struct t, promoted fields of
-// an embedded struct included, to its type. It is nil when t is not a struct.
-func jsonFields(t reflect.Type) map[string]reflect.Type {
-	if t == nil || t.Kind() != reflect.Struct {
-		return nil
-	}
-	fields := make(map[string]reflect.Type)
-	for i := range t.NumField() {
-		f := t.Field(i)
-		tag := f.Tag.Get("json")
-		name, _, _ := strings.Cut(tag, ",")
-		switch {
-		case tag == "-" || !f.IsExported() && !f.Anonymous:
-			continue
-		case f.Anonymous && name == "" && f.Type.Kind() == reflect.Struct:
-			maps.Copy(fields, jsonFields(f.Type))
-			continue
-		case name == "":
-			name = f.Name
-		}
-		fields[name] = f.Type
-	}
-	return fields
-}
-
-// foldKey maps s to a form that is identical for exactly the strings equal
-// under strings.EqualFold: each rune becomes the smallest of its case-folding
-// orbit.
-func foldKey(s string) string {
-	return strings.Map(func(r rune) rune {
-		lowest := r
-		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
-			lowest = min(lowest, next)
-		}
-		return lowest
-	}, s)
-}
 
 // readKeys parses the public key of every key signer.
 func (p *Policy) readKeys(ctx context.Context, name, baseDir string) error {
 	for i, rule := range p.Spec.Catalogs {
-		block, signers := rule.signers()
-		for j, signer := range signers {
-			if signer.Key == nil {
-				continue
-			}
-			field := fmt.Sprintf("spec.catalogs[%d].%s.signers[%d].key.publicKey", i, block, j)
-			if ctx.Err() != nil {
-				return errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "read "+field)
-			}
-			path := signer.Key.PublicKey
-			if !filepath.IsAbs(path) {
-				path = filepath.Join(baseDir, path)
-			}
-			if err := signer.Key.read(ctx, field, path); err != nil {
-				// A boundary error keeps its own code.
-				var boundary *errors.StructuredError
-				if stderrors.As(err, &boundary) {
-					return err
+		for _, block := range rule.signerBlocks() {
+			for j, signer := range block.signers {
+				if signer.Key == nil {
+					continue
 				}
-				return errors.Wrap(errors.ErrCodeInvalidRequest, "evidence trust policy "+name, err)
+				field := fmt.Sprintf("spec.catalogs[%d].%s.signers[%d].key.publicKey", i, block.field, j)
+				if ctx.Err() != nil {
+					return errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "read "+field)
+				}
+				path := signer.Key.PublicKey
+				if !filepath.IsAbs(path) {
+					path = filepath.Join(baseDir, path)
+				}
+				if err := signer.Key.read(ctx, field, path); err != nil {
+					// A boundary error keeps its own code.
+					var boundary *errors.StructuredError
+					if stderrors.As(err, &boundary) {
+						return err
+					}
+					return errors.Wrap(errors.ErrCodeInvalidRequest, "evidence trust policy "+name, err)
+				}
 			}
 		}
 	}
@@ -350,6 +213,6 @@ func (k *KeyRule) read(ctx context.Context, field, path string) error {
 	if _, err = signature.LoadVerifier(pub, crypto.SHA256); err != nil {
 		return refuse(field, "%s cannot verify signatures: %v", path, err)
 	}
-	k.pub = pub
+	k.pub, k.pem = pub, data
 	return nil
 }

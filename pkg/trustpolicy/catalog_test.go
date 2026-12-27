@@ -199,3 +199,105 @@ func TestCatalogRuleString(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogRuleEvidenceBlocks(t *testing.T) {
+	const (
+		head     = "kind: EvidenceTrustPolicy\napiVersion: aicr.run/v1beta1\nmetadata: {name: t}\nspec:\n  catalogs:\n"
+		embedded = "{name: nvidia, source: embedded}"
+		oci      = "{name: partner-x, source: oci, repository: ghcr.io/partner/}"
+		kms      = "{class: community, kms: '" + testKMS + "'}"
+	)
+	dir := "{name: team, source: dir, digest: '" + testDigest + "'}"
+	evidenceKey := "{class: partner, key: {publicKey: " + testCatalogKeyPath + "}}"
+	evidence := "evidence: {signers: [" + evidenceKey + "], transparencyLog: ignore}"
+	catalog := "catalog: {signers: [{class: partner, key: {publicKey: " + testKeyPath + "}}]}"
+	evidenceWith := func(extra string) string { return "evidence: {signers: [" + kms + "], " + extra + "}" }
+	rule := func(match string, blocks ...string) string {
+		doc := head + "    - match: " + match + "\n"
+		for _, block := range blocks {
+			doc += "      " + block + "\n"
+		}
+		return doc
+	}
+
+	tests := []struct {
+		name         string
+		input        string
+		wantEvidence bool
+		wantCatalog  bool
+		// wantErr is the refused field and reason; empty when the policy loads.
+		wantErr string
+	}{
+		{name: "oci with catalog and evidence", input: rule(oci, catalog, evidence), wantEvidence: true, wantCatalog: true},
+		{name: "oci with only evidence", input: rule(oci, evidence),
+			wantErr: `spec.catalogs[0].catalog: is required for source "oci"`},
+		{name: "oci with only catalog", input: rule(oci, catalog), wantCatalog: true},
+		{name: "dir with evidence", input: rule(dir, evidence), wantEvidence: true},
+		{name: "dir with no block", input: rule(dir)},
+		{name: "dir with catalog", input: rule(dir, catalog),
+			wantErr: `spec.catalogs[0].catalog: is not allowed for source "dir"`},
+		{name: "dir with catalog and evidence", input: rule(dir, evidence, catalog),
+			wantErr: `spec.catalogs[0].catalog: is not allowed for source "dir"`},
+		{name: "embedded with evidence", input: rule(embedded, evidence), wantEvidence: true},
+		{name: "embedded without evidence", input: rule(embedded),
+			wantErr: `spec.catalogs[0].evidence: is required for source "embedded"`},
+		{name: "embedded with catalog", input: rule(embedded, evidence, catalog),
+			wantErr: `spec.catalogs[0].catalog: is not allowed for source "embedded"`},
+
+		{name: "dir evidence without signers", input: rule(dir, "evidence: {signers: []}"),
+			wantErr: "spec.catalogs[0].evidence.signers: needs at least one rule"},
+		{name: "dir evidence signer of two kinds",
+			input:   rule(dir, "evidence: {signers: [{class: community, kms: '"+testKMS+"', key: {publicKey: k}}]}"),
+			wantErr: "spec.catalogs[0].evidence.signers[0]: needs exactly one of keyless, key, kms or firstParty"},
+		{name: "dir evidence key missing",
+			input:   rule(dir, "evidence: {signers: [{class: partner, key: {publicKey: absent.pub}}]}"),
+			wantErr: "spec.catalogs[0].evidence.signers[0].key.publicKey"},
+		{name: "dir evidence ignore with keyless",
+			input:   rule(dir, "evidence: {signers: [{class: partner, keyless: {issuer: i, identity: '^a$'}}], transparencyLog: ignore}"),
+			wantErr: "spec.catalogs[0].evidence.transparencyLog"},
+		{name: "dir evidence registry without slash", input: rule(dir, evidenceWith("registries: {evidence: [ghcr.io/x]}")),
+			wantErr: "spec.catalogs[0].evidence.registries.evidence[0]"},
+		{name: "oci evidence validator image registry with scheme",
+			input:   rule(oci, catalog, evidenceWith("registries: {validatorImages: ['oci://ghcr.io/x/']}")),
+			wantErr: "spec.catalogs[0].evidence.registries.validatorImages[0]"},
+		{name: "oci evidence legacyEvidence", input: rule(oci, catalog, evidenceWith("legacyEvidence: maybe")),
+			wantErr: "spec.catalogs[0].evidence.legacyEvidence"},
+		{name: "oci evidence key missing",
+			input:   rule(oci, catalog, "evidence: {signers: [{class: partner, key: {publicKey: absent.pub}}]}"),
+			wantErr: "spec.catalogs[0].evidence.signers[0].key.publicKey"},
+		{name: "oci catalog without signers beside evidence", input: rule(oci, "catalog: {signers: []}", evidence),
+			wantErr: "spec.catalogs[0].catalog.signers: needs at least one rule"},
+		{name: "oci catalog key missing beside evidence",
+			input:   rule(oci, "catalog: {signers: [{class: partner, key: {publicKey: absent.pub}}]}", evidence),
+			wantErr: "spec.catalogs[0].catalog.signers[0].key.publicKey"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, testCatalogKeyPath), readFile(t, writeKey(t, dir)))
+			p, err := Read(t.Context(), "p", strings.NewReader(tt.input), dir)
+			if tt.wantErr != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
+				return
+			}
+			if err != nil {
+				t.Fatalf("Read() error = %v", err)
+			}
+			got := p.Spec.Catalogs[0]
+			if (got.Evidence != nil) != tt.wantEvidence || (got.Catalog != nil) != tt.wantCatalog {
+				t.Fatalf("rule = %+v, want evidence %t, catalog %t", got, tt.wantEvidence, tt.wantCatalog)
+			}
+			if got.Evidence != nil {
+				if got.Evidence.TransparencyLog != TransparencyLogIgnore || got.Evidence.LegacyEvidence != LegacyEvidenceAccept {
+					t.Errorf("evidence = %+v, want transparencyLog ignore and the legacyEvidence default", got.Evidence)
+				}
+				if got.Evidence.Signers[0].Key.Parsed() == nil {
+					t.Error("evidence key Parsed() = nil")
+				}
+			}
+			if got.Catalog != nil && got.Catalog.Signers[0].Key.Parsed() == nil {
+				t.Error("catalog key Parsed() = nil")
+			}
+		})
+	}
+}

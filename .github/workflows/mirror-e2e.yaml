@@ -33,6 +33,7 @@ on:
       - 'pkg/recipe/**'
       - 'pkg/serializer/**'
       - 'pkg/valuepath/**'
+      - 'pkg/yamlalias/**'
       - 'pkg/defaults/timeouts.go'
       - 'cmd/aicr/**'
       - 'recipes/**'
