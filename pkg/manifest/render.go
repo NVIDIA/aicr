@@ -33,6 +33,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/serializer"
+	"github.com/Masterminds/sprig/v3"
 )
 
 // RenderInput provides the data needed to render a manifest template.
@@ -52,6 +53,9 @@ type RenderInput struct {
 	// what Helm will render sets it; one whose output is the manifest does
 	// not, so that an explicit false or zero is kept.
 	SprigDefault bool
+	// SprigNindent makes nindent indent every line, an empty one too, as
+	// Helm's does. A caller that predicts what Helm will render sets it.
+	SprigNindent bool
 	// HelmMissingKey reads a missing map key as Helm's engine does, with
 	// missingkey=zero, so a field read through a missing key fails the render
 	// as it fails Helm's.
@@ -100,6 +104,9 @@ func Render(content []byte, input RenderInput) ([]byte, error) {
 	if input.SprigDefault {
 		funcs["default"] = sprigDefault
 	}
+	if input.SprigNindent {
+		funcs["nindent"] = sprigNindent
+	}
 	tmpl, err := template.New("manifest").Option(templateOption(input)).Funcs(funcs).Parse(string(content))
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse manifest template", err)
@@ -147,6 +154,9 @@ func RenderChart(files map[string][]byte, input RenderInput) (map[string][]byte,
 	funcs := helmFuncMap()
 	if input.SprigDefault {
 		funcs["default"] = sprigDefault
+	}
+	if input.SprigNindent {
+		funcs["nindent"] = sprigNindent
 	}
 	root := template.New("").Option(templateOption(input))
 	included := make(map[string]int)
@@ -247,6 +257,9 @@ func sprigDefault(def any, given ...any) any {
 	}
 	return given[0]
 }
+
+// sprigNindent is Sprig's nindent, which Helm's engine renders with.
+var sprigNindent = sprig.TxtFuncMap()["nindent"]
 
 // sprigEmpty mirrors Sprig's empty.
 func sprigEmpty(v any) bool {

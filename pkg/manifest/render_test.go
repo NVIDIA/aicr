@@ -246,6 +246,34 @@ func TestRenderSprigDefaultArguments(t *testing.T) {
 	}
 }
 
+func TestRenderSprigNindent(t *testing.T) {
+	tests := []struct {
+		name      string
+		value     string
+		want      string
+		wantSprig string
+	}{
+		{"empty line and trailing newline", "a\n\nb\n", "\n  a\n\n  b\n", "\n  a\n  \n  b\n  "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, mode := range []struct {
+				sprig bool
+				want  string
+			}{{false, tt.want}, {true, tt.wantSprig}} {
+				got, err := Render([]byte(`{{ nindent 2 (index .Values "app").value }}`), RenderInput{ComponentName: "app",
+					Values: map[string]any{"value": tt.value}, SprigNindent: mode.sprig})
+				if err != nil {
+					t.Fatalf("Render(SprigNindent=%v) error = %v", mode.sprig, err)
+				}
+				if string(got) != mode.want {
+					t.Errorf("Render(SprigNindent=%v) = %q, want %q", mode.sprig, got, mode.want)
+				}
+			}
+		})
+	}
+}
+
 func TestHelmFuncMapFunctions(t *testing.T) {
 	funcs := helmFuncMap()
 
