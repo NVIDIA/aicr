@@ -1115,7 +1115,9 @@ as Flux renders them, since otherwise Flux could run another operator. Flux
 packages the pre-manifests and the other files each in one chart,
 `<name>-pre` and `<name>`, renders each chart's files as one template set,
 with Helm's `default`, which replaces an explicit false or zero with its
-fallback, deploys no partial, a file named with a leading underscore, and installs the
+fallback, Sprig's `nindent`, which indents an empty line too, and Helm's
+`toYaml`, which marshals through JSON, deploys no partial, a file named with
+a leading underscore, and installs the
 release in the deployment's namespace. helm-controller passes each object
 of a render but its hooks through its post-renderer, which reads it into a
 kustomize resource map and writes it back, so the check passes the whole
@@ -1126,8 +1128,8 @@ kind or no `metadata.name`. A deployment with no values gets a
 `HelmRelease` that sets the component key to an empty map, as the check
 renders it. helm-controller reads the values as
 JSON, so the check renders with each number as a float64, which prints a
-large whole number in exponent form and does not equal an int in `eq`. The
-check also reads a missing key as
+large whole number in exponent form, except through `toYaml`, and does not
+equal an int in `eq`. The check also reads a missing key as
 Helm does, so a field read through it, such as `.Values.op.image` with no
 `op` key, fails the check as it fails the release. A deployment must name
 its namespace, through the registry entry's `defaultNamespace` or the leaf

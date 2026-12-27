@@ -429,7 +429,11 @@ func (l *Lister) DiscoverComponent(
 					return nil, gctx.Err()
 				}
 				if keyed {
-					return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+					code := errors.ErrCodeInternal
+					if se, ok := stderrors.AsType[*errors.StructuredError](readErr); ok {
+						code = se.Code
+					}
+					return nil, errors.Wrap(code, fmt.Sprintf(
 						"component %q has manifests entries in %s, and its manifest %s does not read",
 						compRef.Name, bom.DeclaredImagesFile, mPath), readErr)
 				}
@@ -507,11 +511,11 @@ func (l *Lister) DiscoverComponent(
 }
 
 // extractManifestImages appends the images extracted from content, the
-// manifest file at mPath, to the accumulator. General parse
-// failures are recorded as warnings, as are driver images whose tag cannot be
-// resolved for the recipe's node OS. An invalid structured image descriptor or
-// a YAML alias inside the node it refers to is returned as an error so discovery
-// cannot succeed with a known-incomplete image set.
+// manifest file at mPath, to the accumulator. General parse failures are
+// recorded as warnings, as are driver images whose tag cannot be resolved for
+// the recipe's node OS. An invalid structured image descriptor or a YAML alias
+// inside the node it refers to is returned as an error so discovery cannot
+// succeed with a known-incomplete image set.
 func extractManifestImages(
 	ctx context.Context,
 	content []byte,

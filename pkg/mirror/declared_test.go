@@ -802,7 +802,8 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 		// wantRenderOnly holds the images with a manifest use that names no
 		// document, which only the render found.
 		wantRenderOnly []string
-		wantMsg        string // substring of the ErrCodeInvalidRequest error, none when empty
+		wantMsg        string           // substring of the error, none when empty
+		wantCode       errors.ErrorCode // of that error, ErrCodeInvalidRequest when empty
 	}{
 		{name: "entry for the operator the manifests run", manifest: deployment(operator1),
 			want: []string{"example.com/op/initc:1.0.0", operator1}},
@@ -822,9 +823,12 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 		{name: "manifest that does not render", manifest: "{{ if }}\n" + deployment(operator1),
 			wantMsg: "render " + manifestPath},
 		{name: "manifest that does not read", manifest: deployment(operator1), readFail: true,
-			wantMsg: "its manifest " + manifestPath + " does not read"},
+			wantMsg: "its manifest " + manifestPath + " does not read", wantCode: errors.ErrCodeUnavailable},
 		{name: "operator in a pre-manifest beside a manifest", manifest: configMap, pre: deployment(operator1),
 			want: []string{"example.com/op/initc:1.0.0", operator1}},
+		{name: "pre-manifest that runs another operator as Flux renders it", manifest: configMap,
+			pre:     deployment("example.com/{{ .Chart.Name }}/operator:1.0.0"),
+			wantMsg: "differ when rendered as Flux renders it, in the op-pre chart"},
 		{name: "component the mirror list does not deploy", manifest: deployment("example.com/other/operator:1.0.0"),
 			override: "op:enabled=false"},
 	}
@@ -865,8 +869,9 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 
 			got, err := NewLister(opts...).Discover(context.Background(), rec)
 			if tt.wantMsg != "" {
-				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
-				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `component "op"`)
+				code := cmp.Or(tt.wantCode, errors.ErrCodeInvalidRequest)
+				errorstest.WantError(t, err, code, tt.wantMsg)
+				errorstest.WantError(t, err, code, `component "op"`)
 				return
 			}
 			if err != nil {
