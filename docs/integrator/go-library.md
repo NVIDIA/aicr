@@ -2430,7 +2430,8 @@ A catalog no rule admits is `ErrCodeUnauthorized`. Options that do not validate,
 and a policy that does not load, are `ErrCodeInvalidRequest`. The record's
 `Warnings` are returned, not logged: present them yourself. The signature check
 itself can still log a warning through `slog` when it cannot resolve a `key` or
-`kms` signer. The Client's own recipe
+`kms` signer, or when a `key` or `kms` signer admits a signature without a
+transparency log entry under `transparencyLog: ignore`. The Client's own recipe
 catalog is not consulted, so a Client built on any source can verify any
 catalog.
 

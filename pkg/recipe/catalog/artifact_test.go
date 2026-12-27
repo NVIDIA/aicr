@@ -63,8 +63,10 @@ const (
 		"Pass aicr.WithTrustPolicy with a catalog rule that admits its signer."
 	couldNotBeChecked = "could not be checked"
 
-	builtInRefused = "bundles[0] under built-in nvidia: not signed by AICR's catalog release workflow"
-	noPolicyHint   = "To fix: pass a trust policy (verify-catalog --policy, aicr.WithTrustPolicy) with " +
+	builtInRefused = "bundles[0] under built-in nvidia: "
+	keyRefused     = builtInRefused + "not signed by an identity matching " + catalog.BuiltInNVIDIAIdentity
+	noPolicyHint   = "To fix: for an AICR catalog, use one published from an AICR release tag; " +
+		"for a catalog published by someone else, pass a trust policy (verify-catalog --policy, aicr.WithTrustPolicy) with " +
 		`an oci catalog rule whose match.repository is a "/"-terminated prefix of ` + partnerRepository +
 		", such as ghcr.io/partner/catalogs/"
 )
@@ -375,7 +377,7 @@ func TestVerifyArtifactPolicy(t *testing.T) {
 
 			_, v, err := verify(t, staged, opts)
 			wantRefused(t, staged, err, errors.ErrCodeUnauthorized,
-				partnerRepository, "tried built-in nvidia;", builtInRefused, noPolicyHint)
+				partnerRepository, "tried built-in nvidia;", builtInRefused, catalog.BuiltInNVIDIAIdentity, noPolicyHint)
 			if v != nil {
 				t.Errorf("record = %+v, want none on a refusal", v)
 			}
@@ -389,7 +391,7 @@ func TestVerifyArtifactPolicy(t *testing.T) {
 
 		_, _, err := verify(t, staged, opts)
 		wantRefused(t, staged, err, errors.ErrCodeUnauthorized, "tried built-in nvidia, "+partnerRule,
-			builtInRefused+"; bundles[0] under "+partnerRule+": the bundle is signed with a key",
+			keyRefused+"; bundles[0] under "+partnerRule+": the bundle is signed with a key",
 			"(add a key or kms signer to catalog.signers of catalog rule "+partnerRule+", or sign keylessly)",
 			"To fix: add a signer that admits its signature to catalog.signers of catalog rule "+partnerRule)
 	})
@@ -404,7 +406,7 @@ func TestVerifyArtifactRepository(t *testing.T) {
 		wantPart   string
 	}{
 		{name: "outside the rule's prefix", repository: "ghcr.io/partner/catalogs-other/x",
-			wantCode: errors.ErrCodeUnauthorized, wantPart: "To fix: add to evidence trust policy artifact-test " +
+			wantCode: errors.ErrCodeUnauthorized, wantPart: "for a catalog published by someone else, add to evidence trust policy artifact-test " +
 				`an oci catalog rule whose match.repository is a "/"-terminated prefix of ghcr.io/partner/catalogs-other/x, ` +
 				"such as ghcr.io/partner/catalogs-other/"},
 		{name: "scheme", repository: "oci://" + partnerRepository, wantCode: errors.ErrCodeInvalidRequest},
@@ -768,9 +770,16 @@ func TestVerifyArtifactIdentityOverride(t *testing.T) {
 		name     string
 		identity string
 		wantCode errors.ErrorCode
+		want     []string
 	}{
 		{name: "main branch pattern admits", identity: mainIdentityRule},
-		{name: "default pattern refuses a main-signed catalog", wantCode: errors.ErrCodeUnauthorized},
+		{
+			name: "default pattern refuses a main-signed catalog", wantCode: errors.ErrCodeUnauthorized,
+			want: []string{
+				builtInRefused + "signed by " + nvidiaMainSigned + ", which does not match " + catalog.BuiltInNVIDIAIdentity,
+				"To fix: for an AICR catalog, use one published from an AICR release tag; for a catalog published by someone else",
+			},
+		},
 		{name: "pattern outside NVIDIA/aicr", identity: `^https://github\.com/other/.*`, wantCode: errors.ErrCodeInvalidRequest},
 	}
 	for _, tt := range tests {
@@ -783,7 +792,7 @@ func TestVerifyArtifactIdentityOverride(t *testing.T) {
 
 			dir, v, err := verify(t, staged, opts)
 			if tt.wantCode != "" {
-				wantRefused(t, staged, err, tt.wantCode)
+				wantRefused(t, staged, err, tt.wantCode, tt.want...)
 				return
 			}
 			wantAdmitted(t, staged, dir, v, err)

@@ -57,9 +57,6 @@ const (
 
 const inTotoPayloadType = "application/vnd.in-toto+json"
 
-// builtInRefusal is what a refusal under the built-in rule records.
-const builtInRefusal = "not signed by AICR's catalog release workflow"
-
 const (
 	notSignedNotice = " is not signed by AICR's release workflow; v2.0.0 refuses it."
 	uncheckedNotice = "; v2.0.0 refuses an unverified catalog."
@@ -127,6 +124,8 @@ type candidate struct {
 	// builtIn marks the built-in nvidia rule, which no policy can change, so
 	// a refusal under it names no field to edit.
 	builtIn bool
+	// identity is the certificate identity pattern the built-in rule admits.
+	identity string
 }
 
 // VerifyArtifact checks who signed a staged OCI catalog before extracting it,
@@ -244,8 +243,9 @@ func selectCandidates(opts ArtifactOptions) ([]candidate, *trustpolicy.CatalogRu
 	}
 	candidates := make([]candidate, 0, 2)
 	candidates = append(candidates, candidate{
-		name:    recipe.NvidiaCatalogName,
-		builtIn: true,
+		name:     recipe.NvidiaCatalogName,
+		builtIn:  true,
+		identity: identity,
 		signers: sigverify.Signers{
 			List: []trustpolicy.EvidenceSigner{{
 				Class: trustpolicy.ClassFirstParty,
@@ -379,7 +379,7 @@ func checkSignatures(
 			if ctx.Err() != nil {
 				return nil, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "verify the catalog's signatures")
 			}
-			check.record(fmt.Sprintf("bundles[%d] under %s", s.index, c.signers.Rule), c.builtIn, verifyErr, trust.err)
+			check.record(fmt.Sprintf("bundles[%d] under %s", s.index, c.signers.Rule), c, verifyErr, trust.err)
 		}
 	}
 	return check, nil
@@ -390,10 +390,10 @@ func checkSignatures(
 // else, such as a trust root that did not load, left it unchecked. A refusal
 // under the built-in rule is recorded without the policy field its hint
 // names, which no policy can change.
-func (c *signatureCheck) record(attempt string, builtIn bool, err, rootErr error) {
+func (c *signatureCheck) record(attempt string, cand *candidate, err, rootErr error) {
 	if refusal, ok := stderrors.AsType[*sigverify.Refusal](err); ok {
-		if builtIn {
-			c.refusals = append(c.refusals, attempt+": "+builtInRefusal)
+		if cand.builtIn {
+			c.refusals = append(c.refusals, attempt+": "+builtInRefusal(cand.identity, refusal.Signer))
 			return
 		}
 		c.refusals = append(c.refusals, attempt+": "+refusal.Msg+" ("+refusal.Hint+")")
@@ -409,6 +409,15 @@ func (c *signatureCheck) record(attempt string, builtIn bool, err, rootErr error
 		return
 	}
 	c.unchecked = cmp.Or(c.unchecked, errors.PropagateOrWrap(err, errors.ErrCodeInternal, attempt))
+}
+
+// builtInRefusal says why the built-in rule refused a bundle: the identity it
+// requires and, for a keyless bundle, the identity that signed it.
+func builtInRefusal(identity, signer string) string {
+	if signer == "" {
+		return "not signed by an identity matching " + identity
+	}
+	return "signed by " + signer + ", which does not match " + identity
 }
 
 // trustRoot loads the trust root once, on first use, so a root that does not
@@ -555,14 +564,20 @@ func notAdmittedError(opts ArtifactOptions, candidates []candidate, policyRule *
 	if len(attached) == 0 {
 		attached = []string{"no Sigstore bundle"}
 	}
+	aicrCatalog := "for an AICR catalog, use one published from an AICR release tag"
+	if opts.NVIDIAIdentity != "" {
+		aicrCatalog = "for an AICR catalog, check that it was signed by an identity matching " + opts.NVIDIAIdentity
+	}
 	var hint string
 	switch {
 	case policyRule != nil:
 		hint = "add a signer that admits its signature to " + signersField + " of catalog rule " + policyRule.String()
 	case opts.Policy != nil:
-		hint = "add to evidence trust policy " + cmp.Or(opts.Policy.Metadata.Name, "(unnamed)") + " " + ociRuleFor(opts.Repository)
+		hint = aicrCatalog + "; for a catalog published by someone else, add to evidence trust policy " +
+			cmp.Or(opts.Policy.Metadata.Name, "(unnamed)") + " " + ociRuleFor(opts.Repository)
 	default:
-		hint = "pass a trust policy (verify-catalog --policy, aicr.WithTrustPolicy) with " + ociRuleFor(opts.Repository)
+		hint = aicrCatalog + "; for a catalog published by someone else, pass a trust policy " +
+			"(verify-catalog --policy, aicr.WithTrustPolicy) with " + ociRuleFor(opts.Repository)
 	}
 	return errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
 		"no catalog rule admits catalog %s from repository %s: tried %s; attached: %s. To fix: %s",

@@ -81,7 +81,12 @@ type Match struct {
 
 // Refusal is a policy refusal: the signer or signing mode is outside the rule.
 // Callers classify it.
-type Refusal struct{ Msg, Hint string }
+type Refusal struct {
+	Msg, Hint string
+	// Signer is the certificate identity that matched no signer rule, set
+	// only for that refusal of a keyless bundle.
+	Signer string
+}
 
 func (r *Refusal) Error() string { return r.Msg }
 
@@ -283,6 +288,7 @@ func matchKeylessSigner(s Signers, cert certificate.Summary) (string, trustpolic
 		}
 	}
 	return "", "", &Refusal{
+		Signer: cert.SubjectAlternativeName,
 		Msg: "signer " + cert.SubjectAlternativeName + " (issuer " + cert.Issuer +
 			", source repository " + cmp.Or(cert.SourceRepositoryURI, "none") + ") matches no signer rule of catalog rule " +
 			s.Rule + " in evidence trust policy " + s.Policy,
