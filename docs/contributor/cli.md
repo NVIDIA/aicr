@@ -405,9 +405,12 @@ Rules:
 
 - Capture user output via `cmd.Writer` (or `cmd.Root().Writer` when
   building the tree by hand). Do not parse stderr.
-- The exception is `root_exit_test.go`, which runs `Execute` in a child
+- One exception is `root_exit_test.go`, which runs `Execute` in a child
   test process and checks its exit code and stderr. The exit code and
   the `command failed` line exist only in `Execute`.
+- The other is a status line written to `ErrWriter` because stdout carries
+  a document, as `sweep` and the catalog evidence gate do. A test may
+  assert it on that writer.
 - Anything that resolves a recipe against an actual cluster or
   deploys a Job must pass `--no-cluster` in tests. The validator and
   collector honor it; live-cluster tests belong in `tests/e2e` or

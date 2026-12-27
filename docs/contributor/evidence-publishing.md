@@ -516,7 +516,8 @@ signer only when it is reached. The rule's `transparencyLog` setting decides
 whether a Rekor entry is required. It returns the admitting signer as a
 `Match`, or a `*Refusal` that the caller classifies. Its callers:
 
-- `pkg/evidence/verifier` (`policy.go`) selects the `embedded` rule and maps a
+- `pkg/evidence/verifier` (`policy.go`) uses `VerifyOptions.CatalogRule` when
+  the caller sets it, and otherwise selects the `embedded` rule. It maps a
   refusal to verdict `2` with class `policy`;
 - `pkg/recipe/catalog.VerifyArtifact` checks an OCI catalog before extraction.
   It keeps only bundles that are catalog statements (SLSA provenance with
@@ -543,6 +544,19 @@ ingest, publish and allowlist paths still carry their own copies of the
 first-party identity;
 [#3924](https://github.com/NVIDIA/aicr/issues/3924) moves them onto
 `FirstParty`.
+
+## External-catalog evidence index and gate
+
+The
+[external-catalog gate](../user/artifact-verification.md#evidence-for-a-third-party-catalog)
+is separate from the committed pointers above, and reads none of them.
+
+| Where | What it holds |
+|-------|---------------|
+| `pkg/evidence/catalogindex` | The `EvidenceIndex` format: its read gate (`Load`, `Read`), validation, `Lookup`, `Add` and the deterministic, atomic `Write`. |
+| `pkg/evidence/catalogevidence` | The admission rule: `Require` over an index, `VerifyEntry` for one bundle. It reads the verifier's recomputed outcome, and passes the admitting rule as `verifier.VerifyOptions.CatalogRule`. |
+| `pkg/client/v1` (`catalog_evidence.go`) | `RequireCatalogEvidence` and `AddCatalogEvidence`: admits the catalog for the Client's source, then calls the package above. |
+| `pkg/cli` | `require_evidence.go` (the `aicr recipe` flags) and `evidence_index.go` (`aicr evidence index add`). |
 
 ## See also
 
