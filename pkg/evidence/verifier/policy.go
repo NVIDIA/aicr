@@ -44,34 +44,43 @@ type policySignature struct {
 	class      trustpolicy.Class
 }
 
-// verifyUnderPolicy verifies b, whose statement binds digest, against the
-// catalog rule policy selects for it, and matches the verified signer to one of
-// that rule's signers. The trace is filled on failure too, so a refusal still
-// reports the rule that refused.
+// verifyUnderPolicy verifies b, whose statement binds digest, against
+// opts.CatalogRule, or else the catalog rule opts.Policy selects for it, and
+// matches the verified signer to one of that rule's evidence signers. The trace
+// is filled on failure too, so a refusal still reports the rule that refused.
 func verifyUnderPolicy(
 	ctx context.Context,
 	mat *MaterializedBundle,
-	policy *trustpolicy.Policy,
+	opts VerifyOptions,
 	src bundleattest.TrustedRootSource,
 	b *bundle.Bundle,
 	digest []byte,
 ) (*policySignature, policyTrace, error) {
 
 	var trace policyTrace
+	policy := opts.Policy
 
-	// Evidence records no catalog identity yet, which selects the embedded
-	// NVIDIA catalog.
-	rule, err := policy.SelectCatalog(nil)
-	if err != nil {
-		msg := err.Error()
-		if se, ok := stderrors.AsType[*errors.StructuredError](err); ok {
-			msg = se.Message
+	rule := opts.CatalogRule
+	if rule == nil {
+		// Evidence records no catalog identity yet, which selects the
+		// embedded NVIDIA catalog.
+		selected, err := policy.SelectCatalog(nil)
+		if err != nil {
+			msg := err.Error()
+			if se, ok := stderrors.AsType[*errors.StructuredError](err); ok {
+				msg = se.Message
+			}
+			return nil, trace, newPolicyRefusal(msg,
+				"add a spec.catalogs rule that matches the catalog the evidence was produced against")
 		}
-		return nil, trace, newPolicyRefusal(msg,
-			"add a spec.catalogs rule that matches the catalog the evidence was produced against")
+		rule = selected
 	}
 	trace.catalog = rule
-	if err = checkEvidenceRegistry(mat.Reference, rule.Evidence.Registries.Evidence, rule.String()); err != nil {
+	if rule.Evidence == nil {
+		return nil, trace, newPolicyRefusal("catalog rule "+rule.String()+" has no evidence block",
+			"add an evidence block to catalog rule "+rule.String()+" of evidence trust policy "+policy.Metadata.Name)
+	}
+	if err := checkEvidenceRegistry(mat.Reference, rule.Evidence.Registries.Evidence, rule.String()); err != nil {
 		return nil, trace, err
 	}
 

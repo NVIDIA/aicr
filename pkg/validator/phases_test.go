@@ -22,6 +22,7 @@ import (
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/recipe"
 )
 
 func TestParsePhaseSelection(t *testing.T) {
@@ -196,6 +197,33 @@ func TestUniquePhases(t *testing.T) {
 			}
 			if !slices.Equal(tt.in, before) {
 				t.Errorf("input modified: %v, was %v", tt.in, before)
+			}
+		})
+	}
+}
+
+func TestDeclaredPhases(t *testing.T) {
+	phase := &recipe.ValidationPhase{}
+	tests := []struct {
+		name string
+		in   *recipe.ValidationConfig
+		want []string
+	}{
+		{"nil config", nil, nil},
+		{"empty config", &recipe.ValidationConfig{}, nil},
+		{"deployment and conformance", &recipe.ValidationConfig{Conformance: phase, Deployment: phase},
+			[]string{"deployment", "conformance"}},
+		{"every phase", &recipe.ValidationConfig{Performance: phase, Conformance: phase, Deployment: phase},
+			[]string{"deployment", "conformance", "performance"}},
+		{"readiness and scale ignored",
+			&recipe.ValidationConfig{Readiness: phase, Scale: &recipe.ScalePhase{Checks: []string{"s"}}, Performance: phase},
+			[]string{"performance"}},
+		{"only readiness and scale", &recipe.ValidationConfig{Readiness: phase, Scale: &recipe.ScalePhase{}}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := DeclaredPhases(tt.in); !slices.Equal(got, tt.want) {
+				t.Errorf("DeclaredPhases() = %q, want %q", got, tt.want)
 			}
 		})
 	}

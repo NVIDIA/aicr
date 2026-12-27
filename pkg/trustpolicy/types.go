@@ -87,7 +87,8 @@ type Spec struct {
 }
 
 // CatalogRule holds the trust rule for one catalog. An embedded rule carries
-// Evidence, an oci rule carries Catalog, and a dir rule carries neither.
+// Evidence, an oci rule carries Catalog, and both oci and dir rules may carry
+// Evidence.
 type CatalogRule struct {
 	Match    CatalogMatch  `json:"match" yaml:"match"`
 	Evidence *EvidenceRule `json:"evidence,omitempty" yaml:"evidence,omitempty"`
@@ -112,17 +113,22 @@ const (
 	blockCatalog  = "catalog"
 )
 
-// signers returns the signers of the block r carries and that block's field
-// name.
-func (r *CatalogRule) signers() (string, []EvidenceSigner) {
-	switch {
-	case r.Evidence != nil:
-		return blockEvidence, r.Evidence.Signers
-	case r.Catalog != nil:
-		return blockCatalog, r.Catalog.Signers
-	default:
-		return "", nil
+// signerBlock is the signers of one trust block and the block's field name.
+type signerBlock struct {
+	field   string
+	signers []EvidenceSigner
+}
+
+// signerBlocks returns the signers of each block r carries.
+func (r *CatalogRule) signerBlocks() []signerBlock {
+	var blocks []signerBlock
+	if r.Evidence != nil {
+		blocks = append(blocks, signerBlock{blockEvidence, r.Evidence.Signers})
 	}
+	if r.Catalog != nil {
+		blocks = append(blocks, signerBlock{blockCatalog, r.Catalog.Signers})
+	}
+	return blocks
 }
 
 // CatalogMatch selects the catalog a CatalogRule applies to.

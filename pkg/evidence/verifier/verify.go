@@ -24,7 +24,10 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/trustpolicy"
+	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/ctrf"
 	"aicr.run/pkg/validator/outcome"
 )
@@ -180,6 +183,7 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 		record(r, stepInventory, StepPassed,
 			"manifest digest matches predicate; bundle files, phase digests, and recipe identity (name/profile/digest) verified", nil)
 		reports, inventoryPassed = captured, true
+		recordBundledRecipe(r, recipeYAML)
 	}
 
 	// Step 5 — results recount (ADR-034). Recomputes each check's result
@@ -218,9 +222,10 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 // stepSignatureCheck runs step 2, returning the cryptographically anchored
 // pred and predType when the bundle is signed. pending reports whether the
 // bundle is unsigned instead (a candidate "pending signature" state). catalog
-// is the catalog rule whose step 3 rules apply: the one opts.Policy selected,
-// and nil without a policy or when this step did not pass. It
-// also records the step row, sets r.Signer and r.Trust, and may update r.Exit.
+// is the catalog rule whose step 3 rules apply: opts.CatalogRule or the one
+// opts.Policy selected, and nil without a policy or when this step did not
+// pass. It also records the step row, sets r.Signer and r.Trust, and may update
+// r.Exit.
 // The caller decides whether to surface Pending on VerifyResult, since that is
 // only valid once the final exit is known.
 //
@@ -342,6 +347,20 @@ func stepRecountCheck(
 			"status counts match the bundled reports; schema "+pred.SchemaVersion+" signs no outcome to compare", nil)
 	}
 	return true
+}
+
+// recordBundledRecipe sets r.CatalogDigest and r.ValidationPhases from
+// recipeYAML, the manifest-verified recipe bytes. A recipe that does not decode
+// sets neither.
+func recordBundledRecipe(r *VerifyResult, recipeYAML []byte) {
+	rec, err := recipe.DecodeRecipeResult(recipeYAML, serializer.FormatYAML)
+	if err != nil {
+		return
+	}
+	if rec.Metadata.Catalog != nil {
+		r.CatalogDigest = rec.Metadata.Catalog.Digest
+	}
+	r.ValidationPhases = validator.DeclaredPhases(rec.Validation)
 }
 
 // strictFindings renders the strict results rule's findings for o. An outcome

@@ -56,6 +56,27 @@ const (
 // and uses inline constraint evaluation (no containers).
 var PhaseOrder = []Phase{PhaseDeployment, PhaseConformance, PhasePerformance}
 
+// DeclaredPhases returns the names of the phases of PhaseOrder that v
+// configures, in PhaseOrder. Readiness and scale are not in PhaseOrder, so
+// they are never returned. A nil v declares none.
+func DeclaredPhases(v *recipe.ValidationConfig) []string {
+	if v == nil {
+		return nil
+	}
+	configured := map[Phase]bool{
+		PhaseDeployment:  v.Deployment != nil,
+		PhaseConformance: v.Conformance != nil,
+		PhasePerformance: v.Performance != nil,
+	}
+	var declared []string
+	for _, p := range PhaseOrder {
+		if configured[p] {
+			declared = append(declared, string(p))
+		}
+	}
+	return declared
+}
+
 // PhaseAll is the wildcard string accepted by both the `aicr validate
 // --phase` CLI flag and the spec.validate.execution.phases config field
 // to mean "run every phase in PhaseOrder", never PhaseScale, which is

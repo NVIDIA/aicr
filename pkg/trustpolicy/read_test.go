@@ -320,8 +320,6 @@ func TestReadRejects(t *testing.T) {
 		{"oci name leading hyphen", ociRule("-x", "ghcr.io/p/"), "spec.catalogs[0].match.name"},
 		{"oci name too long", ociRule(strings.Repeat("a", 64), "ghcr.io/p/"), "spec.catalogs[0].match.name"},
 		{"oci without catalog", ruleWith(ociMatch, ""), "spec.catalogs[0].catalog"},
-		{"oci with evidence", ruleWith(ociMatch, catalogBlock+"\n      evidence: {signers: ["+kms+"]}"),
-			"spec.catalogs[0].evidence"},
 		{"oci with digest", ruleWith("{name: partner-x, source: oci, repository: ghcr.io/p/, digest: '"+digest+"'}", catalogBlock),
 			"spec.catalogs[0].match.digest"},
 
@@ -333,7 +331,6 @@ func TestReadRejects(t *testing.T) {
 		{"dir digest short", dirRule("team", "sha256:"+strings.Repeat("a", 63)), "spec.catalogs[0].match.digest"},
 		{"dir digest long", dirRule("team", digest+"a"), "spec.catalogs[0].match.digest"},
 		{"dir with catalog", ruleWith(dirMatch, catalogBlock), "spec.catalogs[0].catalog"},
-		{"dir with evidence", ruleWith(dirMatch, "evidence: {signers: ["+kms+"]}"), "spec.catalogs[0].evidence"},
 		{"dir with repository", ruleWith("{name: team, source: dir, digest: '"+digest+"', repository: ghcr.io/p/}", ""),
 			"spec.catalogs[0].match.repository"},
 

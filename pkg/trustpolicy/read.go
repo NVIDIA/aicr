@@ -291,26 +291,27 @@ func foldKey(s string) string {
 // readKeys parses the public key of every key signer.
 func (p *Policy) readKeys(ctx context.Context, name, baseDir string) error {
 	for i, rule := range p.Spec.Catalogs {
-		block, signers := rule.signers()
-		for j, signer := range signers {
-			if signer.Key == nil {
-				continue
-			}
-			field := fmt.Sprintf("spec.catalogs[%d].%s.signers[%d].key.publicKey", i, block, j)
-			if ctx.Err() != nil {
-				return errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "read "+field)
-			}
-			path := signer.Key.PublicKey
-			if !filepath.IsAbs(path) {
-				path = filepath.Join(baseDir, path)
-			}
-			if err := signer.Key.read(ctx, field, path); err != nil {
-				// A boundary error keeps its own code.
-				var boundary *errors.StructuredError
-				if stderrors.As(err, &boundary) {
-					return err
+		for _, block := range rule.signerBlocks() {
+			for j, signer := range block.signers {
+				if signer.Key == nil {
+					continue
 				}
-				return errors.Wrap(errors.ErrCodeInvalidRequest, "evidence trust policy "+name, err)
+				field := fmt.Sprintf("spec.catalogs[%d].%s.signers[%d].key.publicKey", i, block.field, j)
+				if ctx.Err() != nil {
+					return errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "read "+field)
+				}
+				path := signer.Key.PublicKey
+				if !filepath.IsAbs(path) {
+					path = filepath.Join(baseDir, path)
+				}
+				if err := signer.Key.read(ctx, field, path); err != nil {
+					// A boundary error keeps its own code.
+					var boundary *errors.StructuredError
+					if stderrors.As(err, &boundary) {
+						return err
+					}
+					return errors.Wrap(errors.ErrCodeInvalidRequest, "evidence trust policy "+name, err)
+				}
 			}
 		}
 	}
