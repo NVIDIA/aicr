@@ -4282,6 +4282,10 @@ is one the node already holds and no registry serves. It is reported with
 `nodeProvided: true` and counted under `coverage.nodeProvided`. No registry is
 asked about it, and it does not count as unresolved, unchecked or unscanned. A
 digest its reference carries is kept, so a scan of that digest still matches.
+A scan that shares only its reference is not matched to it, because nothing
+ties that scan to the copy on the node; it is listed under `unmatchedScans`
+unless it matches another image. The project's Recipe Image Scan workflow plans
+no scan for it.
 The pull policy decides this, not a list of names, and the effective policy
 counts, including one a container takes through a YAML merge key. If even one
 use may pull the image, it needs a digest like any other.
@@ -4293,7 +4297,8 @@ is refused when it exceeds 512 MiB, does not decode, scans anything but a
 container image, or names no image digest. A scan matches every recipe image
 whose index or platform manifest digest it records. A scan that matches none
 of them is matched to an image without a digest whose reference it was given,
-and the image takes the digest the scan records (`digestSource: scan`, as the
+unless that image is node-provided, and the image takes the digest the scan
+records (`digestSource: scan`, as the
 registry served it when scanned). A scan covers the platform whose manifest it
 read: once the image's platform manifests are known, the scan's manifest digest
 decides the platform, not its label, and a scan of a manifest the image does not
