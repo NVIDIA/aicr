@@ -68,6 +68,8 @@ Exit codes:
 	the flag.`,
 				Category: catInput,
 			},
+			dataFlag(),
+			externalOnlyFlag(),
 			kubeconfigFlag(),
 		},
 		Action: runEvidenceDigestCmd,
@@ -75,7 +77,7 @@ Exit codes:
 }
 
 func runEvidenceDigestCmd(ctx context.Context, cmd *cli.Command) error {
-	if err := validateSingleValueFlags(cmd, cmdNameRecipe, flagProfile, "kubeconfig"); err != nil {
+	if err := validateSingleValueFlags(cmd, cmdNameRecipe, flagProfile, "kubeconfig", "data", "external-only"); err != nil {
 		return err
 	}
 
@@ -85,11 +87,19 @@ func runEvidenceDigestCmd(ctx context.Context, cmd *cli.Command) error {
 			"--recipe is required: aicr evidence digest -r <recipe-or-overlay>")
 	}
 
-	client, err := embeddedClient(ctx)
+	client, err := recipeClientFromCmd(ctx, cmd, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = client.Close() }()
+
+	// An overlay input may name criteria values only the --data catalog
+	// registers, which the criteria registry learns from loading it.
+	if cmd.String("data") != "" {
+		if err = client.LoadCatalog(ctx); err != nil {
+			return err
+		}
+	}
 
 	digest, err := client.RecipeDigest(ctx, aicr.RecipeDigestOptions{
 		Path:       path,

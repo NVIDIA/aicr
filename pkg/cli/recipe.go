@@ -194,17 +194,23 @@ Override snapshot-detected criteria:
 			recipeSignCatalogCmd(),
 			recipeVerifyCatalogCmd(),
 		},
-		Flags: recipeCmdFlags(),
+		// Not part of recipeCmdFlags: query and mirror share those and do not
+		// apply the catalog evidence gate.
+		Flags: append(recipeCmdFlags(), catalogEvidenceFlags()...),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if err := validateSingleValueFlags(cmd, flagService, flagAccelerator, flagIntent, flagOS,
 				flagPlatform, flagProfile, flagSlurmAccountingMode, flagRuntimeInventory, flagGKETCPXOInterfaces,
 				flagInheritFrom, flagInherit, "snapshot", "config", flagOutput,
-				flagFormat); err != nil {
+				flagFormat, flagRequireCatalogEvidence, flagEvidenceIndex, flagEvidencePolicy,
+				flagTrustRoot); err != nil {
 				return err
 			}
 
 			cfg, err := loadFacadeConfig(ctx, cmd)
 			if err != nil {
+				return err
+			}
+			if err = checkCatalogEvidenceFlags(cmd, cfg); err != nil {
 				return err
 			}
 
@@ -246,6 +252,9 @@ Override snapshot-detected criteria:
 				return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "error building recipe")
 			}
 			if err = requirePublishedEvidence(ctx, cmd, cfg, client, result); err != nil {
+				return err
+			}
+			if err = requireCatalogEvidence(ctx, cmd, client, result); err != nil {
 				return err
 			}
 
