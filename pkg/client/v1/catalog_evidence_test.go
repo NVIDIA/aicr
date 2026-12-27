@@ -94,6 +94,13 @@ func (r *evidencePolicyRules) oci(name, repository string) *evidencePolicyRules 
 	return r
 }
 
+// ociTrustOnly adds an oci rule with no evidence block.
+func (r *evidencePolicyRules) ociTrustOnly(name, repository string) *evidencePolicyRules {
+	r.body.WriteString("    - match: {name: " + name + ", source: oci, repository: " + repository + "}\n")
+	r.block("catalog")
+	return r
+}
+
 // write stores the policy in a file and returns its path.
 func (r *evidencePolicyRules) write() string {
 	r.t.Helper()
@@ -932,6 +939,22 @@ func TestAddCatalogEvidenceRuleSelection(t *testing.T) {
 	ociOnly.key = sigverifytest.WritePublicKeyPEM(t, sigverifytest.NewKeypair(t))
 	ociOnlyPolicy := ociOnly.oci(teamOverlay, "ghcr.io/team/catalogs/").write()
 
+	consumerPolicy := newEvidencePolicyRules(t).
+		ociTrustOnly(teamOverlay, partnerCatalogs).
+		dir(teamOverlay, testDigest('a'), true).
+		write()
+	mixed := newEvidencePolicyRules(t).dir(teamOverlay, testDigest('a'), true)
+	mixed.key = sigverifytest.WritePublicKeyPEM(t, sigverifytest.NewKeypair(t))
+	mixedPolicy := mixed.oci(teamOverlay, partnerCatalogs).write()
+	laterBlock := newEvidencePolicyRules(t).
+		dir(teamOverlay, testDigest('a'), false).
+		dir(teamOverlay, testDigest('b'), true).
+		write()
+	noBlocks := newEvidencePolicyRules(t).
+		ociTrustOnly(teamOverlay, partnerCatalogs).
+		dir(teamOverlay, testDigest('a'), false).
+		write()
+
 	ruleA := teamOverlay + " (dir " + testDigest('a') + ")"
 	ruleB := teamOverlay + " (dir " + testDigest('b') + ")"
 	tests := []struct {
@@ -948,12 +971,20 @@ func TestAddCatalogEvidenceRuleSelection(t *testing.T) {
 		{name: "the second rule's digest", policy: differingPolicy, digest: testDigest('b'), wantRule: 1},
 		{name: "equal blocks and no digest", policy: equalPolicy, wantRule: 1},
 		{name: "equal blocks and a later rule's digest", policy: equalPolicy, digest: testDigest('b'), wantRule: 2},
-		{name: "a block and no block, no digest", policy: withoutBlock, wantCode: errors.ErrCodeInvalidRequest,
-			wantMsg: []string{ruleA, ruleB}},
+		{name: "a block and no block, no digest", policy: withoutBlock, wantRule: 0},
+		{name: "an oci rule without a block and a dir rule with one", policy: consumerPolicy, wantRule: 1},
+		{name: "a first dir rule without a block and a later one with it", policy: laterBlock, wantRule: 1},
+		{name: "differing dir and oci blocks", policy: mixedPolicy, wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg: []string{ruleA, teamOverlay + " (oci " + partnerCatalogs + ")", "--catalog-digest",
+				"for a catalog directory"}},
+		{name: "differing dir and oci blocks, the dir digest", policy: mixedPolicy, digest: testDigest('a'), wantRule: 0},
+		{name: "no rule carries a block", policy: noBlocks, wantCode: errors.ErrCodeUnauthorized,
+			wantMsg: []string{"spec.catalogs[1].evidence"}},
 		{name: "a digest whose rule has no block", policy: withoutBlock, digest: testDigest('b'),
 			wantCode: errors.ErrCodeUnauthorized, wantMsg: []string{"spec.catalogs[1].evidence"}},
 		{name: "differing oci rules, which no digest selects", policy: ociOnlyPolicy,
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: []string{partnerCatalogs, "same evidence block"}},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: []string{partnerCatalogs, "same evidence block", "dir rule",
+				"--catalog-digest"}},
 		{name: "a digest no rule pins", policy: differingPolicy, digest: testDigest('9'),
 			wantCode: errors.ErrCodeUnauthorized, wantMsg: []string{testDigest('9'), "match.digest"}},
 		{name: "a digest pinned by a rule of another name", policy: differingPolicy, digest: testDigest('c'),

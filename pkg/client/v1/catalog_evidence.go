@@ -97,9 +97,10 @@ type CatalogEvidenceAddOptions struct {
 
 	// CatalogDigest is the content digest, sha256:<hex>, of the catalog
 	// directory the evidence is for. It selects the dir rule whose
-	// match.digest equals it, as RequireCatalogEvidence does, and that rule's
-	// match.name must be Catalog. Empty selects by name, which is refused when
-	// the rules named Catalog carry different evidence blocks.
+	// match.digest equals it, as RequireCatalogEvidence does for a catalog
+	// directory, and that rule's match.name must be Catalog. Empty selects by
+	// name, which is refused when the evidence blocks of the rules named
+	// Catalog differ.
 	CatalogDigest string
 
 	// Name is the metadata.name of an index this call creates. Empty uses
@@ -217,12 +218,13 @@ func (c *Client) RequireCatalogEvidence(ctx context.Context, result *RecipeResul
 // and that entry is returned with added false, so a call can be repeated.
 //
 // With opts.CatalogDigest, the rule is the dir rule whose match.digest equals
-// it, as RequireCatalogEvidence selects it; no such rule, or one whose
-// match.name is not opts.Catalog, is ErrCodeUnauthorized. Without it, the
-// candidates are the dir and oci rules whose match.name is opts.Catalog: when
-// their evidence blocks differ the call is ErrCodeInvalidRequest, and otherwise
-// the rule is the first dir rule in policy order, or else the first oci rule.
-// The rule must carry an evidence block. The bundle is pulled by its digest and must pass every check
+// it, as RequireCatalogEvidence selects it for a catalog directory; no such
+// rule, or one whose match.name is not opts.Catalog, is ErrCodeUnauthorized.
+// Without it, the candidates are the dir and oci rules whose match.name is
+// opts.Catalog and that carry an evidence block: when those blocks differ the
+// call is ErrCodeInvalidRequest, and otherwise the rule is the first candidate
+// dir rule in policy order, or else the first candidate oci rule. The rule must
+// carry an evidence block. The bundle is pulled by its digest and must pass every check
 // RequireCatalogEvidence applies to an entry except the recipe match: there
 // is no resolved recipe, and the entry's key, the v4 digest of the bundled
 // recipe, comes from the bundle, which must therefore be recipe-evidence v4.
@@ -418,7 +420,7 @@ func evidenceRuleFor(policy *trustpolicy.Policy, catalog, catalogDigest string) 
 }
 
 // evidenceRuleByDigest returns the dir rule that pins catalogDigest, looked up
-// as the gate does, and requires its match.name to be catalog.
+// as the gate does for a catalog directory, and requires its match.name to be catalog.
 func evidenceRuleByDigest(policy *trustpolicy.Policy, catalog, catalogDigest string) (*trustpolicy.CatalogRule, error) {
 	policyName := cmp.Or(policy.Metadata.Name, "(unnamed)")
 	rule, err := policy.CatalogRuleForDigest(catalogDigest)
@@ -439,23 +441,30 @@ func evidenceRuleByDigest(policy *trustpolicy.Policy, catalog, catalogDigest str
 	return rule, nil
 }
 
-// evidenceRuleByName returns the first dir rule whose match.name is catalog, or
-// else the first such oci rule, when every such rule carries an equal evidence
-// block.
+// evidenceRuleByName returns the first dir rule whose match.name is catalog and
+// that carries an evidence block, or else the first such oci rule, when all such
+// blocks are equal. When no rule of that name carries one it returns the first,
+// dir before oci, for the caller to refuse.
 func evidenceRuleByName(policy *trustpolicy.Policy, catalog string) (*trustpolicy.CatalogRule, error) {
 	policyName := cmp.Or(policy.Metadata.Name, "(unnamed)")
-	var candidates []*trustpolicy.CatalogRule
+	var named []*trustpolicy.CatalogRule
 	for _, source := range []string{trustpolicy.CatalogSourceDir, trustpolicy.CatalogSourceOCI} {
 		for i := range policy.Spec.Catalogs {
 			if r := &policy.Spec.Catalogs[i]; r.Match.Source == source && r.Match.Name == catalog {
-				candidates = append(candidates, r)
+				named = append(named, r)
 			}
 		}
 	}
-	if len(candidates) == 0 {
+	if len(named) == 0 {
 		return nil, errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
 			"evidence trust policy %s has no dir or oci catalog rule whose match.name is %q: "+
 				"add one, with an evidence block naming who may sign evidence for catalog %s", policyName, catalog, catalog))
+	}
+	// A rule with no evidence block admits no evidence, so it cannot make the
+	// name ambiguous.
+	candidates := slices.DeleteFunc(slices.Clone(named), func(r *trustpolicy.CatalogRule) bool { return r.Evidence == nil })
+	if len(candidates) == 0 {
+		return named[0], nil
 	}
 	differs := func(r *trustpolicy.CatalogRule) bool { return !reflect.DeepEqual(r.Evidence, candidates[0].Evidence) }
 	if !slices.ContainsFunc(candidates, differs) {
@@ -466,9 +475,10 @@ func evidenceRuleByName(policy *trustpolicy.Policy, catalog string) (*trustpolic
 		names = append(names, r.String())
 	}
 	// A content digest selects only among dir rules.
-	remedy := "pass --catalog-digest (CatalogDigest in the SDK) to pick the rule the gate will use"
+	remedy := "pass --catalog-digest (CatalogDigest in the SDK) to pick the rule the gate uses for a catalog directory (--data)"
 	if candidates[0].Match.Source != trustpolicy.CatalogSourceDir {
-		remedy = "give these oci rules the same evidence block: a content digest selects only a dir rule"
+		remedy = "give these oci rules the same evidence block, or pin the catalog's content digest in a dir rule " +
+			"with an evidence block and pass --catalog-digest (CatalogDigest in the SDK)"
 	}
 	return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 		"evidence trust policy %s has catalog rules named %q with different evidence blocks: %s; %s",

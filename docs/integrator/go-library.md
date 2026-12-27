@@ -2493,8 +2493,10 @@ entry, added, err := client.AddCatalogEvidence(ctx, aicr.CatalogEvidenceAddOptio
 `Index`, `Bundle`, `Catalog` and `Policy` are required. `Name` (default
 `Catalog`) names an index the call creates, and `TrustRoot` is as above.
 `CatalogDigest`, `sha256:<hex>`, selects the `dir` rule whose `match.digest`
-equals it, as `RequireCatalogEvidence` does; without it, rules named `Catalog`
-with different `evidence` blocks are `ErrCodeInvalidRequest` (see
+equals it, as `RequireCatalogEvidence` does for a catalog directory (for an
+`OCISource` catalog the gate selects an `oci` rule by repository). Without it,
+rules named `Catalog` whose `evidence` blocks differ are
+`ErrCodeInvalidRequest`; rules without a block are ignored (see
 [Adding an entry](../user/artifact-verification.md#adding-an-entry)). The
 Client's own recipe source is not consulted. An entry identical in every field
 to a listed one is returned with `added` false and the file is not written, so

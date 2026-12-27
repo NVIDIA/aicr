@@ -4596,7 +4596,7 @@ aicr evidence index add --index <file> --bundle <oci-ref@sha256:hex> --catalog <
 | `--bundle` | string | | Evidence bundle pinned by digest, `registry/repository[:tag]@sha256:<hex>`, with an optional `oci://`. Required. |
 | `--catalog` | string | | Name of the catalog the evidence is for. `nvidia` is refused. Required. |
 | `--policy` | string | | EvidenceTrustPolicy file that names who may sign evidence for the catalog. Required. |
-| `--catalog-digest` | string | | Content digest, `sha256:<hex>`, of the catalog directory. Selects the `dir` rule whose `match.digest` equals it, as the gate does. Required when the rules named `--catalog` carry different `evidence` blocks. See [Adding an entry](artifact-verification.md#adding-an-entry). |
+| `--catalog-digest` | string | | Content digest, `sha256:<hex>`, of the catalog directory. Selects the `dir` rule whose `match.digest` equals it, as the gate does for a catalog directory (`--data`). Required when the `evidence` blocks of the rules named `--catalog` differ. See [Adding an entry](artifact-verification.md#adding-an-entry). |
 | `--name` | string | the `--catalog` value | Name of an index this command creates. A value that differs from an existing index's `metadata.name` is refused. |
 | `--trust-root` | string | | Private Sigstore `trusted_root.json`, added to the public-good root. |
 

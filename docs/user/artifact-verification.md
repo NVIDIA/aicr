@@ -870,15 +870,20 @@ and that rule must have one.
 
 - **With `--catalog-digest sha256:<hex>`**, it picks the `dir` rule whose
   `match.digest` equals the digest, as the
-  [gate](#requiring-evidence-at-resolve-time) does. That rule must be named
-  `--catalog`.
-- **Without it**, it considers every `dir` and `oci` rule named `--catalog`. If
-  their `evidence` blocks are equal, it uses the first `dir` rule, or else the
-  first `oci` rule. If they differ, or only some rules have one, it refuses
-  with `INVALID_REQUEST` and names the rules. The blocks are compared as
-  written, so two `publicKey` paths to the same key differ. `--catalog-digest`
-  selects only `dir` rules, so `oci` rules with no `dir` rule of that name must
-  carry the same block.
+  [gate](#requiring-evidence-at-resolve-time) does for a catalog directory
+  (`--data`). That rule must be named `--catalog`. For an OCI catalog loaded
+  with the SDK's `OCISource`, the gate selects an `oci` rule by repository
+  instead.
+- **Without it**, it considers the `dir` and `oci` rules named `--catalog` that
+  have an `evidence` block; a rule without one is not a candidate. If their
+  blocks are equal, it uses the first such `dir` rule, or else the first such
+  `oci` rule. If they differ, it refuses with `INVALID_REQUEST` and names the
+  rules. Blocks are compared after the policy's defaults are applied; signer
+  order and the spelling of a `publicKey` path count.
+
+`--catalog-digest` selects only `dir` rules. When the differing rules are all
+`oci` rules, either give them the same `evidence` block, or pin the catalog's
+content digest in a `dir` rule with an `evidence` block and pass the flag.
 
 A policy can hold one `dir` rule per catalog version, so pass the digest of the
 version the evidence is for. It is the `content digest` that

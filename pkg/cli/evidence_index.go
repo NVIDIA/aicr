@@ -79,7 +79,7 @@ and the catalog name. "aicr recipe --require-catalog-evidence" reads the index.
 			&cli.StringFlag{
 				Name: flagIndexCatalogDigest,
 				Usage: "Content digest (sha256:...) of the catalog directory; " +
-					"selects the dir rule whose match.digest equals it, as the gate does.",
+					"selects the dir rule whose match.digest equals it, as the gate does for --data.",
 				Category: catEvidence,
 			},
 			&cli.StringFlag{
