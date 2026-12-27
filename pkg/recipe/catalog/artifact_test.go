@@ -66,8 +66,10 @@ const (
 	couldNotBeChecked = "could not be checked"
 
 	builtInRefused = "bundles[0] under built-in nvidia: "
-	keyRefused     = builtInRefused + "not signed by an identity matching " + catalog.BuiltInNVIDIAIdentity
-	noPolicyHint   = "To fix: for an AICR catalog, use one published from an AICR release tag; " +
+	builtInNeeds   = "the built-in nvidia rule admits only a keyless signature by an identity matching " +
+		catalog.BuiltInNVIDIAIdentity + ", issuer " + githubIssuer + " and source repository " + nvidiaSourceRepo
+	keyRefused   = builtInRefused + "signed with a key, and " + builtInNeeds
+	noPolicyHint = "To fix: for an AICR catalog, use one published from an AICR release tag; " +
 		"for a catalog published by someone else, pass a trust policy (verify-catalog --policy, aicr.WithTrustPolicy) with " +
 		`an oci catalog rule whose match.repository is a "/"-terminated prefix of ` + partnerRepository +
 		", such as ghcr.io/partner/catalogs/"
@@ -690,6 +692,21 @@ func TestVerifyArtifactInventory(t *testing.T) {
 	}
 }
 
+func TestVerifyArtifactBuiltInRequirements(t *testing.T) {
+	s := newSigners(t)
+	const otherRepo = "https://github.com/other/catalog"
+	staged := newStaged(t, "nvidia", s.keyless.Sign(t, catalogStatement(t), nvidiaIdentity, githubIssuer, otherRepo))
+	opts := options(s, "ghcr.io/nvidia/aicr/catalog")
+	opts.Enforce = true
+
+	_, _, err := verify(t, staged, opts)
+	wantRefused(t, staged, err, errors.ErrCodeUnauthorized, builtInRefused+"signed by "+nvidiaIdentity+
+		" (issuer "+githubIssuer+", source repository "+otherRepo+"), and "+builtInNeeds)
+	if strings.Contains(err.Error(), "does not match") {
+		t.Errorf("error = %v, want the failed requirement shown, not an identity mismatch", err)
+	}
+}
+
 func TestVerifyArtifactInventoryCase(t *testing.T) {
 	s := newSigners(t)
 	tests := []struct {
@@ -702,11 +719,12 @@ func TestVerifyArtifactInventoryCase(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.caseFolds {
-				catalog.SetLstat(t, func(path string) (fs.FileInfo, error) {
-					return os.Lstat(strings.Replace(path, "artifacts/inventory.yaml", "Artifacts/Inventory.yaml", 1))
-				})
-			}
+			catalog.SetLstat(t, func(path string) (fs.FileInfo, error) {
+				if !tt.caseFolds {
+					return nil, fs.ErrNotExist
+				}
+				return os.Lstat(strings.Replace(path, "artifacts/inventory.yaml", "Artifacts/Inventory.yaml", 1))
+			})
 			staged := newStaged(t, "nvidia", s.nvidia(t, catalogStatement(t)))
 			staged.tree["Artifacts/Inventory.yaml"] = []byte("must not be interpreted\n")
 			opts := options(s, "ghcr.io/nvidia/aicr/catalog")
@@ -810,7 +828,8 @@ func TestVerifyArtifactIdentityOverride(t *testing.T) {
 		{
 			name: "default pattern refuses a main-signed catalog", wantCode: errors.ErrCodeUnauthorized,
 			want: []string{
-				builtInRefused + "signed by " + nvidiaMainSigned + ", which does not match " + catalog.BuiltInNVIDIAIdentity,
+				builtInRefused + "signed by " + nvidiaMainSigned + " (issuer " + githubIssuer + ", source repository " +
+					nvidiaSourceRepo + "), and " + builtInNeeds,
 				"To fix: for an AICR catalog, use one published from an AICR release tag; for a catalog published by someone else",
 			},
 		},

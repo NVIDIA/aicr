@@ -83,8 +83,9 @@ type Match struct {
 // Callers classify it.
 type Refusal struct {
 	Msg, Hint string
-	// Signer is the certificate identity that matched no signer rule, set
-	// only for that refusal of a keyless bundle.
+	// Signer describes the certificate that matched no signer rule: its
+	// identity, issuer and source repository. It is set only for that refusal
+	// of a keyless bundle.
 	Signer string
 }
 
@@ -287,11 +288,11 @@ func matchKeylessSigner(s Signers, cert certificate.Summary) (string, trustpolic
 			return fmt.Sprintf("signers[%d] %s", j, signer.Describe()), signer.Class, nil
 		}
 	}
+	signer := cert.SubjectAlternativeName + " (issuer " + cert.Issuer +
+		", source repository " + cmp.Or(cert.SourceRepositoryURI, "none") + ")"
 	return "", "", &Refusal{
-		Signer: cert.SubjectAlternativeName,
-		Msg: "signer " + cert.SubjectAlternativeName + " (issuer " + cert.Issuer +
-			", source repository " + cmp.Or(cert.SourceRepositoryURI, "none") + ") matches no signer rule of catalog rule " +
-			s.Rule + " in evidence trust policy " + s.Policy,
+		Signer: signer,
+		Msg:    "signer " + signer + " matches no signer rule of catalog rule " + s.Rule + " in evidence trust policy " + s.Policy,
 		Hint: "add a signer rule to " + s.Field + " of catalog rule " + s.Rule +
 			" that admits this identity, issuer and source repository, or check that the " + s.Subject +
 			" came from the expected signer",

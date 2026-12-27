@@ -411,13 +411,16 @@ func (c *signatureCheck) record(attempt string, cand *candidate, err, rootErr er
 	c.unchecked = cmp.Or(c.unchecked, errors.PropagateOrWrap(err, errors.ErrCodeInternal, attempt))
 }
 
-// builtInRefusal says why the built-in rule refused a bundle: the identity it
-// requires and, for a keyless bundle, the identity that signed it.
+// builtInRefusal says why the built-in rule refused a bundle: what signed it,
+// when the bundle is keyless, and every requirement of the rule, so that the
+// one that failed is visible without naming a field to edit.
 func builtInRefusal(identity, signer string) string {
+	required := "the built-in nvidia rule admits only a keyless signature by an identity matching " + identity +
+		", issuer " + trustpolicy.FirstPartyIssuer + " and source repository " + trustpolicy.FirstPartySourceRepository
 	if signer == "" {
-		return "not signed by an identity matching " + identity
+		return "signed with a key, and " + required
 	}
-	return "signed by " + signer + ", which does not match " + identity
+	return "signed by " + signer + ", and " + required
 }
 
 // trustRoot loads the trust root once, on first use, so a root that does not
