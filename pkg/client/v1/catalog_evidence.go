@@ -15,6 +15,7 @@
 package aicr
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	stderrors "errors"
@@ -66,8 +67,8 @@ type CatalogEvidenceOptions struct {
 
 	// Policy is the path of the EvidenceTrustPolicy file that admits the
 	// catalog and names who may sign its evidence. Required. For an
-	// OCISource it is the file the Client was built with through
-	// WithTrustPolicy.
+	// OCISource it must hold the policy the Client was built with through
+	// WithTrustPolicy: the same document and keys, at any path.
 	Policy string
 
 	// TrustRoot is the path of a private Sigstore trusted_root.json, added to
@@ -114,13 +115,19 @@ type CatalogEvidenceAddOptions struct {
 //     standalone content digest, the one a recipe resolved with
 //     ExternalFilesystemSource records, must be the match.digest of a dir
 //     rule, and the directory's metadata.name must be that rule's match.name.
-//     The directory is captured again for this check. Layered and standalone
-//     use of one directory are admitted by the same rule. A directory the
-//     capture refuses, such as one on a case-insensitive filesystem, is an
-//     error, never an admission.
+//     The digest is of the files the Client captured when it was built, which
+//     it resolves and bundles from: the directory is captured again, alone,
+//     and must hold exactly those files, with the same bytes and execute bits.
+//     A directory changed since is ErrCodeConflict, and one the Client did not
+//     capture is ErrCodeInvalidRequest. Layered and standalone use of one
+//     directory are admitted by the same rule. A directory the capture
+//     refuses, such as one on a case-insensitive filesystem, is an error,
+//     never an admission.
 //   - OCISource: the catalog must have been admitted when the Client was
-//     built, under WithTrustPolicy, by the oci rule that opts.Policy selects
-//     for its repository.
+//     built, under WithTrustPolicy, and opts.Policy must hold that same
+//     policy, compared by content (trustpolicy.Policy.ContentDigest), not by
+//     path; another policy is ErrCodeInvalidRequest. The oci rule it selects
+//     for the catalog's repository must be the rule that admitted it.
 //
 // The embedded catalog and a ComposedSource are ErrCodeInvalidRequest: the
 // embedded catalog's evidence is required with RequirePublishedEvidence, and
@@ -209,7 +216,9 @@ func (c *Client) RequireCatalogEvidence(ctx context.Context, result *RecipeResul
 // A refused bundle is ErrCodeUnauthorized, and a bundle that could not be
 // checked carries the code of what stopped it. An entry the index already
 // lists is ErrCodeConflict. The nvidia catalog is ErrCodeInvalidRequest: its
-// evidence is required with RequirePublishedEvidence. The file is written
+// evidence is required with RequirePublishedEvidence. So is an opts.Name that
+// differs from an existing index's metadata.name, since Name names only an
+// index this call creates. The file is written
 // once, atomically, after the entry is added; on any error it is left as it
 // was. Concurrent calls on one file are not serialized: each replaces the
 // whole file, so the last writer wins and an entry another call added in
@@ -434,20 +443,91 @@ func (c *Client) admittedCatalog(ctx context.Context, policy *trustpolicy.Policy
 	if c.source.kind == sourceKindOCI {
 		return c.admittedOCICatalog(policy)
 	}
-	v, rule, err := admitCatalogDir(ctx, c.source.path, policy)
+	return c.admittedDirCatalog(ctx, policy)
+}
+
+// admittedDirCatalog returns the --data directory as policy admits the files
+// this Client captured from it when it was built, which it resolves and
+// bundles from. The directory is captured again, alone, for its standalone
+// content digest, and must hold exactly those files.
+func (c *Client) admittedDirCatalog(ctx context.Context, policy *trustpolicy.Policy) (catalogevidence.Catalog, error) {
+	dir := c.source.path
+	now, err := recipecat.CaptureDir(ctx, dir)
 	if recipe.IsCatalogCaseInsensitive(err) {
 		return catalogevidence.Catalog{}, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"catalog directory %s cannot be admitted on a case-insensitive filesystem, where its content digest "+
-				"cannot be computed: move it to a case-sensitive filesystem", c.source.path), err)
+				"cannot be computed: move it to a case-sensitive filesystem", dir), err)
 	}
+	if err != nil {
+		return catalogevidence.Catalog{}, err
+	}
+	built, err := c.constructionCapture()
+	if err != nil {
+		return catalogevidence.Catalog{}, err
+	}
+	same, err := sameExternalFiles(ctx, built, now)
+	if err != nil {
+		return catalogevidence.Catalog{}, err
+	}
+	if !same {
+		return catalogevidence.Catalog{}, errors.New(errors.ErrCodeConflict, fmt.Sprintf(
+			"catalog directory %s changed since the client was built: the client resolves and bundles from the "+
+				"files it captured then, which the files on disk now cannot stand for. Build the client again, "+
+				"then resolve and check the recipe again", dir))
+	}
+	v, rule, err := admitCapturedDir(ctx, dir, now, policy)
 	if err != nil {
 		return catalogevidence.Catalog{}, err
 	}
 	return catalogevidence.Catalog{Name: v.CatalogName, Rule: rule}, nil
 }
 
+// constructionCapture returns the catalog a filesystem-source Client captured
+// when it was built.
+func (c *Client) constructionCapture() (*recipe.CatalogSnapshot, error) {
+	c.mu.RLock()
+	dp := c.dp
+	c.mu.RUnlock()
+	if dp == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized (or already closed)")
+	}
+	snapshot, ok := dp.(*recipe.CatalogSnapshot)
+	if !ok {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"catalog directory %s was not captured when the client was built, so no admission can stand for the "+
+				"files the client resolves from: build the client with WithRequiredCatalogCapture to see why",
+			c.source.path))
+	}
+	return snapshot, nil
+}
+
+// sameExternalFiles reports whether two captures hold the same external
+// files, with the same bytes and execute bits.
+func sameExternalFiles(ctx context.Context, a, b *recipe.CatalogSnapshot) (bool, error) {
+	names := a.ExternalFiles()
+	if !slices.Equal(names, b.ExternalFiles()) {
+		return false, nil
+	}
+	for _, name := range names {
+		x, err := a.ReadExternalFile(ctx, name)
+		if err != nil {
+			return false, err
+		}
+		y, err := b.ReadExternalFile(ctx, name)
+		if err != nil {
+			return false, err
+		}
+		if !bytes.Equal(x, y) || a.ExternalFileExecBits(name) != b.ExternalFileExecBits(name) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // admittedOCICatalog returns the OCI catalog this Client was built from, when
-// it was admitted then by the rule policy selects for its repository.
+// it was admitted then under the WithTrustPolicy policy, policy holds that
+// same policy, and the rule policy selects for its repository is the one that
+// admitted it.
 func (c *Client) admittedOCICatalog(policy *trustpolicy.Policy) (catalogevidence.Catalog, error) {
 	ref := c.source.registry + "@" + c.source.selector
 	record := c.CatalogArtifactVerification()
@@ -467,11 +547,18 @@ func (c *Client) admittedOCICatalog(policy *trustpolicy.Policy) (catalogevidence
 		return catalogevidence.Catalog{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"OCI catalog %s is the %s catalog, whose evidence an evidence index does not list", ref, record.CatalogName))
 	}
+	policyName := cmp.Or(policy.Metadata.Name, "(unnamed)")
+	// The catalog's signer was checked against the WithTrustPolicy policy, so
+	// only that policy's content can stand for the admission.
+	if policy.ContentDigest() != c.trustPolicyDigest {
+		return catalogevidence.Catalog{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"evidence trust policy %s is not the policy OCI catalog %s was admitted under when the client was built: "+
+				"its document or a key it names differs. Pass the same policy as WithTrustPolicy", policyName, ref))
+	}
 	repository, err := recipecat.CanonicalRepository(c.source.registry)
 	if err != nil {
 		return catalogevidence.Catalog{}, err
 	}
-	policyName := cmp.Or(policy.Metadata.Name, "(unnamed)")
 	rule, err := policy.CatalogRuleForRepository(repository)
 	if stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")) {
 		return catalogevidence.Catalog{}, errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(

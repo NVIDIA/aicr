@@ -70,6 +70,7 @@ func (c *Client) buildSource(ctx context.Context, deps clientDependencies) (reci
 			return nil, err
 		}
 		policy = loaded
+		c.trustPolicyDigest = loaded.ContentDigest()
 	}
 	dp, err := buildDataProvider(ctx, c.source, c.ociSource, policy, deps)
 	if err != nil {
@@ -143,22 +144,24 @@ func (c *Client) verifyCatalogRef(ctx context.Context, ref string, pin catalogPi
 // verifyCatalogDir admits the catalog directory dir only under the policy's
 // dir rule that pins its content digest and allows its metadata.name.
 func verifyCatalogDir(ctx context.Context, dir string, policy *trustpolicy.Policy) (*CatalogArtifactVerification, error) {
-	v, _, err := admitCatalogDir(ctx, dir, policy)
-	return v, err
-}
-
-// admitCatalogDir is verifyCatalogDir, and also returns the admitting rule, a
-// pointer into policy.Spec.Catalogs.
-func admitCatalogDir(ctx context.Context, dir string,
-	policy *trustpolicy.Policy) (*CatalogArtifactVerification, *trustpolicy.CatalogRule, error) {
-
 	// One capture serves both the digest the rule pins and the name it
 	// allows, so the two describe the same bytes. Read alone, a tree with no
 	// registry.yaml cannot take the embedded catalog's name.
 	snapshot, err := recipecat.CaptureDir(ctx, dir)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
+	v, _, err := admitCapturedDir(ctx, dir, snapshot, policy)
+	return v, err
+}
+
+// admitCapturedDir admits snapshot, the catalog directory dir captured alone,
+// only under the policy's dir rule that pins its content digest and allows its
+// metadata.name, and also returns that rule, a pointer into
+// policy.Spec.Catalogs.
+func admitCapturedDir(ctx context.Context, dir string, snapshot *recipe.CatalogSnapshot,
+	policy *trustpolicy.Policy) (*CatalogArtifactVerification, *trustpolicy.CatalogRule, error) {
+
 	identity, err := snapshot.CatalogIdentity()
 	if err != nil {
 		return nil, nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "identify the catalog at "+dir)

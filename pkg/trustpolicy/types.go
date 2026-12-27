@@ -74,6 +74,17 @@ type Policy struct {
 	APIVersion string   `json:"apiVersion" yaml:"apiVersion"`
 	Metadata   Metadata `json:"metadata" yaml:"metadata"`
 	Spec       Spec     `json:"spec" yaml:"spec"`
+
+	contentDigest string
+}
+
+// ContentDigest identifies what the policy admits: a sha256 digest of the
+// document Load or Read parsed and of every key.publicKey file it read, in
+// document order. Two policies with the same digest admit the same signers,
+// wherever their files are. It is empty for a Policy that Load or Read did not
+// return.
+func (p *Policy) ContentDigest() string {
+	return p.contentDigest
 }
 
 // Metadata names a Policy.
@@ -198,6 +209,8 @@ type KeyRule struct {
 	PublicKey string `json:"publicKey" yaml:"publicKey"`
 
 	pub crypto.PublicKey
+	// pem is the file pub was parsed from.
+	pem []byte
 }
 
 // Parsed returns the key read from PublicKey when the policy was loaded.

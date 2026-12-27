@@ -302,6 +302,10 @@ type Client struct {
 	// given.
 	trustPolicyPath *string
 
+	// trustPolicyDigest is the ContentDigest of the policy WithTrustPolicy
+	// loaded, empty when the option is not given.
+	trustPolicyDigest string
+
 	// catalogArtifact is an OCISource's provider, which keeps the record of
 	// its catalog check. Nil for any other source.
 	catalogArtifact catalogArtifactRecorder

@@ -165,13 +165,47 @@ func clientOn(t *testing.T, deps clientDependencies, source RecipeSourceOption) 
 	return client
 }
 
-// ociClient returns an OCISource Client whose source kept record.
-func ociClient(t *testing.T, deps clientDependencies, record *recipecat.ArtifactVerification) *Client {
+// ociClient returns an OCISource Client built with WithTrustPolicy(policy)
+// whose source kept record.
+func ociClient(t *testing.T, deps clientDependencies, policy string, record *recipecat.ArtifactVerification) *Client {
 	t.Helper()
 	deps.newOCIProvider = func(context.Context, *recipe.EmbeddedDataProvider, ocisource.Config) (recipe.DataProvider, error) {
 		return &recordingOCIProvider{Provider: providertest.NewMap(nil), record: record}, nil
 	}
-	return clientOn(t, deps, OCISource("oci://"+partnerCatalogs+"x", testDigest('c')))
+	client, err := newClientWithContextAndDependencies(t.Context(), deps,
+		WithRecipeSource(OCISource("oci://"+partnerCatalogs+"x", testDigest('c'))), WithTrustPolicy(policy))
+	if err != nil {
+		t.Fatalf("newClientWithContextAndDependencies() error = %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	return client
+}
+
+// uncapturedClient returns a Client over dir whose construction capture was
+// declined, so it serves the directory uncaptured.
+func uncapturedClient(t *testing.T, deps clientDependencies, dir string) *Client {
+	t.Helper()
+	saved := newCatalogSnapshot
+	t.Cleanup(func() { newCatalogSnapshot = saved })
+	newCatalogSnapshot = func(context.Context, *recipe.LayeredDataProvider) (*recipe.CatalogSnapshot, error) {
+		// The case-insensitive refusal is the one decline that loads the
+		// directory without a deprecation notice.
+		return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest, "declined", map[string]any{"caseInsensitive": true})
+	}
+	client := clientOn(t, deps, ExternalFilesystemSource(dir))
+	newCatalogSnapshot = saved
+	return client
+}
+
+// copyFile writes the bytes of src to a new file in another directory and
+// returns its path.
+func copyFile(t *testing.T, src string) string {
+	t.Helper()
+	dst := filepath.Join(t.TempDir(), filepath.Base(src))
+	if err := os.WriteFile(dst, readFile(t, src), 0o600); err != nil {
+		t.Fatalf("write %s: %v", dst, err)
+	}
+	return dst
 }
 
 // resolvedBy returns an eks recipe client resolved.
@@ -223,6 +257,8 @@ func TestRequireCatalogEvidenceAdmission(t *testing.T) {
 	wrongName := newEvidencePolicyRules(t).dir("other-team", pinned, true).write()
 	noDir := newEvidencePolicyRules(t).oci("partner-x", partnerCatalogs).write()
 	noOCI := newEvidencePolicyRules(t).dir(teamOverlay, pinned, true).write()
+	// The same rules as admit, trusting another key.
+	otherKeys := newEvidencePolicyRules(t).oci("partner-x", partnerCatalogs).dir(teamOverlay, pinned, true).write()
 	index := writeEvidenceIndex(t)
 	ociRule := "partner-x (oci " + partnerCatalogs + ")"
 
@@ -234,15 +270,18 @@ func TestRequireCatalogEvidenceAdmission(t *testing.T) {
 	standalone := clientOn(t, deps, ExternalFilesystemSource(dir))
 	embedded := clientOn(t, deps, EmbeddedSource())
 	composed := clientOn(t, deps, ComposedSource(ExternalFilesystemSource(dir)))
-	ociAdmitted := ociClient(t, deps, &recipecat.ArtifactVerification{
-		Admitted: true, CatalogName: "partner-x", Rule: ociRule, ContentDigest: testDigest('d')})
-	ociRefused := ociClient(t, deps, &recipecat.ArtifactVerification{
+	admitted := &recipecat.ArtifactVerification{
+		Admitted: true, CatalogName: "partner-x", Rule: ociRule, ContentDigest: testDigest('d')}
+	ociAdmitted := ociClient(t, deps, admit, admitted)
+	ociNoOCIRule := ociClient(t, deps, noOCI, admitted)
+	ociRefused := ociClient(t, deps, admit, &recipecat.ArtifactVerification{
 		Warnings: []string{"no catalog rule admits the signer"}})
-	ociOtherRule := ociClient(t, deps, &recipecat.ArtifactVerification{
+	ociOtherRule := ociClient(t, deps, admit, &recipecat.ArtifactVerification{
 		Admitted: true, CatalogName: "partner-x", Rule: "partner-x (oci ghcr.io/partner/)"})
-	ociNVIDIA := ociClient(t, deps, &recipecat.ArtifactVerification{
+	ociNVIDIA := ociClient(t, deps, admit, &recipecat.ArtifactVerification{
 		Admitted: true, CatalogName: "nvidia", Rule: "built-in nvidia"})
-	ociUnrecorded := ociClient(t, deps, nil)
+	ociUnrecorded := ociClient(t, deps, admit, nil)
+	uncaptured := uncapturedClient(t, deps, dir)
 
 	tests := []struct {
 		name            string
@@ -270,9 +309,14 @@ func TestRequireCatalogEvidenceAdmission(t *testing.T) {
 		{name: "an OCI catalog the client did not admit", client: ociRefused, result: ownedBy(ociRefused), policy: admit,
 			wantCode: errors.ErrCodeUnauthorized, wantMsg: []string{"was not admitted", "WithTrustPolicy",
 				"no catalog rule admits the signer"}},
-		{name: "an admitted OCI catalog", client: ociAdmitted, result: ownedBy(ociAdmitted), policy: admit,
-			wantName: "partner-x", wantRule: ociRule},
-		{name: "an admitted OCI catalog with no oci rule in the policy", client: ociAdmitted, result: ownedBy(ociAdmitted),
+		{name: "an admitted OCI catalog under its WithTrustPolicy file", client: ociAdmitted, result: ownedBy(ociAdmitted),
+			policy: admit, wantName: "partner-x", wantRule: ociRule},
+		{name: "an admitted OCI catalog under the same policy at another path", client: ociAdmitted,
+			result: ownedBy(ociAdmitted), policy: copyFile(t, admit), wantName: "partner-x", wantRule: ociRule},
+		{name: "an admitted OCI catalog under another policy with a same-named rule", client: ociAdmitted,
+			result: ownedBy(ociAdmitted), policy: otherKeys, wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg: []string{"not the policy", "same policy as WithTrustPolicy"}},
+		{name: "an admitted OCI catalog under a policy with no oci rule", client: ociNoOCIRule, result: ownedBy(ociNoOCIRule),
 			policy: noOCI, wantCode: errors.ErrCodeUnauthorized, wantMsg: []string{"match.repository", partnerCatalogs + "x"}},
 		{name: "an OCI catalog admitted under another rule", client: ociOtherRule, result: ownedBy(ociOtherRule),
 			policy: admit, wantCode: errors.ErrCodeUnauthorized, wantMsg: []string{"partner-x (oci ghcr.io/partner/)", ociRule}},
@@ -280,6 +324,8 @@ func TestRequireCatalogEvidenceAdmission(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: []string{"nvidia catalog"}},
 		{name: "an OCI catalog with no record of its check", client: ociUnrecorded, result: ownedBy(ociUnrecorded),
 			policy: admit, wantCode: errors.ErrCodeInternal, wantMsg: []string{"no record"}},
+		{name: "a --data directory the client did not capture", client: uncaptured, result: ownedBy(uncaptured),
+			policy: admit, wantCode: errors.ErrCodeInvalidRequest, wantMsg: []string{"was not captured", dir}},
 		{name: "a case-insensitive filesystem", client: layered, result: ownedBy(layered), policy: admit,
 			caseInsensitive: true, wantCode: errors.ErrCodeInvalidRequest, wantMsg: []string{"case-insensitive", dir}},
 	}
@@ -336,6 +382,72 @@ func TestRequireCatalogEvidenceAdmission(t *testing.T) {
 				t.Errorf("recipe YAML = %q, want the resolved recipe", call.recipeYAML)
 			}
 		})
+	}
+}
+
+// A --data directory edited after the client was built is refused, even under
+// a policy that pins the edited bytes: the client resolves and bundles from
+// what it captured at construction.
+func TestRequireCatalogEvidenceDirChangedSinceBuilt(t *testing.T) {
+	caseSensitiveCapture(t)
+	tests := []struct {
+		name string
+		edit func(t *testing.T, dir string)
+	}{
+		{name: "an edited file", edit: func(t *testing.T, dir string) {
+			path := filepath.Join(dir, "overlays", "eks.yaml")
+			if err := os.WriteFile(path, append(readFile(t, path), "# edited\n"...), 0o600); err != nil {
+				t.Fatalf("edit: %v", err)
+			}
+		}},
+		{name: "an added file", edit: func(t *testing.T, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, "components", "custom", "extra.yaml"), []byte("added: true\n"), 0o600); err != nil {
+				t.Fatalf("add: %v", err)
+			}
+		}},
+		{name: "a file made executable", edit: func(t *testing.T, dir string) {
+			if err := os.Chmod(filepath.Join(dir, "components", "custom", "values.yaml"), 0o700); err != nil {
+				t.Fatalf("chmod: %v", err)
+			}
+		}},
+	}
+	sources := []struct {
+		name   string
+		source func(string) RecipeSourceOption
+	}{
+		{name: "layered", source: FilesystemSource},
+		{name: "standalone", source: ExternalFilesystemSource},
+	}
+	for _, src := range sources {
+		for _, tt := range tests {
+			t.Run(src.name+"/"+tt.name, func(t *testing.T) {
+				dir := providertest.WriteDir(t, teamOverlayCatalog())
+				built, err := recipecat.ContentDigest(t.Context(), dir)
+				if err != nil {
+					t.Fatalf("ContentDigest() error = %v", err)
+				}
+				gate := &stubGate{result: &catalogevidence.Verification{Verdict: "demonstrated"}}
+				deps := defaultClientDependencies()
+				deps.requireCatalogEvidence = gate.require
+				client := clientOn(t, deps, src.source(dir))
+				result := ownedBy(client)
+				index := writeEvidenceIndex(t)
+
+				tt.edit(t, dir)
+				edited, err := recipecat.ContentDigest(t.Context(), dir)
+				if err != nil {
+					t.Fatalf("ContentDigest() error = %v", err)
+				}
+				for _, pin := range []string{edited, built} {
+					policy := newEvidencePolicyRules(t).dir(teamOverlay, pin, true).write()
+					got, err := client.RequireCatalogEvidence(t.Context(), result, CatalogEvidenceOptions{Index: index, Policy: policy})
+					errorstest.WantError(t, err, errors.ErrCodeConflict, "changed since the client was built")
+					if got != nil || len(gate.calls) > 0 {
+						t.Errorf("a directory changed since the client was built was admitted under the pin %s", pin)
+					}
+				}
+			})
+		}
 	}
 }
 

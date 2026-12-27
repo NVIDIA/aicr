@@ -17,6 +17,8 @@ package trustpolicy
 import (
 	"context"
 	"crypto"
+	"crypto/sha256"
+	"encoding/hex"
 	stderrors "errors"
 	"fmt"
 	"io"
@@ -120,7 +122,29 @@ func parse(ctx context.Context, name string, data []byte, baseDir string) (*Poli
 		return nil, err
 	}
 	p.applyDefaults()
+	p.contentDigest = contentDigest(data, &p)
 	return &p, nil
+}
+
+// contentDigest is the sha256 of data and of each key file p read, each part
+// prefixed with its length so that no other split of the same bytes collides.
+func contentDigest(data []byte, p *Policy) string {
+	h := sha256.New()
+	write := func(part []byte) {
+		_, _ = fmt.Fprintf(h, "%d:", len(part))
+		_, _ = h.Write(part)
+	}
+	write(data)
+	for _, rule := range p.Spec.Catalogs {
+		for _, block := range rule.signerBlocks() {
+			for _, signer := range block.signers {
+				if signer.Key != nil {
+					write(signer.Key.pem)
+				}
+			}
+		}
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
 // errNotOneDocument words strictdoc.ErrNotOneDocument for a policy.
@@ -189,6 +213,6 @@ func (k *KeyRule) read(ctx context.Context, field, path string) error {
 	if _, err = signature.LoadVerifier(pub, crypto.SHA256); err != nil {
 		return refuse(field, "%s cannot verify signatures: %v", path, err)
 	}
-	k.pub = pub
+	k.pub, k.pem = pub, data
 	return nil
 }
