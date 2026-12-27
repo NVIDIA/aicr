@@ -102,7 +102,8 @@ func TestReadIndex(t *testing.T) {
 			"spec.entries[0].recipe: is repeated", 0},
 		{"case-folded key", strings.Replace(jsonForm, `"recipe": "r",`, `"recipe": "r", "Recipe": "s",`, 1),
 			`spec.entries[0].Recipe: differs from "recipe" only in case`, 0},
-		{"two documents", valid + "---\n" + valid, "one document", 0},
+		{"two documents", valid + "---\n" + valid, "decode evidence index i: an index must be one document", 0},
+		{"JSON then a second value", jsonForm + "{}", "decode evidence index i: an index must be one document", 0},
 
 		{"empty name", name(""), "metadata.name", 0},
 		{"name uppercase", name("Example"), "metadata.name", 0},

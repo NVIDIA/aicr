@@ -98,6 +98,9 @@ func parse(ctx context.Context, name string, data []byte, baseDir string) (*Poli
 		Kind       string `json:"kind" yaml:"kind"`
 	}
 	if err = strictdoc.DecodeLenient(data, &head); err != nil {
+		if stderrors.Is(err, strictdoc.ErrNotOneDocument) {
+			err = errNotOneDocument
+		}
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode evidence trust policy "+name, err)
 	}
 	if !header.IsSupportedEvidenceTrustPolicy(head.Kind, head.APIVersion) {
@@ -119,6 +122,9 @@ func parse(ctx context.Context, name string, data []byte, baseDir string) (*Poli
 	p.applyDefaults()
 	return &p, nil
 }
+
+// errNotOneDocument words strictdoc.ErrNotOneDocument for a policy.
+var errNotOneDocument = stderrors.New("a policy must be one document")
 
 // readKeys parses the public key of every key signer.
 func (p *Policy) readKeys(ctx context.Context, name, baseDir string) error {

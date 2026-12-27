@@ -32,8 +32,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// errNotOneDocument refuses input that carries more than one document.
-var errNotOneDocument = stderrors.New("input must be one document")
+// ErrNotOneDocument refuses input that carries more than one document. A caller
+// that names the kind of document it reads substitutes its own wording.
+var ErrNotOneDocument = stderrors.New("input must be one document")
 
 // fieldError says which key of a JSON document is refused, and why.
 type fieldError struct {
@@ -69,7 +70,7 @@ func decode(data []byte, strict bool, v any) error {
 			return err
 		}
 		if err := dec.Decode(&json.RawMessage{}); !stderrors.Is(err, io.EOF) {
-			return errNotOneDocument
+			return ErrNotOneDocument
 		}
 		if strict {
 			return checkJSONKeys(data, reflect.TypeOf(v))
@@ -82,7 +83,7 @@ func decode(data []byte, strict bool, v any) error {
 		return err
 	}
 	if err := dec.Decode(&yaml.Node{}); !stderrors.Is(err, io.EOF) {
-		return errNotOneDocument
+		return ErrNotOneDocument
 	}
 	return nil
 }

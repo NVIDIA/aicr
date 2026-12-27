@@ -16,6 +16,7 @@ package catalogindex
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"os"
@@ -26,6 +27,9 @@ import (
 	"aicr.run/pkg/internal/boundedio"
 	"aicr.run/pkg/internal/strictdoc"
 )
+
+// errNotOneDocument words strictdoc.ErrNotOneDocument for an index.
+var errNotOneDocument = stderrors.New("an index must be one document")
 
 // Load reads the index file at path, as Read does. A file that cannot be opened
 // is ErrCodeInvalidRequest and wraps the cause, so a caller can test for
@@ -91,6 +95,9 @@ func parse(name string, data []byte) (*Index, error) {
 		Kind       string `json:"kind" yaml:"kind"`
 	}
 	if err := strictdoc.DecodeLenient(data, &head); err != nil {
+		if stderrors.Is(err, strictdoc.ErrNotOneDocument) {
+			err = errNotOneDocument
+		}
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode evidence index "+name, err)
 	}
 	if !header.IsSupportedEvidenceIndex(head.Kind, head.APIVersion) {

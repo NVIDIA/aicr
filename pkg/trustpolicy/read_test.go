@@ -424,6 +424,21 @@ func TestReadRejects(t *testing.T) {
 	}
 }
 
+// A caller of evidence verify --policy sees this text, so it is held exactly.
+func TestReadOneDocumentMessage(t *testing.T) {
+	valid := signerPolicy("{class: community, kms: '" + testKMS + "'}")
+	const want = "[INVALID_REQUEST] decode evidence trust policy p: a policy must be one document"
+	for name, input := range map[string]string{"YAML": valid + "---\n" + valid, "JSON": exampleJSON + "{}"} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Read(t.Context(), "p", strings.NewReader(input), "")
+			errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+			if err == nil || err.Error() != want {
+				t.Errorf("Read() error = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
 func TestLoad(t *testing.T) {
 	dir := t.TempDir()
 	writeKey(t, dir)
