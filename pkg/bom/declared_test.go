@@ -653,6 +653,18 @@ manifests:
 	if err != nil {
 		t.Fatalf("ParseDeclaredImages() error = %v", err)
 	}
+	twoRegistries := func(first, second string) *DeclaredImages {
+		t.Helper()
+		f, parseErr := ParseDeclaredImages("c", []byte("component: c\nmanifests:\n"+
+			"  - {operatorImage: "+first+", launched: [{image: \"a:1\", source: s}]}\n"+
+			"  - {operatorImage: "+second+", launched: [{image: \"b:1\", source: s}]}\n"))
+		if parseErr != nil {
+			t.Fatalf("ParseDeclaredImages() error = %v", parseErr)
+		}
+		return f
+	}
+	runningFirst := twoRegistries("a.example/c/op:v1", "b.example/c/op:v2")
+	runningSecond := twoRegistries("b.example/c/op:v2", "a.example/c/op:v1")
 	op := "example.com/c/op:v1@sha256:" + testDigest
 
 	tests := []struct {
@@ -702,6 +714,14 @@ manifests:
 				"at another registry"},
 		{"declared operator's path at another registry beside that operator", d,
 			[]string{"registry.internal/c/op:v1", op}, []string{op}, ""},
+		{"path at another registry beside the first of two declared registries running", runningFirst,
+			[]string{"a.example/c/op:v1", "mirror.example/c/op:v1"}, []string{"a.example/c/op:v1"}, ""},
+		{"path at another registry beside the second of two declared registries running", runningSecond,
+			[]string{"a.example/c/op:v1", "mirror.example/c/op:v1"}, []string{"a.example/c/op:v1"}, ""},
+		{"declared tag moved to another registry beside another declared tag", versions,
+			[]string{"registry.internal/c/op:v1", "example.com/c/op:v2"}, nil,
+			"its manifests deploy registry.internal/c/op:v1, the repository of operator image example.com/c/op:v1 " +
+				"at another registry"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

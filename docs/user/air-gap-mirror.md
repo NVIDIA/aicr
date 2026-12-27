@@ -100,12 +100,14 @@ instead. `mirror list` renders its manifests with the recipe's values and any
 `--set` override, lists the container images they run, and adds the
 `launched` images of each entry whose operator image is one of them. Manifests
 that no entry matches, or that do not render, fail the command. So does an
-override that moves every container of a declared operator to another
-registry under the same repository path. One that also changes the path is
-not detected while another declared operator still matches, and the launched
-images of the operator it moved are then left out of the list. A malformed
-`images.yaml`, or one with an `enabledBy` that has a value, which `mirror list`
-does not read yet, fails the command too. See
+override that points a declared operator image at another registry under the
+same repository path and tag, or that moves every container of its repository
+there. A move that also changes the path while another declared operator still
+matches, or the tag while another container runs from the operator's
+repository, is not detected, and the launched images of the operator it moved
+are then left out of the list. A malformed `images.yaml`, or one with an
+`enabledBy` that has a value, which `mirror list` does not read yet, fails the
+command too. See
 [Declared Images](../contributor/component.md#declared-images).
 
 **Enforcing signatures on the mirror:** to admit only images you have signed,

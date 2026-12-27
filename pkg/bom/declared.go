@@ -487,8 +487,8 @@ func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredC
 // images is empty, when no entry matches, or when images holds a reference no
 // entry names to the repository an entry's OperatorImage names, such as
 // another tag, digest, letter case or Docker Hub spelling, or to that
-// repository's path at another registry when images holds nothing from that
-// repository.
+// repository's path at another registry, unless that operator still runs or,
+// for another tag or digest, its repository does.
 func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, error) {
 	if len(d.Manifests) == 0 && len(d.Charts) > 0 {
 		return nil, d.invalid("charts entries do not apply to a component that deploys manifests and no chart. " +
@@ -499,11 +499,12 @@ func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, err
 	}
 	declared := map[string]bool{}
 	repositories := map[string]bool{}
-	paths := map[string]string{}
+	paths := map[string][]string{}
 	for _, m := range d.Manifests {
 		declared[m.OperatorImage] = true
 		repositories[imageRepository(m.OperatorImage)] = true
-		paths[repositoryPath(m.OperatorImage)] = m.OperatorImage
+		p := repositoryPath(m.OperatorImage)
+		paths[p] = append(paths[p], m.OperatorImage)
 	}
 	running := map[string]bool{}
 	for _, image := range images {
@@ -514,7 +515,10 @@ func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, err
 			return nil, d.invalid(fmt.Sprintf("no entry for operator image %s, which its manifests deploy. %s",
 				image, declaredManifestRereadHint))
 		}
-		if op, ok := paths[repositoryPath(image)]; ok && !repositories[imageRepository(image)] && !running[imageRepository(op)] {
+		if repositories[imageRepository(image)] {
+			continue
+		}
+		if op, moved := movedOperator(image, paths[repositoryPath(image)], images, running); moved {
 			return nil, d.invalid(fmt.Sprintf("its manifests deploy %s, the repository of operator image %s at "+
 				"another registry, so no manifests entry names the images it launches", image, op))
 		}
@@ -618,12 +622,6 @@ func (d *DeclaredImages) TemplatedManifestImage() (image, operatorImage string, 
 // A reference that does not parse, such as one with a malformed digest or an
 // extra colon, is split by ParseImageRef and its repository cut at the first
 // colon, since a repository path holds none, before it is normalized.
-// repositoryPath returns the repository of ref without its registry host.
-func repositoryPath(ref string) string {
-	_, p, _ := strings.Cut(imageRepository(ref), "/")
-	return p
-}
-
 func imageRepository(ref string) string {
 	ref = strings.ToLower(ref)
 	if n, err := ParseNormalizedImageRef(ref); err == nil {
@@ -636,4 +634,33 @@ func imageRepository(ref string) string {
 		return n.Name
 	}
 	return name
+}
+
+// repositoryPath returns the repository of ref without its registry host.
+func repositoryPath(ref string) string {
+	_, p, _ := strings.Cut(imageRepository(ref), "/")
+	return p
+}
+
+// pathReference returns ref without its registry host, as its repository path
+// with the tag and digest ref names.
+func pathReference(ref string) string {
+	r := ParseImageRef(ref)
+	return repositoryPath(ref) + ":" + r.Tag + "@" + r.Digest
+}
+
+// movedOperator returns the operator image in ops, the declared operators with
+// the repository path of image at another registry, that image replaces. That
+// is one with the tag and digest of image that images does not hold, or, when
+// no container runs from the repository of any of ops, the first of them.
+func movedOperator(image string, ops, images []string, running map[string]bool) (string, bool) {
+	for _, op := range ops {
+		if pathReference(op) == pathReference(image) && !slices.Contains(images, op) {
+			return op, true
+		}
+	}
+	if len(ops) > 0 && !slices.ContainsFunc(ops, func(op string) bool { return running[imageRepository(op)] }) {
+		return ops[0], true
+	}
+	return "", false
 }
