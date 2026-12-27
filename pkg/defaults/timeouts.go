@@ -198,7 +198,9 @@ const (
 
 	// VerifyOperationTimeout is the facade-level upper bound for a single
 	// Client.VerifyBundle, Client.VerifyEvidence, Client.VerifyCatalog, or
-	// Client.RecipeDigest call.
+	// Client.RecipeDigest call, and for Client.VerifyCatalogArtifact with a
+	// Dir. VerifyCatalogArtifact with a Ref is capped by
+	// OCIRecipeConstructionTimeout instead.
 	//
 	// It is an UNCONDITIONAL ceiling, not a fallback for deadline-less
 	// callers: those methods always wrap the caller's context, and
@@ -2101,10 +2103,12 @@ const (
 // network, memory, and filesystem use by an untrusted registry artifact.
 const (
 	// OCIRecipeConstructionTimeout bounds complete OCI recipe-source
-	// construction: staging, digest authorization, materialization, layered
-	// provider creation, and catalog validation. Eight minutes reserves more
-	// than three minutes for local materialization and validation after the
-	// maximum-jitter registry retry budget is exhausted.
+	// construction: staging, digest authorization, the signature check,
+	// materialization, layered provider creation, and catalog validation.
+	// Eight minutes reserves more than three minutes for the signature check,
+	// materialization and validation after the maximum-jitter registry retry
+	// budget is exhausted. It also caps Client.VerifyCatalogArtifact with a
+	// Ref, which runs the same staging, check and extraction.
 	OCIRecipeConstructionTimeout = 8 * time.Minute
 
 	// OCIRecipePullTimeout bounds each OCI recipe-source phase independently,
@@ -2142,6 +2146,12 @@ const (
 
 	// MaxOCIRecipeFiles caps all materialized filesystem nodes.
 	MaxOCIRecipeFiles = 4096
+
+	// MaxOCIRecipeReferrers caps the referrers of one type an artifact lists.
+	MaxOCIRecipeReferrers = 32
+
+	// MaxOCIRecipeReferrerBytes caps all referrer manifests and layers read.
+	MaxOCIRecipeReferrerBytes int64 = 16 * 1024 * 1024
 )
 
 // Image digest lookup bounds.

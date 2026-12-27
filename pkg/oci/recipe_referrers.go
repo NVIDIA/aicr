@@ -49,6 +49,9 @@ func (a *StagedRecipeArtifact) Annotations() map[string]string {
 // writes it. Anything else is an ErrCodeInvalidRequest error rather than
 // skipped, so a malformed signature can never pass for an absent one. Every
 // manifest and layer is read within maxBytes and checked against its digest.
+// More than defaults.MaxOCIRecipeReferrers referrers, or more than
+// defaults.MaxOCIRecipeReferrerBytes of their manifests and layers together,
+// is ErrCodeInvalidRequest, refused before the content past the cap is read.
 func (a *StagedRecipeArtifact) ReferrerLayers(ctx context.Context, artifactType string, maxBytes int64) ([][]byte, error) {
 	if a == nil {
 		return nil, apperrors.New(apperrors.ErrCodeInvalidRequest, "staged OCI recipe artifact is required")
@@ -61,11 +64,22 @@ func (a *StagedRecipeArtifact) ReferrerLayers(ctx context.Context, artifactType 
 	ctx, cancel := context.WithTimeout(ctx, defaults.OCIRecipePullTimeout)
 	defer cancel()
 
-	var referrers []ociv1.Descriptor
+	var (
+		referrers []ociv1.Descriptor
+		overCount error
+	)
 	err := a.remote.Referrers(ctx, a.descriptor, artifactType, func(page []ociv1.Descriptor) error {
+		if len(page) > a.referrerLimits.maxCount-len(referrers) {
+			overCount = apperrors.New(apperrors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"%s has more than %d referrers of type %s", a.reference, a.referrerLimits.maxCount, artifactType))
+			return overCount
+		}
 		referrers = append(referrers, page...)
 		return nil
 	})
+	if overCount != nil {
+		return nil, overCount
+	}
 	if err != nil {
 		return nil, apperrors.WrapCtxErr(err, apperrors.ErrCodeUnavailable,
 			"list referrers of "+a.reference)
@@ -75,9 +89,13 @@ func (a *StagedRecipeArtifact) ReferrerLayers(ctx context.Context, artifactType 
 	})
 
 	out := make([][]byte, 0, len(referrers))
+	var read int64
 	for _, ref := range referrers {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, apperrors.WrapCtxErr(ctxErr, apperrors.ErrCodeTimeout, "read referrers of "+a.reference)
+		}
+		if chargeErr := a.chargeReferrerRead(&read, ref); chargeErr != nil {
+			return nil, chargeErr
 		}
 		data, readErr := a.readVerified(ctx, ref, maxBytes, "referrer manifest")
 		if readErr != nil {
@@ -92,6 +110,9 @@ func (a *StagedRecipeArtifact) ReferrerLayers(ctx context.Context, artifactType 
 			return nil, apperrors.New(apperrors.ErrCodeInvalidRequest,
 				fmt.Sprintf("referrer %s of %s %s", ref.Digest, a.reference, problem))
 		}
+		if chargeErr := a.chargeReferrerRead(&read, manifest.Layers[0]); chargeErr != nil {
+			return nil, chargeErr
+		}
 		layer, readErr := a.readVerified(ctx, manifest.Layers[0], maxBytes, "referrer layer")
 		if readErr != nil {
 			return nil, readErr
@@ -99,6 +120,18 @@ func (a *StagedRecipeArtifact) ReferrerLayers(ctx context.Context, artifactType 
 		out = append(out, layer)
 	}
 	return out, nil
+}
+
+// chargeReferrerRead adds desc's declared size to read, the referrer bytes
+// read so far, or refuses it when that would pass the cap. readVerified then
+// holds the content to the declared size.
+func (a *StagedRecipeArtifact) chargeReferrerRead(read *int64, desc ociv1.Descriptor) error {
+	if desc.Size > a.referrerLimits.maxBytes-*read {
+		return apperrors.New(apperrors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"referrers of %s are over the %d-byte total cap", a.reference, a.referrerLimits.maxBytes))
+	}
+	*read += desc.Size
+	return nil
 }
 
 // referrerProblem says how manifest differs from the referrer PushReferrer

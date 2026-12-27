@@ -447,6 +447,27 @@ func WithOCISourceTempDir(parent string) Option {
 	return func(c *Client) { c.ociSource.tempDir = &parent }
 }
 
+// WithTrustPolicy verifies an OCISource catalog against the
+// EvidenceTrustPolicy at path before the catalog is extracted. The catalog is
+// admitted only when a Sigstore bundle attached to it as an OCI referrer
+// verifies against the built-in nvidia rule or the policy's oci catalog rule
+// for its repository, and the catalog declares the metadata.name that rule
+// allows. Otherwise construction fails, with ErrCodeUnauthorized when no rule
+// admits the catalog, or with the failure's own code when its signatures could
+// not be checked. CatalogArtifactVerification returns the record of the check.
+//
+// Without this option an OCISource catalog is checked the same way, but loads
+// even when the check does not admit it, and each problem is logged as a
+// warning. v2.0.0 refuses a catalog the check does not admit.
+//
+// Construction loads and validates the policy before it builds the source. A
+// policy that cannot be loaded fails construction with the loader's error
+// code, and an empty path is ErrCodeInvalidRequest. For a source other than
+// OCISource the policy is loaded and validated, then ignored.
+func WithTrustPolicy(path string) Option {
+	return func(c *Client) { c.trustPolicyPath = &path }
+}
+
 // WithVersion sets the version string stamped into resolved recipe
 // metadata (RecipeResult.Metadata.Version). Threaded through to the
 // underlying recipe.Builder via recipe.WithVersion. Typically the
@@ -506,6 +527,9 @@ func ParseAllowListsFromEnv() (*AllowLists, error) {
 // selector is required and must be a sha256:<64-hex-character> manifest
 // digest supplied by trusted configuration. Tags and implicit "latest" are
 // rejected so mutable registry state cannot change the selected catalog.
+//
+// The signatures attached to the catalog are checked before it is extracted;
+// see WithTrustPolicy.
 func OCISource(repository, selector string) RecipeSourceOption {
 	return RecipeSourceOption{
 		internal: recipeSource{

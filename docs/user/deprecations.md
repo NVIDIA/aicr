@@ -668,6 +668,41 @@ judges what the evidence demonstrates, not how its run exited.
 today's rule, including after v2.0.0, pass `--strict-results=false`, which also
 silences the warning.
 
+### `OCISource` loading a catalog no trust rule admits
+
+**Surface:** Go SDK (`pkg/client/v1`) ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+A `Client` built with `OCISource` now checks who signed the catalog before it
+extracts it. Without `WithTrustPolicy`, the only rule is the built-in `nvidia`
+rule, which admits only catalogs AICR's release workflow signed. A catalog it
+does not admit still loads, as it has since `OCISource` shipped: one with no
+catalog signature, one signed by anyone else, or one whose signatures could not
+be checked, for example because the registry's referrers could not be read.
+
+Through v1.x, construction logs a warning once through `slog`, and
+`Client.CatalogArtifactVerification()` returns the record with `Admitted` set
+to `false` and the warnings. The two main warnings are, with `<ref>` the
+repository and digest passed to `OCISource`:
+
+```text
+catalog <ref> is not signed by AICR's release workflow; v2.0.0 refuses it. Pass aicr.WithTrustPolicy with a catalog rule that admits its signer.
+catalog <ref> could not be checked: <cause>; v2.0.0 refuses an unverified catalog. Pass aicr.WithTrustPolicy with a catalog rule that admits its signer.
+```
+
+Other warnings can appear with them or in their place, such as one for a
+catalog AICR's release workflow signed whose `metadata.name` is not `nvidia`.
+
+From v2.0.0, `NewClient` and `NewClientContext` refuse a catalog the check
+does not admit. A `Client` built with `WithTrustPolicy` already does, and is
+unaffected. No identifier is deprecated, so `staticcheck` reports nothing.
+
+**What to do.** Pass `aicr.WithTrustPolicy` with an `oci` catalog rule that
+admits the catalog's publisher, or use the official catalog, signed by AICR's
+release workflow. See
+[Catalog rules](artifact-verification.md#catalog-rules) and
+[Who published an OCI catalog](../integrator/go-library.md#who-published-an-oci-catalog).
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values

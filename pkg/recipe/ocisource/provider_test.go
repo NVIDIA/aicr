@@ -15,9 +15,13 @@
 package ocisource
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	stderrors "errors"
+	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -27,21 +31,55 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opencontainers/go-digest"
+	ociv1 "github.com/opencontainers/image-spec/specs-go/v1"
+
+	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/defaults"
 	apperrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/catalog"
 	"aicr.run/pkg/recipe/providertest"
+	"aicr.run/pkg/trustpolicy"
+	"aicr.run/pkg/trustpolicy/sigverify/sigverifytest"
 )
+
+const testRepository = "registry.example/aicr/recipes"
+
+// testManifestDigest is the manifest digest of every fake artifact.
+var testManifestDigest = digest.FromString("catalog manifest")
+
+// testConfig selects the fake artifact by digest, as the client does.
+func testConfig() Config {
+	return Config{
+		PullOptions: oci.RecipePullOptions{Repository: testRepository, Selector: testManifestDigest.String()},
+		Reference:   testRepository + "@" + testManifestDigest.String(),
+	}
+}
 
 type fakeStagedArtifact struct {
 	mu sync.Mutex
 
-	authorize   func(context.Context) error
-	materialize func(context.Context) (string, error)
-	close       func() error
-	closeCalls  int
+	authorize        func(context.Context) error
+	referrers        func(context.Context) ([][]byte, error)
+	materialize      func(context.Context) (string, error)
+	close            func() error
+	closeCalls       int
+	materializeCalls int
+}
+
+func (a *fakeStagedArtifact) Descriptor() ociv1.Descriptor {
+	return ociv1.Descriptor{MediaType: ociv1.MediaTypeImageManifest, Digest: testManifestDigest, Size: 512}
+}
+
+func (a *fakeStagedArtifact) ReferrerLayers(ctx context.Context, _ string, _ int64) ([][]byte, error) {
+	if a.referrers != nil {
+		return a.referrers(ctx)
+	}
+	return nil, nil
 }
 
 func (a *fakeStagedArtifact) AuthorizeDigestMaterialization(ctx context.Context) error {
@@ -52,10 +90,19 @@ func (a *fakeStagedArtifact) AuthorizeDigestMaterialization(ctx context.Context)
 }
 
 func (a *fakeStagedArtifact) Materialize(ctx context.Context) (string, error) {
+	a.mu.Lock()
+	a.materializeCalls++
+	a.mu.Unlock()
 	if a.materialize != nil {
 		return a.materialize(ctx)
 	}
 	return "materialized", nil
+}
+
+func (a *fakeStagedArtifact) MaterializeCalls() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.materializeCalls
 }
 
 func (a *fakeStagedArtifact) Close() error {
@@ -207,7 +254,7 @@ func TestNewRejectsInvalidInputsAndDependencies(t *testing.T) {
 				tt.mutate(&deps)
 			}
 			provider, err := newWithDependencies(
-				tt.ctx, tt.embedded, Config{}, deps)
+				tt.ctx, tt.embedded, testConfig(), deps)
 			if provider != nil {
 				t.Fatal("provider returned for invalid construction")
 			}
@@ -217,7 +264,7 @@ func TestNewRejectsInvalidInputsAndDependencies(t *testing.T) {
 
 	// Exercise the public boundary without performing registry I/O.
 	//nolint:staticcheck // A nil context is the invalid public input under test.
-	if provider, err := New(nil, embedded, Config{}); provider != nil || err == nil {
+	if provider, err := New(nil, embedded, testConfig()); provider != nil || err == nil {
 		t.Fatalf("New(nil, ...) = (%v, %v), want nil,error", provider, err)
 	}
 }
@@ -253,6 +300,10 @@ func TestNewUsesOneContextAndExactPhaseOrder(t *testing.T) {
 			recordContext("authorize", ctx)
 			return nil
 		},
+		referrers: func(ctx context.Context) ([][]byte, error) {
+			recordContext("referrers", ctx)
+			return nil, nil
+		},
 		materialize: func(ctx context.Context) (string, error) {
 			recordContext("materialize", ctx)
 			return "/owned/materialized", nil
@@ -260,7 +311,7 @@ func TestNewUsesOneContextAndExactPhaseOrder(t *testing.T) {
 	}
 	delegate := &fakeDataProvider{}
 	pull := oci.RecipePullOptions{
-		Repository: "registry.example/aicr/recipes",
+		Repository: testRepository,
 		Selector:   "v1.0.0",
 		TempDir:    "/owned/parent",
 	}
@@ -305,12 +356,14 @@ func TestNewUsesOneContextAndExactPhaseOrder(t *testing.T) {
 	defer cancel()
 	provider, err := newWithDependencies(callerCtx, testEmbeddedProvider(), Config{
 		PullOptions: pull,
+		Reference:   testRepository + ":v1.0.0",
 	}, deps)
 	if err != nil {
 		t.Fatalf("newWithDependencies() error = %v", err)
 	}
 	t.Cleanup(func() { _ = provider.Close() })
-	if want := []string{"stage", "authorize", "materialize", "layered", "validate"}; !reflect.DeepEqual(calls, want) {
+	want := []string{"stage", "authorize", "referrers", "materialize", "layered", "validate"}
+	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("calls = %v, want %v", calls, want)
 	}
 	remaining := time.Until(firstDeadline)
@@ -333,7 +386,7 @@ func TestNewHonorsTighterCallerDeadline(t *testing.T) {
 	callerCtx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	wantDeadline, _ := callerCtx.Deadline()
-	provider, err := newWithDependencies(callerCtx, testEmbeddedProvider(), Config{}, deps)
+	provider, err := newWithDependencies(callerCtx, testEmbeddedProvider(), testConfig(), deps)
 	if err != nil {
 		t.Fatalf("newWithDependencies() error = %v", err)
 	}
@@ -353,7 +406,7 @@ func TestNewChecksExpiredContextBetweenPhases(t *testing.T) {
 		return artifact, nil
 	}
 
-	provider, err := newWithDependencies(ctx, testEmbeddedProvider(), Config{}, deps)
+	provider, err := newWithDependencies(ctx, testEmbeddedProvider(), testConfig(), deps)
 	if provider != nil {
 		t.Fatal("provider returned after operation cancellation")
 	}
@@ -375,7 +428,7 @@ func TestNewValidationFailureUsesContextErrorWhenCanceled(t *testing.T) {
 		return validationErr
 	}
 
-	provider, err := newWithDependencies(ctx, testEmbeddedProvider(), Config{}, deps)
+	provider, err := newWithDependencies(ctx, testEmbeddedProvider(), testConfig(), deps)
 	if provider != nil {
 		t.Fatal("provider returned after catalog validation cancellation")
 	}
@@ -409,7 +462,7 @@ func TestNewValidationFailurePreservesErrorWhileContextActive(t *testing.T) {
 		return validationErr
 	}
 
-	provider, err := newWithDependencies(t.Context(), testEmbeddedProvider(), Config{}, deps)
+	provider, err := newWithDependencies(t.Context(), testEmbeddedProvider(), testConfig(), deps)
 	if provider != nil {
 		t.Fatal("provider returned after catalog validation failure")
 	}
@@ -542,7 +595,7 @@ func TestNewFailureCleanupAndCodes(t *testing.T) {
 			artifact := &fakeStagedArtifact{close: func() error { return cleanup }}
 			deps := successfulDependencies(artifact, delegate)
 			tt.configure(&deps, artifact)
-			provider, err := newWithDependencies(t.Context(), testEmbeddedProvider(), Config{}, deps)
+			provider, err := newWithDependencies(t.Context(), testEmbeddedProvider(), testConfig(), deps)
 			if provider != nil {
 				t.Fatal("provider returned for failed construction")
 			}
@@ -582,7 +635,7 @@ func TestNewValidationFailureEvictsWrapperCaches(t *testing.T) {
 		return primary
 	}
 
-	provider, err := newWithDependencies(t.Context(), embedded, Config{}, deps)
+	provider, err := newWithDependencies(t.Context(), embedded, testConfig(), deps)
 	if provider != nil {
 		t.Fatal("provider returned for failed validation")
 	}
@@ -603,7 +656,7 @@ func TestNewValidationFailureEvictsWrapperCaches(t *testing.T) {
 	deps.stage = func(context.Context, oci.RecipePullOptions) (stagedRecipeArtifact, error) {
 		return artifact, nil
 	}
-	_, _ = newWithDependencies(t.Context(), embedded, Config{}, deps)
+	_, _ = newWithDependencies(t.Context(), embedded, testConfig(), deps)
 	if recipe.CachedStoreContainsForTesting(captured) ||
 		recipe.CachedRegistryContainsForTesting(captured) ||
 		recipe.CachedCriteriaRegistryContainsForTesting(captured) {
@@ -658,7 +711,7 @@ components:
 	deps.stage = func(context.Context, oci.RecipePullOptions) (stagedRecipeArtifact, error) {
 		return artifact, nil
 	}
-	provider, err := newWithDependencies(t.Context(), embedded, Config{}, deps)
+	provider, err := newWithDependencies(t.Context(), embedded, testConfig(), deps)
 	if err != nil {
 		t.Fatalf("newWithDependencies() error = %v", err)
 	}
@@ -731,7 +784,7 @@ func TestNewRejectsMaterializationWithoutRegistryAndPreservesParent(t *testing.T
 		return artifact, nil
 	}
 
-	provider, err := newWithDependencies(t.Context(), testEmbeddedProvider(), Config{}, deps)
+	provider, err := newWithDependencies(t.Context(), testEmbeddedProvider(), testConfig(), deps)
 	if provider != nil {
 		t.Fatal("provider returned for materialization without registry.yaml")
 	}
@@ -774,7 +827,7 @@ spec:
 	deps.stage = func(context.Context, oci.RecipePullOptions) (stagedRecipeArtifact, error) {
 		return artifact, nil
 	}
-	provider, err := newWithDependencies(t.Context(), testEmbeddedProvider(), Config{}, deps)
+	provider, err := newWithDependencies(t.Context(), testEmbeddedProvider(), testConfig(), deps)
 	if provider != nil {
 		t.Fatal("provider returned for malformed catalog")
 	}
@@ -816,7 +869,7 @@ func TestProviderDelegatesArguments(t *testing.T) {
 	}
 	artifact := &fakeStagedArtifact{}
 	provider, err := newWithDependencies(
-		t.Context(), testEmbeddedProvider(), Config{},
+		t.Context(), testEmbeddedProvider(), testConfig(),
 		successfulDependencies(artifact, delegate))
 	if err != nil {
 		t.Fatalf("newWithDependencies() error = %v", err)
@@ -851,7 +904,7 @@ func TestProvidersAreComparableAndIsolated(t *testing.T) {
 			read: func(context.Context, string) ([]byte, error) { return []byte(value), nil },
 		}
 		provider, err := newWithDependencies(
-			t.Context(), testEmbeddedProvider(), Config{},
+			t.Context(), testEmbeddedProvider(), testConfig(),
 			successfulDependencies(artifact, delegate))
 		if err != nil {
 			t.Fatalf("newWithDependencies(%q) error = %v", value, err)
@@ -929,7 +982,7 @@ func TestProviderCloseDrainsReadAndWalk(t *testing.T) {
 			}
 			artifact := &fakeStagedArtifact{}
 			provider, err := newWithDependencies(
-				t.Context(), testEmbeddedProvider(), Config{},
+				t.Context(), testEmbeddedProvider(), testConfig(),
 				successfulDependencies(artifact, delegate))
 			if err != nil {
 				t.Fatalf("newWithDependencies() error = %v", err)
@@ -967,7 +1020,7 @@ func TestProviderCloseIsCheckedIdempotentAndPostCloseFails(t *testing.T) {
 	artifact := &fakeStagedArtifact{close: func() error { return closeErr }}
 	delegate := &fakeDataProvider{source: func(string) string { return "open" }}
 	provider, err := newWithDependencies(
-		t.Context(), testEmbeddedProvider(), Config{},
+		t.Context(), testEmbeddedProvider(), testConfig(),
 		successfulDependencies(artifact, delegate))
 	if err != nil {
 		t.Fatalf("newWithDependencies() error = %v", err)
@@ -1020,7 +1073,7 @@ func TestProviderConcurrentCloseIsIdempotent(t *testing.T) {
 	closeErr := stderrors.New("checked close failure")
 	artifact := &fakeStagedArtifact{close: func() error { return closeErr }}
 	provider, err := newWithDependencies(
-		t.Context(), testEmbeddedProvider(), Config{},
+		t.Context(), testEmbeddedProvider(), testConfig(),
 		successfulDependencies(artifact, &fakeDataProvider{}))
 	if err != nil {
 		t.Fatalf("newWithDependencies() error = %v", err)
@@ -1074,7 +1127,7 @@ func TestProviderListsExternalFiles(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			provider, err := newWithDependencies(
-				t.Context(), testEmbeddedProvider(), Config{},
+				t.Context(), testEmbeddedProvider(), testConfig(),
 				successfulDependencies(&fakeStagedArtifact{}, tt.delegate))
 			if err != nil {
 				t.Fatalf("newWithDependencies() error = %v", err)
@@ -1089,5 +1142,365 @@ func TestProviderListsExternalFiles(t *testing.T) {
 				t.Errorf("ExternalFiles() after Close = %v, want none", got)
 			}
 		})
+	}
+}
+
+const (
+	githubIssuer      = "https://token.actions.githubusercontent.com"
+	partnerIdentity   = "https://github.com/partner/catalog/.github/workflows/release.yaml@refs/tags/v1.0.0"
+	partnerSourceRepo = "https://github.com/partner/catalog"
+	otherIdentity     = "https://github.com/other/catalog/.github/workflows/release.yaml@refs/tags/v1.0.0"
+	otherSourceRepo   = "https://github.com/other/catalog"
+	partnerRepository = "ghcr.io/partner/catalogs/x"
+	partnerRule       = "partner-x (oci ghcr.io/partner/catalogs/)"
+)
+
+// notSignedWarning and uncheckedWarning are the no-policy warnings the SDK
+// promises, verbatim.
+func notSignedWarning(ref string) string {
+	return "catalog " + ref + " is not signed by AICR's release workflow; v2.0.0 refuses it. " +
+		"Pass aicr.WithTrustPolicy with a catalog rule that admits its signer."
+}
+
+func uncheckedWarning(ref string, cause error) string {
+	return "catalog " + ref + " could not be checked: " + cause.Error() +
+		"; v2.0.0 refuses an unverified catalog. Pass aicr.WithTrustPolicy with a catalog rule that admits its signer."
+}
+
+// catalogStatement returns the in-toto statement tools/catalog-release
+// publish signs for the fake artifact's manifest.
+func catalogStatement(t *testing.T) []byte {
+	t.Helper()
+	data, err := attestation.BuildStatement(attestation.AttestSubject{
+		Name:   partnerRepository,
+		Digest: map[string]string{"sha256": testManifestDigest.Encoded()},
+	}, attestation.StatementMetadata{
+		Recipe:        "recipe-catalog",
+		RecipeSource:  partnerRepository + "@" + testManifestDigest.String(),
+		BuildType:     attestation.CatalogBuildType,
+		BuilderID:     partnerSourceRepo,
+		ToolVersion:   "v1.0.0",
+		Deterministic: true,
+	})
+	if err != nil {
+		t.Fatalf("BuildStatement: %v", err)
+	}
+	return data
+}
+
+// partnerPolicy reads a policy whose one oci rule admits partner-x, signed by
+// the partner's release workflow, from repositories under prefix.
+func partnerPolicy(t *testing.T, prefix string) *trustpolicy.Policy {
+	t.Helper()
+	doc := `kind: EvidenceTrustPolicy
+apiVersion: aicr.run/v1beta1
+metadata: {name: ocisource-test}
+spec:
+  catalogs:
+    - match: {name: partner-x, source: oci, repository: ` + prefix + `}
+      catalog:
+        signers:
+          - class: partner
+            keyless:
+              issuer: https://token.actions.githubusercontent.com
+              identity: ^https://github\.com/partner/catalog/\.github/workflows/release\.yaml@refs/tags/v.+$
+`
+	policy, err := trustpolicy.Read(t.Context(), "policy.yaml", strings.NewReader(doc), t.TempDir())
+	if err != nil {
+		t.Fatalf("trustpolicy.Read: %v", err)
+	}
+	return policy
+}
+
+// trustArtifact returns a fake artifact whose referrers are bundles, or
+// referrerErr, and whose extracted catalog declares name. Capture runs as on
+// a case-sensitive filesystem on every host, so callers must not run in
+// parallel.
+func trustArtifact(t *testing.T, name string, referrerErr error, bundles ...[]byte) *fakeStagedArtifact {
+	t.Helper()
+	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return false }))
+	registry := "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\nmetadata:\n  name: " + name + "\ncomponents: []\n"
+	return &fakeStagedArtifact{
+		referrers: func(context.Context) ([][]byte, error) { return bundles, referrerErr },
+		materialize: func(context.Context) (string, error) {
+			return providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: []byte(registry)}), nil
+		},
+	}
+}
+
+// trustDependencies stages artifact, checks its signatures against
+// trustedRoot, and counts the layered providers built over what it extracted.
+func trustDependencies(artifact *fakeStagedArtifact, trustedRoot attestation.TrustedRootSource, layered *int) dependencies {
+	deps := successfulDependencies(artifact, &fakeDataProvider{})
+	deps.trustedRoot = trustedRoot
+	deps.newLayered = func(*recipe.EmbeddedDataProvider, recipe.LayeredProviderConfig) (recipe.DataProvider, error) {
+		*layered++
+		return &fakeDataProvider{}, nil
+	}
+	return deps
+}
+
+// countRecords returns how many JSON log records in logs have msg as their
+// message, and fails t unless each is a warning.
+func countRecords(t *testing.T, logs []byte, msg string) int {
+	t.Helper()
+	count := 0
+	dec := json.NewDecoder(bytes.NewReader(logs))
+	for {
+		var rec map[string]any
+		if err := dec.Decode(&rec); stderrors.Is(err, io.EOF) {
+			return count
+		} else if err != nil {
+			t.Fatalf("decoding captured log: %v", err)
+		}
+		if rec["msg"] == msg {
+			count++
+			if rec["level"] != "WARN" {
+				t.Errorf("%q logged at %v, want WARN", msg, rec["level"])
+			}
+		}
+	}
+}
+
+func TestOCISourceTrust(t *testing.T) {
+	keyless := sigverifytest.NewKeyless(t)
+	partnerSigned := keyless.Sign(t, catalogStatement(t), partnerIdentity, githubIssuer, partnerSourceRepo)
+	otherSigned := keyless.Sign(t, catalogStatement(t), otherIdentity, githubIssuer, otherSourceRepo)
+	referrersDown := apperrors.New(apperrors.ErrCodeUnavailable, "referrers API unavailable")
+	ref := partnerRepository + "@" + testManifestDigest.String()
+	// overCap is how oci.StagedRecipeArtifact.ReferrerLayers refuses a listing
+	// over defaults.MaxOCIRecipeReferrers.
+	overCap := apperrors.New(apperrors.ErrCodeInvalidRequest, ref+" has more than 32 referrers of type "+
+		"application/vnd.dev.sigstore.bundle.v0.3+json")
+
+	tests := []struct {
+		name        string
+		policy      bool
+		declared    string
+		bundles     [][]byte
+		referrerErr error
+		// wantCode is empty when construction succeeds.
+		wantCode        apperrors.ErrorCode
+		wantAdmitted    bool
+		wantRule        string
+		wantWarnings    []string
+		wantMaterialize int
+	}{
+		{
+			name: "no policy with a partner-signed artifact loads unadmitted", declared: "partner-x",
+			bundles: [][]byte{partnerSigned}, wantMaterialize: 1,
+			wantWarnings: []string{notSignedWarning(ref)},
+		},
+		{
+			name: "a policy admitting it loads admitted", policy: true, declared: "partner-x",
+			bundles: [][]byte{partnerSigned}, wantMaterialize: 1,
+			wantAdmitted: true, wantRule: partnerRule,
+		},
+		{
+			name: "a policy not admitting it refuses before extraction", policy: true, declared: "partner-x",
+			bundles: [][]byte{otherSigned}, wantCode: apperrors.ErrCodeUnauthorized,
+		},
+		{
+			name: "no policy with referrers that error loads unchecked", declared: "partner-x",
+			referrerErr: referrersDown, wantMaterialize: 1,
+			wantWarnings: []string{uncheckedWarning(ref, referrersDown)},
+		},
+		{
+			name: "a policy with referrers that error refuses", policy: true, declared: "partner-x",
+			referrerErr: referrersDown, wantCode: apperrors.ErrCodeUnavailable,
+		},
+		{
+			name: "no policy with referrers over the cap loads unchecked", declared: "partner-x",
+			referrerErr: overCap, wantMaterialize: 1,
+			wantWarnings: []string{uncheckedWarning(ref, overCap)},
+		},
+		{
+			name: "a policy with referrers over the cap refuses", policy: true, declared: "partner-x",
+			referrerErr: overCap, wantCode: apperrors.ErrCodeInvalidRequest,
+		},
+		{
+			name:   "a policy admitting the signer of a catalog with another name refuses after extraction",
+			policy: true, declared: "other", bundles: [][]byte{partnerSigned},
+			wantCode: apperrors.ErrCodeUnauthorized, wantMaterialize: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := loggingtest.CaptureJSON(t, slog.LevelWarn)
+			artifact := trustArtifact(t, tt.declared, tt.referrerErr, tt.bundles...)
+			layered := 0
+			deps := trustDependencies(artifact, keyless.TrustedRoot(), &layered)
+			config := Config{
+				PullOptions: oci.RecipePullOptions{Repository: partnerRepository, Selector: testManifestDigest.String()},
+				Reference:   ref,
+			}
+			if tt.policy {
+				config.Policy = partnerPolicy(t, "ghcr.io/partner/catalogs/")
+			}
+
+			provider, err := newWithDependencies(t.Context(), testEmbeddedProvider(), config, deps)
+			if got := artifact.MaterializeCalls(); got != tt.wantMaterialize {
+				t.Errorf("Materialize calls = %d, want %d", got, tt.wantMaterialize)
+			}
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				if provider != nil {
+					t.Fatal("provider returned for a refused catalog")
+				}
+				if artifact.CloseCalls() != 1 || layered != 0 {
+					t.Errorf("artifact Close calls = %d, layered providers = %d; want the artifact closed and nothing layered",
+						artifact.CloseCalls(), layered)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("newWithDependencies() error = %v", err)
+			}
+			t.Cleanup(func() { _ = provider.Close() })
+
+			v := provider.ArtifactVerification()
+			if v == nil {
+				t.Fatal("ArtifactVerification() = nil, want the record")
+			}
+			if v.Admitted != tt.wantAdmitted || v.Rule != tt.wantRule || v.Reference != ref ||
+				v.ManifestDigest != testManifestDigest.String() || v.CatalogName != tt.declared {
+
+				t.Errorf("record = %+v, want admitted %v under rule %q", v, tt.wantAdmitted, tt.wantRule)
+			}
+			if !slices.Equal(v.Warnings, tt.wantWarnings) {
+				t.Errorf("warnings = %q, want %q", v.Warnings, tt.wantWarnings)
+			}
+			for _, w := range tt.wantWarnings {
+				if got := countRecords(t, logs.Bytes(), w); got != 1 {
+					t.Errorf("%q logged %d times, want once", w, got)
+				}
+			}
+			if len(tt.wantWarnings) == 0 && logs.String() != "" {
+				t.Errorf("logged %s, want nothing", logs)
+			}
+			if len(v.Warnings) > 0 {
+				v.Warnings[0] = "changed by the caller"
+				if provider.ArtifactVerification().Warnings[0] == "changed by the caller" {
+					t.Error("ArtifactVerification() shares its warnings with the caller")
+				}
+			}
+		})
+	}
+}
+
+// Without a policy an unsigned catalog still loads, and the warning the SDK
+// promises is logged once, verbatim.
+func TestOCISourceTrustNoPolicyWarning(t *testing.T) {
+	logs := loggingtest.CaptureJSON(t, slog.LevelWarn)
+	artifact := trustArtifact(t, "partner-x", nil)
+	layered := 0
+	provider, err := newWithDependencies(t.Context(), testEmbeddedProvider(), testConfig(),
+		trustDependencies(artifact, nil, &layered))
+	if err != nil {
+		t.Fatalf("newWithDependencies() error = %v", err)
+	}
+	t.Cleanup(func() { _ = provider.Close() })
+
+	want := "catalog registry.example/aicr/recipes@" + testManifestDigest.String() +
+		" is not signed by AICR's release workflow; v2.0.0 refuses it. " +
+		"Pass aicr.WithTrustPolicy with a catalog rule that admits its signer."
+	if got := countRecords(t, logs.Bytes(), want); got != 1 {
+		t.Errorf("%q logged %d times, want once; captured:\n%s", want, got, logs)
+	}
+	if lines := strings.Count(logs.String(), "\n"); lines != 1 {
+		t.Errorf("log lines = %d, want 1:\n%s", lines, logs)
+	}
+}
+
+// The repository the client passes may carry the oci:// scheme and may be in
+// short form; the policy rule is selected by its canonical name either way.
+func TestOCISourceTrustRepository(t *testing.T) {
+	keyless := sigverifytest.NewKeyless(t)
+	partnerSigned := keyless.Sign(t, catalogStatement(t), partnerIdentity, githubIssuer, partnerSourceRepo)
+	digestRef := "@" + testManifestDigest.String()
+
+	tests := []struct {
+		name         string
+		repository   string
+		reference    string
+		policyPrefix string
+		wantCode     apperrors.ErrorCode
+		wantAdmitted bool
+	}{
+		{name: "oci:// prefix without a policy", repository: "oci://" + partnerRepository},
+		{name: "short form without a policy", repository: "partner/catalogs/x"},
+		{name: "oci:// prefix under a policy", repository: "oci://" + partnerRepository,
+			policyPrefix: "ghcr.io/partner/catalogs/", wantAdmitted: true},
+		{name: "short form under a policy", repository: "partner/catalogs/x",
+			policyPrefix: "docker.io/partner/catalogs/", wantAdmitted: true},
+		{name: "not a repository", repository: "oci://ghcr.io/Partner/catalogs/x",
+			wantCode: apperrors.ErrCodeInvalidRequest},
+		{name: "no reference", repository: partnerRepository, reference: "-",
+			wantCode: apperrors.ErrCodeInvalidRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			artifact := trustArtifact(t, "partner-x", nil, partnerSigned)
+			layered := 0
+			deps := trustDependencies(artifact, keyless.TrustedRoot(), &layered)
+			staged := false
+			stage := deps.stage
+			deps.stage = func(ctx context.Context, opts oci.RecipePullOptions) (stagedRecipeArtifact, error) {
+				staged = true
+				return stage(ctx, opts)
+			}
+			config := Config{
+				PullOptions: oci.RecipePullOptions{Repository: tt.repository, Selector: testManifestDigest.String()},
+				Reference:   tt.repository + digestRef,
+			}
+			if tt.reference == "-" {
+				config.Reference = ""
+			}
+			if tt.policyPrefix != "" {
+				config.Policy = partnerPolicy(t, tt.policyPrefix)
+			}
+
+			provider, err := newWithDependencies(t.Context(), testEmbeddedProvider(), config, deps)
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				if provider != nil || staged {
+					t.Errorf("provider = %v, staged = %v; want refused before staging", provider, staged)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("newWithDependencies() error = %v", err)
+			}
+			t.Cleanup(func() { _ = provider.Close() })
+			if v := provider.ArtifactVerification(); v == nil || v.Admitted != tt.wantAdmitted || v.Reference != config.Reference {
+				t.Errorf("record = %+v, want admitted %v for %s", v, tt.wantAdmitted, config.Reference)
+			}
+		})
+	}
+}
+
+// The record a Provider returns is the caller's to change.
+func TestOCISourceTrustRecordIsACopy(t *testing.T) {
+	var nilProvider *Provider
+	if got := nilProvider.ArtifactVerification(); got != nil {
+		t.Errorf("nil Provider ArtifactVerification() = %+v, want nil", got)
+	}
+	if got := (&Provider{}).ArtifactVerification(); got != nil {
+		t.Errorf("ArtifactVerification() without a record = %+v, want nil", got)
+	}
+
+	index := int64(7)
+	provider := &Provider{verification: &catalog.ArtifactVerification{
+		Reference: "ref", RekorLogIndex: &index, Warnings: []string{"warning"},
+	}}
+	first := provider.ArtifactVerification()
+	*first.RekorLogIndex = 8
+	first.Warnings[0] = "changed"
+	first.Reference = "changed"
+
+	second := provider.ArtifactVerification()
+	if second.Reference != "ref" || *second.RekorLogIndex != 7 || second.Warnings[0] != "warning" {
+		t.Errorf("record after the caller changed a copy = %+v (Rekor index %d), want it unchanged",
+			second, *second.RekorLogIndex)
 	}
 }

@@ -16,6 +16,7 @@ package aicr
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	bundleverifier "aicr.run/pkg/bundler/verifier"
@@ -522,6 +523,118 @@ func (c *Client) VerifyCatalog(ctx context.Context, bundlePath string, opts Cata
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "recipe catalog verification failed")
 	}
 	return &CatalogVerification{Identity: result.Identity, Digest: result.Digest}, nil
+}
+
+// CatalogArtifactVerifyOptions configures Client.VerifyCatalogArtifact. Set
+// exactly one of Ref and Dir.
+type CatalogArtifactVerifyOptions struct {
+	// Ref is a digest-pinned OCI catalog artifact,
+	// "registry/repository@sha256:<hex>", with an optional oci:// scheme. A
+	// tag is refused, alone or beside the digest.
+	Ref string
+
+	// Dir is a local catalog directory, read alone: the embedded catalog is
+	// not layered under it. It requires Policy.
+	Dir string
+
+	// Policy is a path to an EvidenceTrustPolicy whose catalog rules may admit
+	// the catalog; "" means none. A policy is never read from the catalog
+	// itself.
+	Policy string
+}
+
+// VerifyCatalogArtifact checks who published a recipe catalog without loading
+// it into this Client, and returns the record of the rule that admitted it.
+//
+// A Ref is pulled and checked as OCISource checks it under WithTrustPolicy:
+// a catalog statement signed onto the artifact must satisfy the built-in
+// nvidia rule or, given Policy, the oci rule for its repository, and the
+// catalog must declare the name that rule allows. Everything pulled is
+// removed before the call returns. A Dir is admitted only by a dir rule in
+// Policy whose match.digest is the directory's content digest and whose name
+// is its metadata.name; where that digest cannot be computed, on a
+// case-insensitive filesystem, the directory is refused.
+//
+// A catalog no rule admits is ErrCodeUnauthorized. Options that do not
+// validate, and a policy that does not load, are ErrCodeInvalidRequest. The
+// record's Warnings are returned, not logged.
+//
+// A Ref is capped by defaults.OCIRecipeConstructionTimeout, the bound
+// OCISource construction has for the same pull and check, and a Dir by
+// defaults.VerifyOperationTimeout. The Client's own recipe catalog is not
+// consulted; a Ref is staged beneath the WithOCISourceTempDir parent when the
+// Client has one.
+func (c *Client) VerifyCatalogArtifact(ctx context.Context, opts CatalogArtifactVerifyOptions) (*CatalogArtifactVerification, error) {
+	if c == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
+	}
+	if ctx == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "context is required (got nil)")
+	}
+	pin, err := checkCatalogArtifactOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	if err = c.assertOpen(); err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, catalogArtifactTimeout(opts))
+	defer cancel()
+
+	var policy *trustpolicy.Policy
+	if opts.Policy != "" {
+		if policy, err = trustpolicy.Load(ctx, opts.Policy); err != nil {
+			return nil, err
+		}
+	}
+	if opts.Dir != "" {
+		return verifyCatalogDir(ctx, opts.Dir, policy)
+	}
+	return c.verifyCatalogRef(ctx, opts.Ref, pin, policy)
+}
+
+// catalogArtifactTimeout is the cap on one VerifyCatalogArtifact call. A Ref
+// gets the whole OCISource construction budget: OCIRecipePullTimeout bounds
+// each pull phase alone, so a cap equal to it could leave nothing for the
+// signature check and extraction after a slow staging.
+func catalogArtifactTimeout(opts CatalogArtifactVerifyOptions) time.Duration {
+	if opts.Ref != "" {
+		return defaults.OCIRecipeConstructionTimeout
+	}
+	return defaults.VerifyOperationTimeout
+}
+
+// catalogPin is the canonical repository and digest a Ref names.
+type catalogPin struct {
+	repository string
+	selector   string
+}
+
+// checkCatalogArtifactOptions validates opts before any I/O and returns what
+// a Ref names.
+func checkCatalogArtifactOptions(opts CatalogArtifactVerifyOptions) (catalogPin, error) {
+	if (opts.Ref == "") == (opts.Dir == "") {
+		return catalogPin{}, errors.New(errors.ErrCodeInvalidRequest, "set exactly one of Ref and Dir")
+	}
+	if opts.Policy != "" && strings.TrimSpace(opts.Policy) == "" {
+		return catalogPin{}, errors.New(errors.ErrCodeInvalidRequest, "Policy must be a policy file path, not blank")
+	}
+	if opts.Dir != "" {
+		if strings.TrimSpace(opts.Dir) == "" {
+			return catalogPin{}, errors.New(errors.ErrCodeInvalidRequest, "Dir must be a catalog directory, not blank")
+		}
+		if opts.Policy == "" {
+			return catalogPin{}, errors.New(errors.ErrCodeInvalidRequest,
+				"Dir requires Policy: a directory catalog is admitted only by a dir rule that pins its content digest")
+		}
+		return catalogPin{}, nil
+	}
+	repository, selector, err := recipecat.ParsePinnedReference(opts.Ref)
+	if err != nil {
+		return catalogPin{}, err
+	}
+	return catalogPin{repository: repository, selector: selector}, nil
 }
 
 // RecipeDigestOptions configures Client.RecipeDigest.

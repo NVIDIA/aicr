@@ -26,10 +26,8 @@ import (
 	"strconv"
 	"strings"
 
-	protobundle "github.com/sigstore/protobuf-specs/gen/pb-go/bundle/v1"
 	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/verify"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	bundleattest "aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/defaults"
@@ -37,6 +35,7 @@ import (
 	"aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/internal/boundedio"
 	"aicr.run/pkg/trustpolicy"
+	"aicr.run/pkg/trustpolicy/sigverify"
 )
 
 // ErrUnsignedBundle is returned by VerifySignature when no Sigstore
@@ -126,21 +125,12 @@ func resolveSignerPolicy(ctx context.Context, opts VerifyOptions) (*signerPolicy
 	if err != nil {
 		return nil, err
 	}
-	fingerprint, err := keyFingerprintOf(id)
+	fingerprint, err := sigverify.KeyFingerprint(id)
 	if err != nil {
 		return nil, err
 	}
 	p.key, p.keyFingerprint = id, fingerprint
 	return p, nil
-}
-
-// keyFingerprintOf returns the fingerprint of a key verification identity.
-func keyFingerprintOf(id bundleattest.VerificationIdentity) (string, error) {
-	fp, ok := id.(interface{ KeyFingerprint() string })
-	if !ok || fp.KeyFingerprint() == "" {
-		return "", errors.New(errors.ErrCodeInternal, "key verification identity carries no key fingerprint")
-	}
-	return fp.KeyFingerprint(), nil
 }
 
 // checkPolicyExclusions refuses the options that would compete with a policy.
@@ -336,7 +326,7 @@ func verifyUnderFlags(
 		identity.PolicyOption(),
 	))
 	if verifyErr != nil {
-		return nil, sigstoreVerifyError(verifyErr)
+		return nil, sigverify.SigstoreVerifyError(verifyErr)
 	}
 
 	claims := &SignerClaims{}
@@ -347,7 +337,7 @@ func verifyUnderFlags(
 		claims.Identity = result.Signature.Certificate.SubjectAlternativeName
 		claims.Issuer = result.Signature.Certificate.Issuer
 	}
-	claims.RekorLogIndex = verifiedRekorLogIndex(b, opts.IgnoreTLog)
+	claims.RekorLogIndex = sigverify.VerifiedRekorLogIndex(b, opts.IgnoreTLog)
 
 	if opts.IgnoreTLog {
 		slog.Warn("signature verified without a transparency log — the signing time is unproven",
@@ -370,33 +360,11 @@ func verifyUnderFlags(
 	return claims, nil
 }
 
-// sigstoreVerifyError reports a failed sigstore-go verification, suggesting a
-// trust-root update when the certificate chain did not verify.
-func sigstoreVerifyError(err error) error {
-	if isCertChainError(err.Error()) {
-		return errors.New(errors.ErrCodeUnauthorized,
-			"sigstore verification failed — trusted root may be stale.\n\n  To fix: aicr trust update")
-	}
-	return errors.New(errors.ErrCodeUnauthorized,
-		"sigstore verification failed: "+sanitizeSigstoreError(err))
-}
-
-// signedWithKey reports whether b is signed with a key rather than a keyless
-// certificate. known is false for malformed verification material, which
-// sigstore-go then reports.
-func signedWithKey(b *bundle.Bundle) (keySigned, known bool) {
-	content, err := b.VerificationContent()
-	if err != nil {
-		return false, false
-	}
-	return content.PublicKey() != nil, true
-}
-
 // checkSigningMode fails a bundle whose signature kind does not match the
 // verification mode, naming the option that would verify it. sigstore-go
 // rejects the mismatch too, but its message does not say what to do.
 func checkSigningMode(b *bundle.Bundle, keyMode bool) error {
-	keySigned, known := signedWithKey(b)
+	keySigned, known := sigverify.SignedWithKey(b)
 	switch {
 	case !known:
 		return nil
@@ -434,15 +402,7 @@ func loadSigstoreBundle(ctx context.Context, path string) (*bundle.Bundle, error
 	if err != nil {
 		return nil, err
 	}
-	var pb protobundle.Bundle
-	if uErr := protojson.Unmarshal(data, &pb); uErr != nil {
-		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "invalid sigstore bundle JSON", uErr)
-	}
-	b, ctorErr := bundle.NewBundle(&pb)
-	if ctorErr != nil {
-		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "invalid sigstore bundle", ctorErr)
-	}
-	return b, nil
+	return sigverify.ParseBundle(data)
 }
 
 // extractStatementBytes pulls the DSSE payload bytes (the in-toto
@@ -511,19 +471,6 @@ func looksLikeJSON(b []byte) bool {
 	return false
 }
 
-// verifiedRekorLogIndex returns the bundle's Rekor log index, or nil when it
-// has none or when ignoreTLog means no transparency-log entry was verified.
-func verifiedRekorLogIndex(b *bundle.Bundle, ignoreTLog bool) *int64 {
-	if ignoreTLog {
-		return nil
-	}
-	idx := rekorLogIndex(b)
-	if idx <= 0 {
-		return nil
-	}
-	return &idx
-}
-
 // comparableSignerClaim returns the pointer signer claim to cross-check against
 // the verified signer. Under ignoreTLog the transparency log was not consulted,
 // so the pointer's Rekor index is neither confirmed nor refuted and is dropped
@@ -535,21 +482,6 @@ func comparableSignerClaim(claimed *attestation.PointerSigner, ignoreTLog bool) 
 	c := *claimed
 	c.RekorLogIndex = nil
 	return &c
-}
-
-func rekorLogIndex(b *bundle.Bundle) int64 {
-	if b == nil || b.Bundle == nil {
-		return 0
-	}
-	vm := b.GetVerificationMaterial()
-	if vm == nil {
-		return 0
-	}
-	entries := vm.GetTlogEntries()
-	if len(entries) == 0 {
-		return 0
-	}
-	return entries[0].GetLogIndex()
 }
 
 // CrossCheckPointerSigner compares the verified signer claims against
@@ -592,45 +524,4 @@ func CrossCheckPointerSigner(claimed *attestation.PointerSigner, actual *SignerC
 		}
 	}
 	return nil
-}
-
-// sanitizeSigstoreError strips Go format-string artifacts that
-// sigstore-go produces when its threshold-not-met paths wrap an empty
-// errors.Join(...) chain with %w. The literal "%!w(<nil>)" leaks into
-// user-visible error messages; this helper removes it so the surface
-// reads as "threshold not met for verified signed timestamps: 0 < 1"
-// instead of "...: 0 < 1; error: %!w(<nil>)".
-//
-// Tracked upstream; safe to remove when sigstore-go's tsa.go and
-// similar wraps guard against nil joins.
-func sanitizeSigstoreError(err error) string {
-	msg := err.Error()
-	for _, suffix := range []string{
-		"; error: %!w(<nil>)",
-		": %!w(<nil>)",
-		" %!w(<nil>)",
-		"%!w(<nil>)",
-	} {
-		msg = strings.ReplaceAll(msg, suffix, "")
-	}
-	return msg
-}
-
-// isCertChainError reports whether the sigstore error string signals
-// a stale trusted-root condition. Used to suggest `aicr trust update`.
-func isCertChainError(msg string) bool {
-	stale := []string{
-		"certificate signed by unknown authority",
-		"certificate chain",
-		"x509",
-		"unable to verify certificate",
-		"root certificate",
-	}
-	lower := strings.ToLower(msg)
-	for _, s := range stale {
-		if strings.Contains(lower, s) {
-			return true
-		}
-	}
-	return false
 }

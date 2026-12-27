@@ -24,6 +24,8 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/trustpolicy"
+	"aicr.run/pkg/trustpolicy/sigverify"
+	"aicr.run/pkg/trustpolicy/sigverify/sigverifytest"
 )
 
 const testKMSURI = "awskms:///alias/partner-evidence"
@@ -61,10 +63,10 @@ func fingerprintOf(t *testing.T, path string) string {
 }
 
 func TestPolicyKeySigned(t *testing.T) {
-	kpA := newLocalKeypair(t)
+	kpA := sigverifytest.NewKeypair(t)
 	dir, _ := buildKeySignedBundle(t, kpA)
-	keyA := writePublicKeyPEM(t, kpA)
-	keyB := writePublicKeyPEM(t, newLocalKeypair(t))
+	keyA := sigverifytest.WritePublicKeyPEM(t, kpA)
+	keyB := sigverifytest.WritePublicKeyPEM(t, sigverifytest.NewKeypair(t))
 	fingerprintA := fingerprintOf(t, keyA)
 
 	tests := []struct {
@@ -146,16 +148,16 @@ func TestPolicyKeySigned(t *testing.T) {
 // swapKMSResolution replaces the KMS seam, so callers must not be parallel.
 func swapKMSResolution(t *testing.T, fn func(context.Context, string, bundleattest.TrustedRootSource) (bundleattest.VerificationIdentity, error)) {
 	t.Helper()
-	orig := resolveKMSIdentity
-	resolveKMSIdentity = fn
-	t.Cleanup(func() { resolveKMSIdentity = orig })
+	orig := sigverify.ResolveKMSIdentity
+	sigverify.ResolveKMSIdentity = fn
+	t.Cleanup(func() { sigverify.ResolveKMSIdentity = orig })
 }
 
 func TestPolicyKeySignedKMSResolution(t *testing.T) {
-	kpA := newLocalKeypair(t)
+	kpA := sigverifytest.NewKeypair(t)
 	keyDir, _ := buildKeySignedBundle(t, kpA)
-	keyA := writePublicKeyPEM(t, kpA)
-	vs := newVirtualSigstore(t)
+	keyA := sigverifytest.WritePublicKeyPEM(t, kpA)
+	vs := sigverifytest.NewKeyless(t)
 	keylessDir := buildKeylessSignedBundle(t, vs, firstPartyCert())
 
 	kms := "kms: " + testKMSURI
@@ -193,7 +195,7 @@ func TestPolicyKeySignedKMSResolution(t *testing.T) {
 		{
 			name: "an unavailable provider and a key that does not verify",
 			signers: []string{kms,
-				keySigner(writePublicKeyPEM(t, newLocalKeypair(t)))},
+				keySigner(sigverifytest.WritePublicKeyPEM(t, sigverifytest.NewKeypair(t)))},
 			dir:          keyDir,
 			wantExit:     ExitIncomplete,
 			wantClass:    CauseTransient,
@@ -239,7 +241,7 @@ func TestPolicyKeySignedKMSResolution(t *testing.T) {
 			res, err := Verify(t.Context(), VerifyOptions{
 				Input:       summaryDirOf(t, tt.dir),
 				Policy:      readPolicy(t, keyPolicyDoc(tlog, tt.signers...)),
-				trustedRoot: virtualRoot(vs),
+				trustedRoot: vs.TrustedRoot(),
 			})
 			if err != nil {
 				t.Fatalf("Verify: %v", err)
@@ -264,7 +266,7 @@ func TestPolicyKeySignedKMSResolution(t *testing.T) {
 				t.Errorf("Warnings = %q, want %q", res.Trust.Warnings, tt.wantWarnings)
 			}
 			if calls != tt.wantCalls {
-				t.Errorf("resolveKMSIdentity calls = %d, want %d", calls, tt.wantCalls)
+				t.Errorf("ResolveKMSIdentity calls = %d, want %d", calls, tt.wantCalls)
 			}
 		})
 	}
@@ -274,9 +276,9 @@ func TestPolicyKeySignedKMSResolution(t *testing.T) {
 // transparencyLog, not VerifyOptions.IgnoreTLog, decides whether a pointer's
 // Rekor index is compared.
 func TestPolicyKeySignedIgnoredTLogDropsPointerIndex(t *testing.T) {
-	kp := newLocalKeypair(t)
+	kp := sigverifytest.NewKeypair(t)
 	dir, _ := buildKeySignedBundle(t, kp)
-	keyPath := writePublicKeyPEM(t, kp)
+	keyPath := sigverifytest.WritePublicKeyPEM(t, kp)
 	idx := int64(42)
 	opts := VerifyOptions{Policy: readPolicy(t, keyPolicyDoc("ignore", keySigner(keyPath)))}
 	sp, err := resolveSignerPolicy(t.Context(), opts)
@@ -297,7 +299,7 @@ func TestPolicyKeySignedIgnoredTLogDropsPointerIndex(t *testing.T) {
 // An operator abort while a provider was being resolved reaches no verdict, so
 // it must classify as canceled, not as the provider's transient failure.
 func TestPolicyKeySignedKMSResolutionCanceled(t *testing.T) {
-	kp := newLocalKeypair(t)
+	kp := sigverifytest.NewKeypair(t)
 	dir, _ := buildKeySignedBundle(t, kp)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -324,7 +326,7 @@ func TestPolicyKeySignedKMSResolutionCanceled(t *testing.T) {
 // When no signer verifies, the first signer's resolution error is the one
 // reported.
 func TestPolicyKeySignedKMSFirstResolutionError(t *testing.T) {
-	kp := newLocalKeypair(t)
+	kp := sigverifytest.NewKeypair(t)
 	dir, _ := buildKeySignedBundle(t, kp)
 	const otherKMSURI = "gcpkms://projects/p/locations/l/keyRings/r/cryptoKeys/k"
 	swapKMSResolution(t, func(_ context.Context, uri string, _ bundleattest.TrustedRootSource) (bundleattest.VerificationIdentity, error) {
