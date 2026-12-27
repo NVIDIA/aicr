@@ -4596,6 +4596,7 @@ aicr evidence index add --index <file> --bundle <oci-ref@sha256:hex> --catalog <
 | `--bundle` | string | | Evidence bundle pinned by digest, `registry/repository[:tag]@sha256:<hex>`, with an optional `oci://`. Required. |
 | `--catalog` | string | | Name of the catalog the evidence is for. `nvidia` is refused. Required. |
 | `--policy` | string | | EvidenceTrustPolicy file that names who may sign evidence for the catalog. Required. |
+| `--catalog-digest` | string | | Content digest, `sha256:<hex>`, of the catalog directory. Selects the `dir` rule whose `match.digest` equals it, as the gate does. Required when the rules named `--catalog` carry different `evidence` blocks. See [Adding an entry](artifact-verification.md#adding-an-entry). |
 | `--name` | string | the `--catalog` value | Name of an index this command creates. A value that differs from an existing index's `metadata.name` is refused. |
 | `--trust-root` | string | | Private Sigstore `trusted_root.json`, added to the public-good root. |
 
@@ -4612,8 +4613,8 @@ failed CI step can be run again.
 | Code | Meaning |
 |------|---------|
 | 0 | Entry added, or already listed. |
-| 2 | `INVALID_REQUEST` (bad flags, an index or policy that does not load, a bundle reference without a digest, a bundle that is not `recipe-evidence` v4) or `CONFLICT` (the bundle is already listed for that recipe and catalog by an entry that differs, such as in its tag). |
-| 4 | `UNAUTHORIZED`: no rule with an `evidence` block for the catalog, or the bundle is refused. |
+| 2 | `INVALID_REQUEST` (bad flags, an index or policy that does not load, a bundle reference without a digest, a bundle that is not `recipe-evidence` v4, a malformed `--catalog-digest`, or same-named rules with different `evidence` blocks and no `--catalog-digest`) or `CONFLICT` (the bundle is already listed for that recipe and catalog by an entry that differs, such as in its tag). |
+| 4 | `UNAUTHORIZED`: no rule with an `evidence` block for the catalog, no `dir` rule of that name pins `--catalog-digest`, or the bundle is refused. |
 | 3, 5, 6 | The bundle could not be checked (`NOT_FOUND`, `TIMEOUT`, `UNAVAILABLE`). |
 
 **Examples:**

@@ -865,8 +865,34 @@ aicr evidence index add --index evidence-index.yaml \
   --catalog partner-x --policy policy.yaml
 ```
 
-The command uses the policy's first `dir` rule named `--catalog`, or else its
-first `oci` rule of that name, and that rule must have an `evidence` block. It
+The command picks the policy rule whose `evidence` block verifies the bundle,
+and that rule must have one.
+
+- **With `--catalog-digest sha256:<hex>`**, it picks the `dir` rule whose
+  `match.digest` equals the digest, as the
+  [gate](#requiring-evidence-at-resolve-time) does. That rule must be named
+  `--catalog`.
+- **Without it**, it considers every `dir` and `oci` rule named `--catalog`. If
+  their `evidence` blocks are equal, it uses the first `dir` rule, or else the
+  first `oci` rule. If they differ, or only some rules have one, it refuses
+  with `INVALID_REQUEST` and names the rules. The blocks are compared as
+  written, so two `publicKey` paths to the same key differ. `--catalog-digest`
+  selects only `dir` rules, so `oci` rules with no `dir` rule of that name must
+  carry the same block.
+
+A policy can hold one `dir` rule per catalog version, so pass the digest of the
+version the evidence is for. It is the `content digest` that
+`aicr recipe verify-catalog --dir <path> --policy <file>` prints when a rule
+admits the directory:
+
+```shell
+aicr evidence index add --index evidence-index.yaml \
+  --bundle "ghcr.io/example/evidence@${DIGEST}" \
+  --catalog partner-x --policy policy.yaml \
+  --catalog-digest "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"  # replace with the catalog's content digest
+```
+
+The command
 pulls the bundle by digest and applies the [admission rule](#admission-rule)
 except the recipe match, because there is no resolved recipe: the entry's
 `recipeDigest` comes from the bundle, which must therefore be `recipe-evidence`
