@@ -2793,37 +2793,6 @@ func TestMatchIdentitiesIdentityAxis(t *testing.T) {
 			explainNames: []string{"v1.0.0", "gpu-operator", "nvidia"},
 		},
 		{
-			name: "a rename that was not compared withdraws a safe verdict",
-			set:  safeHop,
-			from: Identity{Version: "1.0.0", ManifestFiles: []string{"old.yaml"},
-				NotCompared: []NotCompared{{From: "old.yaml", To: "new.yaml", Reason: "R"}}},
-			to:       Identity{Version: "1.1.0", ManifestFiles: []string{"new.yaml"}},
-			wantRows: 1,
-			change:   ChangeVersion,
-			wantFrom: "1.0.0",
-			wantTo:   "1.1.0",
-			verdict:  VerdictUnknown,
-			reason:   ReasonIdentityChanged,
-			moved: []IdentityChange{{Field: fieldManifestFiles, From: "old.yaml", To: "new.yaml",
-				NotCompared: []NotCompared{{From: "old.yaml", To: "new.yaml", Reason: "R"}}}},
-			explainNames: []string{"rename old.yaml to new.yaml", "rebuild the bundle"},
-		},
-		{
-			name: "a rename that was not compared leaves a manual verdict",
-			set:  manualHop,
-			from: Identity{Version: "1.0.0", ManifestFiles: []string{"old.yaml"},
-				NotCompared: []NotCompared{{From: "old.yaml", To: "new.yaml", Reason: "R"}}},
-			to:       Identity{Version: "1.1.0", ManifestFiles: []string{"new.yaml"}},
-			wantRows: 1,
-			change:   ChangeVersion,
-			wantFrom: "1.0.0",
-			wantTo:   "1.1.0",
-			verdict:  VerdictManual,
-			reason:   ReasonRecorded,
-			moved: []IdentityChange{{Field: fieldManifestFiles, From: "old.yaml", To: "new.yaml",
-				NotCompared: []NotCompared{{From: "old.yaml", To: "new.yaml", Reason: "R"}}}},
-		},
-		{
 			name:     "a respelled version that stays put emits no row",
 			set:      safeHop,
 			from:     Identity{Version: "v1.0.0", Namespace: "gpu-operator"},
@@ -2971,89 +2940,6 @@ func TestMatchIdentitiesPreManifestMoveIsNamedInExplanation(t *testing.T) {
 	}
 	if want := "its preManifestFiles add scc.yaml"; !strings.Contains(got[0].Explanation, want) {
 		t.Errorf("explanation %q does not contain %q", got[0].Explanation, want)
-	}
-}
-
-// A renamed manifest whose renderings could not be compared is one manifest
-// renamed, not one dropped and another added, and it fails the run. A pair
-// the two sets do not move is not reported.
-func TestMatchIdentitiesNotComparedRename(t *testing.T) {
-	pair := NotCompared{From: "old.yaml", To: "new.yaml", Reason: "the rendering could not be read"}
-	tests := []struct {
-		name            string
-		from, to        []string
-		wantRows        int
-		wantMoved       []IdentityChange
-		wantExplanation []string
-		wantAbsent      []string
-	}{
-		{
-			name:     "the rename alone",
-			from:     []string{"a.yaml", "old.yaml"},
-			to:       []string{"a.yaml", "new.yaml"},
-			wantRows: 1,
-			wantMoved: []IdentityChange{{
-				Field: fieldManifestFiles, From: "a.yaml,old.yaml", To: "a.yaml,new.yaml",
-				NotCompared: []NotCompared{pair},
-			}},
-			wantExplanation: []string{
-				"its manifestFiles rename old.yaml to new.yaml, whose two renderings could not be compared",
-				"Fix what the report names as the reason, or rebuild the bundle. Then re-run this check.",
-			},
-			wantAbsent: []string{"drop", "add ", "Make the change deliberately"},
-		},
-		{
-			name:     "the rename beside a dropped manifest",
-			from:     []string{"b.yaml", "old.yaml"},
-			to:       []string{"new.yaml"},
-			wantRows: 1,
-			wantMoved: []IdentityChange{{
-				Field: fieldManifestFiles, From: "b.yaml,old.yaml", To: "new.yaml",
-				Removed: []string{"b.yaml"}, NotCompared: []NotCompared{pair},
-			}},
-			wantExplanation: []string{
-				"its manifestFiles drop b.yaml and rename old.yaml to new.yaml, whose two renderings could not be compared",
-				"A dropped manifest file deletes a live object under GitOps prune.",
-				"or rebuild the bundle",
-				"Make the change deliberately, then re-run this check.",
-			},
-		},
-		{
-			name:     "the target lists the earlier path",
-			from:     []string{"old.yaml"},
-			to:       []string{"old.yaml"},
-			wantRows: 0,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := MatchIdentities(Set{},
-				map[string]Identity{"c": {Version: "1.0.0", ManifestFiles: tt.from, NotCompared: []NotCompared{pair}}},
-				map[string]Identity{"c": {Version: "1.0.0", ManifestFiles: tt.to}})
-			if len(got) != tt.wantRows {
-				t.Fatalf("MatchIdentities() returned %d rows, want %d: %+v", len(got), tt.wantRows, got)
-			}
-			if tt.wantRows == 0 {
-				return
-			}
-			if got[0].Change != ChangeIdentity || got[0].Verdict != VerdictUnknown || !got[0].FailsRun() {
-				t.Errorf("change %q, verdict %q, FailsRun %v, want identity, unknown and failing",
-					got[0].Change, got[0].Verdict, got[0].FailsRun())
-			}
-			if !reflect.DeepEqual(got[0].IdentityChanges, tt.wantMoved) {
-				t.Errorf("IdentityChanges = %+v, want %+v", got[0].IdentityChanges, tt.wantMoved)
-			}
-			for _, want := range tt.wantExplanation {
-				if !strings.Contains(got[0].Explanation, want) {
-					t.Errorf("explanation %q does not contain %q", got[0].Explanation, want)
-				}
-			}
-			for _, absent := range tt.wantAbsent {
-				if strings.Contains(got[0].Explanation, absent) {
-					t.Errorf("explanation %q should not mention %q", got[0].Explanation, absent)
-				}
-			}
-		})
 	}
 }
 

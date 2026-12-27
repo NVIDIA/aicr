@@ -20,26 +20,6 @@
   ],
   "components": [
     {
-      "component": "kappa-operator",
-      "change": "identity",
-      "from": "1.0.0",
-      "to": "1.0.0",
-      "identityChanges": [
-        {
-          "field": "manifestFiles",
-          "from": "kappa-legacy.yaml,kappa-old.yaml,kappa-shared.yaml",
-          "to": "kappa-new.yaml,kappa-shared.yaml"
-        }
-      ],
-      "verdict": "unknown",
-      "notes": "1.0.0 unchanged, no record covers a change of identity",
-      "reason": "identity-changed",
-      "explanation": "kappa-operator stays at 1.0.0, but its manifestFiles drop kappa-legacy.yaml and rename kappa-old.yaml to kappa-new.yaml, whose two renderings could not be compared. Transition records assess version boundaries, so none assesses a change of identity. A dropped manifest file deletes a live object under GitOps prune. A renamed manifest whose renderings could not be compared may deploy different objects, and an object only the rendering you deployed holds is deleted under GitOps prune. Fix what the report names as the reason, or rebuild the bundle. Make the change deliberately, then re-run this check.",
-      "breaking": false,
-      "downgrade": false,
-      "failsRun": true
-    },
-    {
       "component": "lambda-operator",
       "change": "identity",
       "from": "2.0.0",
@@ -54,15 +34,15 @@
       "verdict": "unknown",
       "notes": "2.0.0 unchanged, no record covers a change of identity",
       "reason": "identity-changed",
-      "explanation": "lambda-operator stays at 2.0.0, but its preManifestFiles rename lambda-old.yaml to lambda-new.yaml, whose two renderings could not be compared. Transition records assess version boundaries, so none assesses a change of identity. A renamed manifest whose renderings could not be compared may deploy different objects, and an object only the rendering you deployed holds is deleted under GitOps prune. Fix what the report names as the reason, or rebuild the bundle. Then re-run this check.",
+      "explanation": "lambda-operator stays at 2.0.0, but its preManifestFiles drop lambda-old.yaml and add lambda-new.yaml. Transition records assess version boundaries, so none assesses a change of identity. Applying the new recipe would deploy different objects than the running release. A dropped manifest file deletes a live object under GitOps prune. Make the change deliberately, then re-run this check.",
       "breaking": false,
       "downgrade": false,
       "failsRun": true
     }
   ],
   "summary": {
-    "components": 2,
-    "failing": 2
+    "components": 1,
+    "failing": 1
   },
   "atRisk": {
     "scanned": false,

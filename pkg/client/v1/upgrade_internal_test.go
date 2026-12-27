@@ -15,8 +15,10 @@
 package aicr
 
 import (
+	"bytes"
 	"context"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -29,6 +31,8 @@ import (
 	"aicr.run/pkg/bundler/bundleinfo"
 	bundleconfig "aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
+	"aicr.run/pkg/deprecation/deprecationtest"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/header"
@@ -131,7 +135,7 @@ func TestComponentIdentities(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := componentIdentities(tt.in, tt.objectNames, renamedManifests{})
+			got := componentIdentities(tt.in, tt.objectNames, nil)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("componentIdentities() = %+v, want %+v", got, tt.want)
 			}
@@ -143,7 +147,8 @@ func TestComponentIdentities(t *testing.T) {
 // not: both hold it rendered, and the renderings are not the same YAML.
 // Comments are not data; everything else is. Where there is no rendering to
 // compare, the two paths are one manifest. Where a bundle holds one that
-// cannot be read or compared, the two are reported as not compared.
+// cannot be compared, the pair is listed with the reason, and is one manifest
+// unless the alias guard is all that refused it.
 func TestDistinctRenamedManifests(t *testing.T) {
 	const (
 		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
@@ -460,11 +465,16 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			notCompared:  "reaches more than 100000 nodes",
 		},
 		{
-			name:         "an alias cycle before a document that is not YAML",
-			from:         map[string]string{earlierFile: policy + "---\n" + aliasCycle + "---\nkind: [unclosed\n"},
-			to:           map[string]string{currentFile: policy},
-			wantDistinct: true,
-			notCompared:  "refers to a node containing it",
+			name:        "an alias cycle before a document that is not YAML",
+			from:        map[string]string{earlierFile: policy + "---\n" + aliasCycle + "---\nkind: [unclosed\n"},
+			to:          map[string]string{currentFile: policy},
+			notCompared: "is not YAML",
+		},
+		{
+			name:        "an alias cycle against a rendering that is not YAML",
+			from:        map[string]string{earlierFile: policy + "---\n" + aliasCycle},
+			to:          map[string]string{currentFile: "kind: [unclosed\n"},
+			notCompared: "is not YAML",
 		},
 		{
 			name: "an alias cycle against a recipe file",
@@ -543,32 +553,28 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			wantDistinct: true,
 		},
 		{
-			name:         "a rendering that is not YAML",
-			from:         map[string]string{earlierFile: "kind: [unclosed\n"},
-			to:           map[string]string{currentFile: "kind: [unclosed\n"},
-			wantDistinct: true,
-			notCompared:  "the rendering at " + earlierFile + " in the bundle at ",
+			name:        "a rendering that is not YAML",
+			from:        map[string]string{earlierFile: "kind: [unclosed\n"},
+			to:          map[string]string{currentFile: "kind: [unclosed\n"},
+			notCompared: "the rendering at " + earlierFile + " in the bundle at ",
 		},
 		{
-			name:         "a rendering that is not YAML, on one side",
-			from:         map[string]string{earlierFile: policy},
-			to:           map[string]string{currentFile: policy + "---\nkind: [unclosed\n"},
-			wantDistinct: true,
-			notCompared:  "is not YAML",
+			name:        "a rendering that is not YAML, on one side",
+			from:        map[string]string{earlierFile: policy},
+			to:          map[string]string{currentFile: policy + "---\nkind: [unclosed\n"},
+			notCompared: "is not YAML",
 		},
 		{
-			name:         "a rendering past the size a bundle file may have",
-			from:         map[string]string{earlierFile: policy},
-			to:           map[string]string{currentFile: policy + "# " + strings.Repeat("x", int(defaults.MaxBundleValuesBytes)) + "\n"},
-			wantDistinct: true,
-			notCompared:  "the rendering at " + currentFile + " in the bundle at ",
+			name:        "a rendering past the size a bundle file may have",
+			from:        map[string]string{earlierFile: policy},
+			to:          map[string]string{currentFile: policy + "# " + strings.Repeat("x", int(defaults.MaxBundleValuesBytes)) + "\n"},
+			notCompared: "the rendering at " + currentFile + " in the bundle at ",
 		},
 		{
-			name:         "a directory in place of the rendering",
-			from:         map[string]string{earlierFile: policy},
-			to:           map[string]string{currentFile + "/inner.yaml": policy},
-			wantDistinct: true,
-			notCompared:  "could not be read",
+			name:        "a directory in place of the rendering",
+			from:        map[string]string{earlierFile: policy},
+			to:          map[string]string{currentFile + "/inner.yaml": policy},
+			notCompared: "could not be read",
 		},
 		{
 			name:         "a value that carries the earlier name",
@@ -604,11 +610,10 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			wantDistinct: true,
 		},
 		{
-			name:         "a bundle that rendered both names",
-			from:         map[string]string{earlierFile: policy, currentFile: policy},
-			to:           map[string]string{currentFile: policy},
-			wantDistinct: true,
-			notCompared:  "holds the manifest as more than one file, " + earlierFile + " and " + currentFile,
+			name:        "a bundle that rendered both names",
+			from:        map[string]string{earlierFile: policy, currentFile: policy},
+			to:          map[string]string{currentFile: policy},
+			notCompared: "holds the manifest as more than one file, " + earlierFile + " and " + currentFile,
 		},
 		{
 			name: "a bundle that rendered neither",
@@ -642,13 +647,10 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			if tt.wantDistinct {
 				want = earlier
 			}
-			identity := componentIdentities(source, nil, found)[component]
+			identity := componentIdentities(source, nil, found.distinct)[component]
 			got := append(slices.Clone(identity.ManifestFiles), identity.PreManifestFiles...)
 			if len(got) != 1 || got[0] != want {
 				t.Errorf("the source manifest compares as %v, want %s", got, want)
-			}
-			if !reflect.DeepEqual(identity.NotCompared, found.notCompared[component]) {
-				t.Errorf("the source identity is not compared on %+v, want %+v", identity.NotCompared, found.notCompared[component])
 			}
 		})
 	}
@@ -668,13 +670,12 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		}
 		source := lists("network-operator", earlier, false)
 		target := lists("network-operator", current, false)
-		checkRenamed(t, from, source, to, target, "network-operator", earlier, current, true,
+		checkRenamed(t, from, source, to, target, "network-operator", earlier, current, false,
 			"the rendering at "+currentFile+" in the bundle at "+to+" could not be read")
 	})
 
-	// The pair carries the path as the recipe spells it, which is how the
-	// identity carries a kept earlier path, so the row reports the rename
-	// and its reason rather than a drop and an add.
+	// A recipe may spell a manifest path another way, and the entry still
+	// names the rename.
 	for _, tt := range []struct {
 		name     string
 		from, to string
@@ -685,33 +686,30 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		{"a list applied before the chart that spells the earlier path another way", "./" + earlier, current, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			file := func(listed string) string {
-				name := "010-network-operator-post/templates/" + path.Base(listed)
-				if tt.pre {
-					name = strings.Replace(name, "-post/", "-pre/", 1)
-				}
-				return name
+			dir, field := "010-network-operator-post/templates/", "manifestFiles"
+			if tt.pre {
+				dir, field = "010-network-operator-pre/templates/", "preManifestFiles"
 			}
-			from := build(t, map[string]string{file(tt.from): "kind: [unclosed\n"}, nil)
-			to := build(t, map[string]string{file(tt.to): policy}, nil)
-			source, target := lists("network-operator", tt.from, tt.pre), lists("network-operator", tt.to, tt.pre)
-			found, err := distinctRenamedManifests(t.Context(), from, source, to, target)
-			if err != nil {
-				t.Fatalf("distinctRenamedManifests() error = %v", err)
-			}
-			rows := upgrade.MatchIdentities(upgrade.Set{},
-				componentIdentities(source, nil, found), componentIdentities(target, nil, found))
-			if len(rows) != 1 || len(rows[0].IdentityChanges) != 1 {
-				t.Fatalf("MatchIdentities() = %+v, want one row with one identity change", rows)
-			}
-			change := rows[0].IdentityChanges[0]
-			if len(change.Added) != 0 || len(change.Removed) != 0 || len(change.NotCompared) != 1 ||
-				change.NotCompared[0].From != tt.from || change.NotCompared[0].To != tt.to {
-
-				t.Errorf("identity change = %+v, want only the rename from %s to %s, not compared", change, tt.from, tt.to)
+			from := build(t, map[string]string{dir + path.Base(tt.from): "kind: [unclosed\n"}, nil)
+			to := build(t, map[string]string{dir + path.Base(tt.to): policy}, nil)
+			found := checkRenamed(t, from, lists("network-operator", tt.from, tt.pre), to, lists("network-operator", tt.to, tt.pre),
+				"network-operator", path.Clean(tt.from), path.Clean(tt.to), false, "is not YAML")
+			if len(found.notCompared) == 1 && found.notCompared[0].Field != field {
+				t.Errorf("field = %q, want %q", found.notCompared[0].Field, field)
 			}
 		})
 	}
+
+	t.Run("a bundle that has no record of its releases", func(t *testing.T) {
+		from := build(t, map[string]string{earlierFile: policy}, nil)
+		to := build(t, map[string]string{currentFile: sitePolicy}, nil)
+		if err := os.Remove(filepath.Join(to, bundleinfo.FileName)); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		source, target := lists("network-operator", earlier, false), lists("network-operator", current, false)
+		checkRenamed(t, from, source, to, target, "network-operator", earlier, current, false, "")
+		checkRenamed(t, to, target, from, source, "network-operator", current, earlier, false, "")
+	})
 
 	t.Run("a bundle record that cannot be read", func(t *testing.T) {
 		from := build(t, map[string]string{earlierFile: policy}, nil)
@@ -721,9 +719,56 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		}
 		source := lists("network-operator", earlier, false)
 		target := lists("network-operator", current, false)
-		checkRenamed(t, from, source, to, target, "network-operator", earlier, current, true,
+		checkRenamed(t, from, source, to, target, "network-operator", earlier, current, false,
 			bundleinfo.FileName+" in the bundle at "+to+" could not be read")
 	})
+
+	// A pair that counts as one manifest is warned about, beside a
+	// deprecation notice. One the alias guard refused is reported as changed.
+	if got := deprecationtest.Entries(t)[uncomparedManifestNotice.Anchor]; got != uncomparedManifestNotice.RemovedIn {
+		t.Errorf("the entry at %q is removed in %q, want %q", uncomparedManifestNotice.Anchor, got, uncomparedManifestNotice.RemovedIn)
+	}
+	for name, tt := range map[string]struct {
+		rendering string
+		want      bool
+	}{
+		"a warning for a rendering that is not YAML": {"kind: [unclosed\n", true},
+		"no warning for an alias cycle":              {aliasCycle, false},
+		"no warning for the same rendering":          {policy, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var notices []deprecation.Notice
+			var logs bytes.Buffer
+			logger := slog.Default()
+			t.Cleanup(func() {
+				warnDeprecation = deprecation.Warn
+				slog.SetDefault(logger)
+			})
+			warnDeprecation = func(n deprecation.Notice) { notices = append(notices, n) }
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			from := build(t, map[string]string{earlierFile: tt.rendering}, nil)
+			to := build(t, map[string]string{currentFile: policy}, nil)
+			_, err := distinctRenamedManifests(t.Context(), from, lists("network-operator", earlier, false),
+				to, lists("network-operator", current, false))
+			if err != nil {
+				t.Fatalf("distinctRenamedManifests() error = %v", err)
+			}
+			if got := slices.Contains(notices, uncomparedManifestNotice); got != tt.want {
+				t.Errorf("deprecation notice sent = %v, want %v", got, tt.want)
+			}
+			if !tt.want {
+				if logs.Len() != 0 {
+					t.Errorf("logged, want nothing:\n%s", logs.String())
+				}
+				return
+			}
+			for _, want := range []string{"level=WARN", "component=network-operator", earlier, current, "is not YAML"} {
+				if !strings.Contains(logs.String(), want) {
+					t.Errorf("the log does not contain %q:\n%s", want, logs.String())
+				}
+			}
+		})
+	}
 
 	t.Run("a context that is done", func(t *testing.T) {
 		from := build(t, map[string]string{earlierFile: policy}, nil)
@@ -742,7 +787,10 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			t.Fatalf("setup: NewClient: %v", err)
 		}
 		t.Cleanup(func() { _ = client.Close() })
-		_, _, _, err = client.identityTables(ctx, UpgradeCheckRequest{From: from, To: to}, source, target)
+		_, err = client.identities(ctx, UpgradeCheckRequest{From: from, To: to}, source, target)
+		errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+
+		_, err = renderedManifest(ctx, from, declaredComponents(source), "network-operator", false, earlier, current)
 		errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 	})
 }
@@ -851,10 +899,10 @@ func TestUpgradeCheckFindsTheRenderingEachDeployerWrites(t *testing.T) {
 			if err != nil {
 				t.Fatalf("UpgradeCheck: %v", err)
 			}
-			if !report.FailsRun() || len(report.NotCompared) != 1 ||
+			if report.FailsRun() || len(report.NotCompared) != 1 ||
 				!strings.Contains(report.NotCompared[0].Reason, filepath.ToSlash(written)) {
 
-				t.Errorf("notCompared = %+v, FailsRun = %v, want one entry that names %s",
+				t.Errorf("notCompared = %+v, FailsRun = %v, want a run that passes and one entry that names %s",
 					report.NotCompared, report.FailsRun(), written)
 			}
 		}
@@ -886,14 +934,14 @@ func checkRenamed(
 	if got := found.distinct[component][earlier]; got != wantDistinct {
 		t.Errorf("distinctRenamedManifests()[%s][%s] = %v, want %v", component, earlier, got, wantDistinct)
 	}
-	pairs := found.notCompared[component]
+	pairs := found.notCompared
 	if notCompared == "" {
 		if len(pairs) != 0 {
 			t.Errorf("not compared = %+v, want none", pairs)
 		}
 		return found
 	}
-	if len(pairs) != 1 || pairs[0].From != fromPath || pairs[0].To != toPath || !strings.Contains(pairs[0].Reason, notCompared) {
+	if len(pairs) != 1 || pairs[0].Component != component || pairs[0].From != fromPath || pairs[0].To != toPath || !strings.Contains(pairs[0].Reason, notCompared) {
 		t.Errorf("not compared = %+v, want %s against %s because of %q", pairs, fromPath, toPath, notCompared)
 	}
 	return found

@@ -2,8 +2,10 @@ UPGRADE CHECK
   from      ./bundles-v1.5.0
   to        ./bundles-v1.6.0
 
-  Renamed manifests whose renderings were not compared, each reported as
-  changed. Fix the reason given or rebuild the bundle, then re-run this check:
+  Renamed manifests whose renderings were not compared. One that no row below
+  reports as changed counts as unchanged, and fails this check from v2.0.0.
+  Fix the reason given, or rebuild the bundle it names, a deployed one only
+  with the release that built it. Then re-run this check:
     kappa-operator manifestFiles, kappa-old.yaml against kappa-new.yaml,
     because the bundle at ./bundles-v1.5.0 holds the manifest as more than one
     file.
@@ -12,10 +14,9 @@ UPGRADE CHECK
     in the bundle at ./bundles-v1.5.0 holds an alias on line 4 that refers to
     a node containing it.
 
-COMPONENT        FROM                                                              TO                                              VERDICT  NOTES
----------        ----                                                              --                                              -------  -----
-kappa-operator   manifestFiles=kappa-legacy.yaml,kappa-old.yaml,kappa-shared.yaml  manifestFiles=kappa-new.yaml,kappa-shared.yaml  unknown  1.0.0 unchanged, no record covers a change of identity
-lambda-operator  preManifestFiles=lambda-old.yaml                                  preManifestFiles=lambda-new.yaml                unknown  2.0.0 unchanged, no record covers a change of identity
+COMPONENT        FROM                              TO                                VERDICT  NOTES
+---------        ----                              --                                -------  -----
+lambda-operator  preManifestFiles=lambda-old.yaml  preManifestFiles=lambda-new.yaml  unknown  2.0.0 unchanged, no record covers a change of identity
 
 AT RISK (advisory)
   Objects of the kinds the crossed transition records name that carry neither
@@ -33,4 +34,4 @@ CRD OWNERS (advisory)
 
   not checked: no cluster access requested
 
-2 component changes, 2 need attention
+1 component change, 1 needs attention

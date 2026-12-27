@@ -1272,9 +1272,9 @@ if report.FailsRun() {
   only a bundle records the merged values. `report.ObjectNamesCompared` says
   whether they were, and `ObjectNamesSkipped` says why not.
 - `report.NotCompared` names the renamed manifests whose renderings in the
-  two bundles could not be compared, with the reason. Each one is reported
-  as a change on its component's row, so the report fails the run. Not in
-  v1.5.0 or earlier.
+  two bundles could not be compared, with the reason. One that no row
+  reports as a change counts as unchanged, with a `slog` warning, and fails
+  the run from v2.0.0. Not in v1.5.0 or earlier.
 - `ScanAtRisk` (`*bool`) controls the two advisory cluster checks: the scan
   for objects the crossed records name that carry no deployer ownership
   marker, and the CRD owner check, which lists the CRDs the target installs

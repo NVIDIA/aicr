@@ -84,6 +84,10 @@ type ReportOptions struct {
 	// when the first is true is the failure this axis exists to prevent.
 	ObjectNamesCompared bool
 	ObjectNamesSkipped  string
+
+	// NotCompared lists the renamed manifests whose two renderings could not
+	// be compared. NewReport copies it.
+	NotCompared []ReportNotCompared
 }
 
 // Report is the presentable form of a match: one row per component whose
@@ -109,7 +113,9 @@ type Report struct {
 	ObjectNamesSkipped  string `json:"objectNamesSkipped,omitempty" yaml:"objectNamesSkipped,omitempty"`
 
 	// NotCompared names the renamed manifests whose two renderings could not
-	// be compared. Each is reported as a change on its component's row.
+	// be compared. One that its component's row does not report as a change
+	// counts as the same manifest, with a warning. From v2.0.0 every one is
+	// reported as a change and fails the run.
 	NotCompared []ReportNotCompared `json:"notCompared,omitempty" yaml:"notCompared,omitempty"`
 
 	Components []ReportComponent `json:"components" yaml:"components"`
@@ -345,10 +351,10 @@ type ReportIdentityChange struct {
 	To    string `json:"to" yaml:"to"`
 }
 
-// ReportNotCompared is one comparison of a component's identity that could not
-// be made. Field is a ReportIdentityChange field, and From and To are the
-// entries the two artifacts list. Reason says why, as a clause that follows
-// "because".
+// ReportNotCompared is a renamed manifest whose two renderings could not be
+// compared. Field is the ReportIdentityChange field that lists it, and From and
+// To are its paths in the two artifacts. Reason says why, as a clause that
+// follows "because".
 type ReportNotCompared struct {
 	Component string `json:"component" yaml:"component"`
 	Field     string `json:"field" yaml:"field"`
@@ -444,6 +450,7 @@ func NewReport(results []ComponentResult, opts ReportOptions) *Report {
 		Deployer:            opts.Deployer,
 		ObjectNamesCompared: opts.ObjectNamesCompared,
 		ObjectNamesSkipped:  opts.ObjectNamesSkipped,
+		NotCompared:         slices.Clone(opts.NotCompared),
 		Components:          make([]ReportComponent, 0, len(results)),
 	}
 	if opts.Source != nil {
@@ -461,13 +468,6 @@ func NewReport(results []ComponentResult, opts ReportOptions) *Report {
 	for _, r := range results {
 		rep.Components = append(rep.Components, reportComponent(
 			r, opts.Deployer, opts.Unproven[r.Component], opts.PredecessorUnproven[r.Component], opts.PassedOverStamped[r.Component]))
-		for _, c := range r.IdentityChanges {
-			for _, n := range c.NotCompared {
-				rep.NotCompared = append(rep.NotCompared, ReportNotCompared{
-					Component: r.Component, Field: c.Field, From: n.From, To: n.To, Reason: n.Reason,
-				})
-			}
-		}
 	}
 	rep.Summary.Components = len(rep.Components)
 	for _, c := range rep.Components {

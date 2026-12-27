@@ -714,8 +714,8 @@ func TestUpgradeCheckRefusesAManifestNamedTwice(t *testing.T) {
 }
 
 // A manifest renamed between releases whose two renderings cannot be compared
-// fails the run and says why. The same rendering under both names is no
-// change.
+// is listed with the reason. It fails the run only when the alias guard
+// refused a rendering. The same rendering under both names is no change.
 func TestUpgradeCheckReportsRenamedManifestsNotCompared(t *testing.T) {
 	t.Parallel()
 	const (
@@ -727,6 +727,7 @@ func TestUpgradeCheckReportsRenamedManifestsNotCompared(t *testing.T) {
 		name       string
 		from, to   string
 		wantReason string
+		wantFails  bool
 	}{
 		{
 			name: "the same rendering under both names",
@@ -738,6 +739,7 @@ func TestUpgradeCheckReportsRenamedManifestsNotCompared(t *testing.T) {
 			from:       policy + "---\na: &a {b: *a}\n",
 			to:         policy + "---\na: &a {b: *a}\n",
 			wantReason: "holds an alias on line 4 that refers to a node containing it",
+			wantFails:  true,
 		},
 		{
 			name:       "a rendering that is not YAML under both names",
@@ -764,9 +766,13 @@ func TestUpgradeCheckReportsRenamedManifestsNotCompared(t *testing.T) {
 				}
 				return
 			}
-			if !report.FailsRun() || len(report.Components) != 1 || report.Components[0].Change != upgrade.ChangeIdentity {
-				t.Fatalf("report rows = %+v, FailsRun = %v, want one failing identity row",
-					report.Components, report.FailsRun())
+			wantRows := 0
+			if tt.wantFails {
+				wantRows = 1
+			}
+			if report.FailsRun() != tt.wantFails || len(report.Components) != wantRows {
+				t.Fatalf("report rows = %+v, FailsRun = %v, want %d rows, %v",
+					report.Components, report.FailsRun(), wantRows, tt.wantFails)
 			}
 			if len(report.NotCompared) != 1 {
 				t.Fatalf("notCompared = %+v, want one entry", report.NotCompared)
@@ -777,9 +783,6 @@ func TestUpgradeCheckReportsRenamedManifestsNotCompared(t *testing.T) {
 
 				t.Errorf("notCompared = %+v, want synthetic-net manifestFiles %s against %s because of %q",
 					got, earlier, current, tt.wantReason)
-			}
-			if strings.Contains(report.Components[0].Explanation, "drop ") {
-				t.Errorf("explanation %q names a dropped manifest", report.Components[0].Explanation)
 			}
 		})
 	}

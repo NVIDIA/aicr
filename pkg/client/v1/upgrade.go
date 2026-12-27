@@ -33,6 +33,7 @@ import (
 	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/inventory"
 	k8sclient "aicr.run/pkg/k8s/client"
@@ -158,10 +159,11 @@ func WriteUpgradeReportTable(w io.Writer, report *UpgradeReport) error {
 //
 // Errors:
 //   - ErrCodeInvalidRequest when the Client is nil or closed, ctx is nil, From
-//     is empty, a bundle directory holds no recipe.yaml, To is omitted for an
-//     artifact carrying no criteria or for a cluster read, a cluster read was
-//     asked for without a Deployer, or a manual or blocked result needs a
-//     Deployer that was not supplied.
+//     is empty, a bundle directory holds no recipe.yaml, an artifact's recipe
+//     names one renamed manifest by both its earlier and its current path, To
+//     is omitted for an artifact carrying no criteria or for a cluster read, a
+//     cluster read was asked for without a Deployer, or a manual or blocked
+//     result needs a Deployer that was not supplied.
 //   - Loader, resolver, cluster-read and record errors propagate with their
 //     own codes. The two advisory cluster checks, the at-risk scan and the
 //     CRD owner check, are the exception: a failure of either is reported in
@@ -253,7 +255,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 	c.mu.RUnlock()
 	defer c.inflight.Done()
 
-	fromTable, toTable, skipped, err := c.identityTables(ctx, req, from, to)
+	tables, err := c.identities(ctx, req, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +265,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		if err != nil {
 			return nil, err
 		}
-		fromTable = clusterIdentities(cluster.versions, toTable)
+		tables.from = clusterIdentities(cluster.versions, tables.to)
 	}
 
 	set, comps, err := recipe.LoadUpgradeRecords(ctx, dp)
@@ -274,7 +276,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		return nil, err
 	}
 
-	results := upgrade.MatchIdentities(set, fromTable, toTable)
+	results := upgrade.MatchIdentities(set, tables.from, tables.to)
 	var predecessorUnproven map[string][]upgrade.ReportUnproven
 	if fromCluster {
 		// Name the removals whose ownership this read cannot establish;
@@ -314,8 +316,9 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		PassedOverStamped:   cluster.passedOverStamped,
 		AtRisk:              atRisk,
 		CRDOwners:           crdOwners,
-		ObjectNamesCompared: skipped == "",
-		ObjectNamesSkipped:  skipped,
+		ObjectNamesCompared: tables.skipped == "",
+		ObjectNamesSkipped:  tables.skipped,
+		NotCompared:         tables.notCompared,
 	}), nil
 }
 
@@ -1222,9 +1225,10 @@ func inheritedRecipePath(ref string) (string, error) {
 // them, which Helm applies as delete-and-recreate. objectNames supplies the
 // table, or nil where the artifacts could not state it.
 //
-// renamed is what distinctRenamedManifests found for the renamed manifests.
+// distinctManifests holds, per component, the earlier paths of renamed manifests that are not
+// read as their current path; see distinctRenamedManifests.
 func componentIdentities(
-	r *RecipeResult, objectNames map[string]map[string]string, renamed renamedManifests,
+	r *RecipeResult, objectNames map[string]map[string]string, distinctManifests map[string]map[string]bool,
 ) map[string]upgrade.Identity {
 
 	if r == nil {
@@ -1250,9 +1254,8 @@ func componentIdentities(
 				// A recipe saved by an earlier release names a renamed
 				// manifest by its earlier path; it is the same manifest
 				// unless a site replaced it.
-				id.ManifestFiles = recipe.CurrentManifestPaths(ref.ManifestFiles, renamed.distinct[c.Name])
-				id.PreManifestFiles = recipe.CurrentManifestPaths(ref.PreManifestFiles, renamed.distinct[c.Name])
-				id.NotCompared = slices.Clone(renamed.notCompared[c.Name])
+				id.ManifestFiles = recipe.CurrentManifestPaths(ref.ManifestFiles, distinctManifests[c.Name])
+				id.PreManifestFiles = recipe.CurrentManifestPaths(ref.PreManifestFiles, distinctManifests[c.Name])
 			}
 		}
 		table[c.Name] = id
@@ -1260,15 +1263,23 @@ func componentIdentities(
 	return table
 }
 
-// identityTables returns the identity of each component of the two artifacts,
-// with the object names objectNames reads and the renamed manifests
-// distinctRenamedManifests finds. skipped is objectNames' reason. It returns
-// an error when ctx is done, and when an artifact's recipe names one renamed
-// manifest by both its earlier and its current path.
-func (c *Client) identityTables(
-	ctx context.Context, req UpgradeCheckRequest, from, to *RecipeResult,
-) (fromTable, toTable map[string]upgrade.Identity, skipped string, err error) {
+// identityTables is the identity of each component of two artifacts.
+type identityTables struct {
+	from, to map[string]upgrade.Identity
 
+	// skipped is objectNames' reason.
+	skipped string
+
+	// notCompared is distinctRenamedManifests' list.
+	notCompared []upgrade.ReportNotCompared
+}
+
+// identities returns the identity of each component of the two artifacts,
+// with the object names objectNames reads and the renamed manifests
+// distinctRenamedManifests finds. It returns that function's error, and an
+// error when an artifact's recipe names one renamed manifest by both its
+// earlier and its current path.
+func (c *Client) identities(ctx context.Context, req UpgradeCheckRequest, from, to *RecipeResult) (identityTables, error) {
 	for _, side := range []struct {
 		ref    string
 		recipe *RecipeResult
@@ -1276,17 +1287,31 @@ func (c *Client) identityTables(
 		if side.recipe == nil {
 			continue
 		}
-		if err = side.recipe.internal.RenamedManifestNamedTwice(); err != nil {
-			return nil, nil, "", errors.Wrap(errors.ErrCodeInvalidRequest,
+		if err := side.recipe.internal.RenamedManifestNamedTwice(); err != nil {
+			return identityTables{}, errors.Wrap(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("the artifact at %q cannot be compared", side.ref), err)
 		}
 	}
 	fromNames, toNames, skipped := c.objectNames(ctx, req, to)
 	renamed, err := distinctRenamedManifests(ctx, req.From, from, req.To, to)
 	if err != nil {
-		return nil, nil, "", err
+		return identityTables{}, err
 	}
-	return componentIdentities(from, fromNames, renamed), componentIdentities(to, toNames, renamed), skipped, nil
+	return identityTables{
+		from:        componentIdentities(from, fromNames, renamed.distinct),
+		to:          componentIdentities(to, toNames, renamed.distinct),
+		skipped:     skipped,
+		notCompared: renamed.notCompared,
+	}, nil
+}
+
+// uncomparedManifestNotice announces that a renamed manifest whose two
+// renderings could not be compared stops counting as the same manifest.
+var uncomparedManifestNotice = deprecation.Notice{
+	Subject:     "passing an upgrade check over a renamed manifest it could not compare",
+	Replacement: "bundles whose renderings of the manifest can be compared",
+	RemovedIn:   "v2.0.0",
+	Anchor:      "renamed-manifests-aicr-upgrade-check-could-not-compare",
 }
 
 // renamedManifests is what distinctRenamedManifests found.
@@ -1295,9 +1320,9 @@ type renamedManifests struct {
 	// manifests that are not read as their current path.
 	distinct map[string]map[string]bool
 
-	// notCompared holds, per component, the renamed manifests in distinct
-	// whose two renderings could not be compared.
-	notCompared map[string][]upgrade.NotCompared
+	// notCompared lists the renamed manifests whose two renderings could not
+	// be compared, in distinct or not.
+	notCompared []upgrade.ReportNotCompared
 }
 
 // distinctRenamedManifests returns the renamed component manifests that the
@@ -1311,12 +1336,15 @@ type renamedManifests struct {
 // YAML, a site changed the file along with its name, and the earlier path
 // stands so that the manifest list is reported as changed. A recipe file, a
 // bundle that keeps the manifest as a template and an omitted target hold no
-// rendering to compare, as they hold no object names. A rendering that a
-// bundle holds but that cannot be read, or that manifestGuard refuses,
-// cannot be compared, so when the other artifact holds a rendering too, the
-// list is reported as changed whatever it holds, with the reason. Nothing is
-// read when the two recipes list the manifest by the same path, since the
-// paths then compare as equal whatever the renderings hold.
+// rendering to compare, as they hold no object names. Nothing is read when
+// the two recipes list the manifest by the same path, since the paths then
+// compare as equal whatever the renderings hold.
+//
+// When both artifacts hold a rendering and one cannot be compared, the
+// manifest is listed in notCompared with the reason. If manifestGuard is all
+// that refused one, the manifest list is reported as changed whatever the
+// renderings hold. Otherwise the two paths count as one manifest, with a
+// warning.
 //
 // A recipe lists a manifest under a component, and any component may list
 // it, so the rendering is looked for in the release of the component the
@@ -1324,15 +1352,14 @@ type renamedManifests struct {
 //
 // It returns an error only when ctx is done.
 func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeResult, toRef string, to *RecipeResult) (renamedManifests, error) {
-	found := renamedManifests{distinct: map[string]map[string]bool{}, notCompared: map[string][]upgrade.NotCompared{}}
+	found := renamedManifests{distinct: map[string]map[string]bool{}}
 	if from == nil || from.internal == nil {
 		return found, nil
 	}
 	// Each bundle is read with its own recipe: a component one declares
 	// may be an injected release's name to the other.
 	declared, declaredTo := declaredComponents(from), declaredComponents(to)
-	// Sorted, so the manifests a component could not compare are listed in
-	// a stable order.
+	// Sorted, so notCompared has a stable order.
 	renamed := recipe.RenamedManifests()
 	for _, earlier := range slices.Sorted(maps.Keys(renamed)) {
 		current := renamed[earlier]
@@ -1343,10 +1370,9 @@ func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeR
 				if err := ctx.Err(); err != nil {
 					return renamedManifests{}, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "renamed manifest comparison canceled")
 				}
-				fromPath, fromSpelled := listedPath(manifestList(&ref, pre), earlier, current)
-				var toPath, toSpelled string
+				fromPath, toPath := listedPath(manifestList(&ref, pre), earlier, current), ""
 				if to != nil && to.internal != nil {
-					toPath, toSpelled = listedPath(manifestList(to.internal.GetComponentRef(ref.Name), pre), earlier, current)
+					toPath = listedPath(manifestList(to.internal.GetComponentRef(ref.Name), pre), earlier, current)
 				}
 				if fromPath == "" || toPath == "" || fromPath == toPath {
 					continue
@@ -1363,22 +1389,36 @@ func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeR
 					continue
 				}
 				var reasons []string
+				tolerated := false
 				for _, r := range []rendering{source, target} {
 					if r.unread != "" {
 						reasons = append(reasons, r.unread)
+						tolerated = tolerated || !r.refused
 					}
 				}
 				if len(reasons) == 0 && slices.EqualFunc(source.documents, target.documents, sameYAML) {
+					continue
+				}
+				reason := strings.Join(reasons, ", and ")
+				if reason != "" {
+					field := "manifestFiles"
+					if pre {
+						field = "preManifestFiles"
+					}
+					found.notCompared = append(found.notCompared, upgrade.ReportNotCompared{
+						Component: ref.Name, Field: field, From: fromPath, To: toPath, Reason: reason,
+					})
+				}
+				if tolerated {
+					slog.Warn("a renamed manifest could not be compared and counts as unchanged",
+						"component", ref.Name, "from", fromPath, "to", toPath, "reason", reason)
+					warnDeprecation(uncomparedManifestNotice)
 					continue
 				}
 				if found.distinct[ref.Name] == nil {
 					found.distinct[ref.Name] = make(map[string]bool)
 				}
 				found.distinct[ref.Name][earlier] = true
-				if len(reasons) > 0 {
-					found.notCompared[ref.Name] = append(found.notCompared[ref.Name],
-						upgrade.NotCompared{From: fromSpelled, To: toSpelled, Reason: strings.Join(reasons, ", and ")})
-				}
 			}
 		}
 	}
@@ -1400,20 +1440,18 @@ func manifestList(ref *recipe.ComponentRef, pre bool) []string {
 
 // listedPath returns the path, earlier or current, that files list the
 // manifest renamed from earlier to current by, or "" when they do not list it.
-// spelled is that entry as componentIdentities carries it when earlier is
-// kept, which for the earlier path is the spelling files use.
-func listedPath(files []string, earlier, current string) (listed, spelled string) {
+func listedPath(files []string, earlier, current string) string {
 	kept := recipe.CurrentManifestPaths(files, map[string]bool{earlier: true})
 	for i, p := range recipe.CurrentManifestPaths(files, nil) {
 		if p != current {
 			continue
 		}
 		if kept[i] == current {
-			return current, current
+			return current
 		}
-		return earlier, kept[i]
+		return earlier
 	}
-	return "", ""
+	return ""
 }
 
 // renderedManifest returns the YAML documents the bundle at ref rendered for
@@ -1468,11 +1506,10 @@ func renderedManifest(ctx context.Context, ref string, declared []string, compon
 			}
 		}
 	}
-	switch len(files) {
-	case 0:
+	if len(files) == 0 {
 		return rendering{}, nil
-	case 1:
-	default:
+	}
+	if len(files) > 1 {
 		return uncomparable("the bundle at %s holds the manifest as more than one file, %s", ref, strings.Join(files, " and ")), nil
 	}
 	// A deployer that leaves the manifest a template renders it later,
@@ -1486,26 +1523,35 @@ func renderedManifest(ctx context.Context, ref string, declared []string, compon
 	// so one guard checks the whole stream.
 	guard := manifestGuard()
 	var documents []*yaml.Node
+	var refused string
 	for {
 		var document yaml.Node
 		err := decoder.Decode(&document)
 		if stderrors.Is(err, io.EOF) {
+			if refused != "" {
+				return rendering{held: true, unread: refused, refused: true}, nil
+			}
 			return rendering{held: true, documents: documents}, nil
 		}
 		if err != nil {
 			return uncomparable("the rendering at %s in the bundle at %s is not YAML (%v)", files[0], ref, err), nil
 		}
+		// A stream that is not YAML throughout is reported as that,
+		// whether or not the guard refused an earlier document.
+		if refused != "" {
+			continue
+		}
 		switch found, at := guard.Check(&document); found {
 		case yamlalias.Clean:
 			documents = append(documents, &document)
 		case yamlalias.Cycle:
-			return uncomparable("the rendering at %s in the bundle at %s holds an alias on line %d that refers to "+
-				"a node containing it", files[0], ref, at.Line), nil
+			refused = fmt.Sprintf("the rendering at %s in the bundle at %s holds an alias on line %d that refers to "+
+				"a node containing it", files[0], ref, at.Line)
 		case yamlalias.PastMaxDepth, yamlalias.PastMaxNodes:
 			// manifestGuard sets no depth bound, so only the node bound is
 			// passed.
-			return uncomparable("the rendering at %s in the bundle at %s reaches more than %d nodes through the "+
-				"alias on line %d", files[0], ref, defaults.MaxBundleManifestAliasedNodes, at.Line), nil
+			refused = fmt.Sprintf("the rendering at %s in the bundle at %s reaches more than %d nodes through the "+
+				"alias on line %d", files[0], ref, defaults.MaxBundleManifestAliasedNodes, at.Line)
 		}
 	}
 }
@@ -1521,6 +1567,9 @@ type rendering struct {
 	// unread says why a held rendering cannot be compared, as a clause
 	// that follows "because".
 	unread string
+
+	// refused reports that manifestGuard is why.
+	refused bool
 }
 
 // uncomparable returns a held rendering that cannot be compared, for the

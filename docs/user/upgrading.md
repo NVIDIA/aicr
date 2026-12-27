@@ -300,7 +300,7 @@ Structured output carries the move alongside the verdict, on both shapes of row:
 
 Acting on it is its own piece of work, not an upgrade step: move the release deliberately, then re-run the check. Or take the relocation out of the hop entirely, below.
 
-A manifest that AICR renamed between releases is one manifest, so its two paths are not a move. Given two bundles that both hold the manifest rendered, the check compares the two renderings, and reports the file set as moved when they differ or when one cannot be compared. A `flux` bundle keeps the manifest as its author wrote it, so one that holds a template action, as the stock ones do, is not compared. The report names each manifest it could not compare, with the reason, above the table and in `notCompared`. Fix what the reason names, or rebuild the bundle, then re-run the check.
+A manifest that AICR renamed between releases is one manifest, so its two paths are not a move. Given two bundles that both hold the manifest rendered, the check compares the two renderings, and reports the file set as moved when they differ. A `flux` bundle keeps the manifest as its author wrote it, so one that holds a template action, as the stock ones do, is not compared. The report names each manifest it could not compare, with the reason, above the table and in `notCompared`. Such a manifest can count as unchanged, so read that list even when the check passes. From v2.0.0 it fails the check. Fix what the reason names, or rebuild the bundle it names, then re-run the check. Rebuild a deployed bundle only with the release that built it. A later release writes the manifest under its current path, so the check passes without comparing what you deployed.
 
 ## When a component's objects are renamed
 

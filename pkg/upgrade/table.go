@@ -123,8 +123,10 @@ func WriteTable(w io.Writer, r *Report) error {
 		ew.println("")
 	}
 	if len(r.NotCompared) > 0 {
-		writeParagraph(ew, "  ", "Renamed manifests whose renderings were not compared, each reported as "+
-			"changed. Fix the reason given or rebuild the bundle, then re-run this check:")
+		writeParagraph(ew, "  ", "Renamed manifests whose renderings were not compared. One that no row "+
+			"below reports as changed counts as unchanged, and fails this check from v2.0.0. Fix the reason "+
+			"given, or rebuild the bundle it names, a deployed one only with the release that built it. "+
+			"Then re-run this check:")
 		for _, n := range r.NotCompared {
 			writeParagraph(ew, "    ", fmt.Sprintf("%s %s, %s against %s, because %s.",
 				n.Component, n.Field, n.From, n.To, n.Reason))
