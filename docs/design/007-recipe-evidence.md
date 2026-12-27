@@ -23,6 +23,15 @@
 > [Amendment: single-path CNCF conformance evidence (2026-11-03)](#amendment-single-path-cncf-conformance-evidence-2026-11-03).
 > The recipe-test-attestation kind is not affected.
 
+> **Amended by [ADR-034](034-validation-results-and-evidence-trust.md).** The
+> predicate adds a result for every declared check, a state for every phase and
+> a run verdict, and the verifier recounts the CTRF results the signature binds
+> instead of trusting the predicate's counts. `aicr evidence verify --policy`
+> takes an `EvidenceTrustPolicy` naming who may sign evidence. An
+> operator-supplied `EvidenceIndex` lets `aicr recipe --require-catalog-evidence`
+> require verified evidence for a recipe from a non-embedded catalog. The
+> digest-only currentness rule below is unchanged.
+
 ## Status
 
 **Accepted, partially implemented** — proposed 2026-05-08. Amended
