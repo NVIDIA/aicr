@@ -1,0 +1,7 @@
+# A third-party recipe catalog, layered over the embedded catalog with --data.
+# metadata.name is the name a consumer's trust policy admits it under.
+apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+metadata:
+  name: partner-x
+components: []

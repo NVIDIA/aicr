@@ -105,6 +105,13 @@ routes:
       - testing_tools.mkcert_checksums.linux_amd64
       - testing_tools.scaffold_chart
     groups: [signing]
+  # kms-ministack-e2e's catalog-evidence suite serves its artifacts from the
+  # registry image and pulls the catalog with oras.
+  - keys:
+      - testing_tools.registry_image
+      - security_tools.oras
+      - security_tools.oras_sha256_linux_amd64
+    groups: [signing]
 
   # Read when the Makefile loads, by every make call; only emptiness matters
   # there. Routed to the groups that run make, to stay conservative.
@@ -132,8 +139,6 @@ routes:
       - security_tools.gitleaks_sha256_linux_amd64
       - security_tools.grype
       - security_tools.grype_sha256_linux_amd64
-      - security_tools.oras
-      - security_tools.oras_sha256_linux_amd64
       - security_tools.syft
       - testing_tools.kubelogin
       - testing_tools.nvkind

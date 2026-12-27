@@ -79,10 +79,10 @@ func (p *Policy) check() error {
 }
 
 // check applies the rules of the match source: which match fields and which
-// block the rule needs, and which it refuses.
+// block the rule needs, which it may carry, and which it refuses.
 func (r *CatalogRule) check(path string) error {
 	m := r.Match
-	var needed string
+	var needed, optional string
 	switch m.Source {
 	case CatalogSourceEmbedded:
 		needed = blockEvidence
@@ -91,7 +91,7 @@ func (r *CatalogRule) check(path string) error {
 				m.Name, m.Source, CatalogNVIDIA)
 		}
 	case CatalogSourceOCI:
-		needed = blockCatalog
+		needed, optional = blockCatalog, blockEvidence
 		if err := checkThirdPartyName(path+".match.name", m.Name); err != nil {
 			return err
 		}
@@ -102,6 +102,7 @@ func (r *CatalogRule) check(path string) error {
 			return err
 		}
 	case CatalogSourceDir:
+		optional = blockEvidence
 		if err := checkThirdPartyName(path+".match.name", m.Name); err != nil {
 			return err
 		}
@@ -120,7 +121,7 @@ func (r *CatalogRule) check(path string) error {
 	}{
 		{".match.repository", m.Repository != "", m.Source == CatalogSourceOCI},
 		{".match.digest", m.Digest != "", m.Source == CatalogSourceDir},
-		{"." + blockEvidence, r.Evidence != nil, needed == blockEvidence},
+		{"." + blockEvidence, r.Evidence != nil, needed == blockEvidence || optional == blockEvidence},
 		{"." + blockCatalog, r.Catalog != nil, needed == blockCatalog},
 	} {
 		if f.set && !f.allowed {
@@ -128,12 +129,15 @@ func (r *CatalogRule) check(path string) error {
 		}
 	}
 
-	switch {
-	case needed == blockEvidence && r.Evidence == nil, needed == blockCatalog && r.Catalog == nil:
+	if needed == blockEvidence && r.Evidence == nil || needed == blockCatalog && r.Catalog == nil {
 		return refuse(path+"."+needed, "is required for source %q", m.Source)
-	case r.Evidence != nil:
-		return r.Evidence.check(path + "." + blockEvidence)
-	case r.Catalog != nil:
+	}
+	if r.Evidence != nil {
+		if err := r.Evidence.check(path + "." + blockEvidence); err != nil {
+			return err
+		}
+	}
+	if r.Catalog != nil {
 		return checkSigners(path+"."+blockCatalog, r.Catalog.Signers, r.Catalog.TransparencyLog)
 	}
 	return nil
