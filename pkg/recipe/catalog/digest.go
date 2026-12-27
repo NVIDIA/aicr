@@ -19,7 +19,10 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/errors"
@@ -132,10 +135,23 @@ func openExternalOnly(dir string) (*recipe.LayeredDataProvider, error) {
 
 // holdsInventory reports whether the tree layered opened holds an artifact
 // inventory. Callers check it before capture: NewCatalogSnapshot takes an
-// inventory to have appeared after the tree was opened.
+// inventory to have appeared after the tree was opened. A differently cased
+// file is the inventory when the filesystem resolves the inventory path to it.
 func holdsInventory(layered *recipe.LayeredDataProvider) bool {
-	return slices.Contains(layered.ExternalFiles(), artifactInventoryFile)
+	files := layered.ExternalFiles()
+	if slices.Contains(files, artifactInventoryFile) {
+		return true
+	}
+	if !slices.ContainsFunc(files, func(f string) bool { return strings.EqualFold(f, artifactInventoryFile) }) {
+		return false
+	}
+	_, err := lstat(filepath.Join(layered.ExternalDir(), filepath.FromSlash(artifactInventoryFile)))
+	return err == nil
 }
+
+// lstat is os.Lstat, replaced in tests to stand in for a case-insensitive
+// filesystem.
+var lstat = os.Lstat
 
 func contentDigest(ctx context.Context, layered *recipe.LayeredDataProvider) (string, error) {
 	snapshot, err := capture(ctx, layered)

@@ -20,6 +20,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	stderrors "errors"
+	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -684,6 +686,38 @@ func TestVerifyArtifactInventory(t *testing.T) {
 			if dir != "" || v != nil {
 				t.Errorf("VerifyArtifact = %q, %+v; want nothing on a refusal", dir, v)
 			}
+		})
+	}
+}
+
+func TestVerifyArtifactInventoryCase(t *testing.T) {
+	s := newSigners(t)
+	tests := []struct {
+		name        string
+		caseFolds   bool
+		wantRefusal bool
+	}{
+		{name: "a case-sensitive filesystem keeps it apart from the inventory"},
+		{name: "a case-insensitive filesystem resolves the inventory path to it", caseFolds: true, wantRefusal: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.caseFolds {
+				catalog.SetLstat(t, func(path string) (fs.FileInfo, error) {
+					return os.Lstat(strings.Replace(path, "artifacts/inventory.yaml", "Artifacts/Inventory.yaml", 1))
+				})
+			}
+			staged := newStaged(t, "nvidia", s.nvidia(t, catalogStatement(t)))
+			staged.tree["Artifacts/Inventory.yaml"] = []byte("must not be interpreted\n")
+			opts := options(s, "ghcr.io/nvidia/aicr/catalog")
+			opts.Enforce = true
+
+			dir, v, err := verify(t, staged, opts)
+			if tt.wantRefusal {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "OCI catalogs cannot supply an artifact inventory")
+				return
+			}
+			wantAdmitted(t, staged, dir, v, err)
 		})
 	}
 }

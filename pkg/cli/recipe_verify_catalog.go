@@ -22,6 +22,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -176,8 +177,31 @@ func checkVerifyCatalogFlags(cmd *cli.Command) error {
 	case dir && !cmd.IsSet(flagEvidencePolicy):
 		return errors.New(errors.ErrCodeInvalidRequest, "--"+flagCatalogDir+" requires --"+flagEvidencePolicy+
 			": a directory catalog is admitted only by a dir rule that pins its content digest")
+	case dir && cmd.IsSet(flagCatalogReport) && pathWithin(cmd.String(flagCatalogDir), cmd.String(flagCatalogReport)):
+		return errors.New(errors.ErrCodeInvalidRequest, "--"+flagCatalogReport+" cannot be inside --"+flagCatalogDir+
+			": writing it would change the content digest the directory was verified against")
 	}
 	return nil
+}
+
+// pathWithin reports whether a file written at path lands inside dir, with
+// symlinks in both resolved.
+func pathWithin(dir, path string) bool {
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		root = dir
+	}
+	if root, err = filepath.Abs(root); err != nil {
+		return false
+	}
+	target := resolvedTargetPath(path)
+	if resolved, resolveErr := filepath.EvalSymlinks(path); resolveErr == nil {
+		if abs, absErr := filepath.Abs(resolved); absErr == nil {
+			target = abs
+		}
+	}
+	rel, err := filepath.Rel(root, target)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // verifyEmbeddedCatalog verifies the embedded catalog against the Sigstore

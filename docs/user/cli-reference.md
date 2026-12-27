@@ -1083,7 +1083,7 @@ aicr recipe verify-catalog --dir <path> --policy <file> [--report <file>]
 | `--ref` | string | | Verify a digest-pinned OCI catalog artifact (`registry/repo@sha256:<hex>`, `oci://` allowed) instead of the embedded catalog's bundle. A tag is refused, alone or beside the digest. |
 | `--dir` | string | | Verify a local catalog directory against a `--policy` `dir` rule that pins its content digest. Requires `--policy`. |
 | `--policy` | string | | [EvidenceTrustPolicy](artifact-verification.md#evidence-trust-policy) file with catalog rules; the built-in `nvidia` rule always applies. Applies only to `--ref` and `--dir`. |
-| `--report` | string | | Write the verification record as JSON to this file. Applies only to `--ref` and `--dir`. |
+| `--report` | string | | Write the verification record as JSON to this file. Applies only to `--ref` and `--dir`, and must lie outside the `--dir` directory. |
 
 These combinations are refused with `INVALID_REQUEST` before anything is read:
 
@@ -1093,6 +1093,8 @@ These combinations are refused with `INVALID_REQUEST` before anything is read:
 - `--policy` or `--report` without `--ref` or `--dir`;
 - `--ref` with `--dir`;
 - `--dir` without `--policy`;
+- a `--report` path inside the `--dir` directory, symlinks resolved, because
+  writing it would change the content digest just verified;
 - an empty value for `--ref`, `--dir`, `--policy` or `--report`, or any of
   them given twice.
 

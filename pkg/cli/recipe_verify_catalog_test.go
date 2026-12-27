@@ -71,6 +71,10 @@ func TestRecipeVerifyCatalogConflicts(t *testing.T) {
 	t.Setenv(envCatalogIdentityPattern, "")
 	dir, policy, _ := teamOverlayCatalog(t)
 	bundle := filepath.Join(t.TempDir(), "recipe-catalog.sigstore.json")
+	dirAlias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, dirAlias); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
 
 	tests := []struct {
 		name string
@@ -106,6 +110,10 @@ func TestRecipeVerifyCatalogConflicts(t *testing.T) {
 		{name: "an empty --dir", args: []string{"--dir", "", "--policy", policy}, want: []string{"--dir requires"}},
 		{name: "an empty --report", args: []string{"--dir", dir, "--policy", policy, "--report", ""},
 			want: []string{"--report requires"}},
+		{name: "--report inside --dir", args: []string{"--dir", dir, "--policy", policy, "--report",
+			filepath.Join(dir, "report.json")}, want: []string{"--report cannot be inside --dir"}},
+		{name: "--report inside --dir through a symlink", args: []string{"--dir", dir, "--policy", policy, "--report",
+			filepath.Join(dirAlias, "report.json")}, want: []string{"--report cannot be inside --dir"}},
 		{name: "--ref twice", args: []string{"--ref", verifyCatalogPinnedRef, "--ref", verifyCatalogPinnedRef},
 			want: []string{"flag --ref can only be specified once"}},
 		{name: "a tag-only --ref", args: []string{"--ref", "ghcr.io/partner/catalogs/x:v1.0.0"},

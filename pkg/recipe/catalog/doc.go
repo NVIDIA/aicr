@@ -31,5 +31,8 @@
 // extracting it: a catalog statement attached as a referrer must verify
 // against the built-in nvidia rule or the caller's trust policy rule for the
 // artifact's repository, and the extracted catalog must declare the name that
-// rule admits. ContentDigest is the extracted tree's standalone identity.
+// rule admits. With a policy, or with Enforce set, a catalog that fails either
+// check is refused. With neither, it is still extracted and returned with
+// Admitted false and the reason in Warnings, so such a caller must inspect
+// both. ContentDigest is the extracted tree's standalone identity.
 package catalog
