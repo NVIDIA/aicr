@@ -31,6 +31,8 @@ const (
 	flagIndexBundle  = "bundle"
 	flagIndexCatalog = "catalog"
 	flagIndexName    = "name"
+
+	flagIndexCatalogDigest = "catalog-digest"
 )
 
 // addCatalogEvidenceCall is a variable so tests can observe the options the
@@ -75,6 +77,12 @@ and the catalog name. "aicr recipe --require-catalog-evidence" reads the index.
 				Category: catEvidence,
 			},
 			&cli.StringFlag{
+				Name: flagIndexCatalogDigest,
+				Usage: "Content digest (sha256:...) of the catalog directory; " +
+					"selects the dir rule whose match.digest equals it, as the gate does.",
+				Category: catEvidence,
+			},
+			&cli.StringFlag{
 				Name:     flagEvidencePolicy,
 				Usage:    "EvidenceTrustPolicy file that names who may sign evidence for the catalog (required).",
 				Category: catEvidence,
@@ -96,7 +104,7 @@ and the catalog name. "aicr recipe --require-catalog-evidence" reads the index.
 
 func runEvidenceIndexAddCmd(ctx context.Context, cmd *cli.Command) error {
 	required := []string{flagIndexFile, flagIndexBundle, flagIndexCatalog, flagEvidencePolicy}
-	optional := []string{flagIndexName, flagTrustRoot}
+	optional := []string{flagIndexCatalogDigest, flagIndexName, flagTrustRoot}
 	if err := validateSingleValueFlags(cmd, slices.Concat(required, optional)...); err != nil {
 		return err
 	}
@@ -122,11 +130,12 @@ func runEvidenceIndexAddCmd(ctx context.Context, cmd *cli.Command) error {
 	defer func() { _ = client.Close() }()
 
 	opts := aicr.CatalogEvidenceAddOptions{
-		Index:     cmd.String(flagIndexFile),
-		Bundle:    cmd.String(flagIndexBundle),
-		Catalog:   cmd.String(flagIndexCatalog),
-		Policy:    cmd.String(flagEvidencePolicy),
-		TrustRoot: cmd.String(flagTrustRoot),
+		Index:         cmd.String(flagIndexFile),
+		Bundle:        cmd.String(flagIndexBundle),
+		Catalog:       cmd.String(flagIndexCatalog),
+		CatalogDigest: cmd.String(flagIndexCatalogDigest),
+		Policy:        cmd.String(flagEvidencePolicy),
+		TrustRoot:     cmd.String(flagTrustRoot),
 	}
 	// Left empty when not given, so an existing index of any name is accepted.
 	if cmd.IsSet(flagIndexName) {

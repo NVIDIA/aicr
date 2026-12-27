@@ -120,6 +120,7 @@ flag    aicr evidence digest  --profile  type=string default= required=false hid
 flag    aicr evidence digest  --recipe,-r  type=string default= required=true hidden=false env=
 flag    aicr evidence index add  --bundle  type=string default= required=false hidden=false env=
 flag    aicr evidence index add  --catalog  type=string default= required=false hidden=false env=
+flag    aicr evidence index add  --catalog-digest  type=string default= required=false hidden=false env=
 flag    aicr evidence index add  --index  type=string default= required=false hidden=false env=
 flag    aicr evidence index add  --name  type=string default= required=false hidden=false env=
 flag    aicr evidence index add  --policy  type=string default= required=false hidden=false env=

@@ -32,6 +32,8 @@ func TestEvidenceIndexAdd(t *testing.T) {
 	base := aicr.CatalogEvidenceAddOptions{Index: "index.yaml", Bundle: bundle, Catalog: "team-overlay", Policy: "policy.yaml"}
 	named := base
 	named.Name, named.TrustRoot = "partner-evidence", "root.json"
+	pinned := base
+	pinned.CatalogDigest = "sha256:" + strings.Repeat("a", 64)
 	without := func(flag string) []string {
 		var out []string
 		for i := 0; i < len(required); i += 2 {
@@ -55,6 +57,12 @@ func TestEvidenceIndexAdd(t *testing.T) {
 		{name: "required flags", args: required, want: &base},
 		{name: "already present", args: required, want: &base, present: true},
 		{name: "name and trust root", args: with("--name", "partner-evidence", "--trust-root", "root.json"), want: &named},
+		{name: "catalog digest", args: with("--catalog-digest", pinned.CatalogDigest), want: &pinned},
+		{name: "empty catalog digest", args: with("--catalog-digest", ""),
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "--catalog-digest"},
+		{name: "repeated catalog digest",
+			args:     with("--catalog-digest", pinned.CatalogDigest, "--catalog-digest", pinned.CatalogDigest),
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "once"},
 		{name: "SDK refusal", args: required, want: &base,
 			sdkErr: errors.New(errors.ErrCodeUnauthorized, "refused"), wantCode: errors.ErrCodeUnauthorized, wantMsg: "refused"},
 		{name: "no index", args: without("--index"), wantCode: errors.ErrCodeInvalidRequest, wantMsg: "--index"},

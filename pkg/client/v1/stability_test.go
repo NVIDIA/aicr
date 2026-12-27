@@ -591,7 +591,8 @@ func TestStability_Verification(t *testing.T) {
 	_ = ca.Policy
 
 	_ = aicr.CatalogEvidenceOptions{Index: "", Policy: "", TrustRoot: ""}
-	_ = aicr.CatalogEvidenceAddOptions{Index: "", Bundle: "", Catalog: "", Policy: "", Name: "", TrustRoot: ""}
+	_ = aicr.CatalogEvidenceAddOptions{Index: "", Bundle: "", Catalog: "", Policy: "", Name: "", TrustRoot: "",
+		CatalogDigest: ""}
 
 	var rd aicr.RecipeDigestOptions
 	_ = rd.Path

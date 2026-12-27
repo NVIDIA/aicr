@@ -909,6 +909,102 @@ func TestAddCatalogEvidenceRefusals(t *testing.T) {
 	}
 }
 
+// Same-named rules whose evidence blocks differ are told apart only by the
+// catalog's content digest, which selects the dir rule as the gate does.
+func TestAddCatalogEvidenceRuleSelection(t *testing.T) {
+	differing := newEvidencePolicyRules(t).dir(teamOverlay, testDigest('a'), true)
+	differing.key = sigverifytest.WritePublicKeyPEM(t, sigverifytest.NewKeypair(t))
+	differingPolicy := differing.
+		dir(teamOverlay, testDigest('b'), true).
+		dir("other", testDigest('c'), true).
+		dir(teamOverlay, testDigest('d'), false).
+		write()
+	equalPolicy := newEvidencePolicyRules(t).
+		oci(teamOverlay, partnerCatalogs).
+		dir(teamOverlay, testDigest('a'), true).
+		dir(teamOverlay, testDigest('b'), true).
+		write()
+	withoutBlock := newEvidencePolicyRules(t).
+		dir(teamOverlay, testDigest('a'), true).
+		dir(teamOverlay, testDigest('b'), false).
+		write()
+	ociOnly := newEvidencePolicyRules(t).oci(teamOverlay, partnerCatalogs)
+	ociOnly.key = sigverifytest.WritePublicKeyPEM(t, sigverifytest.NewKeypair(t))
+	ociOnlyPolicy := ociOnly.oci(teamOverlay, "ghcr.io/team/catalogs/").write()
+
+	ruleA := teamOverlay + " (dir " + testDigest('a') + ")"
+	ruleB := teamOverlay + " (dir " + testDigest('b') + ")"
+	tests := []struct {
+		name     string
+		policy   string
+		digest   string
+		wantRule int
+		wantCode errors.ErrorCode
+		wantMsg  []string
+	}{
+		{name: "differing blocks and no digest", policy: differingPolicy, wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg: []string{ruleA, ruleB, "--catalog-digest", "CatalogDigest"}},
+		{name: "the first rule's digest", policy: differingPolicy, digest: testDigest('a'), wantRule: 0},
+		{name: "the second rule's digest", policy: differingPolicy, digest: testDigest('b'), wantRule: 1},
+		{name: "equal blocks and no digest", policy: equalPolicy, wantRule: 1},
+		{name: "equal blocks and a later rule's digest", policy: equalPolicy, digest: testDigest('b'), wantRule: 2},
+		{name: "a block and no block, no digest", policy: withoutBlock, wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg: []string{ruleA, ruleB}},
+		{name: "a digest whose rule has no block", policy: withoutBlock, digest: testDigest('b'),
+			wantCode: errors.ErrCodeUnauthorized, wantMsg: []string{"spec.catalogs[1].evidence"}},
+		{name: "differing oci rules, which no digest selects", policy: ociOnlyPolicy,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: []string{partnerCatalogs, "same evidence block"}},
+		{name: "a digest no rule pins", policy: differingPolicy, digest: testDigest('9'),
+			wantCode: errors.ErrCodeUnauthorized, wantMsg: []string{testDigest('9'), "match.digest"}},
+		{name: "a digest pinned by a rule of another name", policy: differingPolicy, digest: testDigest('c'),
+			wantCode: errors.ErrCodeUnauthorized, wantMsg: []string{"other (dir", `"team-overlay"`}},
+		{name: "a digest without an algorithm", policy: differingPolicy, digest: strings.Repeat("a", 64),
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: []string{"CatalogDigest"}},
+		{name: "an uppercase digest", policy: differingPolicy, digest: "sha256:" + strings.Repeat("A", 64),
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: []string{"CatalogDigest"}},
+		{name: "a short digest", policy: differingPolicy, digest: "sha256:abc",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: []string{"CatalogDigest"}},
+		{name: "a whitespace-only digest", policy: differingPolicy, digest: " ",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: []string{"CatalogDigest"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			verifier := &stubEntryVerifier{results: map[string]*evverifier.VerifyResult{
+				testDigest('1'): verifiedBundle("recipe-a", strings.Repeat("a", 64), ""),
+			}}
+			deps := defaultClientDependencies()
+			deps.verifyCatalogEvidence = verifier.verify
+			client := embeddedCatalogClient(t, deps)
+			indexPath := filepath.Join(t.TempDir(), "index.yaml")
+
+			_, err := client.AddCatalogEvidence(t.Context(), CatalogEvidenceAddOptions{Index: indexPath,
+				Bundle: evidenceRepo + "@" + testDigest('1'), Catalog: teamOverlay, Policy: tt.policy,
+				CatalogDigest: tt.digest})
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				wantMessages(t, err, tt.wantMsg...)
+				if len(verifier.calls) > 0 {
+					t.Error("a bundle was verified under a refused selection")
+				}
+				if readFile(t, indexPath) != nil {
+					t.Error("a refusal created an index")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("AddCatalogEvidence() error = %v", err)
+			}
+			if len(verifier.calls) != 1 {
+				t.Fatalf("verified %d times, want once", len(verifier.calls))
+			}
+			call := verifier.calls[0]
+			if at := ruleIndex(call.opts.Policy, call.catalog.Rule); at != tt.wantRule {
+				t.Errorf("verified under the rule at %d, want %d", at, tt.wantRule)
+			}
+		})
+	}
+}
+
 func TestAddCatalogEvidenceNewIndexName(t *testing.T) {
 	policy := newEvidencePolicyRules(t).dir(teamOverlay, testDigest('a'), true).write()
 	verifier := &stubEntryVerifier{results: map[string]*evverifier.VerifyResult{
