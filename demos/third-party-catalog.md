@@ -30,14 +30,17 @@ DEMO_NO_PAUSE=1 ./demos/third-party-catalog-demo.sh   # unattended
 
 | Step | Side | Command |
 |------|------|---------|
-| Publish and sign the catalog with a KMS key | Partner | `go run ./tools/catalog-release publish -sign -signing-key awskms://… -tlog=false` |
+| Publish and sign the catalog with a KMS key | Partner | `go run ./tools/catalog-release publish -sign -signing-key awskms://… -tlog=false …` |
 | Verify it by digest | Consumer | `aicr recipe verify-catalog --ref <repo>@sha256:… --policy policy.yaml` |
-| Pull it and pin its content digest | Consumer | `aicr recipe verify-catalog --dir catalog --policy policy.yaml` |
+| Pull it and pin its content digest | Consumer | `oras pull <repo>@sha256:… -o catalog`, add a `dir` rule pinning the content digest to `policy.yaml`, then `aicr recipe verify-catalog --dir catalog --policy policy.yaml` |
 | Resolve the partner recipe | Consumer | `aicr recipe --data catalog --service partner-cloud --accelerator h100 --intent training` |
 | Sign and push the evidence | Partner | `aicr evidence publish <bundle> --push <ref> --signing-key awskms://… --tlog-upload=false` |
-| Index the evidence | Either | `aicr evidence index add --index idx.yaml --bundle <ref> --catalog partner-x --policy policy.yaml` |
+| Index the evidence | Partner | `aicr evidence index add --index idx.yaml --bundle <ref> --catalog partner-x --policy policy.yaml` |
 | Admit the recipe | Consumer | `aicr recipe … --require-catalog-evidence --evidence-index idx.yaml --policy policy.yaml` |
 | Refuse incomplete evidence | Consumer | the same command, with an index naming a bundle that has a withheld check (exit 4) |
+
+The partner runs `aicr evidence index add` in its CI. The consumer's gate
+verifies each entry again, so a consumer can also build its own index.
 
 The gate reports the evidence it used:
 

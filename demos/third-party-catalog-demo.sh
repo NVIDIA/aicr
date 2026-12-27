@@ -192,9 +192,10 @@ cel_gen_bundles
 cel_publish_evidence good
 cel_publish_evidence withheld
 
-banner "Index the evidence"
+banner "Partner: index the evidence"
 note "'evidence index add' verifies the bundle under the policy before it lists it."
-note "The index holds pointers, pinned by digest; the gate verifies each one again."
+note "The partner runs this in its CI. The index holds pointers pinned by digest, and"
+note "the consumer's gate verifies each one again, so a consumer can also build its own."
 pause
 cel_index_add "${INDEX}" good
 run cat "${INDEX}"

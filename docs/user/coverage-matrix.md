@@ -25,7 +25,7 @@ This is a **different axis** from the per-recipe **Coverage** column in the reci
 | `bundle` | chainsaw, uat, demo | GPU (H100, real) | nightly | covered | — |
 | `diff` | chainsaw, demo | simulated / none | per-PR | covered | — |
 | `evidence digest` | chainsaw | simulated / none | per-PR | covered | — |
-| `evidence index add` | chainsaw | simulated / none | per-PR | covered | — |
+| `evidence index add` | chainsaw, demo | simulated / none | per-PR | covered | — |
 | `evidence publish` | chainsaw, demo | simulated / none | per-PR | covered | — |
 | `evidence sign` | — | — | — | not-yet-covered | — |
 | `evidence verify` | chainsaw, uat, demo | GPU (H100, real) | nightly | covered | — |
@@ -34,7 +34,7 @@ This is a **different axis** from the per-recipe **Coverage** column in the reci
 | `recipe` | chainsaw, uat, demo | GPU (H100, real) | nightly | covered | — |
 | `recipe list` | — | — | — | not-yet-covered | — |
 | `recipe validate` | — | — | — | not-yet-covered | — |
-| `recipe verify-catalog` | chainsaw | simulated / none | per-PR | covered | — |
+| `recipe verify-catalog` | chainsaw, demo | simulated / none | per-PR | covered | — |
 | `skill` | demo | docs | — | not-yet-covered | documented in demos only; no executable test yet |
 | `snapshot` | chainsaw, uat, demo | GPU (H100, real) | nightly | covered | — |
 | `sweep` | — | — | — | not-yet-covered | — |

@@ -917,6 +917,7 @@ A refusal writes no recipe. Every refusal names what to change:
 | No entry for the recipe digest and catalog | `UNAUTHORIZED` | 4 |
 | No entry passes, and at least one was refused | `UNAUTHORIZED` | 4 |
 | No entry could be checked, such as a bundle that cannot be fetched | The first entry's code, such as `NOT_FOUND`, `UNAVAILABLE` or `TIMEOUT` | 3, 6 or 5 |
+| No entry could be checked because the `--trust-root` file does not load | `INVALID_REQUEST` | 2 |
 | The `--data` directory changed after it was loaded | `CONFLICT` | 2 |
 | A flag combination, an index or policy that does not load, or a source the gate does not cover (the embedded catalog or `--with`) | `INVALID_REQUEST` | 2 |
 
@@ -956,7 +957,8 @@ satisfy the rule's `evidence` block.
    with `aicr validate --emit-attestation`, and sign and push the bundle (see
    [Publishing Recipe Evidence](../contributor/evidence-publishing.md)).
 5. **Partner:** list the bundle with `aicr evidence index add`, and publish the
-   index file to consumers.
+   index file to consumers. The command needs the partner's own policy with an
+   `evidence` block for the catalog; see [Adding an entry](#adding-an-entry).
 6. **Consumer:** resolve with `--require-catalog-evidence`.
 
 [`demos/third-party-catalog.md`](https://github.com/NVIDIA/aicr/blob/main/demos/third-party-catalog.md)

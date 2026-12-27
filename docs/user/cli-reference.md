@@ -683,8 +683,8 @@ These are refused with `INVALID_REQUEST`:
 - `--require-catalog-evidence` without `--evidence-index` or `--policy`;
 - the gate with `--require-evidence`, `AICR_REQUIRE_EVIDENCE` or
   `spec.recipe.requireEvidence: true` in `--config`;
-- the gate on the embedded catalog (no `--data`), or with a `--with`
-  composition;
+- the gate on the embedded catalog (no `--data` or `spec.recipe.data`), or
+  with a `--with` composition;
 - a gate flag placed ahead of a `recipe` subcommand, such as
   `aicr recipe --policy p.yaml list`.
 
