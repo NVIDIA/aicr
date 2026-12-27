@@ -36,6 +36,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/internal/boundedio"
 )
@@ -145,29 +146,28 @@ func isJSONDocument(data []byte) bool {
 // strict refuses a field v does not define, and in JSON also a repeated key or
 // one spelled in another case.
 func decodeDocument(data []byte, isJSON, strict bool, v any) error {
+	var found fileformat.Documents
+	var err error
 	if isJSON {
 		dec := json.NewDecoder(bytes.NewReader(data))
 		if strict {
 			dec.DisallowUnknownFields()
 		}
-		if err := dec.Decode(v); err != nil {
-			return err
-		}
-		if err := dec.Decode(&json.RawMessage{}); !stderrors.Is(err, io.EOF) {
-			return errNotOneDocument
-		}
-		if strict {
-			return checkJSONKeys(data, reflect.TypeOf(v))
-		}
-		return nil
+		found, err = fileformat.DecodeOne(dec, v, &json.RawMessage{})
+	} else {
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(strict)
+		found, err = fileformat.DecodeOne(dec, v, &yaml.Node{})
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(strict)
-	if err := dec.Decode(v); err != nil {
+	switch found {
+	case fileformat.NoDocument, fileformat.BadDocument:
 		return err
-	}
-	if err := dec.Decode(&yaml.Node{}); !stderrors.Is(err, io.EOF) {
+	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
 		return errNotOneDocument
+	case fileformat.OneDocument:
+	}
+	if isJSON && strict {
+		return checkJSONKeys(data, reflect.TypeOf(v))
 	}
 	return nil
 }

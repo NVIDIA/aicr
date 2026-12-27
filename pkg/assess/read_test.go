@@ -95,6 +95,7 @@ func TestReadAssessmentRejects(t *testing.T) {
 		{"two JSON documents", `{"apiVersion": "aicr.run/v1beta1", "kind": "ImageAssessment"} {}`, 0, "one document"},
 		{"malformed trailing JSON", `{"apiVersion": "aicr.run/v1beta1", "kind": "ImageAssessment"} ]`, 0, "one document"},
 		{"not a document", "{", 0, "decode"},
+		{"empty input", "", 0, "decode assessment"},
 		{"too large", `{"apiVersion": "aicr.run/v1beta1", "kind": "ImageAssessment"}`, 16, "exceeds 16 bytes"},
 	}
 	for _, tt := range tests {
