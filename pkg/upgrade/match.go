@@ -128,6 +128,21 @@ type Identity struct {
 	// reports that gap once for the whole run rather than per component, so
 	// nothing here distinguishes the two.
 	ObjectNames map[string]string
+
+	// NotCompared names the renamed manifests whose two renderings could not
+	// be compared. MatchIdentities reads it from the source identity and
+	// reports each pair as a manifest renamed, not as one dropped and another
+	// added.
+	NotCompared []NotCompared
+}
+
+// NotCompared is a renamed manifest whose two renderings could not be
+// compared. From is the path the source lists, To the path the target lists,
+// and Reason says why, as a clause that follows "because".
+type NotCompared struct {
+	From   string
+	To     string
+	Reason string
 }
 
 // The IdentityChange.Field of each Identity field. The two manifest file sets
@@ -156,12 +171,17 @@ const (
 // are empty on every other field. From or To is empty where an object name
 // appeared or disappeared, which is a rename rather than a missing
 // observation; the scalar fields never report an empty side.
+//
+// NotCompared names, on a manifest file set, the renamed manifests whose two
+// renderings could not be compared. Their paths are in From and To and in
+// neither Added nor Removed.
 type IdentityChange struct {
-	Field   string
-	From    string
-	To      string
-	Added   []string
-	Removed []string
+	Field       string
+	From        string
+	To          string
+	Added       []string
+	Removed     []string
+	NotCompared []NotCompared
 }
 
 // ComponentResult is one row of an upgrade check.
@@ -424,15 +444,26 @@ func identityChanges(from, to Identity) []IdentityChange {
 		{fieldPreManifestFiles, from.PreManifestFiles, to.PreManifestFiles},
 	} {
 		was, now := sets.New(f.from...), sets.New(f.to...)
-		if added, removed := now.Difference(was), was.Difference(now); added.Len() > 0 || removed.Len() > 0 {
-			moved = append(moved, IdentityChange{
-				Field:   f.field,
-				From:    strings.Join(sets.List(was), ","),
-				To:      strings.Join(sets.List(now), ","),
-				Added:   slices.Sorted(maps.Keys(added)),
-				Removed: slices.Sorted(maps.Keys(removed)),
-			})
+		added, removed := now.Difference(was), was.Difference(now)
+		if added.Len() == 0 && removed.Len() == 0 {
+			continue
 		}
+		var notCompared []NotCompared
+		for _, n := range from.NotCompared {
+			if removed.Has(n.From) && added.Has(n.To) {
+				notCompared = append(notCompared, n)
+				removed.Delete(n.From)
+				added.Delete(n.To)
+			}
+		}
+		moved = append(moved, IdentityChange{
+			Field:       f.field,
+			From:        strings.Join(sets.List(was), ","),
+			To:          strings.Join(sets.List(now), ","),
+			Added:       slices.Sorted(maps.Keys(added)),
+			Removed:     slices.Sorted(maps.Keys(removed)),
+			NotCompared: notCompared,
+		})
 	}
 	// Sized from one side only, as in recipe.unionPaths: the two lengths come
 	// from a bundle's own files, and their sum is not provably an int.
@@ -459,11 +490,12 @@ func identityChanges(from, to Identity) []IdentityChange {
 // identityAdvice is the tail both identity explanations share: why no record
 // covers the move, and what the fields that moved will actually do.
 //
-// The clauses are selected rather than fixed. The fields fail differently — a
-// relocation leaves a second copy running, a changed chart, source, path or
-// type deploys different objects, a dropped manifest is pruned, and a rename
-// replaces what the chart owns — and this sentence is what an operator reads
-// at the moment they decide whether to upgrade, so naming the wrong
+// The clauses are selected rather than fixed, because the fields fail
+// differently. A relocation leaves a second copy running, a changed chart,
+// source, path or type deploys different objects, a dropped manifest is
+// pruned, a renamed manifest whose renderings could not be compared may be
+// either, and a rename replaces what the chart owns. An operator reads this
+// text at the moment they decide whether to upgrade, so naming the wrong
 // consequence sends them to the wrong remedy.
 //
 // The selector clause is deliberately narrow. The immutable-selector failure
@@ -486,12 +518,21 @@ func identityAdvice(moved []IdentityChange) string {
 	if kinds[kindPrune] {
 		parts = append(parts, "A dropped manifest file deletes a live object under GitOps prune.")
 	}
+	if kinds[kindNotCompared] {
+		parts = append(parts, "A renamed manifest whose renderings could not be compared may deploy "+
+			"different objects, and an object only the rendering you deployed holds is deleted under GitOps "+
+			"prune. Fix what the report names as the reason, or rebuild the bundle.")
+	}
 	if kinds[kindRename] {
 		parts = append(parts, "Renaming the objects a chart owns is applied as delete-and-recreate, "+
 			"so expect a service gap, and an orphan for anything referenced by name or not owned by "+
 			"the release. Where the moved key changes the selector labels of an object whose name "+
 			"does not change, for example nameOverride moving while fullnameOverride is pinned, "+
 			"spec.selector is immutable and the upgrade fails outright instead.")
+	}
+	if len(kinds) == 1 && kinds[kindNotCompared] {
+		// A rename that could not be compared is no change to make.
+		return strings.Join(append(parts, "Then re-run this check."), " ")
 	}
 	return strings.Join(append(parts, "Make the change deliberately, then re-run this check."), " ")
 }
@@ -505,10 +546,12 @@ const (
 	kindReplace
 	kindPrune
 	kindRename
+	kindNotCompared
 )
 
-// identityKindsOf classifies every move. A manifest set can be two kinds at
-// once: what it drops is pruned, what it adds is new objects.
+// identityKindsOf classifies every move. A manifest set can be several kinds
+// at once. What it drops is pruned, what it adds is new objects, and what it
+// renames without a comparison may be either.
 func identityKindsOf(moved []IdentityChange) map[identityKind]bool {
 	kinds := make(map[identityKind]bool)
 	for _, c := range moved {
@@ -523,6 +566,9 @@ func identityKindsOf(moved []IdentityChange) map[identityKind]bool {
 			}
 			if len(c.Added) > 0 {
 				kinds[kindReplace] = true
+			}
+			if len(c.NotCompared) > 0 {
+				kinds[kindNotCompared] = true
 			}
 		default:
 			kinds[kindRename] = true
@@ -612,7 +658,7 @@ func movedPhrase(moved []IdentityChange) string {
 	for i, c := range moved {
 		switch {
 		case c.Field == fieldManifestFiles || c.Field == fieldPreManifestFiles:
-			parts[i] = "its " + c.Field + " " + setChangePhrase(c.Added, c.Removed)
+			parts[i] = "its " + c.Field + " " + setChangePhrase(c)
 		case c.From == "":
 			parts[i] = fmt.Sprintf("its %s is now set to %s", c.Field, c.To)
 		case c.To == "":
@@ -624,14 +670,18 @@ func movedPhrase(moved []IdentityChange) string {
 	return strings.Join(parts, " and ")
 }
 
-// setChangePhrase states a set move as what left and what arrived.
-func setChangePhrase(added, removed []string) string {
+// setChangePhrase states a set move as what left, what arrived and what was
+// renamed without a comparison.
+func setChangePhrase(c IdentityChange) string {
 	var parts []string
-	if len(removed) > 0 {
-		parts = append(parts, "drop "+strings.Join(removed, ", "))
+	if len(c.Removed) > 0 {
+		parts = append(parts, "drop "+strings.Join(c.Removed, ", "))
 	}
-	if len(added) > 0 {
-		parts = append(parts, "add "+strings.Join(added, ", "))
+	if len(c.Added) > 0 {
+		parts = append(parts, "add "+strings.Join(c.Added, ", "))
+	}
+	for _, n := range c.NotCompared {
+		parts = append(parts, fmt.Sprintf("rename %s to %s, whose two renderings could not be compared", n.From, n.To))
 	}
 	return strings.Join(parts, " and ")
 }

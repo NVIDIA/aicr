@@ -577,6 +577,40 @@ func objectNameReport(t *testing.T) *Report {
 	})
 }
 
+// notComparedReport has two renamed manifests whose renderings could not be
+// compared. One is beside a manifest the set drops (kappa-operator), and one
+// is in the set applied before the chart (lambda-operator).
+func notComparedReport(t *testing.T) *Report {
+	t.Helper()
+	from := map[string]Identity{
+		"kappa-operator": {
+			Version:       "1.0.0",
+			ManifestFiles: []string{"kappa-legacy.yaml", "kappa-old.yaml", "kappa-shared.yaml"},
+			NotCompared: []NotCompared{{
+				From: "kappa-old.yaml", To: "kappa-new.yaml",
+				Reason: "the bundle at ./bundles-v1.5.0 holds the manifest as more than one file",
+			}},
+		},
+		"lambda-operator": {
+			Version:          "2.0.0",
+			PreManifestFiles: []string{"lambda-old.yaml"},
+			NotCompared: []NotCompared{{
+				From: "lambda-old.yaml", To: "lambda-new.yaml",
+				Reason: "the rendering at 009-lambda-operator-pre/templates/lambda-old.yaml in the bundle " +
+					"at ./bundles-v1.5.0 holds an alias on line 4 that refers to a node containing it",
+			}},
+		},
+	}
+	to := map[string]Identity{
+		"kappa-operator":  {Version: "1.0.0", ManifestFiles: []string{"kappa-new.yaml", "kappa-shared.yaml"}},
+		"lambda-operator": {Version: "2.0.0", PreManifestFiles: []string{"lambda-new.yaml"}},
+	}
+	return NewReport(MatchIdentities(Set{}, from, to), ReportOptions{
+		From: "./bundles-v1.5.0",
+		To:   "./bundles-v1.6.0",
+	})
+}
+
 func TestWriteTableGolden(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -587,6 +621,7 @@ func TestWriteTableGolden(t *testing.T) {
 		{"identity", "report-identity.golden", identityReport},
 		{"object names", "report-objectnames.golden", objectNameReport},
 		{"replacement", "report-replacement.golden", replacementReport},
+		{"not compared", "report-not-compared.golden", notComparedReport},
 		{"no changes", "report-empty.golden", func(*testing.T) *Report {
 			return NewReport(nil, ReportOptions{From: "a.yaml", To: "b.yaml"})
 		}},
@@ -639,6 +674,7 @@ func TestReportJSONGolden(t *testing.T) {
 		{"mixed", "report-mixed.json.golden", mixedReport},
 		{"identity", "report-identity.json.golden", identityReport},
 		{"object names", "report-objectnames.json.golden", objectNameReport},
+		{"not compared", "report-not-compared.json.golden", notComparedReport},
 		{"crd owners", "report-crd-owners.json.golden", crdOwnersFindingsReport},
 	}
 	for _, tt := range tests {
@@ -772,6 +808,10 @@ func TestWriteTableEscapesArtifactControlCharacters(t *testing.T) {
 	report := NewReport(results, ReportOptions{
 		From: "from\nFORGED HEADER", To: "to\x1b[1m", Deployer: "helm",
 	})
+	report.NotCompared = []ReportNotCompared{{
+		Component: "grove", Field: fieldManifestFiles,
+		From: "old\x1b.yaml\nFORGED FROM", To: "new\r.yaml\nFORGED TO", Reason: "\x07reason\nFORGED REASON",
+	}}
 
 	var sb strings.Builder
 	if err := WriteTable(&sb, report); err != nil {
@@ -788,9 +828,12 @@ func TestWriteTableEscapesArtifactControlCharacters(t *testing.T) {
 			t.Errorf("%s survived into table output:\n%s", bad.name, got)
 		}
 	}
-	// The injected newline must not start a line of its own.
-	if strings.Contains(got, "\nFORGED HEADER") {
-		t.Errorf("an injected newline forged a header line:\n%s", got)
+	// An injected newline must not start a line of its own.
+	if strings.Contains(got, "\nFORGED") {
+		t.Errorf("an injected newline forged a line:\n%s", got)
+	}
+	if want := `reason\nFORGED REASON`; !strings.Contains(got, want) {
+		t.Errorf("the reason a manifest was not compared is not rendered as %q:\n%s", want, got)
 	}
 	for _, want := range []string{`\n`, `\t`, `\r`, `\x1b`} {
 		if !strings.Contains(got, want) {

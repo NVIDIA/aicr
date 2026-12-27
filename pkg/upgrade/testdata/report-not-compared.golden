@@ -1,0 +1,36 @@
+UPGRADE CHECK
+  from      ./bundles-v1.5.0
+  to        ./bundles-v1.6.0
+
+  Renamed manifests whose renderings were not compared, each reported as
+  changed. Fix the reason given or rebuild the bundle, then re-run this check:
+    kappa-operator manifestFiles, kappa-old.yaml against kappa-new.yaml,
+    because the bundle at ./bundles-v1.5.0 holds the manifest as more than one
+    file.
+    lambda-operator preManifestFiles, lambda-old.yaml against lambda-new.yaml,
+    because the rendering at 009-lambda-operator-pre/templates/lambda-old.yaml
+    in the bundle at ./bundles-v1.5.0 holds an alias on line 4 that refers to
+    a node containing it.
+
+COMPONENT        FROM                                                              TO                                              VERDICT  NOTES
+---------        ----                                                              --                                              -------  -----
+kappa-operator   manifestFiles=kappa-legacy.yaml,kappa-old.yaml,kappa-shared.yaml  manifestFiles=kappa-new.yaml,kappa-shared.yaml  unknown  1.0.0 unchanged, no record covers a change of identity
+lambda-operator  preManifestFiles=lambda-old.yaml                                  preManifestFiles=lambda-new.yaml                unknown  2.0.0 unchanged, no record covers a change of identity
+
+AT RISK (advisory)
+  Objects of the kinds the crossed transition records name that carry neither
+  Helm nor Argo CD ownership. AICR does not manage them and cannot restore
+  them; removing a CRD takes its objects with it. Advisory only: this never
+  changes the exit code.
+
+  not scanned: no cluster access requested
+
+CRD OWNERS (advisory)
+  CustomResourceDefinitions the target installs from manifest files, compared
+  with the Helm release each one names as its owner on the cluster. A CRD that
+  names another release, or none, has to change hands before the target owns
+  it. Advisory only: this never changes the exit code.
+
+  not checked: no cluster access requested
+
+2 component changes, 2 need attention

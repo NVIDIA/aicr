@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -252,9 +253,10 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 	c.mu.RUnlock()
 	defer c.inflight.Done()
 
-	fromNames, toNames, skipped := c.objectNames(ctx, req, to)
-	distinct := distinctRenamedManifests(ctx, req.From, from, req.To, to)
-	fromTable, toTable := componentIdentities(from, fromNames, distinct), componentIdentities(to, toNames, distinct)
+	fromTable, toTable, skipped, err := c.identityTables(ctx, req, from, to)
+	if err != nil {
+		return nil, err
+	}
 	var cluster clusterRead
 	if fromCluster {
 		cluster, err = c.clusterVersions(ctx, dp, req, deployer, to)
@@ -1220,10 +1222,9 @@ func inheritedRecipePath(ref string) (string, error) {
 // them, which Helm applies as delete-and-recreate. objectNames supplies the
 // table, or nil where the artifacts could not state it.
 //
-// distinctManifests holds, per component, the earlier paths of renamed manifests that are not
-// read as their current path; see distinctRenamedManifests.
+// renamed is what distinctRenamedManifests found for the renamed manifests.
 func componentIdentities(
-	r *RecipeResult, objectNames map[string]map[string]string, distinctManifests map[string]map[string]bool,
+	r *RecipeResult, objectNames map[string]map[string]string, renamed renamedManifests,
 ) map[string]upgrade.Identity {
 
 	if r == nil {
@@ -1249,8 +1250,9 @@ func componentIdentities(
 				// A recipe saved by an earlier release names a renamed
 				// manifest by its earlier path; it is the same manifest
 				// unless a site replaced it.
-				id.ManifestFiles = recipe.CurrentManifestPaths(ref.ManifestFiles, distinctManifests[c.Name])
-				id.PreManifestFiles = recipe.CurrentManifestPaths(ref.PreManifestFiles, distinctManifests[c.Name])
+				id.ManifestFiles = recipe.CurrentManifestPaths(ref.ManifestFiles, renamed.distinct[c.Name])
+				id.PreManifestFiles = recipe.CurrentManifestPaths(ref.PreManifestFiles, renamed.distinct[c.Name])
+				id.NotCompared = slices.Clone(renamed.notCompared[c.Name])
 			}
 		}
 		table[c.Name] = id
@@ -1258,8 +1260,35 @@ func componentIdentities(
 	return table
 }
 
-// distinctRenamedManifests returns the earlier paths of the renamed component
-// manifests that the two artifacts are shown to differ in.
+// identityTables returns the identity of each component of the two artifacts,
+// with the object names objectNames reads and the renamed manifests
+// distinctRenamedManifests finds. skipped is objectNames' reason. It returns
+// an error only when ctx is done.
+func (c *Client) identityTables(
+	ctx context.Context, req UpgradeCheckRequest, from, to *RecipeResult,
+) (fromTable, toTable map[string]upgrade.Identity, skipped string, err error) {
+
+	fromNames, toNames, skipped := c.objectNames(ctx, req, to)
+	renamed, err := distinctRenamedManifests(ctx, req.From, from, req.To, to)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return componentIdentities(from, fromNames, renamed), componentIdentities(to, toNames, renamed), skipped, nil
+}
+
+// renamedManifests is what distinctRenamedManifests found.
+type renamedManifests struct {
+	// distinct holds, per component, the earlier paths of the renamed
+	// manifests that are not read as their current path.
+	distinct map[string]map[string]bool
+
+	// notCompared holds, per component, the renamed manifests in distinct
+	// whose two renderings could not be compared.
+	notCompared map[string][]upgrade.NotCompared
+}
+
+// distinctRenamedManifests returns the renamed component manifests that the
+// two artifacts are shown to differ in, and those it could not compare.
 //
 // A manifest renamed between releases is one manifest, so its two paths
 // compare as equal: the comparison is of identity by path, here as for every
@@ -1269,134 +1298,223 @@ func componentIdentities(
 // YAML, a site changed the file along with its name, and the earlier path
 // stands so that the manifest list is reported as changed. A recipe file, a
 // bundle that keeps the manifest as a template and an omitted target hold no
-// rendering to compare, as they hold no object names. A rendering that
-// manifestGuard refuses cannot be compared, so when the other artifact
-// holds a rendering too, the list is reported as changed whatever it holds.
+// rendering to compare, as they hold no object names. A rendering that a
+// bundle holds but that cannot be read, or that manifestGuard refuses,
+// cannot be compared, so when the other artifact holds a rendering too, the
+// list is reported as changed whatever it holds, with the reason. Nothing is
+// read when the two recipes list the manifest by the same path, since the
+// paths then compare as equal whatever the renderings hold.
 //
 // A recipe lists a manifest under a component, and any component may list
 // it, so the rendering is looked for in the release of the component the
 // source recipe lists it under. The result is keyed by that component.
-func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeResult, toRef string, to *RecipeResult) map[string]map[string]bool {
+//
+// It returns an error only when ctx is done.
+func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeResult, toRef string, to *RecipeResult) (renamedManifests, error) {
+	found := renamedManifests{distinct: map[string]map[string]bool{}, notCompared: map[string][]upgrade.NotCompared{}}
 	if from == nil || from.internal == nil {
-		return nil
+		return found, nil
 	}
 	// Each bundle is read with its own recipe: a component one declares
 	// may be an injected release's name to the other.
 	declared, declaredTo := declaredComponents(from), declaredComponents(to)
-	var distinct map[string]map[string]bool
-	for earlier, current := range recipe.RenamedManifests() {
+	// Sorted, so the manifests a component could not compare are listed in
+	// a stable order.
+	renamed := recipe.RenamedManifests()
+	for _, earlier := range slices.Sorted(maps.Keys(renamed)) {
+		current := renamed[earlier]
 		for _, ref := range from.internal.ComponentRefs {
 			// A manifest listed to apply before the chart and one listed
 			// to apply after it are rendered into different releases.
 			for _, pre := range []bool{false, true} {
-				listed := ref.ManifestFiles
-				if pre {
-					listed = ref.PreManifestFiles
+				if err := ctx.Err(); err != nil {
+					return renamedManifests{}, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "renamed manifest comparison canceled")
 				}
-				if !slices.Contains(recipe.CurrentManifestPaths(listed, nil), current) {
+				fromPath, fromSpelled := listedPath(manifestList(&ref, pre), earlier, current)
+				var toPath, toSpelled string
+				if to != nil && to.internal != nil {
+					toPath, toSpelled = listedPath(manifestList(to.internal.GetComponentRef(ref.Name), pre), earlier, current)
+				}
+				if fromPath == "" || toPath == "" || fromPath == toPath {
 					continue
 				}
-				source, sourceRefused, sourceOK := renderedManifest(ctx, fromRef, declared, ref.Name, pre, earlier, current)
-				target, targetRefused, targetOK := renderedManifest(ctx, toRef, declaredTo, ref.Name, pre, earlier, current)
-				if !sourceOK || !targetOK {
+				source, err := renderedManifest(ctx, fromRef, declared, ref.Name, pre, earlier, current)
+				if err != nil {
+					return renamedManifests{}, err
+				}
+				target, err := renderedManifest(ctx, toRef, declaredTo, ref.Name, pre, earlier, current)
+				if err != nil {
+					return renamedManifests{}, err
+				}
+				if !source.held || !target.held {
 					continue
 				}
-				if !sourceRefused && !targetRefused && slices.EqualFunc(source, target, sameYAML) {
+				var reasons []string
+				for _, r := range []rendering{source, target} {
+					if r.unread != "" {
+						reasons = append(reasons, r.unread)
+					}
+				}
+				if len(reasons) == 0 && slices.EqualFunc(source.documents, target.documents, sameYAML) {
 					continue
 				}
-				if distinct == nil {
-					distinct = make(map[string]map[string]bool)
+				if found.distinct[ref.Name] == nil {
+					found.distinct[ref.Name] = make(map[string]bool)
 				}
-				if distinct[ref.Name] == nil {
-					distinct[ref.Name] = make(map[string]bool)
+				found.distinct[ref.Name][earlier] = true
+				if len(reasons) > 0 {
+					found.notCompared[ref.Name] = append(found.notCompared[ref.Name],
+						upgrade.NotCompared{From: fromSpelled, To: toSpelled, Reason: strings.Join(reasons, ", and ")})
 				}
-				distinct[ref.Name][earlier] = true
 			}
 		}
 	}
-	return distinct
+	return found, nil
+}
+
+// manifestList returns the manifests ref lists to apply before its chart when
+// pre is set, and after it otherwise. A nil ref lists none.
+func manifestList(ref *recipe.ComponentRef, pre bool) []string {
+	switch {
+	case ref == nil:
+		return nil
+	case pre:
+		return ref.PreManifestFiles
+	default:
+		return ref.ManifestFiles
+	}
+}
+
+// listedPath returns the path, earlier or current, that files list the
+// manifest renamed from earlier to current by, or "" when they do not list it.
+// Files that list it by both are read as listing current.
+// spelled is that entry as componentIdentities carries it when earlier is
+// kept, which for the earlier path is the spelling files use.
+func listedPath(files []string, earlier, current string) (listed, spelled string) {
+	kept := recipe.CurrentManifestPaths(files, map[string]bool{earlier: true})
+	for i, p := range recipe.CurrentManifestPaths(files, nil) {
+		if p != current {
+			continue
+		}
+		if kept[i] == current {
+			return current, current
+		}
+		listed, spelled = earlier, kept[i]
+	}
+	return listed, spelled
 }
 
 // renderedManifest returns the YAML documents the bundle at ref rendered for
 // the manifest renamed from earlier to current, which the recipe lists under
 // component, to apply before the chart when pre is set and after it
-// otherwise. declared names the recipe's components. ok is false when ref is
-// not a bundle directory, when the bundle does not record the release that
-// renders the manifest, when that release holds the manifest under both
-// names or not at all, when the rendering cannot be read whole or is not
-// YAML, and when it is still a template. When a rendering that is YAML
-// throughout fails manifestGuard's check, refused and ok are true and
-// documents is nil.
+// otherwise. declared names the recipe's components.
+//
+// The bundle holds no rendering when ref is not a bundle directory, when the
+// bundle has no record of its releases, when the record names no release
+// that renders the manifest, when that release holds no file of either name,
+// and when the file is still a template. It holds one that cannot be
+// compared when the record or the file cannot be read, when the release holds
+// the manifest as more than one file, when the file is not YAML, and when
+// manifestGuard refuses it. It returns an error only when ctx is done.
 //
 // The release is the one the bundle's own record names, not one guessed from
 // a directory name: another release may hold a file of the same name.
-func renderedManifest(ctx context.Context, ref string, declared []string, component string, pre bool, earlier, current string) (documents []*yaml.Node, refused, ok bool) {
+func renderedManifest(ctx context.Context, ref string, declared []string, component string, pre bool, earlier, current string) (rendering, error) {
 	dir, isBundle := bundleDirectory(ref)
 	if !isBundle {
-		return nil, false, false
+		return rendering{}, nil
 	}
 	info, err := bundleinfo.Read(ctx, dir)
-	if err != nil {
-		return nil, false, false
+	switch {
+	case ctx.Err() != nil:
+		return rendering{}, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "renamed manifest comparison canceled")
+	case stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")):
+		return rendering{}, nil
+	case err != nil:
+		return uncomparable("%s in the bundle at %s could not be read (%v)", bundleinfo.FileName, ref, err), nil
 	}
 	release := manifestRelease(info.Layout.Releases, declared, component, pre)
 	if release == nil {
-		return nil, false, false
+		return rendering{}, nil
 	}
 	// A deployer writes the manifest into the release's templates
 	// directory, under its file name or under its whole catalog path.
 	// The read is confined to the bundle as its other content is: a
 	// symlink is not followed, and only a regular file is read.
 	var data []byte
-	found := 0
+	var files []string
 	for _, catalogPath := range []string{earlier, current} {
 		for _, file := range []string{path.Base(catalogPath), catalogPath} {
-			content, exists, readErr := bundleinfo.ReadFile(dir, path.Join(release.Path, "templates", file))
+			name := path.Join(release.Path, "templates", file)
+			content, exists, readErr := bundleinfo.ReadFile(dir, name)
 			if readErr != nil {
-				return nil, false, false
+				return uncomparable("the rendering at %s in the bundle at %s could not be read (%v)", name, ref, readErr), nil
 			}
 			if exists {
 				data = content
-				found++
+				files = append(files, name)
 			}
 		}
 	}
-	if found != 1 {
-		return nil, false, false
+	switch len(files) {
+	case 0:
+		return rendering{}, nil
+	case 1:
+	default:
+		return uncomparable("the bundle at %s holds the manifest as more than one file, %s", ref, strings.Join(files, " and ")), nil
 	}
 	// A deployer that leaves the manifest a template renders it later,
 	// from the file name and from values this file does not hold, so its
 	// bytes are no proof of what is deployed.
 	if bytes.Contains(data, []byte("{{")) {
-		return nil, false, false
+		return rendering{}, nil
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	// One decoder resolves an alias to an anchor in an earlier document,
 	// so one guard checks the whole stream.
 	guard := manifestGuard()
+	var documents []*yaml.Node
 	for {
 		var document yaml.Node
 		err := decoder.Decode(&document)
 		if stderrors.Is(err, io.EOF) {
-			if refused {
-				return nil, true, true
-			}
-			return documents, false, true
+			return rendering{held: true, documents: documents}, nil
 		}
 		if err != nil {
-			return nil, false, false
+			return uncomparable("the rendering at %s in the bundle at %s is not YAML (%v)", files[0], ref, err), nil
 		}
-		// A stream that is not YAML throughout is no rendering, whether or
-		// not the guard refused an earlier document, so decoding goes on.
-		if refused {
-			continue
+		switch found, at := guard.Check(&document); found {
+		case yamlalias.Clean:
+			documents = append(documents, &document)
+		case yamlalias.Cycle:
+			return uncomparable("the rendering at %s in the bundle at %s holds an alias on line %d that refers to "+
+				"a node containing it", files[0], ref, at.Line), nil
+		case yamlalias.PastMaxDepth, yamlalias.PastMaxNodes:
+			// manifestGuard sets no depth bound, so only the node bound is
+			// passed.
+			return uncomparable("the rendering at %s in the bundle at %s reaches more than %d nodes through the "+
+				"alias on line %d", files[0], ref, defaults.MaxBundleManifestAliasedNodes, at.Line), nil
 		}
-		if found, _ := guard.Check(&document); found != yamlalias.Clean {
-			refused = true
-			continue
-		}
-		documents = append(documents, &document)
 	}
+}
+
+// rendering is what renderedManifest found in one artifact.
+type rendering struct {
+	// held reports that the artifact holds a rendering of the manifest.
+	held bool
+
+	// documents is the rendering's YAML, when it could be compared.
+	documents []*yaml.Node
+
+	// unread says why a held rendering cannot be compared, as a clause
+	// that follows "because".
+	unread string
+}
+
+// uncomparable returns a held rendering that cannot be compared, for the
+// reason format and args state.
+func uncomparable(format string, args ...any) rendering {
+	return rendering{held: true, unread: fmt.Sprintf(format, args...)}
 }
 
 // manifestGuard returns a guard for a walk of one rendered manifest, bounded

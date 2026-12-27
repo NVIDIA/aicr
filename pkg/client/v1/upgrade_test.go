@@ -652,6 +652,113 @@ func TestUpgradeCheckReportsObjectNameChanges(t *testing.T) {
 	})
 }
 
+// renamedManifestBundle writes a bundle whose recipe lists manifest under
+// synthetic-net at an unchanged version, and whose post release holds
+// rendering as the manifest's file.
+func renamedManifestBundle(t *testing.T, dir, manifest, rendering string) string {
+	t.Helper()
+	const component = "synthetic-net"
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatalf("setup: mkdir %s: %v", dir, err)
+	}
+	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
+		"  - name: " + component + "\n    type: Helm\n    source: https://charts.invalid/synthetic\n" +
+		"    version: 1.0.0\n    manifestFiles:\n      - " + manifest + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "recipe.yaml"), []byte(doc), 0o600); err != nil {
+		t.Fatalf("setup: write recipe: %v", err)
+	}
+	releases := []bundleinfo.Release{
+		{Name: component, Component: component, Path: "001-" + component},
+		{Name: component + "-post", Component: component, Path: "002-" + component + "-post"},
+	}
+	for _, r := range releases {
+		if err := os.MkdirAll(filepath.Join(dir, r.Path, "templates"), 0o750); err != nil {
+			t.Fatalf("setup: mkdir %s: %v", r.Path, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, r.Path, "values.yaml"), nil, 0o600); err != nil {
+			t.Fatalf("setup: write values for %s: %v", r.Name, err)
+		}
+	}
+	file := filepath.Join(dir, releases[1].Path, "templates", filepath.Base(manifest))
+	if err := os.WriteFile(file, []byte(rendering), 0o600); err != nil {
+		t.Fatalf("setup: write rendering: %v", err)
+	}
+	writeBundleInfo(t, dir, releases)
+	return dir
+}
+
+// A manifest renamed between releases whose two renderings cannot be compared
+// fails the run and says why. The same rendering under both names is no
+// change.
+func TestUpgradeCheckReportsRenamedManifestsNotCompared(t *testing.T) {
+	t.Parallel()
+	const (
+		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
+		current = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+		policy  = "kind: NicClusterPolicy\nspec: {}\n"
+	)
+	tests := []struct {
+		name       string
+		from, to   string
+		wantReason string
+	}{
+		{
+			name: "the same rendering under both names",
+			from: policy,
+			to:   policy,
+		},
+		{
+			name:       "an alias cycle in both renderings",
+			from:       policy + "---\na: &a {b: *a}\n",
+			to:         policy + "---\na: &a {b: *a}\n",
+			wantReason: "holds an alias on line 4 that refers to a node containing it",
+		},
+		{
+			name:       "a rendering that is not YAML under both names",
+			from:       "kind: [unclosed\n",
+			to:         "kind: [unclosed\n",
+			wantReason: "is not YAML",
+		},
+	}
+	client := upgradeCheckClient(t)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			from := renamedManifestBundle(t, filepath.Join(dir, "from"), earlier, tt.from)
+			to := renamedManifestBundle(t, filepath.Join(dir, "to"), current, tt.to)
+
+			report, err := client.UpgradeCheck(t.Context(), aicr.UpgradeCheckRequest{From: from, To: to})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if tt.wantReason == "" {
+				if len(report.Components) != 0 || len(report.NotCompared) != 0 || report.FailsRun() {
+					t.Errorf("report = %+v, want no change", report)
+				}
+				return
+			}
+			if !report.FailsRun() || len(report.Components) != 1 || report.Components[0].Change != upgrade.ChangeIdentity {
+				t.Fatalf("report rows = %+v, FailsRun = %v, want one failing identity row",
+					report.Components, report.FailsRun())
+			}
+			if len(report.NotCompared) != 1 {
+				t.Fatalf("notCompared = %+v, want one entry", report.NotCompared)
+			}
+			got := report.NotCompared[0]
+			if got.Component != "synthetic-net" || got.Field != "manifestFiles" || got.From != earlier ||
+				got.To != current || !strings.Contains(got.Reason, tt.wantReason) {
+
+				t.Errorf("notCompared = %+v, want synthetic-net manifestFiles %s against %s because of %q",
+					got, earlier, current, tt.wantReason)
+			}
+			if strings.Contains(report.Components[0].Explanation, "drop ") {
+				t.Errorf("explanation %q names a dropped manifest", report.Components[0].Explanation)
+			}
+		})
+	}
+}
+
 // A recipe file on the SOURCE side cannot state the object names it deployed
 // with, and reporting "nothing moved" there would be the same false assurance
 // this axis exists to remove. It has to say it did not look.

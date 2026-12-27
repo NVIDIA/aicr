@@ -370,10 +370,12 @@ still found for the renamed recipes, as historical evidence.
 
 `aicr upgrade-check` reads a renamed manifest's earlier and current paths as
 one manifest, so an upgrade across the rename reports no change for it. The
-one exception is when it compares two bundle directories that both hold the
-rendered manifest and the two differ: then your own copy of the file changed
-along with its name, and the manifest list is reported as changed. Comments
-are ignored.
+exception is when it compares two bundle directories that both hold the
+rendered manifest. If the two renderings differ, your own copy of the file
+changed along with its name, and the manifest list is reported as changed.
+Comments are ignored. If a rendering cannot be compared, the list is reported
+as changed too, and the report names the manifest and the reason. See
+[Renamed manifests `aicr upgrade-check` could not compare](#renamed-manifests-aicr-upgrade-check-could-not-compare).
 
 A file in your `--data` directory at the current path of a renamed manifest
 replaces the stock manifest, as a file at any stock path does. A file still
@@ -577,6 +579,40 @@ reads the bundle, not the cluster, so it holds only once every one of those
 `--from cluster` pass: a plain delete leaves their workloads running with
 nothing managing them, which `--from cluster` then reports as `added` rather
 than installed, and an Argo CD cascading delete removes the workloads too.
+
+### Renamed manifests `aicr upgrade-check` could not compare
+
+**Surface:** `aicr upgrade-check` exit code and report, Go SDK
+(`Client.UpgradeCheck`) ·
+**Deprecated in:** none (fails at once) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+From v1.6.0, `aicr upgrade-check` reports a changed manifest list when it
+compares two bundle directories across the rename of a
+[Vera Rubin manifest](#earlier-vera-rubin-accelerator-value), both bundles
+hold a rendering of it, and one rendering cannot be read, is not YAML, or is
+held as more than one file. A rendering cannot be read when it, or the
+`bundle-info.yaml` that locates it, is a symlink, is not a regular file, is
+larger than 1 MiB, or cannot be opened or parsed. The row's verdict is
+`unknown`, unless a transition record already makes it `manual` or
+`blocked`, so by default the run exits non-zero. Above the table the report
+names each such manifest with the reason, and `--format json` and
+`--format yaml` carry them as `notCompared`.
+
+Until now these renderings counted as the same manifest, so the check exited
+`0` without comparing them. In the Go SDK, `Client.UpgradeCheck` now returns
+the context's error when the context ends during this comparison, where it
+went on without comparing.
+
+This tightens a check that passed these bundles, which
+[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+treats as a breaking change that owes notice. It ships with no notice
+window, because a pass over renderings the check never read tells you
+nothing about what the upgrade deploys.
+
+**What to do.** Fix what the reason names, or rebuild the bundle, then re-run
+the check. Or compare the two renderings yourself. If they hold the same
+objects, the rename changes nothing that runs.
 
 ### Flux `--dynamic` on a manifest-only component with `manifests` entries
 

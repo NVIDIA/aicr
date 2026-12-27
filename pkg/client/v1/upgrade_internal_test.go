@@ -15,7 +15,10 @@
 package aicr
 
 import (
+	"context"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -24,8 +27,13 @@ import (
 
 	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/bundleinfo"
+	bundleconfig "aicr.run/pkg/bundler/config"
+	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/upgrade"
 	"aicr.run/pkg/yamlalias/yamlaliastest"
 	"gopkg.in/yaml.v3"
@@ -123,7 +131,7 @@ func TestComponentIdentities(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := componentIdentities(tt.in, tt.objectNames, nil)
+			got := componentIdentities(tt.in, tt.objectNames, renamedManifests{})
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("componentIdentities() = %+v, want %+v", got, tt.want)
 			}
@@ -134,7 +142,8 @@ func TestComponentIdentities(t *testing.T) {
 // A renamed manifest compares as one manifest unless two bundles show it is
 // not: both hold it rendered, and the renderings are not the same YAML.
 // Comments are not data; everything else is. Where there is no rendering to
-// compare, the two paths are one manifest.
+// compare, the two paths are one manifest. Where a bundle holds one that
+// cannot be read or compared, the two are reported as not compared.
 func TestDistinctRenamedManifests(t *testing.T) {
 	const (
 		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
@@ -235,6 +244,9 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		alsoDeclares   []string
 		targetDeclares []string
 		wantDistinct   bool
+		// notCompared is part of the reason the pair could not be compared,
+		// or empty when it was compared.
+		notCompared string
 	}{
 		{
 			// A file of the same name in the release applied before the
@@ -417,35 +429,42 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			from:         map[string]string{earlierFile: policy + "---\n" + aliasCycle},
 			to:           map[string]string{currentFile: policy},
 			wantDistinct: true,
+			notCompared:  "holds an alias on line 4 that refers to a node containing it",
 		},
 		{
 			name:         "an alias cycle, on both sides",
 			from:         map[string]string{earlierFile: policy + "---\n" + aliasCycle},
 			to:           map[string]string{currentFile: policy + "---\n" + aliasCycle},
 			wantDistinct: true,
+			notCompared:  "refers to a node containing it",
 		},
 		{
 			name:         "fan-out past the bound, on one side",
 			from:         map[string]string{earlierFile: policy + "---\n" + fanOut(9, "x")},
 			to:           map[string]string{currentFile: policy},
 			wantDistinct: true,
+			notCompared:  "reaches more than 100000 nodes through the alias on line",
 		},
 		{
 			name:         "fan-out past the bound, on both sides",
 			from:         map[string]string{earlierFile: policy + "---\n" + fanOut(9, "x")},
 			to:           map[string]string{currentFile: policy + "---\n" + fanOut(9, "y")},
 			wantDistinct: true,
+			notCompared:  "reaches more than 100000 nodes",
 		},
 		{
 			name:         "fan-out past the bound across documents",
 			from:         map[string]string{earlierFile: policy + "---\n" + fanOut(3, "x") + strings.Repeat("---\nm: *l3\n", 8)},
 			to:           map[string]string{currentFile: policy + "---\n" + fanOut(3, "x") + strings.Repeat("---\nm: *l3\n", 8)},
 			wantDistinct: true,
+			notCompared:  "reaches more than 100000 nodes",
 		},
 		{
-			name: "an alias cycle before a document that is not YAML",
-			from: map[string]string{earlierFile: policy + "---\n" + aliasCycle + "---\nkind: [unclosed\n"},
-			to:   map[string]string{currentFile: policy},
+			name:         "an alias cycle before a document that is not YAML",
+			from:         map[string]string{earlierFile: policy + "---\n" + aliasCycle + "---\nkind: [unclosed\n"},
+			to:           map[string]string{currentFile: policy},
+			wantDistinct: true,
+			notCompared:  "refers to a node containing it",
 		},
 		{
 			name: "an alias cycle against a recipe file",
@@ -524,9 +543,32 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			wantDistinct: true,
 		},
 		{
-			name: "a rendering that is not YAML",
-			from: map[string]string{earlierFile: "kind: [unclosed\n"},
-			to:   map[string]string{currentFile: "kind: [unclosed\n"},
+			name:         "a rendering that is not YAML",
+			from:         map[string]string{earlierFile: "kind: [unclosed\n"},
+			to:           map[string]string{currentFile: "kind: [unclosed\n"},
+			wantDistinct: true,
+			notCompared:  "the rendering at " + earlierFile + " in the bundle at ",
+		},
+		{
+			name:         "a rendering that is not YAML, on one side",
+			from:         map[string]string{earlierFile: policy},
+			to:           map[string]string{currentFile: policy + "---\nkind: [unclosed\n"},
+			wantDistinct: true,
+			notCompared:  "is not YAML",
+		},
+		{
+			name:         "a rendering past the size a bundle file may have",
+			from:         map[string]string{earlierFile: policy},
+			to:           map[string]string{currentFile: policy + "# " + strings.Repeat("x", int(defaults.MaxBundleValuesBytes)) + "\n"},
+			wantDistinct: true,
+			notCompared:  "the rendering at " + currentFile + " in the bundle at ",
+		},
+		{
+			name:         "a directory in place of the rendering",
+			from:         map[string]string{earlierFile: policy},
+			to:           map[string]string{currentFile + "/inner.yaml": policy},
+			wantDistinct: true,
+			notCompared:  "could not be read",
 		},
 		{
 			name:         "a value that carries the earlier name",
@@ -562,9 +604,11 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			wantDistinct: true,
 		},
 		{
-			name: "a bundle that rendered both names",
-			from: map[string]string{earlierFile: policy, currentFile: policy},
-			to:   map[string]string{currentFile: policy},
+			name:         "a bundle that rendered both names",
+			from:         map[string]string{earlierFile: policy, currentFile: policy},
+			to:           map[string]string{currentFile: policy},
+			wantDistinct: true,
+			notCompared:  "holds the manifest as more than one file, " + earlierFile + " and " + currentFile,
 		},
 		{
 			name: "a bundle that rendered neither",
@@ -591,29 +635,27 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			from, to := build(t, tt.from, tt.owners), build(t, tt.to, tt.owners)
 			source := lists(component, earlier, tt.pre, tt.alsoDeclares...)
 			target := lists(component, current, tt.pre, tt.targetDeclares...)
-			distinct := distinctRenamedManifests(t.Context(), from, source, to, target)
-			if distinct[component][earlier] != tt.wantDistinct {
-				t.Errorf("distinctRenamedManifests()[%s][%s] = %v, want %v", component, earlier, distinct[component][earlier], tt.wantDistinct)
-			}
+			found := checkRenamed(t, from, source, to, target, component, earlier, current, tt.wantDistinct, tt.notCompared)
 			// The answer does not depend on which bundle is the source.
-			reversed := distinctRenamedManifests(t.Context(), to, target, from, source)
-			if reversed[component][earlier] != tt.wantDistinct {
-				t.Errorf("reversed: distinctRenamedManifests()[%s][%s] = %v, want %v", component, earlier, reversed[component][earlier], tt.wantDistinct)
-			}
+			checkRenamed(t, to, target, from, source, component, current, earlier, tt.wantDistinct, tt.notCompared)
 			want := current
 			if tt.wantDistinct {
 				want = earlier
 			}
-			identity := componentIdentities(source, nil, distinct)[component]
+			identity := componentIdentities(source, nil, found)[component]
 			got := append(slices.Clone(identity.ManifestFiles), identity.PreManifestFiles...)
 			if len(got) != 1 || got[0] != want {
 				t.Errorf("the source manifest compares as %v, want %s", got, want)
 			}
+			if !reflect.DeepEqual(identity.NotCompared, found.notCompared[component]) {
+				t.Errorf("the source identity is not compared on %+v, want %+v", identity.NotCompared, found.notCompared[component])
+			}
 		})
 	}
 
-	// A rendered manifest that is a symlink is not followed: what it
-	// points at is outside the bundle, and proves nothing about it.
+	// A rendered manifest that is a symlink is not followed, since what it
+	// points at is outside the bundle and proves nothing about it. The
+	// rendering the bundle holds cannot be read, so the pair is not compared.
 	t.Run("a rendered manifest that is a symlink out of the bundle", func(t *testing.T) {
 		from := build(t, map[string]string{earlierFile: policy}, nil)
 		to := build(t, map[string]string{"010-network-operator-post/templates/other.yaml": policy}, nil)
@@ -626,10 +668,243 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		}
 		source := lists("network-operator", earlier, false)
 		target := lists("network-operator", current, false)
-		if distinct := distinctRenamedManifests(t.Context(), from, source, to, target); distinct["network-operator"][earlier] {
-			t.Error("a file outside the bundle was read through a symlink and compared")
+		checkRenamed(t, from, source, to, target, "network-operator", earlier, current, true,
+			"the rendering at "+currentFile+" in the bundle at "+to+" could not be read")
+	})
+
+	// The pair carries the path as the recipe spells it, which is how the
+	// identity carries a kept earlier path, so the row reports the rename
+	// and its reason rather than a drop and an add.
+	for _, tt := range []struct {
+		name     string
+		from, to string
+		pre      bool
+	}{
+		{"a source that spells the earlier path another way", "./" + earlier, current, false},
+		{"a target that spells the earlier path another way", current, "./" + earlier, false},
+		{"a list applied before the chart that spells the earlier path another way", "./" + earlier, current, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			file := func(listed string) string {
+				name := "010-network-operator-post/templates/" + path.Base(listed)
+				if tt.pre {
+					name = strings.Replace(name, "-post/", "-pre/", 1)
+				}
+				return name
+			}
+			from := build(t, map[string]string{file(tt.from): "kind: [unclosed\n"}, nil)
+			to := build(t, map[string]string{file(tt.to): policy}, nil)
+			source, target := lists("network-operator", tt.from, tt.pre), lists("network-operator", tt.to, tt.pre)
+			found, err := distinctRenamedManifests(t.Context(), from, source, to, target)
+			if err != nil {
+				t.Fatalf("distinctRenamedManifests() error = %v", err)
+			}
+			rows := upgrade.MatchIdentities(upgrade.Set{},
+				componentIdentities(source, nil, found), componentIdentities(target, nil, found))
+			if len(rows) != 1 || len(rows[0].IdentityChanges) != 1 {
+				t.Fatalf("MatchIdentities() = %+v, want one row with one identity change", rows)
+			}
+			change := rows[0].IdentityChanges[0]
+			if len(change.Added) != 0 || len(change.Removed) != 0 || len(change.NotCompared) != 1 ||
+				change.NotCompared[0].From != tt.from || change.NotCompared[0].To != tt.to {
+
+				t.Errorf("identity change = %+v, want only the rename from %s to %s, not compared", change, tt.from, tt.to)
+			}
+		})
+	}
+
+	t.Run("a list that holds both paths, in either order", func(t *testing.T) {
+		for _, files := range [][]string{{earlier, current}, {current, earlier}} {
+			if listed, spelled := listedPath(files, earlier, current); listed != current || spelled != current {
+				t.Errorf("listedPath(%q) = %q, %q, want %q for both", files, listed, spelled, current)
+			}
 		}
 	})
+
+	t.Run("a bundle record that cannot be read", func(t *testing.T) {
+		from := build(t, map[string]string{earlierFile: policy}, nil)
+		to := build(t, map[string]string{currentFile: policy}, nil)
+		if err := os.WriteFile(filepath.Join(to, bundleinfo.FileName), []byte("kind: [unclosed\n"), 0o600); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		source := lists("network-operator", earlier, false)
+		target := lists("network-operator", current, false)
+		checkRenamed(t, from, source, to, target, "network-operator", earlier, current, true,
+			bundleinfo.FileName+" in the bundle at "+to+" could not be read")
+	})
+
+	t.Run("a context that is done", func(t *testing.T) {
+		from := build(t, map[string]string{earlierFile: policy}, nil)
+		to := build(t, map[string]string{currentFile: policy}, nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		source, target := lists("network-operator", earlier, false), lists("network-operator", current, false)
+		found, err := distinctRenamedManifests(ctx, from, source, to, target)
+		errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+		if len(found.distinct) != 0 || len(found.notCompared) != 0 {
+			t.Errorf("distinctRenamedManifests() = %+v with an error, want nothing", found)
+		}
+
+		client, err := NewClient(WithRecipeSource(EmbeddedSource()))
+		if err != nil {
+			t.Fatalf("setup: NewClient: %v", err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		_, _, _, err = client.identityTables(ctx, UpgradeCheckRequest{From: from, To: to}, source, target)
+		errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+	})
+}
+
+// TestUpgradeCheckFindsTheRenderingEachDeployerWrites covers where each
+// deployer writes a manifest. The same rendering under both names is no
+// change, and one that is not YAML is reported as not compared.
+func TestUpgradeCheckFindsTheRenderingEachDeployerWrites(t *testing.T) {
+	t.Parallel()
+	const (
+		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
+		current = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+	)
+	source := FilesystemSource(providertest.WriteDir(t, map[string][]byte{
+		recipe.RegistryFileName: []byte("apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
+			"  - name: example-net\n    displayName: Example Net\n    valueOverrideKeys: [examplenet]\n    helm:\n" +
+			"      defaultRepository: https://charts.invalid/synthetic\n      defaultChart: synthetic\n" +
+			"      defaultVersion: 1.0.0\n" +
+			"  - name: example-policy\n    displayName: Example Policy\n    valueOverrideKeys: [examplepolicy]\n" +
+			"    helm:\n      defaultRepository: \"\"\n"),
+		current: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: policy\n"),
+	}))
+	const chart = "  - name: example-net\n    type: Helm\n    source: https://charts.invalid/synthetic\n" +
+		"    chart: synthetic\n    version: 1.0.0\n    namespace: example-net\n"
+	refs := map[string]string{
+		"after the chart":  chart + "    manifestFiles:\n      - " + current + "\n",
+		"before the chart": chart + "    preManifestFiles:\n      - " + current + "\n",
+		"no chart": "  - name: example-policy\n    type: Helm\n    namespace: example-net\n" +
+			"    manifestFiles:\n      - " + current + "\n",
+	}
+	check := func(deployer, ref string) func(*testing.T) {
+		return func(t *testing.T) {
+			t.Parallel()
+			client, err := NewClient(WithRecipeSource(source))
+			if err != nil {
+				t.Fatalf("setup: NewClient: %v", err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			recipePath := filepath.Join(t.TempDir(), "recipe.yaml")
+			doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" + ref
+			if err = os.WriteFile(recipePath, []byte(doc), 0o600); err != nil {
+				t.Fatalf("setup: write recipe: %v", err)
+			}
+			loaded, err := client.LoadRecipe(t.Context(), recipePath, "")
+			if err != nil {
+				t.Fatalf("setup: LoadRecipe: %v", err)
+			}
+			to := t.TempDir()
+			artifact, err := client.MakeBundle(t.Context(), loaded, BundleOptions{
+				Config:    bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerType(deployer))),
+				OutputDir: to,
+			})
+			if err != nil || artifact.HasErrors() {
+				t.Fatalf("setup: MakeBundle() = %+v, %v", artifact, err)
+			}
+
+			from := filepath.Join(t.TempDir(), "from")
+			if err = os.CopyFS(from, os.DirFS(to)); err != nil {
+				t.Fatalf("setup: copy the bundle: %v", err)
+			}
+			var rendered string
+			err = filepath.WalkDir(from, func(name string, _ fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				// The catalog's copy, which is not the rendering.
+				if name == filepath.Join(from, "data") {
+					return fs.SkipDir
+				}
+				if filepath.Base(name) == path.Base(current) {
+					rendered = name
+				}
+				return nil
+			})
+			if err != nil || rendered == "" {
+				t.Fatalf("setup: the bundle holds no %s: %v", path.Base(current), err)
+			}
+			if err = os.Rename(rendered, filepath.Join(filepath.Dir(rendered), path.Base(earlier))); err != nil {
+				t.Fatalf("setup: rename the rendering: %v", err)
+			}
+			saved := filepath.Join(from, bundler.RecipeFileName)
+			data, err := os.ReadFile(saved)
+			if err != nil || !strings.Contains(string(data), current) {
+				t.Fatalf("setup: the bundle's recipe does not list %s: %v", current, err)
+			}
+			if err = os.WriteFile(saved, []byte(strings.ReplaceAll(string(data), current, earlier)), 0o600); err != nil {
+				t.Fatalf("setup: write the bundle's recipe: %v", err)
+			}
+
+			report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{From: from, To: to})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if len(report.Components) != 0 || len(report.NotCompared) != 0 {
+				t.Errorf("report = %+v, want no change for the same rendering", report)
+			}
+
+			written, err := filepath.Rel(from, rendered)
+			if err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+			if err = os.WriteFile(filepath.Join(to, written), []byte("kind: [unclosed\n"), 0o600); err != nil {
+				t.Fatalf("setup: break the rendering: %v", err)
+			}
+			report, err = client.UpgradeCheck(t.Context(), UpgradeCheckRequest{From: from, To: to})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if !report.FailsRun() || len(report.NotCompared) != 1 ||
+				!strings.Contains(report.NotCompared[0].Reason, filepath.ToSlash(written)) {
+
+				t.Errorf("notCompared = %+v, FailsRun = %v, want one entry that names %s",
+					report.NotCompared, report.FailsRun(), written)
+			}
+		}
+	}
+	for _, deployer := range bundleconfig.GetDeployerTypes() {
+		for name, ref := range refs {
+			t.Run(deployer+"/"+name, check(deployer, ref))
+		}
+	}
+}
+
+// checkRenamed runs distinctRenamedManifests and checks what it found for the
+// manifest component lists, by fromPath in source and by toPath in target. A
+// non-empty notCompared is part of the reason the pair could not be compared.
+func checkRenamed(
+	t *testing.T, fromRef string, source *RecipeResult, toRef string, target *RecipeResult,
+	component, fromPath, toPath string, wantDistinct bool, notCompared string,
+) renamedManifests {
+
+	t.Helper()
+	found, err := distinctRenamedManifests(t.Context(), fromRef, source, toRef, target)
+	if err != nil {
+		t.Fatalf("distinctRenamedManifests() error = %v", err)
+	}
+	earlier := fromPath
+	if _, renamed := recipe.RenamedManifests()[fromPath]; !renamed {
+		earlier = toPath
+	}
+	if got := found.distinct[component][earlier]; got != wantDistinct {
+		t.Errorf("distinctRenamedManifests()[%s][%s] = %v, want %v", component, earlier, got, wantDistinct)
+	}
+	pairs := found.notCompared[component]
+	if notCompared == "" {
+		if len(pairs) != 0 {
+			t.Errorf("not compared = %+v, want none", pairs)
+		}
+		return found
+	}
+	if len(pairs) != 1 || pairs[0].From != fromPath || pairs[0].To != toPath || !strings.Contains(pairs[0].Reason, notCompared) {
+		t.Errorf("not compared = %+v, want %s against %s because of %q", pairs, fromPath, toPath, notCompared)
+	}
+	return found
 }
 
 // aliasCycle holds an alias that refers to the mapping it is in, which

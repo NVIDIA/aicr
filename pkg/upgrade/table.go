@@ -122,6 +122,15 @@ func WriteTable(w io.Writer, r *Report) error {
 		writeParagraph(ew, "  ", "Object names were not compared: "+r.ObjectNamesSkipped)
 		ew.println("")
 	}
+	if len(r.NotCompared) > 0 {
+		writeParagraph(ew, "  ", "Renamed manifests whose renderings were not compared, each reported as "+
+			"changed. Fix the reason given or rebuild the bundle, then re-run this check:")
+		for _, n := range r.NotCompared {
+			writeParagraph(ew, "    ", fmt.Sprintf("%s %s, %s against %s, because %s.",
+				n.Component, n.Field, n.From, n.To, n.Reason))
+		}
+		ew.println("")
+	}
 
 	if len(r.Components) == 0 {
 		ew.println("NO COMPONENT CHANGES")

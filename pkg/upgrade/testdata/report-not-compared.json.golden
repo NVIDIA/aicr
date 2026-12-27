@@ -1,0 +1,77 @@
+{
+  "from": "./bundles-v1.5.0",
+  "to": "./bundles-v1.6.0",
+  "objectNamesCompared": false,
+  "notCompared": [
+    {
+      "component": "kappa-operator",
+      "field": "manifestFiles",
+      "from": "kappa-old.yaml",
+      "to": "kappa-new.yaml",
+      "reason": "the bundle at ./bundles-v1.5.0 holds the manifest as more than one file"
+    },
+    {
+      "component": "lambda-operator",
+      "field": "preManifestFiles",
+      "from": "lambda-old.yaml",
+      "to": "lambda-new.yaml",
+      "reason": "the rendering at 009-lambda-operator-pre/templates/lambda-old.yaml in the bundle at ./bundles-v1.5.0 holds an alias on line 4 that refers to a node containing it"
+    }
+  ],
+  "components": [
+    {
+      "component": "kappa-operator",
+      "change": "identity",
+      "from": "1.0.0",
+      "to": "1.0.0",
+      "identityChanges": [
+        {
+          "field": "manifestFiles",
+          "from": "kappa-legacy.yaml,kappa-old.yaml,kappa-shared.yaml",
+          "to": "kappa-new.yaml,kappa-shared.yaml"
+        }
+      ],
+      "verdict": "unknown",
+      "notes": "1.0.0 unchanged, no record covers a change of identity",
+      "reason": "identity-changed",
+      "explanation": "kappa-operator stays at 1.0.0, but its manifestFiles drop kappa-legacy.yaml and rename kappa-old.yaml to kappa-new.yaml, whose two renderings could not be compared. Transition records assess version boundaries, so none assesses a change of identity. A dropped manifest file deletes a live object under GitOps prune. A renamed manifest whose renderings could not be compared may deploy different objects, and an object only the rendering you deployed holds is deleted under GitOps prune. Fix what the report names as the reason, or rebuild the bundle. Make the change deliberately, then re-run this check.",
+      "breaking": false,
+      "downgrade": false,
+      "failsRun": true
+    },
+    {
+      "component": "lambda-operator",
+      "change": "identity",
+      "from": "2.0.0",
+      "to": "2.0.0",
+      "identityChanges": [
+        {
+          "field": "preManifestFiles",
+          "from": "lambda-old.yaml",
+          "to": "lambda-new.yaml"
+        }
+      ],
+      "verdict": "unknown",
+      "notes": "2.0.0 unchanged, no record covers a change of identity",
+      "reason": "identity-changed",
+      "explanation": "lambda-operator stays at 2.0.0, but its preManifestFiles rename lambda-old.yaml to lambda-new.yaml, whose two renderings could not be compared. Transition records assess version boundaries, so none assesses a change of identity. A renamed manifest whose renderings could not be compared may deploy different objects, and an object only the rendering you deployed holds is deleted under GitOps prune. Fix what the report names as the reason, or rebuild the bundle. Then re-run this check.",
+      "breaking": false,
+      "downgrade": false,
+      "failsRun": true
+    }
+  ],
+  "summary": {
+    "components": 2,
+    "failing": 2
+  },
+  "atRisk": {
+    "scanned": false,
+    "reason": "no cluster access requested"
+  },
+  "crdOwners": {
+    "checked": false,
+    "reason": "no cluster access requested",
+    "expected": 0,
+    "installed": 0
+  }
+}

@@ -166,6 +166,11 @@
 // than inferred: every versions-only caller leaves it false, which is the
 // reading that claims nothing.
 //
+// A renamed manifest whose two renderings could not be compared is the
+// opposite case. It is one fact about one component, so it is a change on that
+// component's row and fails the run, and NotCompared lists it with the reason
+// above the table.
+//
 // Below the rows, the at-risk section reports objects of the kinds the crossed
 // records name that carry no deployer ownership marker. It and the CRD owners
 // section below are the two with no omitempty and no skip: a run that scanned

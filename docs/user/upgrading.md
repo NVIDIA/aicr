@@ -300,6 +300,8 @@ Structured output carries the move alongside the verdict, on both shapes of row:
 
 Acting on it is its own piece of work, not an upgrade step: move the release deliberately, then re-run the check. Or take the relocation out of the hop entirely, below.
 
+A manifest that AICR renamed between releases is one manifest, so its two paths are not a move. Given two bundles that both hold the manifest rendered, the check compares the two renderings, and reports the file set as moved when they differ or when one cannot be compared. A `flux` bundle keeps the manifest as its author wrote it, so one that holds a template action, as the stock ones do, is not compared. The report names each manifest it could not compare, with the reason, above the table and in `notCompared`. Fix what the reason names, or rebuild the bundle, then re-run the check.
+
 ## When a component's objects are renamed
 
 Half the components in the registry pin the names of the objects their chart creates, with `fullnameOverride` or `nameOverride` in their values file. Those two values are what Helm's `chart.fullname` and `chart.name` templates read, so they *rename* objects rather than reconfigure them: they change what a component's Deployment, ServiceAccount, Service and webhook configurations are called, where every other value changes how it behaves.
