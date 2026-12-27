@@ -351,15 +351,16 @@ override that changes the operator image its manifests run also changes which
 entry's images are listed. `mirror list` takes no `--set-json` or `--set-file`,
 so when the list or object value `aicr bundle` gets through one of those changes
 that operator image, the list names the operator the recipe's values choose.
-Check that the listed operator image is the one your bundle deploys, and add the
-images its entry launches yourself. Apart from that, an override changes a
-declared image only when the image's entry in `images.yaml` has a `template`. An
-image with a template is listed at the reference the template resolves to in the
-chart render, so it follows an override that points the operator at another
-registry or tag. An image with no template is listed at the reference the file
-names whatever the override, and so is an image whose template does not resolve,
-with a warning. An override that turns off what the operator launches does not
-remove its declared images. Edit those entries in the list yourself.
+Check that the listed operator image is the one your bundle deploys. When it is
+not, add the operator image your bundle deploys and the `launched` images of its
+entry in `images.yaml` yourself. Apart from that, an override changes a declared
+image only when the image's entry in `images.yaml` has a `template`. An image
+with a template is listed at the reference the template resolves to in the chart
+render, so it follows an override that points the operator at another registry
+or tag. An image with no template is listed at the reference the file names
+whatever the override, and so is an image whose template does not resolve, with
+a warning. An override that turns off what the operator launches does not remove
+its declared images. Edit those entries in the list yourself.
 
 ## Relationship to Container Image Inventory
 
