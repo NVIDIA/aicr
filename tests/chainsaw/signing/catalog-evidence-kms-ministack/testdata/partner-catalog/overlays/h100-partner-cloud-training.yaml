@@ -1,0 +1,25 @@
+# The partner's one leaf recipe. Its criteria name a service no embedded
+# overlay matches, so the resolved recipe declares exactly the deployment and
+# conformance phases below, which its evidence must cover.
+kind: RecipeMetadata
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: h100-partner-cloud-training
+
+spec:
+  base: base
+
+  criteria:
+    service: partner-cloud
+    accelerator: h100
+    intent: training
+
+  validation:
+    deployment:
+      checks:
+        - operator-health
+        - expected-resources
+    conformance:
+      checks:
+        - platform-health
+        - gpu-operator-health

@@ -1,0 +1,244 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/main/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: catalog-evidence-kms-ministack
+  labels:
+    requires: ministack
+    ci: "true" # needs MiniStack, a TLS registry and the mkcert CA that run.sh or kms-ministack-e2e.yaml set up; excluded from make e2e and fork lanes
+    external-service: "true" # needs a live MiniStack; excluded from the generic sweep, run only by kms-ministack-e2e.yaml
+spec:
+  description: |
+    A third-party catalog end to end (ADR-034, #3923). A partner publishes its
+    catalog with tools/catalog-release and signs it with a MiniStack KMS key,
+    without a transparency-log entry, then signs and pushes evidence bundles
+    the same way. A consumer verifies the catalog by digest under its trust
+    policy, pulls it, pins its content digest in a dir rule, indexes the
+    evidence, and `aicr recipe --require-catalog-evidence` admits the
+    partner's recipe only with verified, demonstrated evidence covering every
+    declared phase. Each refusal exits 4 (UNAUTHORIZED) and names its reason.
+    Everything is pulled by digest from a local registry served over TLS with
+    the mkcert CA; no plain-HTTP or insecure-TLS flag is used.
+    Requires the setup lib.sh does (see README.md): AICR_BIN, KMS_URI,
+    KMS_PEM_FILE, CEL_REGISTRY and SSL_CERT_FILE, plus go, jq, yq and oras.
+    Run with: ./tests/chainsaw/signing/catalog-evidence-kms-ministack/run.sh
+  timeouts:
+    # go run compiles catalog-release and gen.go on a cold cache.
+    exec: 300s
+  steps:
+    - name: partner-publishes-catalog
+      description: catalog-release publishes partner-x and signs its manifest digest with the KMS key, -tlog=false.
+      try:
+        - script:
+            shell: bash
+            content: |
+              set -euo pipefail
+              . ./lib.sh
+              cel_flow_reset
+              cel_publish_catalog
+            check:
+              ($error == null): true
+
+    - name: consumer-verifies-catalog
+      description: |
+        verify-catalog --ref admits the pinned catalog under the oci rule's key
+        signer, records no transparency-log entry, and records the content
+        digest. The same rule requiring a transparency-log entry refuses it,
+        so -tlog=false wrote none.
+      try:
+        - script:
+            shell: bash
+            content: |
+              set -euo pipefail
+              . ./lib.sh
+              cel_verify_catalog_ref
+              c="${CEL_FLOW}/consumer"
+              sed 's/transparencyLog: ignore/transparencyLog: required/' "${c}/policy.yaml" >"${c}/policy-tlog-required.yaml"
+              cel_expect_refusal 4 "no key signer in the policy verifies this bundle" \
+                "${AICR_BIN}" recipe verify-catalog --ref "$(cat "${CEL_FLOW}/partner/catalog.ref")" \
+                --policy "${c}/policy-tlog-required.yaml"
+            check:
+              ($error == null): true
+
+    - name: consumer-pulls-and-pins-catalog
+      description: oras pulls the verified digest; verify-catalog --dir admits it under a dir rule pinning the same content digest.
+      try:
+        - script:
+            shell: bash
+            content: |
+              set -euo pipefail
+              . ./lib.sh
+              cel_pull_catalog
+            check:
+              ($error == null): true
+
+    - name: consumer-resolves-recipe
+      description: aicr recipe --data resolves the partner leaf, which declares the deployment and conformance phases.
+      try:
+        - script:
+            shell: bash
+            content: |
+              set -euo pipefail
+              . ./lib.sh
+              cel_resolve_recipe
+            check:
+              ($error == null): true
+
+    - name: partner-signs-evidence
+      description: gen.go writes four bundles for the recipe; evidence publish signs each with the KMS key, --tlog-upload=false.
+      try:
+        - script:
+            shell: bash
+            content: |
+              set -euo pipefail
+              . ./lib.sh
+              cel_gen_bundles
+              for name in good withheld observed missing-phase; do
+                cel_publish_evidence "${name}"
+              done
+            check:
+              ($error == null): true
+
+    - name: index-add
+      description: |
+        evidence index add verifies the good bundle under the dir rule's
+        evidence signer and records it; it refuses the withheld, observed and
+        missing-phase bundles.
+      try:
+        - script:
+            shell: bash
+            content: |
+              set -euo pipefail
+              . ./lib.sh
+              c="${CEL_FLOW}/consumer"
+              out="$(cel_index_add "${c}/idx.yaml" good)"
+              echo "${out}"
+              grep -qF "catalog ${CEL_CATALOG_NAME}, bundle $(cel_bundle_ref good)" <<<"${out}"
+              [ "$(yq -r '.spec.entries | length' "${c}/idx.yaml")" = 1 ]
+              cel_expect_refusal 4 "verdict incomplete, want demonstrated" cel_index_add "${c}/idx-refused.yaml" withheld
+              cel_expect_refusal 4 "verdict observed, want demonstrated" cel_index_add "${c}/idx-refused.yaml" observed
+              cel_expect_refusal 4 "declared phase conformance is missing from the evidence" \
+                cel_index_add "${c}/idx-refused.yaml" missing-phase
+              [ ! -e "${c}/idx-refused.yaml" ]
+            check:
+              ($error == null): true
+
+    - name: gate-admits
+      description: The gate admits the partner recipe by the good bundle and reports its signer and class.
+      try:
+        - script:
+            shell: bash
+            content: |
+              set -euo pipefail
+              . ./lib.sh
+              c="${CEL_FLOW}/consumer"
+              cel_expect_admission "${c}/idx.yaml" "${c}/policy.yaml" good
+            check:
+              ($error == null): true
+
+    - name: refuse-no-evidence-block
+      description: A dir rule with no evidence block admits no evidence.
+      try:
+        - script:
+            shell: bash
+            content: |
+              set -euo pipefail
+              . ./lib.sh
+              c="${CEL_FLOW}/consumer"
+              cel_expect_gate_refusal "${c}/idx.yaml" "${c}/policy-no-evidence.yaml" "has no evidence block"
+            check:
+              ($error == null): true
+
+    - name: refuse-withheld
+      description: An index holding only the withheld bundle is refused on its verdict.
+      try:
+        - script:
+            shell: bash
+            content: |
+              set -euo pipefail
+              . ./lib.sh
+              c="${CEL_FLOW}/consumer"
+              cel_index_with_bundle "${c}/idx.yaml" withheld "${c}/idx-withheld.yaml"
+              cel_expect_gate_refusal "${c}/idx-withheld.yaml" "${c}/policy.yaml" "verdict incomplete, want demonstrated"
+            check:
+              ($error == null): true
+
+    - name: refuse-observed
+      description: An index holding only the observed bundle is refused on its verdict.
+      try:
+        - script:
+            shell: bash
+            content: |
+              set -euo pipefail
+              . ./lib.sh
+              c="${CEL_FLOW}/consumer"
+              cel_index_with_bundle "${c}/idx.yaml" observed "${c}/idx-observed.yaml"
+              cel_expect_gate_refusal "${c}/idx-observed.yaml" "${c}/policy.yaml" "verdict observed, want demonstrated"
+            check:
+              ($error == null): true
+
+    - name: refuse-missing-phase
+      description: A bundle without the declared conformance phase is refused.
+      try:
+        - script:
+            shell: bash
+            content: |
+              set -euo pipefail
+              . ./lib.sh
+              c="${CEL_FLOW}/consumer"
+              cel_index_with_bundle "${c}/idx.yaml" missing-phase "${c}/idx-missing-phase.yaml"
+              cel_expect_gate_refusal "${c}/idx-missing-phase.yaml" "${c}/policy.yaml" \
+                "declared phase conformance is missing from the evidence"
+            check:
+              ($error == null): true
+
+    - name: refuse-wrong-recipe
+      description: |
+        The good entry with its recipeDigest changed to another recipe's
+        digest: the partner recipe has no entry, and the other recipe's lookup
+        hits a bundle whose recipe digest does not match.
+      try:
+        - script:
+            shell: bash
+            content: |
+              set -euo pipefail
+              . ./lib.sh
+              c="${CEL_FLOW}/consumer"
+              cel_run "${AICR_BIN}" recipe --data "${c}/catalog" "${CEL_OTHER_CRITERIA[@]}" -o "${c}/other-recipe.yaml"
+              other="sha256:$("${AICR_BIN}" evidence digest -r "${c}/other-recipe.yaml" --data "${c}/catalog")"
+              OTHER="${other}" yq '.spec.entries[0].recipeDigest = strenv(OTHER)' "${c}/idx.yaml" >"${c}/idx-wrong-recipe.yaml"
+              cel_expect_gate_refusal "${c}/idx-wrong-recipe.yaml" "${c}/policy.yaml" "has no entry for recipe"
+              cel_expect_gate_refusal "${c}/idx-wrong-recipe.yaml" "${c}/policy.yaml" \
+                "does not match the resolved recipe's digest ${other}" "${CEL_OTHER_CRITERIA[@]}"
+            check:
+              ($error == null): true
+
+    - name: refuse-edited-catalog
+      description: A file added to the pinned catalog changes its content digest, so no dir rule admits it; removing it admits again.
+      try:
+        - script:
+            shell: bash
+            content: |
+              set -euo pipefail
+              . ./lib.sh
+              c="${CEL_FLOW}/consumer"
+              echo "# added after the pin" >"${c}/catalog/NOTES.md"
+              cel_expect_gate_refusal "${c}/idx.yaml" "${c}/policy.yaml" "no catalog rule admits catalog directory"
+              rm "${c}/catalog/NOTES.md"
+              cel_expect_admission "${c}/idx.yaml" "${c}/policy.yaml" good
+            check:
+              ($error == null): true
