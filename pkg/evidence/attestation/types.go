@@ -19,6 +19,7 @@ import (
 
 	"aicr.run/pkg/fingerprint"
 	"aicr.run/pkg/header"
+	"aicr.run/pkg/trustpolicy/sigverify"
 )
 
 // Public stability constants. These match the V1 schema documented in
@@ -392,8 +393,9 @@ type PointerBundle struct {
 // KeySignerIssuer is the PointerSigner.Issuer of a bundle signed with a KMS
 // key rather than a keyless Fulcio certificate. A key signature carries no
 // OIDC issuer, so the pointer records this fixed value and identifies the
-// signer by its public key fingerprint instead.
-const KeySignerIssuer = "key"
+// signer by its public key fingerprint instead. It is the issuer a verifier
+// reports for a key signature, so the two cannot drift.
+const KeySignerIssuer = sigverify.KeySignerIssuer
 
 // PointerSigner records the attestation signer's identity claims. Present
 // only on signed bundles (see PointerAttestation.Signer for the unsigned

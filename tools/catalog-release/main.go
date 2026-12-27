@@ -24,15 +24,16 @@
 // publish packages the catalog this build embeds, or the tree -dir names, as
 // the artifact the SDK's OCI catalog source reads, with the release metadata
 // as manifest annotations, and pushes it. With -sign it signs the manifest
-// digest keylessly with the GitHub Actions OIDC token and attaches the
-// Sigstore bundle as an OCI 1.1 referrer. Signing the manifest digest covers
-// the whole tree and the annotations.
+// digest, keylessly with the GitHub Actions OIDC token or with the KMS key
+// -signing-key names, and attaches the Sigstore bundle as an OCI 1.1 referrer.
+// Signing the manifest digest covers the whole tree and the annotations.
 //
-// fetch stages the artifact by digest, refuses it unless a Sigstore bundle
-// attached to it verifies against -identity and -aicr-version is in the
-// supported range, and only then extracts it to -out and writes a report of
-// what was selected and what was resolved. The tool adds no CLI or SDK surface;
-// named OCI catalogs belong to #3913.
+// fetch stages the artifact by digest and checks it with
+// catalog.VerifyArtifact on the built-in nvidia rule alone, its identity
+// replaced by -identity, so a KMS-signed catalog is refused. It extracts only
+// a catalog so signed whose supported range holds -aicr-version, to -out, and
+// writes a report of what was selected and what was resolved. The tool adds no
+// CLI or SDK surface; named OCI catalogs belong to #3913.
 package main
 
 import (
@@ -41,6 +42,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	"aicr.run/pkg/errors"
 )
@@ -66,6 +68,12 @@ func run(ctx context.Context, args []string) error {
 		fs.StringVar(&o.version, "version", "", "catalog version (SemVer)")
 		fs.StringVar(&o.aicrVersions, "aicr-versions", "", "AICR versions the catalog supports (SemVer constraint)")
 		fs.BoolVar(&o.sign, "sign", false, "sign the manifest digest with the GitHub Actions OIDC token and attach the bundle")
+		fs.Func("signing-key", "KMS key URI to sign with instead of the OIDC token; requires -sign", func(v string) error {
+			if o.signingKey = strings.TrimSpace(v); o.signingKey == "" {
+				return errors.New(errors.ErrCodeInvalidRequest, "-signing-key must not be empty")
+			}
+			return nil
+		})
 		fs.StringVar(&o.out, "out", "publish.json", "where to write what was published")
 		if err := fs.Parse(args[1:]); err != nil {
 			return errors.Wrap(errors.ErrCodeInvalidRequest, "parse publish flags", err)

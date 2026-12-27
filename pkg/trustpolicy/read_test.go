@@ -246,9 +246,25 @@ func TestReadRejects(t *testing.T) {
 	rule = "    - match" + rule
 
 	const (
-		signer = "spec.catalogs[0].evidence.signers[0]"
-		ev     = "spec.catalogs[0].evidence."
+		signer     = "spec.catalogs[0].evidence.signers[0]"
+		ev         = "spec.catalogs[0].evidence."
+		catSigners = "spec.catalogs[0].catalog.signers"
+		ociMatch   = "{name: partner-x, source: oci, repository: ghcr.io/p/}"
 	)
+	digest := "sha256:" + strings.Repeat("a", 64)
+	dirMatch := "{name: team, source: dir, digest: '" + digest + "'}"
+	catalogBlock := "catalog: {signers: [" + kms + "]}"
+	another := func(match, block string) string {
+		return "    - match: " + match + "\n      " + block + "\n"
+	}
+	ruleWith := func(match, block string) string { return head + another(match, block) }
+	ociRule := func(name, repository string) string {
+		return ruleWith("{name: '"+name+"', source: oci, repository: '"+repository+"'}", catalogBlock)
+	}
+	dirRule := func(name, sum string) string {
+		return ruleWith("{name: '"+name+"', source: dir, digest: '"+sum+"'}", "")
+	}
+	evidenceAnd := func(block string) string { return valid + "      " + block + "\n" }
 
 	type rejection struct{ name, input, want string }
 	tests := []rejection{
@@ -288,7 +304,63 @@ func TestReadRejects(t *testing.T) {
 		{"no catalogs", strings.TrimSuffix(head, "  catalogs:\n") + "  catalogs: []\n", "spec.catalogs"},
 		{"duplicate match", valid + rule, "spec.catalogs[1].match"},
 		{"match name", catalog("{name: partner-x, source: embedded}"), "spec.catalogs[0].match.name"},
-		{"match source", catalog("{name: nvidia, source: oci}"), "spec.catalogs[0].match.source"},
+		{"match source", catalog("{name: nvidia, source: s3}"), "spec.catalogs[0].match.source"},
+		{"embedded with repository", catalog("{name: nvidia, source: embedded, repository: ghcr.io/p/}"),
+			"spec.catalogs[0].match.repository"},
+		{"embedded with catalog", evidenceAnd("catalog: {signers: [" + kms + "]}"), "spec.catalogs[0].catalog"},
+		{"embedded without evidence", ruleWith("{name: nvidia, source: embedded}", ""), "spec.catalogs[0].evidence"},
+
+		{"oci without repository", ruleWith("{name: partner-x, source: oci}", catalogBlock),
+			"spec.catalogs[0].match.repository"},
+		{"oci repository without slash", ociRule("partner-x", "ghcr.io/p"), "spec.catalogs[0].match.repository"},
+		{"oci repository with scheme", ociRule("partner-x", "oci://ghcr.io/p/"), "spec.catalogs[0].match.repository"},
+		{"oci named nvidia", ociRule("nvidia", "ghcr.io/p/"), "spec.catalogs[0].match.name"},
+		{"oci without name", ociRule("", "ghcr.io/p/"), "spec.catalogs[0].match.name"},
+		{"oci name uppercase", ociRule("Partner", "ghcr.io/p/"), "spec.catalogs[0].match.name"},
+		{"oci name leading hyphen", ociRule("-x", "ghcr.io/p/"), "spec.catalogs[0].match.name"},
+		{"oci name too long", ociRule(strings.Repeat("a", 64), "ghcr.io/p/"), "spec.catalogs[0].match.name"},
+		{"oci without catalog", ruleWith(ociMatch, ""), "spec.catalogs[0].catalog"},
+		{"oci with evidence", ruleWith(ociMatch, catalogBlock+"\n      evidence: {signers: ["+kms+"]}"),
+			"spec.catalogs[0].evidence"},
+		{"oci with digest", ruleWith("{name: partner-x, source: oci, repository: ghcr.io/p/, digest: '"+digest+"'}", catalogBlock),
+			"spec.catalogs[0].match.digest"},
+
+		{"dir without digest", ruleWith("{name: team, source: dir}", ""), "spec.catalogs[0].match.digest"},
+		{"dir named nvidia", dirRule("nvidia", digest), "spec.catalogs[0].match.name"},
+		{"dir name uppercase", dirRule("Team", digest), "spec.catalogs[0].match.name"},
+		{"dir digest not hex", dirRule("team", "sha256:XYZ"), "spec.catalogs[0].match.digest"},
+		{"dir digest uppercase", dirRule("team", "sha256:"+strings.Repeat("A", 64)), "spec.catalogs[0].match.digest"},
+		{"dir digest short", dirRule("team", "sha256:"+strings.Repeat("a", 63)), "spec.catalogs[0].match.digest"},
+		{"dir digest long", dirRule("team", digest+"a"), "spec.catalogs[0].match.digest"},
+		{"dir with catalog", ruleWith(dirMatch, catalogBlock), "spec.catalogs[0].catalog"},
+		{"dir with evidence", ruleWith(dirMatch, "evidence: {signers: ["+kms+"]}"), "spec.catalogs[0].evidence"},
+		{"dir with repository", ruleWith("{name: team, source: dir, digest: '"+digest+"', repository: ghcr.io/p/}", ""),
+			"spec.catalogs[0].match.repository"},
+
+		{"oci prefix nested", ociRule("a", "ghcr.io/p/") + another("{name: b, source: oci, repository: ghcr.io/p/x/}", catalogBlock),
+			"spec.catalogs[1].match.repository"},
+		{"oci prefix enclosing", ociRule("a", "ghcr.io/p/x/") + another("{name: b, source: oci, repository: ghcr.io/p/}", catalogBlock),
+			"spec.catalogs[1].match.repository"},
+		{"dir digest twice", dirRule("a", digest) + another("{name: b, source: dir, digest: '"+digest+"'}", ""),
+			"spec.catalogs[1].match.digest"},
+
+		{"catalog without signers", ruleWith(ociMatch, "catalog: {signers: []}"), catSigners},
+		{"catalog signer class", ruleWith(ociMatch, "catalog: {signers: [{kms: 'awskms://k'}]}"), catSigners + "[0].class"},
+		{"catalog signer key missing", ruleWith(ociMatch, "catalog: {signers: [{class: partner, key: {publicKey: absent.pub}}]}"),
+			catSigners + "[0].key.publicKey"},
+		{"catalog transparencyLog optional", ruleWith(ociMatch, "catalog: {signers: ["+kms+"], transparencyLog: optional}"),
+			"spec.catalogs[0].catalog.transparencyLog"},
+		{"catalog ignore with keyless",
+			ruleWith(ociMatch, "catalog: {signers: [{class: partner, keyless: {issuer: i, identity: '^a$'}}], transparencyLog: ignore}"),
+			"spec.catalogs[0].catalog.transparencyLog"},
+		{"catalog ignore with firstParty", ruleWith(ociMatch, "catalog: {signers: ["+firstParty+"], transparencyLog: ignore}"),
+			"spec.catalogs[0].catalog.transparencyLog"},
+		{"catalog unknown field", ruleWith(ociMatch, "catalog: {signers: ["+kms+"], legacyEvidence: accept}"), "legacyEvidence"},
+		{"JSON keys differing only in case inside catalog",
+			`{"kind": "EvidenceTrustPolicy", "apiVersion": "aicr.run/v1beta1", "metadata": {"name": "t"}, "spec": {"catalogs": [` +
+				`{"match": {"name": "partner-x", "source": "oci", "repository": "ghcr.io/p/"}, "catalog": {"signers": [` +
+				`{"class": "community", "kms": "awskms://k"}], "transparencyLog": "required", "TransparencyLog": "ignore"}}]}}`,
+			`spec.catalogs[0].catalog.TransparencyLog: differs from "transparencyLog" only in case`},
 
 		{"no signers", policyWith("{signers: []}"), ev + "signers"},
 		{"two signer kinds", signerPolicy("{class: community, kms: 'awskms://k', key: {publicKey: k}}"), signer + ":"},
@@ -303,7 +375,7 @@ func TestReadRejects(t *testing.T) {
 		{"identity missing ^", keyless("i", "a$"), signer + ".keyless.identity"},
 		{"identity missing $", keyless("i", "^a"), signer + ".keyless.identity"},
 		{"identity not compiling", keyless("i", "^($"), signer + ".keyless.identity"},
-		{"identity top-level alternation", keyless("i", "^good$|evil$"), signer + ".keyless.identity"},
+		{"identity top-level alternation", keyless("i", "^good$|other$"), signer + ".keyless.identity"},
 		{"identity anchored per alternative", keyless("i", "^a$|^b$"), signer + ".keyless.identity"},
 		{"identity escaped end", keyless("i", `^https://x/a\$`), signer + ".keyless.identity"},
 		{"identity multi-line anchors", keyless("i", "(?m)^https://x/a$"), signer + ".keyless.identity"},
@@ -494,4 +566,13 @@ func TestDescribe(t *testing.T) {
 			}
 		})
 	}
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	return data
 }

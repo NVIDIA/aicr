@@ -41,7 +41,7 @@ Subcommands registered in `pkg/cli/root.go` (`Commands:` slice on
 | `recipe validate` | `recipe_validate.go` | Statically check authoring files or catalogs; `--external-only` validates a complete working-tree catalog. |
 | `recipe list` | `recipe_list.go` | List recipes matching the given criteria. |
 | `recipe sign-catalog` | `recipe_sign_catalog.go` | Sign the recipe catalog. |
-| `recipe verify-catalog` | `recipe_verify_catalog.go` | Verify the signed recipe catalog. |
+| `recipe verify-catalog` | `recipe_verify_catalog.go` | Verify the signed embedded recipe catalog, or an OCI (`--ref`) or directory (`--dir`) catalog against a trust policy. |
 | `query` | `query.go`, `query_summary.go` | Extract a hydrated value (`--selector`) or show a recipe overview (`--summary`); resolve criteria or load a saved recipe with `--recipe`. |
 | `bundle` | `bundle.go` | Render per-component deployment artifacts from a recipe via a chosen deployer (`helm`, `helmfile`, `argocd`, `argocd-helm`, `flux`, `terraform`, `fleet`). |
 | `verify` | `bundle_verify.go` | Verify a bundle's checksums, attestation signatures, and provenance chain; report the achieved trust level and enforce a `--min-trust-level` / creator / CLI-version policy. |

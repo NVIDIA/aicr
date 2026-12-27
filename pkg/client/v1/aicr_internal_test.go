@@ -324,6 +324,7 @@ func TestEmbeddedSourceBuildsBareProvider(t *testing.T) {
 		t.Context(),
 		recipeSource{kind: sourceKindEmbedded},
 		ociSourceConfig{},
+		nil,
 		defaultClientDependencies(),
 	)
 	if err != nil {

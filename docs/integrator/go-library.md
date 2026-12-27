@@ -856,7 +856,7 @@ AICR exposes four production recipe sources; pick one via
 |--------|-------------|--------|
 | Embedded | `aicr.EmbeddedSource()` | Production. Uses only AICR's built-in recipe data with no external overlay. |
 | Local filesystem | `aicr.FilesystemSource(path)` | Production. Use a directory containing a `registry.yaml` (layered over the embedded recipe data). |
-| OCI registry | `aicr.OCISource(repository, digest)` | Production. Pulls one immutable, digest-pinned recipe catalog into a private per-Client workspace. |
+| OCI registry | `aicr.OCISource(repository, digest)` | Production. Pulls one immutable, digest-pinned recipe catalog into a private per-Client workspace, and checks who signed it before extracting it; see [Who published an OCI catalog](#who-published-an-oci-catalog). |
 | Composed catalogs | `aicr.ComposedSource(catalogs...)` | Production. Unions several named catalogs by graph; see below. |
 
 `EmbeddedSource` resolves against the recipe data compiled into the
@@ -973,6 +973,76 @@ validation after maximum-jitter pull retries.
 `Client.Close` waits for in-flight reads, evicts provider-scoped caches,
 and removes only the unique child workspace it owns.
 
+### Who published an OCI catalog
+
+Before `OCISource` extracts a catalog, it checks the signatures attached to the
+artifact as OCI referrers against the built-in `nvidia` rule, which admits only
+catalogs AICR's release workflow signed. Pass `aicr.WithTrustPolicy(path)`
+to admit other publishers through the `oci` catalog rules of an
+`EvidenceTrustPolicy`, and to make the check fail closed. The rule format and
+the checks are in [Catalog rules](../user/artifact-verification.md#catalog-rules).
+
+```go
+client, err := aicr.NewClientContext(ctx,
+	aicr.WithRecipeSource(aicr.OCISource(repository, manifestDigest)),
+	aicr.WithTrustPolicy("/etc/aicr/catalog-policy.yaml"),
+)
+if err != nil {
+	return err
+}
+defer func() { retErr = errors.Join(retErr, client.Close()) }()
+
+v := client.CatalogArtifactVerification()
+log.Printf("catalog %s admitted by %s, signer %s", v.CatalogName, v.Rule, v.SignerIdentity)
+```
+
+**With a policy**, construction fails unless a catalog signature verifies
+against the built-in rule or the policy's `oci` rule for the repository, and
+the catalog declares the `metadata.name` that rule allows. Nothing is extracted
+before a signature verifies. A catalog no rule admits is
+`ErrCodeUnauthorized`; one whose signatures could not be checked fails with
+that failure's own code. The policy is loaded and validated at construction: a
+file that is missing or invalid fails construction with
+`ErrCodeInvalidRequest`, and so does an empty path. Every other source loads
+and validates the policy, then ignores it. `WithTrustPolicy` does not affect
+`VerifyEvidence`, which takes its policy from `EvidenceVerifyOptions.Policy`.
+
+**Without a policy**, `OCISource` runs the same check but loads the catalog
+whatever it finds, as it has since v0.14.0. A catalog the check does not admit
+is deprecated: construction logs a warning once through `slog`, and v2.0.0
+refuses it. The two warnings that say so are, with `<ref>` the repository and
+digest passed to `OCISource`:
+
+```text
+catalog <ref> is not signed by AICR's release workflow; v2.0.0 refuses it. Pass aicr.WithTrustPolicy with a catalog rule that admits its signer.
+catalog <ref> could not be checked: <cause>; v2.0.0 refuses an unverified catalog. Pass aicr.WithTrustPolicy with a catalog rule that admits its signer.
+```
+
+Other warnings can appear with them or in their place, for example for a
+catalog AICR's release workflow signed whose `metadata.name` is not `nvidia`,
+or for a content digest not recorded because the catalog was extracted on a
+case-insensitive filesystem; the latter does not stop a catalog being
+admitted. See
+[`OCISource` loading a catalog no trust rule admits](../user/deprecations.md#ocisource-loading-a-catalog-no-trust-rule-admits).
+
+The check adds work to every `OCISource` construction, with or without a
+policy. It lists the artifact's Sigstore bundle referrers, and loads the
+Sigstore trust root when a catalog signature is attached. Referrer reads are
+capped at 32 referrers and 16 MiB in total. A registry that stalls the
+referrers call adds latency. If the construction deadline, or a shorter
+deadline of your own context, expires during the call, construction fails with
+a timeout. Otherwise, without a policy, a referrer list that cannot be read or
+exceeds a cap gives the "could not be checked" warning rather than a failure;
+with one, it refuses the catalog.
+
+`Client.CatalogArtifactVerification()` returns the record of the check, an
+alias of `pkg/recipe/catalog.ArtifactVerification`: the manifest and content
+digests, the catalog name, `Admitted`, the admitting `Rule` and `Signer`, the
+signer's identity, issuer and class, the Rekor log index, and `Warnings`. It is
+`nil` for every source other than `OCISource`. Without a policy, `Admitted` is
+`false` for a catalog that loaded only because nothing enforced the check, and
+`Warnings` says why. `ContentDigest` is empty when it could not be recorded.
+
 ## Client options
 
 Beyond `WithRecipeSource`, `NewClient` accepts these functional options:
@@ -1029,6 +1099,10 @@ client, err := aicr.NewClient(
   embedded and filesystem sources. Budget capacity for up to a 64 MiB staged
   compressed layer plus a 128 MiB extracted tree, along with filesystem and
   manifest overhead.
+- **`WithTrustPolicy(path string)`** loads the `EvidenceTrustPolicy` at
+  `path` and refuses an `OCISource` catalog that none of its catalog rules, nor
+  the built-in `nvidia` rule, admits. Other sources ignore it once it loads.
+  See [Who published an OCI catalog](#who-published-an-oci-catalog).
 
 A constructed Client reports what it serves:
 
@@ -1042,6 +1116,9 @@ A constructed Client reports what it serves:
   digest, as each recipe it resolves records them in `metadata.catalog`. The
   identity is `nil` for a directory that was not captured, and the error is
   set for a nil or closed Client.
+- **`Client.CatalogArtifactVerification()`** returns the record of the
+  signature check run on an `OCISource` catalog at construction, and `nil` for
+  any other source. See [Who published an OCI catalog](#who-published-an-oci-catalog).
 - **`Client.VerifyCatalogReferences(ctx)`** checks that the catalog serves
   every values file and manifest its recipes read: each overlay's own recipe
   and the base recipe. It returns `INVALID_REQUEST` naming every missing file
@@ -2308,6 +2385,56 @@ verification will not match the released signature — that is the
 correct answer to "is the catalog I am resolving against the signed
 one", not a bug.
 
+`aicr.CatalogVerification` and `VerifyCatalog` are about the embedded
+catalog's release signature only. To check an OCI or directory catalog
+against catalog rules without loading it, use `VerifyCatalogArtifact`.
+
+### Verifying a third-party catalog
+
+`VerifyCatalogArtifact` checks who published an OCI or directory catalog,
+without loading it into the Client, and returns the same
+`CatalogArtifactVerification` record that
+[`OCISource`](#who-published-an-oci-catalog) keeps. It is the SDK form of
+`aicr recipe verify-catalog --ref` and `--dir`. Set exactly one of `Ref` and
+`Dir`:
+
+```go
+v, err := client.VerifyCatalogArtifact(ctx, aicr.CatalogArtifactVerifyOptions{
+	Ref:    "ghcr.io/example/catalogs/partner-x@" + manifestDigest,
+	Policy: "/etc/aicr/catalog-policy.yaml",
+})
+if err != nil {
+	log.Fatalf("catalog refused: %v", err)
+}
+for _, w := range v.Warnings {
+	log.Printf("warning: %s", w)
+}
+log.Printf("%s admitted by %s, content %s", v.CatalogName, v.Rule, v.ContentDigest)
+```
+
+- **`Ref`** is a digest-pinned OCI reference, `registry/repository@sha256:<hex>`,
+  with an optional `oci://`; a tag is refused. It is pulled and checked as
+  `OCISource` checks it under `WithTrustPolicy`, always failing closed: without
+  `Policy`, only the built-in `nvidia` rule applies, so any other catalog is
+  refused. It is staged beneath the `WithOCISourceTempDir` parent when the
+  Client has one, and everything pulled is removed before the call returns.
+- **`Dir`** is a local catalog directory, read without the embedded catalog
+  under it. It requires `Policy`, and is admitted only by a `dir` rule whose
+  `match.digest` is its content digest and whose name is its `metadata.name`.
+  On a case-insensitive filesystem the digest cannot be computed, and the
+  directory is refused.
+- **`Policy`** is the path to an `EvidenceTrustPolicy`. A policy is never read
+  from the catalog itself.
+
+A catalog no rule admits is `ErrCodeUnauthorized`. Options that do not validate,
+and a policy that does not load, are `ErrCodeInvalidRequest`. The record's
+`Warnings` are returned, not logged: present them yourself. The signature check
+itself can still log a warning through `slog` when it cannot resolve a `key` or
+`kms` signer, or when a `key` or `kms` signer admits a signature without a
+transparency log entry under `transparencyLog: ignore`. The Client's own recipe
+catalog is not consulted, so a Client built on any source can verify any
+catalog.
+
 ### Verifying the binary
 
 `VerifyBinaryAttestation` proves an `aicr` binary was built by the AICR
@@ -2522,6 +2649,11 @@ Per-operation caps:
   branches on — so a slow pull, which is exactly what that verdict describes,
   otherwise reports through the wrong channel. The override can only relax
   the facade ceiling; the caller's own deadline still applies.
+- `VerifyCatalogArtifact`: a fixed facade cap, with no per-call override:
+  `defaults.OCIRecipeConstructionTimeout` for a `Ref`, the bound `OCISource`
+  construction has for the same pull and check, and
+  `defaults.VerifyOperationTimeout` for a `Dir`. The caller's own deadline
+  still applies.
 - `PublishEvidence` / `SignCatalog`: **no facade cap** — the caller's
   context governs unchanged. Keyless OIDC can block on a human
   completing a browser or device-code flow, so a fixed cap would cut
@@ -2612,8 +2744,8 @@ you get the deprecation channel for free with no AICR-specific tooling.
 
 A deprecated behavior has no identifier to mark, so it warns through `slog` at
 run time instead. `staticcheck` reports nothing for it, so keep `slog` warnings
-from the SDK visible. Three are active. The first two fail from v2.0.0, and
-the third does with the exceptions its bullet names:
+from the SDK visible. Four are active. The first three fail from v2.0.0, and
+the fourth does with the exceptions its bullet names:
 
 - `NewClient` and `NewClientContext` still load a `--data` directory the
   startup capture refuses. See
@@ -2624,6 +2756,9 @@ the third does with the exceptions its bullet names:
   Call `Client.CheckOutputPath` with the path of any other output you write,
   such as a serialized recipe. See
   [Outputs written inside the `--data` directory](../user/deprecations.md#outputs-written-inside-the---data-directory).
+- Without `WithTrustPolicy`, `NewClient` and `NewClientContext` still load an
+  `OCISource` catalog that no trust rule admits. See
+  [`OCISource` loading a catalog no trust rule admits](../user/deprecations.md#ocisource-loading-a-catalog-no-trust-rule-admits).
 - `LoadRecipe` and `AdoptRecipe` still accept a recipe that records a catalog
   other than the Client's. A recipe from the embedded catalog of another
   `aicr` release, loaded against the embedded catalog, is not deprecated and

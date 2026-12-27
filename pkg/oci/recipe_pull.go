@@ -98,21 +98,22 @@ func ValidateRecipePullOptions(opts RecipePullOptions) (bool, error) {
 type StagedRecipeArtifact struct {
 	mu sync.Mutex
 
-	layout        *ownedLayout
-	store         *rootOCIStore
-	remote        recipeArtifactRepository
-	descriptor    ociv1.Descriptor
-	manifest      ociv1.Manifest
-	selectorHash  digest.Digest
-	reference     string
-	registry      string
-	repository    string
-	materialized  string
-	authorization recipeMaterializationAuthorization
-	closed        bool
-	closeOnce     sync.Once
-	closeErr      error
-	extract       recipeExtractLimits
+	layout         *ownedLayout
+	store          *rootOCIStore
+	remote         recipeArtifactRepository
+	descriptor     ociv1.Descriptor
+	manifest       ociv1.Manifest
+	selectorHash   digest.Digest
+	reference      string
+	registry       string
+	repository     string
+	materialized   string
+	authorization  recipeMaterializationAuthorization
+	closed         bool
+	closeOnce      sync.Once
+	closeErr       error
+	extract        recipeExtractLimits
+	referrerLimits recipeReferrerLimits
 }
 
 // Descriptor returns a defensive copy of the immutable resolved manifest
@@ -305,6 +306,7 @@ type recipePullDependencies struct {
 	perAttemptTimeout time.Duration
 	waitBackoff       func(context.Context, time.Duration) error
 	extract           recipeExtractLimits
+	referrerLimits    recipeReferrerLimits
 }
 
 func defaultRecipePullDependencies() recipePullDependencies {
@@ -319,6 +321,7 @@ func defaultRecipePullDependencies() recipePullDependencies {
 		perAttemptTimeout: defaults.OCIRecipePullAttemptTimeout,
 		waitBackoff:       waitRecipePullBackoff,
 		extract:           defaultRecipeExtractLimits(),
+		referrerLimits:    defaultRecipeReferrerLimits(),
 	}
 }
 
@@ -448,16 +451,17 @@ func stageRecipeArtifactWithDependencies(
 	}
 
 	artifact := &StagedRecipeArtifact{
-		layout:       layout,
-		store:        store,
-		remote:       repo,
-		descriptor:   immutableDescriptor(descriptor),
-		manifest:     cloneRecipeManifest(manifest),
-		selectorHash: validated.selectorDigest,
-		reference:    validated.normalized + "@" + descriptor.Digest.String(),
-		registry:     validated.registry,
-		repository:   validated.repository,
-		extract:      deps.extract,
+		layout:         layout,
+		store:          store,
+		remote:         repo,
+		descriptor:     immutableDescriptor(descriptor),
+		manifest:       cloneRecipeManifest(manifest),
+		selectorHash:   validated.selectorDigest,
+		reference:      validated.normalized + "@" + descriptor.Digest.String(),
+		registry:       validated.registry,
+		repository:     validated.repository,
+		extract:        deps.extract,
+		referrerLimits: deps.referrerLimits,
 	}
 	keepLayout = true
 	keepRepository = true
@@ -1073,6 +1077,18 @@ func defaultRecipeExtractLimits() recipeExtractLimits {
 		maxTotal: defaults.MaxOCIRecipeExtractedBytes,
 		maxFile:  defaults.MaxOCIRecipeFileBytes,
 		maxFiles: defaults.MaxOCIRecipeFiles,
+	}
+}
+
+type recipeReferrerLimits struct {
+	maxCount int
+	maxBytes int64
+}
+
+func defaultRecipeReferrerLimits() recipeReferrerLimits {
+	return recipeReferrerLimits{
+		maxCount: defaults.MaxOCIRecipeReferrers,
+		maxBytes: defaults.MaxOCIRecipeReferrerBytes,
 	}
 }
 
