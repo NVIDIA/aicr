@@ -225,6 +225,11 @@ const (
 	// an interactive run that works today.
 	VerifyOperationTimeout = 5 * time.Minute
 
+	// CatalogEvidenceTimeout bounds one Client.RequireCatalogEvidence or
+	// Client.AddCatalogEvidence call; each index entry also keeps its own
+	// VerifyOperationTimeout.
+	CatalogEvidenceTimeout = 10 * time.Minute
+
 	// ValidationSweepMinAge is the default minimum age an object must reach
 	// before `aicr sweep` will delete it (the --older-than default). It must
 	// exceed ValidationOperationTimeout, the facade-level cap on an entire
@@ -1919,6 +1924,17 @@ const (
 // 100 MiB is generous — real charts are single-digit MB — while still
 // preventing a malicious or buggy chart from exhausting memory.
 const HelmTemplateOutputLimit int64 = 100 * 1024 * 1024 // 100 MiB
+
+// ImageWalkAliasNodeLimit caps the YAML nodes pkg/bom's image walk of one
+// rendered manifest may reach through aliases, embedded YAML documents
+// included. The walk follows each alias into its anchor again, so nested
+// aliases that each repeat the one below make the work grow exponentially with
+// the depth of nesting in a document of a few hundred bytes. Exceeding the
+// limit is an error, or a warning and a walk with no limit for a caller that
+// asks for one, since stopping early would leave images out of the BOM.
+// The chart renders `make bom-docs` walks reach at most 8 nodes through
+// aliases.
+const ImageWalkAliasNodeLimit = 100000
 
 // HelmStderrLimit caps the stderr pkg/helm.Run keeps from one helm command.
 const HelmStderrLimit = 64 * 1024 // 64 KiB

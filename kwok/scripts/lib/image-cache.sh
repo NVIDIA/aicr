@@ -23,6 +23,8 @@
 #   .github/workflows/kwok-recipes.yaml  (prime-images job -> `save`)
 #   .github/actions/kwok-test/action.yml (matrix jobs      -> `key` and `load`)
 #   .github/actions/cli-e2e/action.yml   (registry image   -> `settings` and `load`)
+#   .github/workflows/kms-ministack-e2e.yaml
+#                                        (registry image   -> `settings` and `load`)
 #   .github/workflows/argocd-readiness-upgrade-e2e.yaml
 #                                        (Argo CD Redis    -> `settings`, `load`
 #                                                             and preload_image)

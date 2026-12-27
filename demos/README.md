@@ -29,6 +29,8 @@ needs one only for its snapshot step.
 | [bundle-attestation.md](bundle-attestation.md) | Bundle attestation demo (`aicr bundle --attest` + `aicr verify` trust levels) |
 | [bundle-attestation-demo-slides.html](bundle-attestation-demo-slides.html) | Bundle attestation — slide deck |
 | [bundle-attestation-demo.sh](bundle-attestation-demo.sh) | Interactive bundle sign + verify + tamper walkthrough |
+| [third-party-catalog.md](third-party-catalog.md) | Third-party catalog demo (publish and sign a partner catalog, gate its recipes on signed evidence) |
+| [third-party-catalog-demo.sh](third-party-catalog-demo.sh) | Interactive partner-to-consumer walkthrough with a local KMS emulator and registry (Linux only, no cluster) |
 | [dynamic.md](dynamic.md) | Dynamic install-time values (cluster-values.yaml split, install-time override, OCI artifact) |
 | [private-signing.md](private-signing.md) | Private/enterprise signing & verification (self-hosted Sigstore, KMS-backed, headless OIDC) |
 | [examples/CUJ2-Test-Report.md](examples/CUJ2-Test-Report.md) | Dated historical capture (2026-03-13) of a CUJ2 inference run — example test report, not a runbook |

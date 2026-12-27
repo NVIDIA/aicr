@@ -135,6 +135,8 @@ ALIASES
         echo 'BundleVerifyReport|aicr.run/pkg/bundler/verifier|VerifyResult'
         echo 'CNCFRequirementAggregate|aicr.run/pkg/evidence/cncf|Aggregate'
         echo 'CatalogArtifactVerification|aicr.run/pkg/recipe/catalog|ArtifactVerification'
+        echo 'CatalogEvidenceEntry|aicr.run/pkg/evidence/catalogindex|Entry'
+        echo 'CatalogEvidenceVerification|aicr.run/pkg/evidence/catalogevidence|Verification'
         echo 'CatalogIdentity|aicr.run/pkg/recipe|CatalogIdentity'
         echo 'CriteriaRegistry|aicr.run/pkg/recipe|CriteriaRegistry'
         echo 'EvidenceVerification|aicr.run/pkg/evidence/verifier|VerifyResult'
@@ -776,6 +778,8 @@ else
             "${internal_fixture}/pkg/bundler/config" \
             "${internal_fixture}/pkg/bundler/result" \
             "${internal_fixture}/pkg/bundler/verifier" \
+            "${internal_fixture}/pkg/evidence/catalogevidence" \
+            "${internal_fixture}/pkg/evidence/catalogindex" \
             "${internal_fixture}/pkg/evidence/cncf" \
             "${internal_fixture}/pkg/evidence/verifier" \
             "${internal_fixture}/pkg/recipe" \
@@ -806,6 +810,8 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/result"
 	bundlerverifier "aicr.run/pkg/bundler/verifier"
+	"aicr.run/pkg/evidence/catalogevidence"
+	"aicr.run/pkg/evidence/catalogindex"
 	"aicr.run/pkg/evidence/cncf"
 	evidenceverifier "aicr.run/pkg/evidence/verifier"
 	"aicr.run/pkg/recipe"
@@ -828,6 +834,8 @@ type RecipeSummary = recipe.Summary
 type ImageAssessment = assess.Assessment
 type ImageScan = assess.Scan
 type CatalogArtifactVerification = catalog.ArtifactVerification
+type CatalogEvidenceVerification = catalogevidence.Verification
+type CatalogEvidenceEntry = catalogindex.Entry
 EOF
         cat >"${internal_fixture}/pkg/artifact/options.go" <<'EOF'
 package artifact
@@ -896,6 +904,16 @@ package catalog
 
 type ArtifactVerification struct{}
 EOF
+        cat >"${internal_fixture}/pkg/evidence/catalogindex/catalogindex.go" <<'EOF'
+package catalogindex
+
+type Entry struct{}
+EOF
+        cat >"${internal_fixture}/pkg/evidence/catalogevidence/catalogevidence.go" <<'EOF'
+package catalogevidence
+
+type Verification struct{}
+EOF
         cat >"${internal_fixture}/internal/sdkcontract/contract.go" <<'EOF'
 package sdkcontract
 
@@ -959,6 +977,8 @@ else
             "${deleted_target_fixture}/pkg/bundler/config" \
             "${deleted_target_fixture}/pkg/bundler/result" \
             "${deleted_target_fixture}/pkg/bundler/verifier" \
+            "${deleted_target_fixture}/pkg/evidence/catalogevidence" \
+            "${deleted_target_fixture}/pkg/evidence/catalogindex" \
             "${deleted_target_fixture}/pkg/evidence/cncf" \
             "${deleted_target_fixture}/pkg/evidence/verifier" \
             "${deleted_target_fixture}/pkg/legacyconfig" \
@@ -989,6 +1009,8 @@ import (
 	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/bundler/result"
 	bundlerverifier "aicr.run/pkg/bundler/verifier"
+	"aicr.run/pkg/evidence/catalogevidence"
+	"aicr.run/pkg/evidence/catalogindex"
 	"aicr.run/pkg/evidence/cncf"
 	evidenceverifier "aicr.run/pkg/evidence/verifier"
 	"aicr.run/pkg/legacyconfig"
@@ -1012,6 +1034,8 @@ type RecipeSummary = recipe.Summary
 type ImageAssessment = assess.Assessment
 type ImageScan = assess.Scan
 type CatalogArtifactVerification = catalog.ArtifactVerification
+type CatalogEvidenceVerification = catalogevidence.Verification
+type CatalogEvidenceEntry = catalogindex.Entry
 EOF
         cat >"${deleted_target_fixture}/pkg/artifact/options.go" <<'EOF'
 package artifact
@@ -1084,6 +1108,16 @@ package catalog
 
 type ArtifactVerification struct{}
 EOF
+        cat >"${deleted_target_fixture}/pkg/evidence/catalogindex/catalogindex.go" <<'EOF'
+package catalogindex
+
+type Entry struct{}
+EOF
+        cat >"${deleted_target_fixture}/pkg/evidence/catalogevidence/catalogevidence.go" <<'EOF'
+package catalogevidence
+
+type Verification struct{}
+EOF
 
         git -C "${deleted_target_fixture}" init -q -b main
         git -C "${deleted_target_fixture}" add .
@@ -1102,6 +1136,8 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/result"
 	bundlerverifier "aicr.run/pkg/bundler/verifier"
+	"aicr.run/pkg/evidence/catalogevidence"
+	"aicr.run/pkg/evidence/catalogindex"
 	"aicr.run/pkg/evidence/cncf"
 	evidenceverifier "aicr.run/pkg/evidence/verifier"
 	"aicr.run/pkg/recipe"
@@ -1124,6 +1160,8 @@ type RecipeSummary = recipe.Summary
 type ImageAssessment = assess.Assessment
 type ImageScan = assess.Scan
 type CatalogArtifactVerification = catalog.ArtifactVerification
+type CatalogEvidenceVerification = catalogevidence.Verification
+type CatalogEvidenceEntry = catalogindex.Entry
 EOF
         rm "${deleted_target_fixture}/pkg/legacyconfig/config.go"
     ); then
