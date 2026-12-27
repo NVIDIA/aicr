@@ -660,6 +660,46 @@ Whether AICR should gain one — finer-grained accelerator values, a machine-typ
 axis, or a fabric class — is tracked in
 [#2377](https://github.com/NVIDIA/aicr/issues/2377).
 
+#### External-Catalog Evidence Gate
+
+Require signed evidence for a recipe resolved from a third-party catalog
+directory. These flags apply in every mode above and below, to `aicr recipe`
+alone: `query` and the `recipe` subcommands do not take them. What the gate
+checks, and the admission rule, are in
+[Evidence for a third-party catalog](artifact-verification.md#evidence-for-a-third-party-catalog).
+
+| Flag | Type | Description |
+|------|------|-------------|
+| `--require-catalog-evidence` | bool | Refuse a recipe from a non-embedded catalog unless `--evidence-index` holds evidence for it that verifies under `--policy`. |
+| `--evidence-index` | string | [EvidenceIndex](artifact-verification.md#evidence-index) file listing evidence bundles by recipe digest and catalog name. Required with the gate. |
+| `--policy` | string | [EvidenceTrustPolicy](artifact-verification.md#evidence-trust-policy) file that admits the catalog and names who may sign its evidence. Required with the gate. |
+| `--trust-root` | string | Private Sigstore `trusted_root.json`, added to the public-good root. Same meaning as on [`aicr evidence verify`](#aicr-evidence-verify). Optional. |
+
+These are refused with `INVALID_REQUEST`:
+
+- `--evidence-index`, `--policy` or `--trust-root` without
+  `--require-catalog-evidence`, an empty value for any of them, or a gate flag
+  given twice;
+- `--require-catalog-evidence` without `--evidence-index` or `--policy`;
+- the gate with `--require-evidence`, `AICR_REQUIRE_EVIDENCE` or
+  `spec.recipe.requireEvidence: true` in `--config`;
+- the gate on the embedded catalog (no `--data`), or with a `--with`
+  composition;
+- a gate flag placed ahead of a `recipe` subcommand, such as
+  `aicr recipe --policy p.yaml list`.
+
+On success, stderr carries
+`catalog evidence: <recipe> admitted by <bundle.oci>@<bundle.digest> (signer <identity>, <class>)`.
+A refusal writes no recipe. It exits `4` (`UNAUTHORIZED`) when the catalog or
+its evidence is not admitted, `2` for `INVALID_REQUEST` or a `--data` directory
+that changed after it was loaded (`CONFLICT`), and `3`, `6` or `5` when no
+entry could be checked (`NOT_FOUND`, `UNAVAILABLE`, `TIMEOUT`).
+
+```shell
+aicr recipe --data ./catalog --service partner-cloud --accelerator h100 --intent training \
+  --require-catalog-evidence --evidence-index evidence-index.yaml --policy policy.yaml
+```
+
 #### Snapshot Mode
 
 Generate recipes from captured snapshots:
@@ -4488,6 +4528,8 @@ aicr evidence digest -r <recipe-or-overlay> [flags]
 | `--recipe` | `-r` | string | | Path/URI to a recipe or overlay file (file, HTTP/HTTPS, or `cm://namespace/name`). Required. |
 | `--profile` | | string | | Profile selection in exact `name=value` form for overlay inputs on a profiled family (e.g. `gpuStack=operator-managed` on AKS); omit for the declaration default. Rejected when the input is a hydrated `RecipeResult` — its selection is already baked into `metadata.selectedProfile`. |
 | `--kubeconfig` | `-k` | string | | Kubeconfig path; consulted only when the input is a `cm://` URI. |
+| `--data` | | string | | External data directory to overlay on the embedded data, with the same meaning as on [`aicr recipe`](#aicr-recipe). Use it for a recipe or overlay from an external catalog. |
+| `--external-only` | | bool | `false` | Use only `--data`, without embedded catalog merging or fallback. Requires `--data`. |
 
 **Exit codes:**
 
@@ -4525,6 +4567,58 @@ signed=$(aicr evidence verify "$ptr" --format json \
          | jq -r .predicate.recipe.digest)
 current=$(aicr evidence digest -r "recipes/overlays/${OVERLAY}.yaml" ${prof:+--profile "$prof"})
 [[ "$signed" == "$current" ]] || echo "evidence is stale"
+
+# A recipe resolved from an external catalog.
+aicr evidence digest -r recipe.yaml --data ./catalog
+```
+
+---
+
+### aicr evidence index add
+
+Verify an evidence bundle under a trust policy and add it to an
+[EvidenceIndex](artifact-verification.md#evidence-index), which
+[`aicr recipe --require-catalog-evidence`](#external-catalog-evidence-gate)
+reads. A catalog publisher runs it in CI.
+
+**Synopsis:**
+
+```text
+aicr evidence index add --index <file> --bundle <oci-ref@sha256:hex> --catalog <name> --policy <file> [flags]
+```
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--index` | string | | EvidenceIndex file to add to, created when missing. Required. |
+| `--bundle` | string | | Evidence bundle pinned by digest, `registry/repository[:tag]@sha256:<hex>`, with an optional `oci://`. Required. |
+| `--catalog` | string | | Name of the catalog the evidence is for. `nvidia` is refused. Required. |
+| `--policy` | string | | EvidenceTrustPolicy file that names who may sign evidence for the catalog. Required. |
+| `--name` | string | the `--catalog` value | Name of an index this command creates. A value that differs from an existing index's `metadata.name` is refused. |
+| `--trust-root` | string | | Private Sigstore `trusted_root.json`, added to the public-good root. |
+
+The command takes flags only, and each at most once. The bundle must pass the
+[admission rule](artifact-verification.md#admission-rule) except the recipe
+match, and be `recipe-evidence` v4. On success it prints
+`added to <index>: recipe <recipeDigest>, catalog <catalog>, bundle <ref>@<digest>`.
+
+**Exit codes:**
+
+| Code | Meaning |
+|------|---------|
+| 0 | Entry added. |
+| 2 | `INVALID_REQUEST` (bad flags, an index or policy that does not load, a bundle reference without a digest, a bundle that is not `recipe-evidence` v4) or `CONFLICT` (the bundle is already listed for that recipe and catalog). |
+| 4 | `UNAUTHORIZED`: no rule with an `evidence` block for the catalog, or the bundle is refused. |
+| 3, 5, 6 | The bundle could not be checked (`NOT_FOUND`, `TIMEOUT`, `UNAVAILABLE`). |
+
+**Examples:**
+
+```shell
+DIGEST="sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"  # replace with the evidence bundle's digest
+aicr evidence index add --index evidence-index.yaml \
+  --bundle "ghcr.io/example/evidence@${DIGEST}" \
+  --catalog partner-x --policy policy.yaml
 ```
 
 ---

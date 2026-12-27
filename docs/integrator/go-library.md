@@ -2435,6 +2435,67 @@ transparency log entry under `transparencyLog: ignore`. The Client's own recipe
 catalog is not consulted, so a Client built on any source can verify any
 catalog.
 
+### Requiring evidence for a third-party catalog
+
+`RequireCatalogEvidence` admits a recipe resolved from a third-party catalog
+only when an [EvidenceIndex](../user/artifact-verification.md#evidence-index)
+lists evidence for it that passes the
+[admission rule](../user/artifact-verification.md#admission-rule) under your
+policy. It is the SDK form of `aicr recipe --require-catalog-evidence`.
+`ResolveRecipe` does not call it, and `RequirePublishedEvidence` is unchanged.
+
+```go
+v, err := client.RequireCatalogEvidence(ctx, result, aicr.CatalogEvidenceOptions{
+	Index:  "evidence-index.yaml",
+	Policy: "/etc/aicr/catalog-policy.yaml",
+})
+if err != nil {
+	return err
+}
+log.Printf("admitted by %s@%s, signer %s (%s)",
+	v.Entry.Bundle.OCI, v.Entry.Bundle.Digest, v.SignerIdentity, v.Class)
+```
+
+`CatalogEvidenceOptions` has `Index` and `Policy`, both required, and an
+optional `TrustRoot` (a private `trusted_root.json` added to the public-good
+root). The returned `CatalogEvidenceVerification` holds `Entry`, `Signer` (the
+signer rule), `Class`, `SignerIdentity`, `Verdict` and `Phases`.
+
+The Client's source decides how the catalog is admitted:
+
+| Source | Requirement |
+|--------|-------------|
+| `FilesystemSource`, `ExternalFilesystemSource` | A `dir` rule pins the directory's standalone content digest. The directory is captured again and must hold the files the Client captured when it was built; a change is `ErrCodeConflict`. |
+| `OCISource` | The Client was built with `WithTrustPolicy` and admitted the catalog then. `Policy` must hold the same policy content, at any path, and select the same rule. Another policy is `ErrCodeInvalidRequest`. |
+| `EmbeddedSource`, `ComposedSource` | `ErrCodeInvalidRequest`. |
+
+A catalog the policy does not admit, no entry for the recipe's digest and the
+catalog name, or a refused entry when none passes, is `ErrCodeUnauthorized`.
+When no entry could be checked, the error carries the first entry's code, such
+as `ErrCodeNotFound`. A nil result is `ErrCodeInternal`, and a result this
+Client did not produce is `ErrCodeInvalidRequest`.
+
+`AddCatalogEvidence` is the SDK form of `aicr evidence index add`, run by the
+catalog publisher. It verifies the bundle and adds an entry, creating the index
+file when it is missing, and returns the `CatalogEvidenceEntry` it added:
+
+```go
+digest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+entry, err := client.AddCatalogEvidence(ctx, aicr.CatalogEvidenceAddOptions{
+	Index:   "evidence-index.yaml",
+	Bundle:  "ghcr.io/example/evidence@" + digest,
+	Catalog: "partner-x",
+	Policy:  "/etc/aicr/catalog-policy.yaml",
+})
+```
+
+`Index`, `Bundle`, `Catalog` and `Policy` are required. `Name` (default
+`Catalog`) names an index the call creates, and `TrustRoot` is as above. The
+Client's own recipe source is not consulted. An entry already listed is
+`ErrCodeConflict`. Concurrent calls on one file are not serialized.
+
+Both calls are bounded by `defaults.CatalogEvidenceTimeout` (10 minutes).
+
 ### Verifying the binary
 
 `VerifyBinaryAttestation` proves an `aicr` binary was built by the AICR
