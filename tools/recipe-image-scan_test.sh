@@ -40,6 +40,7 @@ fail() {
 
 D1="sha256:1111111111111111111111111111111111111111111111111111111111111111"
 D2="sha256:2222222222222222222222222222222222222222222222222222222222222222"
+D3="sha256:3333333333333333333333333333333333333333333333333333333333333333"
 D4="sha256:4444444444444444444444444444444444444444444444444444444444444444"
 M1="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 M2="sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -59,7 +60,9 @@ cat >"${WORK_DIR}/inventory/recipe-a.json" <<EOF
   {"reference": "602401143452.dkr.ecr.us-west-2.amazonaws.com/eks/plugin:v1",
    "requiredPlatforms": ["linux/arm64"]},
   {"reference": "localhost:5000/team/app:v2", "digest": "${D4}",
-   "requiredPlatforms": ["linux/amd64"], "platforms": [{"platform": "linux/amd64", "digest": "${M4}"}]}
+   "requiredPlatforms": ["linux/amd64"], "platforms": [{"platform": "linux/amd64", "digest": "${M4}"}]},
+  {"reference": "registry.example/driver-installer@${D3}", "digest": "${D3}", "nodeProvided": true,
+   "requiredPlatforms": ["linux/amd64"]}
 ]}
 EOF
 cat >"${WORK_DIR}/inventory/recipe-b.json" <<EOF
@@ -83,6 +86,7 @@ fi
     fail "plan-scans-the-published-variant"
 jq -e --arg m "${M3}" 'select(.manifest == $m)' "${plan}" >/dev/null && fail "plan-skips-unneeded-platforms"
 grep -q 'eks/plugin' "${plan}" && fail "plan-skips-images-without-a-digest"
+grep -q 'driver-installer' "${plan}" && fail "plan-skips-node-provided-images"
 [[ "$(jq -r --arg d "${D2}" 'select(.digest == $d) | "\(.repository) \(.platform) \(.manifest)"' "${plan}")" == \
     "docker.io/alpine/kubectl linux/amd64 " ]] || fail "plan-uses-the-required-platform-when-none-is-listed"
 [[ "$(jq -r --arg d "${D4}" 'select(.digest == $d) | .repository' "${plan}")" == "localhost:5000/team/app" ]] ||
