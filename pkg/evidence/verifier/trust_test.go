@@ -24,6 +24,7 @@ import (
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/trustpolicy"
+	"aicr.run/pkg/trustpolicy/sigverify/sigverifytest"
 )
 
 const testPolicyYAML = `kind: EvidenceTrustPolicy
@@ -48,7 +49,7 @@ func readTestPolicy(t *testing.T) *trustpolicy.Policy {
 }
 
 func TestTrustWithoutPolicy(t *testing.T) {
-	kp := newLocalKeypair(t)
+	kp := sigverifytest.NewKeypair(t)
 	signedDir, _ := buildKeySignedBundle(t, kp)
 	fp, err := bundleattest.PublicKeyFingerprint(kp.GetPublicKey())
 	if err != nil {
@@ -73,7 +74,7 @@ func TestTrustWithoutPolicy(t *testing.T) {
 			name: "key-signed bundle",
 			opts: VerifyOptions{
 				Input:      summaryDirOf(t, signedDir),
-				Key:        writePublicKeyPEM(t, kp),
+				Key:        sigverifytest.WritePublicKeyPEM(t, kp),
 				IgnoreTLog: true,
 			},
 			wantExit: ExitValidPassed,

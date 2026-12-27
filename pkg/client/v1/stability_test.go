@@ -45,6 +45,7 @@ import (
 	"aicr.run/pkg/health"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe"
+	recipecat "aicr.run/pkg/recipe/catalog"
 	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/upgrade"
 	"aicr.run/pkg/validator/ctrf"
@@ -407,6 +408,7 @@ func TestStability_ClientOptions(t *testing.T) {
 	requireSignature[func(string, string) aicr.RecipeSourceOption](aicr.OCISource)
 	requireSignature[func(context.Context, ...aicr.Option) (*aicr.Client, error)](aicr.NewClientContext)
 	requireSignature[func(string) aicr.Option](aicr.WithOCISourceTempDir)
+	requireSignature[func(string) aicr.Option](aicr.WithTrustPolicy)
 	requireSignature[func() (*aicr.AllowLists, error)](aicr.ParseAllowListsFromEnv)
 
 	_ = []aicr.Option{
@@ -523,6 +525,8 @@ func TestStability_Verification(t *testing.T) {
 	requireSignature[func(*aicr.Client, context.Context, aicr.EvidenceVerifyOptions) (*aicr.EvidenceVerification, error)]((*aicr.Client).VerifyEvidence)
 	requireSignature[func(*aicr.Client, context.Context, string, aicr.CatalogVerifyOptions) (*aicr.CatalogVerification, error)]((*aicr.Client).VerifyCatalog)
 	requireSignature[func(*aicr.Client, context.Context, aicr.RecipeDigestOptions) (string, error)]((*aicr.Client).RecipeDigest)
+	requireSignature[func(*aicr.Client) *aicr.CatalogArtifactVerification]((*aicr.Client).CatalogArtifactVerification)
+	requireSignature[func(*aicr.Client, context.Context, aicr.CatalogArtifactVerifyOptions) (*aicr.CatalogArtifactVerification, error)]((*aicr.Client).VerifyCatalogArtifact)
 
 	requireSignature[func(context.Context, aicr.BinaryAttestationVerifyOptions) (string, error)](aicr.VerifyBinaryAttestation)
 	requireSignature[func(string) error](aicr.ValidateIdentityPattern)
@@ -577,6 +581,11 @@ func TestStability_Verification(t *testing.T) {
 	_ = aicr.CatalogVerification{}.Identity
 	_ = aicr.CatalogVerification{}.Digest
 
+	var ca aicr.CatalogArtifactVerifyOptions
+	_ = ca.Ref
+	_ = ca.Dir
+	_ = ca.Policy
+
 	var rd aicr.RecipeDigestOptions
 	_ = rd.Path
 	_ = rd.Kubeconfig
@@ -597,13 +606,14 @@ func TestStability_Verification(t *testing.T) {
 		_ int    = aicr.EvidenceExitIncomplete
 	)
 
-	// Transparent aliases over the two report trees. Same contract as the
+	// Transparent aliases over the verification records. Same contract as the
 	// aliases in TestStability_TypesAndAliases: keeping them assignable
 	// from external code is part of the promise.
 	//nolint:staticcheck // QF1011: explicit types pin the aliases' target types.
 	var (
-		_ *bundleverifier.VerifyResult = (*aicr.BundleVerifyReport)(nil)
-		_ *evverifier.VerifyResult     = (*aicr.EvidenceVerification)(nil)
+		_ *bundleverifier.VerifyResult    = (*aicr.BundleVerifyReport)(nil)
+		_ *evverifier.VerifyResult        = (*aicr.EvidenceVerification)(nil)
+		_ *recipecat.ArtifactVerification = (*aicr.CatalogArtifactVerification)(nil)
 	)
 }
 

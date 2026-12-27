@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/trustpolicy/sigverify/sigverifytest"
 	"aicr.run/pkg/validator/ctrf"
 )
 
@@ -58,8 +59,8 @@ func wantPredicateStep(t *testing.T, res *VerifyResult, wantDetail []string) {
 }
 
 func TestPolicyLegacyEvidence(t *testing.T) {
-	kp := newLocalKeypair(t)
-	keyPath := writePublicKeyPEM(t, kp)
+	kp := sigverifytest.NewKeypair(t)
+	keyPath := sigverifytest.WritePublicKeyPEM(t, kp)
 	legacy := legacyBundle(t, "all-pass")
 	signSummaryWithKey(t, legacy, kp)
 	currentDir, _ := buildKeySignedBundle(t, kp)
@@ -98,8 +99,8 @@ func TestPolicyValidatorImages(t *testing.T) {
 		other   = "ghcr.io/other/x:1"
 		prefix  = "[ghcr.io/nvidia/aicr-validators/]"
 	)
-	kp := newLocalKeypair(t)
-	keyPath := writePublicKeyPEM(t, kp)
+	kp := sigverifytest.NewKeypair(t)
+	keyPath := sigverifytest.WritePublicKeyPEM(t, kp)
 
 	tests := []struct {
 		name       string
@@ -143,8 +144,8 @@ func TestPolicyValidatorImages(t *testing.T) {
 // not also judged by the step 3 policy rules, so the later steps still run.
 func TestPolicyRulesSkippedForRefusedSigner(t *testing.T) {
 	legacy := legacyBundle(t, "all-pass")
-	signSummaryWithKey(t, legacy, newLocalKeypair(t))
-	other := writePublicKeyPEM(t, newLocalKeypair(t))
+	signSummaryWithKey(t, legacy, sigverifytest.NewKeypair(t))
+	other := sigverifytest.WritePublicKeyPEM(t, sigverifytest.NewKeypair(t))
 	doc := keyPolicyDoc("ignore", keySigner(other)) + "        legacyEvidence: reject\n"
 
 	res, err := Verify(t.Context(), VerifyOptions{Input: legacy, Policy: readPolicy(t, doc)})
