@@ -486,21 +486,28 @@ func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredC
 // returns an ErrCodeInvalidRequest error when images is empty, when no entry
 // matches, or when images
 // holds a reference no entry names to the repository an entry's OperatorImage
-// names, such as another tag, digest, letter case or Docker Hub spelling.
+// names, such as another tag, digest, letter case or Docker Hub spelling, or
+// to that repository's path at another registry.
 func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, error) {
 	if len(images) == 0 {
 		return nil, d.invalid("its manifests run no container, so no manifests entry can match them")
 	}
 	declared := map[string]bool{}
 	repositories := map[string]bool{}
+	paths := map[string]string{}
 	for _, m := range d.Manifests {
 		declared[m.OperatorImage] = true
 		repositories[imageRepository(m.OperatorImage)] = true
+		paths[repositoryPath(m.OperatorImage)] = m.OperatorImage
 	}
 	for _, image := range images {
 		if !declared[image] && repositories[imageRepository(image)] {
 			return nil, d.invalid(fmt.Sprintf("no entry for operator image %s, which its manifests deploy. %s",
 				image, declaredManifestRereadHint))
+		}
+		if op, ok := paths[repositoryPath(image)]; ok && !repositories[imageRepository(image)] {
+			return nil, d.invalid(fmt.Sprintf("its manifests deploy %s, the repository of operator image %s at "+
+				"another registry, so no manifests entry names the images it launches", image, op))
 		}
 	}
 	var out []*DeclaredManifest
@@ -602,6 +609,12 @@ func (d *DeclaredImages) TemplatedManifestImage() (image, operatorImage string, 
 // A reference that does not parse, such as one with a malformed digest or an
 // extra colon, is split by ParseImageRef and its repository cut at the first
 // colon, since a repository path holds none, before it is normalized.
+// repositoryPath returns the repository of ref without its registry host.
+func repositoryPath(ref string) string {
+	_, p, _ := strings.Cut(imageRepository(ref), "/")
+	return p
+}
+
 func imageRepository(ref string) string {
 	ref = strings.ToLower(ref)
 	if n, err := ParseNormalizedImageRef(ref); err == nil {

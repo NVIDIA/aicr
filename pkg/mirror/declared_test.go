@@ -828,6 +828,13 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 			wantMsg: "its manifest " + manifestPath + " does not read"},
 		{name: "operator in a pre-manifest beside a manifest", manifest: configMap, pre: deployment(operator1),
 			want: []string{"example.com/op/initc:1.0.0", operator1}},
+		{name: "override that moves one of two declared operators to another registry",
+			file: manifestsFixture + "  - operatorImage: example.com/op/helper:1.0.0\n    launched:\n" +
+				"      - image: example.com/op/helper-init:1.0.0\n        source: INIT_IMAGE env of the helper\n",
+			manifest: deployment(operator1) + "---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: helper\n" +
+				"spec:\n  template:\n    spec:\n      containers:\n      - name: helper\n        image: '{{ .Values.op.helper }}'\n",
+			override: "op:helper=registry.internal/op/helper:1.0.0",
+			wantMsg:  "its manifests deploy registry.internal/op/helper:1.0.0, the repository of operator image"},
 		{name: "component the mirror list does not deploy", manifest: deployment("example.com/other/operator:1.0.0"),
 			override: "op:enabled=false"},
 	}

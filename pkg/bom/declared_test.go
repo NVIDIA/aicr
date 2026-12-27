@@ -696,6 +696,9 @@ manifests:
 			[]string{"example.com/c/helper:sha256:" + testDigest, op}, nil,
 			"no entry for operator image example.com/c/helper:sha256:"},
 		{"file with only chart entries", chartsOnly, []string{op}, nil, "no entry for an operator image"},
+		{"declared operator at another registry beside a match", d, []string{"registry.internal/c/helper:v1", op}, nil,
+			"its manifests deploy registry.internal/c/helper:v1, the repository of operator image example.com/c/helper:v1 " +
+				"at another registry"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
