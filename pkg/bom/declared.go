@@ -463,6 +463,10 @@ func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredC
 		}
 	}
 	deployed := fmt.Sprintf("chart %s %s@%s", repository, path.Base(chart), version)
+	if len(d.Charts) == 0 && len(d.Manifests) > 0 {
+		return nil, d.invalid(fmt.Sprintf("manifests entries do not apply to a component that deploys %s. "+
+			"Replace them with charts entries for that chart", deployed))
+	}
 	if repositoryKnown {
 		matches = nil
 	}

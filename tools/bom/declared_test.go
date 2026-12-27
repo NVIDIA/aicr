@@ -185,7 +185,8 @@ func TestReadDeclaredImages(t *testing.T) {
 			version:   "1.0.0",
 			manifests: []string{"example.com/op/operator:1.0.0"},
 			wantCode:  errors.ErrCodeInvalidRequest,
-			wantMsg:   `component "op": no entry for chart https://charts.example.com op@1.0.0`,
+			wantMsg: `component "op": manifests entries do not apply to a component that deploys chart ` +
+				`https://charts.example.com op@1.0.0`,
 		},
 		{
 			name: "manifest-only component with a template on a manifests entry",

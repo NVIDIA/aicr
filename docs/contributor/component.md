@@ -933,7 +933,9 @@ charts:
   one launched image. A component that deploys an external Helm chart uses
   `charts` only, a component with neither a chart nor a Kustomize source
   uses `manifests` only, and the parser rejects a file that has both
-  lists.
+  lists. `make bom-docs`, `TestDeclaredImagesAnchored` and
+  `aicr mirror list` reject `manifests` entries on a component that
+  deploys a chart, naming the chart.
 
   ```yaml
   manifests:

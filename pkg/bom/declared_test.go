@@ -855,7 +855,8 @@ charts:
 			`component "c": no entry for chart oci://example.com/charts c@2.0.0`},
 		{"chart with no entry", d, "https://third.example.com", "missing", "3.0.0", "", "no entry for chart"},
 		{"file with only manifest entries", manifestsOnly, "oci://example.com/charts", "c", "1.0.0", "",
-			`component "c": no entry for chart oci://example.com/charts c@1.0.0`},
+			`component "c": manifests entries do not apply to a component that deploys chart ` +
+				`oci://example.com/charts c@1.0.0. Replace them with charts entries for that chart`},
 		{"entry trailing slash names the same repository", slashed, "oci://slash.example.com", "c", "1.0.0",
 			"oci://slash.example.com/", ""},
 		{"repeated trailing slashes name the same repository", slashed, "oci://slash.example.com//", "c", "1.0.0",

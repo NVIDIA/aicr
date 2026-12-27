@@ -450,7 +450,8 @@ func TestDeclaredImages(t *testing.T) {
 			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
 			file:     manifestsFixture,
 			wantCode: errors.ErrCodeInvalidRequest,
-			wantMsg:  `declared images of component "op": no entry for chart oci://example.com/charts op@1.0.0`,
+			wantMsg: `declared images of component "op": manifests entries do not apply to a component that ` +
+				`deploys chart oci://example.com/charts op@1.0.0`,
 		},
 		{
 			name: "manifests entries on a kustomize ref",
@@ -697,7 +698,7 @@ func TestDiscover_DeclaredImages(t *testing.T) {
 			name:     "manifests entries on a Helm component fail discovery",
 			version:  "1.0.0",
 			file:     manifestsFixture,
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "no entry for chart",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "manifests entries do not apply to a component that deploys chart",
 		},
 		{
 			name:     "enabledBy on a Helm component fails discovery",
