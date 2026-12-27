@@ -689,7 +689,8 @@ These are refused with `INVALID_REQUEST`:
   `aicr recipe --policy p.yaml list`.
 
 On success, stderr carries
-`catalog evidence: <recipe> admitted by <bundle.oci>@<bundle.digest> (signer <identity>, <class>)`.
+`catalog evidence: <recipe> admitted by <bundle.oci>@<bundle.digest> (signer <identity>, <class>)`,
+where `<recipe>` is the resolved recipe's name, not the index entry's.
 A refusal writes no recipe. It exits `4` (`UNAUTHORIZED`) when the catalog or
 its evidence is not admitted, `2` for `INVALID_REQUEST` or a `--data` directory
 that changed after it was loaded (`CONFLICT`), and `3`, `6` or `5` when no
@@ -4602,13 +4603,16 @@ The command takes flags only, and each at most once. The bundle must pass the
 [admission rule](artifact-verification.md#admission-rule) except the recipe
 match, and be `recipe-evidence` v4. On success it prints
 `added to <index>: recipe <recipeDigest>, catalog <catalog>, bundle <ref>@<digest>`.
+When the index already lists an entry identical in every field, it writes
+nothing and prints the same line starting `already listed in <index>:`, so a
+failed CI step can be run again.
 
 **Exit codes:**
 
 | Code | Meaning |
 |------|---------|
-| 0 | Entry added. |
-| 2 | `INVALID_REQUEST` (bad flags, an index or policy that does not load, a bundle reference without a digest, a bundle that is not `recipe-evidence` v4) or `CONFLICT` (the bundle is already listed for that recipe and catalog). |
+| 0 | Entry added, or already listed. |
+| 2 | `INVALID_REQUEST` (bad flags, an index or policy that does not load, a bundle reference without a digest, a bundle that is not `recipe-evidence` v4) or `CONFLICT` (the bundle is already listed for that recipe and catalog by an entry that differs, such as in its tag). |
 | 4 | `UNAUTHORIZED`: no rule with an `evidence` block for the catalog, or the bundle is refused. |
 | 3, 5, 6 | The bundle could not be checked (`NOT_FOUND`, `TIMEOUT`, `UNAVAILABLE`). |
 

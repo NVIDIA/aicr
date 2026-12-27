@@ -871,6 +871,8 @@ pulls the bundle by digest and applies the [admission rule](#admission-rule)
 except the recipe match, because there is no resolved recipe: the entry's
 `recipeDigest` comes from the bundle, which must therefore be `recipe-evidence`
 v4. It creates a missing index file and leaves the file unchanged on any error.
+Adding an entry the index already lists, identical in every field, succeeds
+without writing.
 Entries are written sorted by `recipeDigest`, `catalog` and `bundle.digest`.
 Concurrent runs against one file are not serialized; the last writer wins, so
 run one at a time.
@@ -903,6 +905,10 @@ command reports it on stderr:
 ```text
 catalog evidence: <recipe> admitted by <bundle.oci>@<bundle.digest> (signer <identity>, <class>)
 ```
+
+`<recipe>` is the resolved recipe's name. When the rule's `evidence` block sets
+`registries.evidence`, an entry whose `bundle.oci` is under none of those
+prefixes is refused before the registry is contacted.
 
 Currency is decided by the recipe digest alone. A change to the resolved
 recipe, whether from other criteria or a profile, an edited catalog, or another

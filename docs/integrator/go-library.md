@@ -2477,11 +2477,12 @@ Client did not produce is `ErrCodeInvalidRequest`.
 
 `AddCatalogEvidence` is the SDK form of `aicr evidence index add`, run by the
 catalog publisher. It verifies the bundle and adds an entry, creating the index
-file when it is missing, and returns the `CatalogEvidenceEntry` it added:
+file when it is missing. It returns the `CatalogEvidenceEntry` and whether it
+added it:
 
 ```go
 digest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-entry, err := client.AddCatalogEvidence(ctx, aicr.CatalogEvidenceAddOptions{
+entry, added, err := client.AddCatalogEvidence(ctx, aicr.CatalogEvidenceAddOptions{
 	Index:   "evidence-index.yaml",
 	Bundle:  "ghcr.io/example/evidence@" + digest,
 	Catalog: "partner-x",
@@ -2491,8 +2492,10 @@ entry, err := client.AddCatalogEvidence(ctx, aicr.CatalogEvidenceAddOptions{
 
 `Index`, `Bundle`, `Catalog` and `Policy` are required. `Name` (default
 `Catalog`) names an index the call creates, and `TrustRoot` is as above. The
-Client's own recipe source is not consulted. An entry already listed is
-`ErrCodeConflict`. Concurrent calls on one file are not serialized.
+Client's own recipe source is not consulted. An entry identical in every field
+to a listed one is returned with `added` false and the file is not written, so
+a call can be repeated. One with the same recipe digest, catalog and bundle
+digest that differs in another field is `ErrCodeConflict`. Concurrent calls on one file are not serialized.
 
 Both calls are bounded by `defaults.CatalogEvidenceTimeout` (10 minutes).
 
