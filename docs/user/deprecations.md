@@ -383,7 +383,7 @@ at the earlier path keeps replacing it too, with a warning.
 
 A recipe, overlay or mixin that names one of the renamed manifests by both
 its earlier and its current path is rejected: the two are one file now. Keep
-the current path.
+the current path. `aicr upgrade-check` rejects one from v1.6.0.
 
 The earlier value is no longer listed in the CLI help, in shell completion, in
 the error for an invalid value, in the OpenAPI enums, or in the generated JSON

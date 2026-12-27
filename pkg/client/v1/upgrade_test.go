@@ -687,6 +687,32 @@ func renamedManifestBundle(t *testing.T, dir, manifest, rendering string) string
 	return dir
 }
 
+// A recipe that names one renamed manifest by both of its paths is refused on
+// either side, whatever the bundle holds, and the error names the artifact.
+func TestUpgradeCheckRefusesAManifestNamedTwice(t *testing.T) {
+	t.Parallel()
+	const (
+		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
+		current = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+		policy  = "kind: NicClusterPolicy\nspec: {}\n"
+	)
+	client := upgradeCheckClient(t)
+	dir := t.TempDir()
+	twice := renamedManifestBundle(t, filepath.Join(dir, "twice"), earlier+"\n      - "+current, policy)
+	once := renamedManifestBundle(t, filepath.Join(dir, "once"), current, policy)
+	for name, req := range map[string]aicr.UpgradeCheckRequest{
+		"source": {From: twice, To: once},
+		"target": {From: once, To: twice},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := client.UpgradeCheck(t.Context(), req)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "one manifest under its earlier and its current name")
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, twice)
+		})
+	}
+}
+
 // A manifest renamed between releases whose two renderings cannot be compared
 // fails the run and says why. The same rendering under both names is no
 // change.

@@ -713,14 +713,6 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		})
 	}
 
-	t.Run("a list that holds both paths, in either order", func(t *testing.T) {
-		for _, files := range [][]string{{earlier, current}, {current, earlier}} {
-			if listed, spelled := listedPath(files, earlier, current); listed != current || spelled != current {
-				t.Errorf("listedPath(%q) = %q, %q, want %q for both", files, listed, spelled, current)
-			}
-		}
-	})
-
 	t.Run("a bundle record that cannot be read", func(t *testing.T) {
 		from := build(t, map[string]string{earlierFile: policy}, nil)
 		to := build(t, map[string]string{currentFile: policy}, nil)

@@ -1263,11 +1263,24 @@ func componentIdentities(
 // identityTables returns the identity of each component of the two artifacts,
 // with the object names objectNames reads and the renamed manifests
 // distinctRenamedManifests finds. skipped is objectNames' reason. It returns
-// an error only when ctx is done.
+// an error when ctx is done, and when an artifact's recipe names one renamed
+// manifest by both its earlier and its current path.
 func (c *Client) identityTables(
 	ctx context.Context, req UpgradeCheckRequest, from, to *RecipeResult,
 ) (fromTable, toTable map[string]upgrade.Identity, skipped string, err error) {
 
+	for _, side := range []struct {
+		ref    string
+		recipe *RecipeResult
+	}{{req.From, from}, {req.To, to}} {
+		if side.recipe == nil {
+			continue
+		}
+		if err = side.recipe.internal.RenamedManifestNamedTwice(); err != nil {
+			return nil, nil, "", errors.Wrap(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("the artifact at %q cannot be compared", side.ref), err)
+		}
+	}
 	fromNames, toNames, skipped := c.objectNames(ctx, req, to)
 	renamed, err := distinctRenamedManifests(ctx, req.From, from, req.To, to)
 	if err != nil {
@@ -1387,7 +1400,6 @@ func manifestList(ref *recipe.ComponentRef, pre bool) []string {
 
 // listedPath returns the path, earlier or current, that files list the
 // manifest renamed from earlier to current by, or "" when they do not list it.
-// Files that list it by both are read as listing current.
 // spelled is that entry as componentIdentities carries it when earlier is
 // kept, which for the earlier path is the spelling files use.
 func listedPath(files []string, earlier, current string) (listed, spelled string) {
@@ -1399,9 +1411,9 @@ func listedPath(files []string, earlier, current string) (listed, spelled string
 		if kept[i] == current {
 			return current, current
 		}
-		listed, spelled = earlier, kept[i]
+		return earlier, kept[i]
 	}
-	return listed, spelled
+	return "", ""
 }
 
 // renderedManifest returns the YAML documents the bundle at ref rendered for
