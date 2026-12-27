@@ -297,6 +297,7 @@ func TestRunReportsCurrentAliasMappings(t *testing.T) {
 		"BundleConfig|aicr.run/pkg/bundler/config|Config\n" +
 		"BundleVerifyReport|aicr.run/pkg/bundler/verifier|VerifyResult\n" +
 		"CNCFRequirementAggregate|aicr.run/pkg/evidence/cncf|Aggregate\n" +
+		"CatalogArtifactVerification|aicr.run/pkg/recipe/catalog|ArtifactVerification\n" +
 		"CatalogIdentity|aicr.run/pkg/recipe|CatalogIdentity\n" +
 		"CriteriaRegistry|aicr.run/pkg/recipe|CriteriaRegistry\n" +
 		"EvidenceVerification|aicr.run/pkg/evidence/verifier|VerifyResult\n" +

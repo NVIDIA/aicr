@@ -134,6 +134,7 @@ ALIASES
         fi
         echo 'BundleVerifyReport|aicr.run/pkg/bundler/verifier|VerifyResult'
         echo 'CNCFRequirementAggregate|aicr.run/pkg/evidence/cncf|Aggregate'
+        echo 'CatalogArtifactVerification|aicr.run/pkg/recipe/catalog|ArtifactVerification'
         echo 'CatalogIdentity|aicr.run/pkg/recipe|CatalogIdentity'
         echo 'CriteriaRegistry|aicr.run/pkg/recipe|CriteriaRegistry'
         echo 'EvidenceVerification|aicr.run/pkg/evidence/verifier|VerifyResult'
@@ -778,6 +779,7 @@ else
             "${internal_fixture}/pkg/evidence/cncf" \
             "${internal_fixture}/pkg/evidence/verifier" \
             "${internal_fixture}/pkg/recipe" \
+            "${internal_fixture}/pkg/recipe/catalog" \
             "${internal_fixture}/pkg/upgrade" \
             "${internal_fixture}/internal/sdkcontract"
         cp "${API_DIFF}" "${internal_fixture}/tools/api-diff"
@@ -807,6 +809,7 @@ import (
 	"aicr.run/pkg/evidence/cncf"
 	evidenceverifier "aicr.run/pkg/evidence/verifier"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/catalog"
 	"aicr.run/pkg/upgrade"
 )
 
@@ -824,6 +827,7 @@ type CNCFRequirementAggregate = cncf.Aggregate
 type RecipeSummary = recipe.Summary
 type ImageAssessment = assess.Assessment
 type ImageScan = assess.Scan
+type CatalogArtifactVerification = catalog.ArtifactVerification
 EOF
         cat >"${internal_fixture}/pkg/artifact/options.go" <<'EOF'
 package artifact
@@ -886,6 +890,11 @@ package recipe
 type CriteriaRegistry struct{}
 type CatalogIdentity struct{}
 type Summary struct{}
+EOF
+        cat >"${internal_fixture}/pkg/recipe/catalog/catalog.go" <<'EOF'
+package catalog
+
+type ArtifactVerification struct{}
 EOF
         cat >"${internal_fixture}/internal/sdkcontract/contract.go" <<'EOF'
 package sdkcontract
@@ -954,6 +963,7 @@ else
             "${deleted_target_fixture}/pkg/evidence/verifier" \
             "${deleted_target_fixture}/pkg/legacyconfig" \
             "${deleted_target_fixture}/pkg/recipe" \
+            "${deleted_target_fixture}/pkg/recipe/catalog" \
             "${deleted_target_fixture}/pkg/upgrade"
         cp "${API_DIFF}" "${deleted_target_fixture}/tools/api-diff"
         cp "${SCRIPT_DIR}/common" "${deleted_target_fixture}/tools/common"
@@ -983,6 +993,7 @@ import (
 	evidenceverifier "aicr.run/pkg/evidence/verifier"
 	"aicr.run/pkg/legacyconfig"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/catalog"
 	"aicr.run/pkg/upgrade"
 )
 
@@ -1000,6 +1011,7 @@ type CNCFRequirementAggregate = cncf.Aggregate
 type RecipeSummary = recipe.Summary
 type ImageAssessment = assess.Assessment
 type ImageScan = assess.Scan
+type CatalogArtifactVerification = catalog.ArtifactVerification
 EOF
         cat >"${deleted_target_fixture}/pkg/artifact/options.go" <<'EOF'
 package artifact
@@ -1067,6 +1079,11 @@ type CriteriaRegistry struct{}
 type CatalogIdentity struct{}
 type Summary struct{}
 EOF
+        cat >"${deleted_target_fixture}/pkg/recipe/catalog/catalog.go" <<'EOF'
+package catalog
+
+type ArtifactVerification struct{}
+EOF
 
         git -C "${deleted_target_fixture}" init -q -b main
         git -C "${deleted_target_fixture}" add .
@@ -1088,6 +1105,7 @@ import (
 	"aicr.run/pkg/evidence/cncf"
 	evidenceverifier "aicr.run/pkg/evidence/verifier"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/catalog"
 	"aicr.run/pkg/upgrade"
 )
 
@@ -1105,6 +1123,7 @@ type CNCFRequirementAggregate = cncf.Aggregate
 type RecipeSummary = recipe.Summary
 type ImageAssessment = assess.Assessment
 type ImageScan = assess.Scan
+type CatalogArtifactVerification = catalog.ArtifactVerification
 EOF
         rm "${deleted_target_fixture}/pkg/legacyconfig/config.go"
     ); then
