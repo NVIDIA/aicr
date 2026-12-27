@@ -1008,7 +1008,7 @@ func TestAddCatalogEvidenceRuleSelection(t *testing.T) {
 			client := embeddedCatalogClient(t, deps)
 			indexPath := filepath.Join(t.TempDir(), "index.yaml")
 
-			_, err := client.AddCatalogEvidence(t.Context(), CatalogEvidenceAddOptions{Index: indexPath,
+			_, _, err := client.AddCatalogEvidence(t.Context(), CatalogEvidenceAddOptions{Index: indexPath,
 				Bundle: evidenceRepo + "@" + testDigest('1'), Catalog: teamOverlay, Policy: tt.policy,
 				CatalogDigest: tt.digest})
 			if tt.wantCode != "" {
