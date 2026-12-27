@@ -193,15 +193,16 @@ cel_publish_evidence good
 cel_publish_evidence withheld
 
 banner "Partner: index the evidence"
-note "'evidence index add' verifies the bundle under the policy before it lists it."
-note "The partner runs this in its CI. The index holds pointers pinned by digest, and"
-note "the consumer's gate verifies each one again, so a consumer can also build its own."
+note "The partner builds the index in its CI, under its own policy: 'evidence index add'"
+note "verifies the bundle before it lists it. The index holds pointers pinned by digest,"
+note "and the consumer's gate verifies each one again under the consumer's policy."
 pause
+run cat "${PARTNER}/policy.yaml"
 cel_index_add "${INDEX}" good
 run cat "${INDEX}"
 
 banner "Consumer: the gate admits the recipe"
-note "Same resolve command as before, now with the gate on."
+note "Same resolve command as before, now with the gate on, under the consumer's policy."
 pause
 cel_expect_admission "${INDEX}" "${POLICY}" good
 run cat "${CONSUMER}/gate.log"

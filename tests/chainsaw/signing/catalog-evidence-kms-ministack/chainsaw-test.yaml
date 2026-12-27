@@ -26,11 +26,12 @@ spec:
     A third-party catalog end to end (ADR-034, #3923). A partner publishes its
     catalog with tools/catalog-release and signs it with a MiniStack KMS key,
     without a transparency-log entry, then signs and pushes evidence bundles
-    the same way. A consumer verifies the catalog by digest under its trust
-    policy, pulls it, pins its content digest in a dir rule, indexes the
-    evidence, and `aicr recipe --require-catalog-evidence` admits the
-    partner's recipe only with verified, demonstrated evidence covering every
-    declared phase. Each refusal exits 4 (UNAUTHORIZED) and names its reason.
+    the same way, and indexes the evidence under its own trust policy. A
+    consumer verifies the catalog by digest under its trust policy, pulls it,
+    pins its content digest in a dir rule, and
+    `aicr recipe --require-catalog-evidence` verifies the evidence again under
+    that policy, admitting the partner's recipe only with verified,
+    demonstrated evidence covering every declared phase. Each refusal exits 4 (UNAUTHORIZED) and names its reason.
     Everything is pulled by digest from a local registry served over TLS with
     the mkcert CA; no plain-HTTP or insecure-TLS flag is used.
     Requires the setup lib.sh does (see README.md): AICR_BIN, KMS_URI,
@@ -115,9 +116,9 @@ spec:
 
     - name: index-add
       description: |
-        evidence index add verifies the good bundle under the dir rule's
-        evidence signer and records it; it refuses the withheld, observed and
-        missing-phase bundles.
+        evidence index add verifies the good bundle under the evidence signer
+        of the partner's own policy and records it; it refuses the withheld,
+        observed and missing-phase bundles.
       try:
         - script:
             shell: bash

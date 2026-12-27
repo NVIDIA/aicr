@@ -35,12 +35,13 @@ DEMO_NO_PAUSE=1 ./demos/third-party-catalog-demo.sh   # unattended
 | Pull it and pin its content digest | Consumer | `oras pull <repo>@sha256:… -o catalog`, add a `dir` rule pinning the content digest to `policy.yaml`, then `aicr recipe verify-catalog --dir catalog --policy policy.yaml` |
 | Resolve the partner recipe | Consumer | `aicr recipe --data catalog --service partner-cloud --accelerator h100 --intent training` |
 | Sign and push the evidence | Partner | `aicr evidence publish <bundle> --push <ref> --signing-key awskms://… --tlog-upload=false` |
-| Index the evidence | Partner | `aicr evidence index add --index idx.yaml --bundle <ref> --catalog partner-x --policy policy.yaml` |
+| Index the evidence | Partner | `aicr evidence index add --index idx.yaml --bundle <ref> --catalog partner-x --policy <partner policy.yaml>` |
 | Admit the recipe | Consumer | `aicr recipe … --require-catalog-evidence --evidence-index idx.yaml --policy policy.yaml` |
 | Refuse incomplete evidence | Consumer | the same command, with an index naming a bundle that has a withheld check (exit 4) |
 
-The partner runs `aicr evidence index add` in its CI. The consumer's gate
-verifies each entry again, so a consumer can also build its own index.
+The partner builds the index in its CI under its own policy, which the demo
+prints at that step. The consumer's gate verifies each entry again under the
+consumer's policy. A consumer can also build its own index.
 
 The gate reports the evidence it used:
 
@@ -55,8 +56,8 @@ carry no transparency-log entry, which the demo's policy allows with
 ## Files and settings
 
 The run's files stay in `${TMPDIR:-/tmp}/aicr-third-party-catalog-demo/flow`
-(set `CEL_WORK` to move them), including `consumer/policy.yaml` and
-`consumer/idx.yaml`. The containers and the localhost certificate are removed on
+(set `CEL_WORK` to move them), including `partner/policy.yaml`,
+`consumer/policy.yaml` and `consumer/idx.yaml`. The containers and the localhost certificate are removed on
 exit, so the registry references in those files stop resolving. The script header
 lists the other settings.
 

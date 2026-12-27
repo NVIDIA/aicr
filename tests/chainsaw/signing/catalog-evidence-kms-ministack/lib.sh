@@ -37,19 +37,23 @@
 #
 # Flow, in order (state under CEL_FLOW):
 #   cel_flow_reset           empty partner/ and consumer/ directories
-#   cel_publish_catalog      partner: publish and KMS-sign the catalog, no tlog
+#   cel_publish_catalog      partner: publish and KMS-sign the catalog, no tlog;
+#                            write the partner's own trust policy
 #   cel_verify_catalog_ref   consumer: verify it by digest under the oci rule
 #   cel_pull_catalog         consumer: pull it, pin its content digest, verify the dir
 #   cel_resolve_recipe       consumer: resolve the partner recipe from it
 #   cel_gen_bundles          partner: write the good/withheld/observed/missing-phase bundles
 #   cel_publish_evidence     partner: KMS-sign and push one bundle, no tlog
-#   cel_index_add            consumer: verify a bundle and add it to an index
-#   cel_gate                 consumer: aicr recipe --require-catalog-evidence
+#   cel_index_add            partner: verify a bundle under its own policy and
+#                            add it to an index
+#   cel_gate                 consumer: aicr recipe --require-catalog-evidence,
+#                            which verifies again under the consumer's policy
 #   cel_expect_admission     the gate admits the recipe by a given bundle
 #   cel_expect_gate_refusal  the gate refuses with exit 4 and a given message
 #
-# Helpers: cel_write_policy (the consumer's trust policy), cel_bundle_ref (a
-# pushed bundle's pinned reference), cel_index_with_bundle (an index whose one
+# Helpers: cel_write_policy (the consumer's trust policy),
+# cel_write_partner_policy (the partner's), cel_bundle_ref (a pushed bundle's
+# pinned reference), cel_index_with_bundle (an index whose one
 # entry points at another bundle), cel_expect_refusal (any command, exit code
 # and message), cel_run (prints, then runs). AICR_BIN is invoked directly, so
 # tools/coverage counts what the suite runs.
@@ -293,6 +297,7 @@ cel_publish_catalog() {
     *) cel_fail "publish.json reference ${ref} is not pinned by digest" ;;
   esac
   printf '%s\n' "${ref}" >"${CEL_FLOW}/partner/catalog.ref"
+  cel_write_partner_policy "${CEL_FLOW}/partner/policy.yaml"
   cel_log "published ${ref}"
 }
 
@@ -337,6 +342,14 @@ EOF
             key: {publicKey: partner-x.pub}
         transparencyLog: ignore
 EOF
+}
+
+# cel_write_partner_policy writes the partner's own trust policy to $1: the oci
+# rule of cel_write_policy for its own repository, with an evidence block naming
+# the signer and transparency-log setting of its catalog block.
+cel_write_partner_policy() {
+  cel_write_policy "$1"
+  yq -i '.metadata.name = "partner" | .spec.catalogs[0].evidence = .spec.catalogs[0].catalog' "$1"
 }
 
 # cel_verify_catalog_ref verifies the published catalog by digest under the
@@ -411,11 +424,11 @@ cel_bundle_ref() {
   cat "${CEL_FLOW}/partner/$1.ref"
 }
 
-# cel_index_add verifies bundle $2 under the policy's dir rule and adds it to
+# cel_index_add verifies bundle $2 under the partner's policy and adds it to
 # the evidence index $1.
 cel_index_add() {
   cel_run "${AICR_BIN}" evidence index add --index "$1" --bundle "$(cel_bundle_ref "$2")" \
-    --catalog "${CEL_CATALOG_NAME}" --policy "${CEL_FLOW}/consumer/policy.yaml"
+    --catalog "${CEL_CATALOG_NAME}" --policy "${CEL_FLOW}/partner/policy.yaml"
 }
 
 # cel_index_with_bundle copies the one-entry index $1 to $3 with its bundle

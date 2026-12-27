@@ -2,9 +2,10 @@
 
 End-to-end suite for a recipe catalog published by someone other than AICR
 (ADR-034, issue #3923). A partner publishes and signs a catalog and its
-evidence; a consumer verifies the catalog, indexes the evidence, and
-`aicr recipe --require-catalog-evidence` admits the partner's recipe only with
-evidence that verifies.
+evidence, and indexes the evidence under its own trust policy; a consumer
+verifies the catalog, and `aicr recipe --require-catalog-evidence` verifies the
+evidence again under the consumer's trust policy, admitting the partner's recipe
+only with evidence that verifies.
 
 Signing uses an ECDSA P-256 key in [MiniStack](https://ministack.org)'s KMS,
 with no transparency-log entry, so the suite needs no cloud account and no
@@ -18,13 +19,13 @@ for MiniStack, mkcert and the three trust planes.
 
 | Step | Side | What it does and checks |
 |------|------|-------------------------|
-| `partner-publishes-catalog` | partner | `go run ./tools/catalog-release publish -sign -signing-key awskms://… -tlog=false` packages `testdata/partner-catalog` (`metadata.name: partner-x`) and signs its manifest digest |
+| `partner-publishes-catalog` | partner | `go run ./tools/catalog-release publish -sign -signing-key awskms://… -tlog=false` packages `testdata/partner-catalog` (`metadata.name: partner-x`) and signs its manifest digest; the partner's own `policy.yaml` is written, with an `oci` rule for its repository and an `evidence` block |
 | `consumer-verifies-catalog` | consumer | `aicr recipe verify-catalog --ref <repo>@sha256:… --policy policy.yaml` admits it under the `oci` rule's `key` signer with `transparencyLog: ignore`, and records the content digest. The same rule with `transparencyLog: required` refuses it |
 | `consumer-pulls-and-pins-catalog` | consumer | `oras pull` of the verified digest into `catalog/`; the policy gains a `dir` rule pinning that content digest, and `verify-catalog --dir` prints the same digest |
 | `consumer-resolves-recipe` | consumer | `aicr recipe --data catalog --service partner-cloud --accelerator h100 --intent training` resolves the partner leaf, layered over the embedded catalog; it declares the `deployment` and `conformance` phases |
 | `partner-signs-evidence` | partner | `testdata/gen.go` writes four bundles for that recipe; `aicr evidence publish --signing-key awskms://… --tlog-upload=false` signs and pushes each |
-| `index-add` | consumer | `aicr evidence index add --catalog partner-x` verifies `good` under the `dir` rule's `evidence` signer and records it; it refuses `withheld`, `observed` and `missing-phase` |
-| `gate-admits` | consumer | the gate admits the recipe by the `good` bundle and reports its key fingerprint and class |
+| `index-add` | partner | `aicr evidence index add --catalog partner-x` verifies `good` under the `evidence` signer of the partner's policy and records it; it refuses `withheld`, `observed` and `missing-phase` |
+| `gate-admits` | consumer | the gate verifies the entry again under the consumer's policy, admits the recipe by the `good` bundle and reports its key fingerprint and class |
 
 `catalog-release fetch` is not used: its one rule is the built-in keyless rule
 for AICR's own catalog, so it refuses any other publisher.
