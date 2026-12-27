@@ -32,10 +32,9 @@
 //   - ExtractImageSetFromYAML does the same but keeps operator-built driver
 //     descriptors apart, and DriverImage.Qualify completes their tag with the
 //     node OS (and architecture) the operator appends.
-//   - ExtractImageSitesFromYAML keys each image other than a driver by the
-//     site it is found at, so two renders can be compared value by value.
-//     ExtractImageSitesWithListsFromYAML also returns the lists that place
-//     each site by position.
+//   - ExtractImageSitesFromYAML returns the images other than drivers by
+//     the site they are found at, with the lists that place each site by
+//     position.
 //   - ExtractContainerImagesFromYAML returns only the images of the
 //     containers and init containers of core workload objects, such as a
 //     Deployment or a Job.
