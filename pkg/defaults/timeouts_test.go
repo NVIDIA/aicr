@@ -423,6 +423,15 @@ func TestTopologyTimeoutGreaterThanK8s(t *testing.T) {
 	}
 }
 
+// The first entry of an evidence index gets its whole per-entry budget within
+// the call's bound.
+func TestCatalogEvidenceTimeoutExceedsEntryTimeout(t *testing.T) {
+	if CatalogEvidenceTimeout <= VerifyOperationTimeout {
+		t.Errorf("CatalogEvidenceTimeout (%v) should exceed VerifyOperationTimeout (%v)",
+			CatalogEvidenceTimeout, VerifyOperationTimeout)
+	}
+}
+
 func TestOCIPhaseBudgetConstants(t *testing.T) {
 	tests := []struct {
 		name string

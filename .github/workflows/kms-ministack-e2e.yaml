@@ -25,6 +25,11 @@
 # so it is never floated to :latest. The emulator runs as a plain `docker run`
 # step (not a services: container) because a service container starts before any
 # step and therefore cannot reference the load-versions step output.
+#
+# The same job runs the catalog-evidence-kms-ministack suite: a third-party
+# catalog and its evidence, KMS-signed without a transparency-log entry, pulled
+# by digest from a local registry served over TLS with the job's mkcert
+# certificate, then gated with `aicr recipe --require-catalog-evidence`.
 
 name: KMS MiniStack E2E
 
@@ -45,6 +50,7 @@ on:
       - main
     paths:
       - 'tests/chainsaw/signing/bundle-attestation-kms-ministack/**'
+      - 'tests/chainsaw/signing/catalog-evidence-kms-ministack/**'
       - '.github/workflows/kms-ministack-e2e.yaml'
       - '.github/actions/load-versions/**'
       - '.github/actions/generate-slsa-predicate/**'
@@ -63,6 +69,22 @@ on:
       - 'cmd/aicr/**'
       - 'go.mod'
       - 'go.sum'
+      # The catalog-evidence suite: catalog publishing and signing, catalog
+      # admission, the evidence verifier and index, the trust policy, and the
+      # SDK's catalog gate.
+      - 'tools/catalog-release/**'
+      - 'pkg/recipe/catalog/**'
+      - 'pkg/evidence/**'
+      - 'pkg/trustpolicy/**'
+      - 'pkg/client/v1/catalog_*.go'
+      # Which phases the gate requires, and the embedded overlays that join the
+      # suite's partner recipe, whose phase set the suite asserts exactly.
+      - 'pkg/validator/phases.go'
+      - 'recipes/overlays/base.yaml'
+      - 'recipes/overlays/h100-any.yaml'
+      - 'recipes/overlays/monitoring-hpa.yaml'
+      # Restores the suite's registry image from the KWOK image cache.
+      - 'kwok/scripts/lib/image-cache.sh'
 
 # Least privilege at the workflow level; id-token is granted only to the job
 # that needs it (below).
@@ -114,7 +136,7 @@ jobs:
     needs: [route]
     name: KMS MiniStack E2E
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     # id-token: write mints the GitHub OIDC token for Sigstore keyless signing.
     # The "Build aicr binary" step runs goreleaser, whose cosign attest-blob hook
     # uses that identity to produce the binary's SLSA provenance (fed by
@@ -152,12 +174,18 @@ jobs:
           version: ${{ steps.versions.outputs.goreleaser }}
           install-only: true
 
-      - name: Install Chainsaw
+      - name: Install Chainsaw and oras
         uses: ./.github/actions/setup-build-tools
         with:
           install_chainsaw: 'true'
           chainsaw_version: ${{ steps.versions.outputs.chainsaw }}
           chainsaw_sha256: ${{ steps.versions.outputs.chainsaw_sha256_linux_amd64 }}
+          # The catalog-evidence suite pulls the verified catalog with oras.
+          install_oras: 'true'
+          oras_version: ${{ steps.versions.outputs.oras }}
+          oras_sha256: ${{ steps.versions.outputs.oras_sha256_linux_amd64 }}
+          # kwok/scripts/lib/image-cache.sh reads the registry pin with yq.
+          install_yq: 'true'
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
@@ -311,6 +339,45 @@ jobs:
           echo "KMS_PEM_FILE=/tmp/kms-e2e/signing-key.pem" >> "$GITHUB_ENV"
           echo "Public key exported to /tmp/kms-e2e/signing-key.pem"
 
+      # Restore the pinned registry image from the tarball the prime-images job
+      # in kwok-recipes.yaml saves, as cli-e2e does, so this job does not pull
+      # it from ECR Public: anonymous pulls there are throttled per runner
+      # egress IP (toomanyrequests). Best effort: a miss falls back to the pull.
+      - name: Resolve image pins and cache keys
+        id: images
+        run: |
+          set -euo pipefail
+          bash kwok/scripts/lib/image-cache.sh settings .settings.yaml | tee -a "$GITHUB_OUTPUT"
+
+      - name: Restore registry image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: /tmp/kwok-image-cache/registry
+          key: ${{ steps.images.outputs.registry_key }}
+
+      - name: Load cached registry image
+        env:
+          REGISTRY_IMAGE: ${{ steps.images.outputs.registry_image }}
+        run: |
+          if ! bash kwok/scripts/lib/image-cache.sh load /tmp/kwok-image-cache/registry "${REGISTRY_IMAGE}"; then
+            echo "::warning::Image cache miss for ${REGISTRY_IMAGE}; the registry step will pull it"
+          fi
+
+      - name: Start TLS registry
+        env:
+          CEL_REGISTRY_IMAGE: ${{ steps.images.outputs.registry_image }}
+        run: |
+          set -euo pipefail
+          # The catalog-evidence suite's registry, serving TLS with the mkcert
+          # certificate in MINISTACK_CERT_DIR, so no plain-HTTP flag is needed.
+          # lib.sh is the suite's shared setup; run.sh starts it the same way.
+          . tests/chainsaw/signing/catalog-evidence-kms-ministack/lib.sh
+          cel_start_registry
+          echo "CEL_REGISTRY=${CEL_REGISTRY}" >> "$GITHUB_ENV"
+          # aicr, catalog-release and oras are Go programs, which read
+          # SSL_CERT_FILE in addition to the system certificate directories.
+          echo "SSL_CERT_FILE=$(mkcert -CAROOT)/rootCA.pem" >> "$GITHUB_ENV"
+
       - name: Run KMS MiniStack chainsaw tests
         env:
           AICR_ATTESTED: ${{ env.AICR_ATTESTED }}
@@ -321,8 +388,9 @@ jobs:
             --no-cluster \
             --config tests/chainsaw/chainsaw-config.yaml \
             --test-dir tests/chainsaw/signing/bundle-attestation-kms-ministack/ \
+            --test-dir tests/chainsaw/signing/catalog-evidence-kms-ministack/ \
             --selector 'requires=ministack'
 
-      - name: Stop MiniStack
+      - name: Stop MiniStack and the registry
         if: always()
-        run: docker rm -f ministack >/dev/null 2>&1 || true
+        run: docker rm -f ministack aicr-catalog-evidence-registry >/dev/null 2>&1 || true

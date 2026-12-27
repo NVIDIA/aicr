@@ -2,9 +2,13 @@
 
 ## Status
 
-**Proposed** — 2026-12-21. This ADR is item 1 of milestone 1 in
-[#3923](https://github.com/NVIDIA/aicr/issues/3923). That issue covers the
-validation and evidence part of [ADR-032](032-portable-integrations.md).
+**Accepted** — 2026-12-27 (proposed 2026-12-21). This ADR is item 1 of
+milestone 1 in [#3923](https://github.com/NVIDIA/aicr/issues/3923). That issue
+covers the validation and evidence part of
+[ADR-032](032-portable-integrations.md). Every step of the
+[Adoption plan](#adoption-plan) has merged. Step 6
+([#4714](https://github.com/NVIDIA/aicr/pull/4714)) departs from this text on
+the evidence index in three ways, which its pull request describes.
 
 It amends [ADR-007](007-recipe-evidence.md):
 - It adds predicate fields.
@@ -13,8 +17,8 @@ It amends [ADR-007](007-recipe-evidence.md):
 - It reserves a digest-keyed evidence index.
 
 ADR-007's currentness rule is unchanged (see
-[Currentness](#currentness-is-unchanged)). When this ADR is accepted, ADR-007
-gets only an "Amended by" banner, as it did for
+[Currentness](#currentness-is-unchanged)). ADR-007 carries only an "Amended by"
+banner for this ADR, as it does for
 [ADR-015](015-recipe-configuration-profiles.md).
 
 ## Decision Summary

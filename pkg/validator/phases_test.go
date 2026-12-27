@@ -22,6 +22,7 @@ import (
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/recipe"
 )
 
 func TestParsePhaseSelection(t *testing.T) {
@@ -198,5 +199,54 @@ func TestUniquePhases(t *testing.T) {
 				t.Errorf("input modified: %v, was %v", tt.in, before)
 			}
 		})
+	}
+}
+
+func TestDeclaredPhases(t *testing.T) {
+	phase := &recipe.ValidationPhase{}
+	tests := []struct {
+		name string
+		in   *recipe.ValidationConfig
+		want []string
+	}{
+		{"nil config", nil, nil},
+		{"empty config", &recipe.ValidationConfig{}, nil},
+		{"deployment and conformance", &recipe.ValidationConfig{Conformance: phase, Deployment: phase},
+			[]string{"deployment", "conformance"}},
+		{"every phase", &recipe.ValidationConfig{Performance: phase, Conformance: phase, Deployment: phase},
+			[]string{"deployment", "conformance", "performance"}},
+		{"readiness and scale ignored",
+			&recipe.ValidationConfig{Readiness: phase, Scale: &recipe.ScalePhase{Checks: []string{"s"}}, Performance: phase},
+			[]string{"performance"}},
+		{"only readiness and scale", &recipe.ValidationConfig{Readiness: phase, Scale: &recipe.ScalePhase{}}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := DeclaredPhases(tt.in); !slices.Equal(got, tt.want) {
+				t.Errorf("DeclaredPhases() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// An empty config catches a phase added to PhaseOrder that DeclaredPhases does
+// not handle, because an unhandled phase counts as declared.
+func TestDeclaredPhasesCoversPhaseOrder(t *testing.T) {
+	var all recipe.ValidationConfig
+	fields := reflect.ValueOf(&all).Elem()
+	for i := range fields.NumField() {
+		if f := fields.Field(i); f.Kind() == reflect.Pointer {
+			f.Set(reflect.New(f.Type().Elem()))
+		}
+	}
+	want := make([]string, len(PhaseOrder))
+	for i, p := range PhaseOrder {
+		want[i] = string(p)
+	}
+	if got := DeclaredPhases(&all); !slices.Equal(got, want) {
+		t.Errorf("DeclaredPhases(every phase) = %q, want %q", got, want)
+	}
+	if got := DeclaredPhases(&recipe.ValidationConfig{}); len(got) != 0 {
+		t.Errorf("DeclaredPhases(no phases) = %q, want none: handle each phase of PhaseOrder", got)
 	}
 }

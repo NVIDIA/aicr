@@ -752,3 +752,26 @@ func TestAssessNodeProvidedKeepsReferenceDigest(t *testing.T) {
 		}
 	}
 }
+
+// A node-provided image without a digest takes neither a scan of its reference
+// nor that scan's digest (#4662).
+func TestAssessNodeProvidedIgnoresScanOfItsReference(t *testing.T) {
+	const local = "cos-nvidia-installer:fixed"
+	never := []mirror.ImageUse{{Source: mirror.SourceManifest, ImageUse: bom.ImageUse{Kind: "DaemonSet", PullPolicy: "Never"}}}
+	list := &mirror.MirrorList{Components: []mirror.ComponentImages{{
+		Component: "driver-installer", Type: "manifest", Images: []string{local},
+		Uses: map[string][]mirror.ImageUse{local: never},
+	}}}
+	scan := &Scan{Name: "local.json", Reference: local, ManifestDigest: pinnedDigest}
+	got, err := newTestAssessor(fakeDiscoverer{list: list}, &fakeResolver{}, WithScans(scan)).Assess(context.Background(), gb300Recipe())
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	img := imageByRef(t, got, local)
+	if !img.NodeProvided || img.Digest != "" || len(img.Scans) != 0 {
+		t.Errorf("image = %+v, want node-provided without a digest or scan", img)
+	}
+	if len(got.UnmatchedScans) != 1 || got.UnmatchedScans[0].Name != scan.Name {
+		t.Errorf("unmatched = %+v, want %s", got.UnmatchedScans, scan.Name)
+	}
+}

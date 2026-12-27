@@ -396,7 +396,7 @@ test-shard:
 	$(MAKE) --no-print-directory test-packages > "$(TEST_RESULTS)/all-packages.txt"; \
 	python3 tools/ci-tests/suite.py manifest "$(TEST_RESULTS)/all-packages.txt" "$(TEST_RESULTS)"; \
 	export KUBEBUILDER_ASSETS; \
-	KUBEBUILDER_ASSETS=$$(setup-envtest use -p path); \
+	KUBEBUILDER_ASSETS=$$(setup-envtest use -i -p path); \
 	AICR_CRITERIA_STRICT=1 \
 	$(GO_TEST_COMMAND) -json -coverprofile="$(TEST_RESULTS)/$(SHARD)/coverage.full.out" \
 	$$(cat "$(TEST_RESULTS)/$(SHARD)/packages.txt") \

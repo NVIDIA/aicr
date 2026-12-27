@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"aicr.run/pkg/deprecation"
+	"aicr.run/pkg/deprecation/deprecationtest"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 )
@@ -605,7 +606,7 @@ func TestInferenceGatewayOverrideIsDeprecated(t *testing.T) {
 	}
 
 	t.Run("the notice links to its deprecations.md entry", func(t *testing.T) {
-		if !deprecationEntryAnchors(t)[inferenceGatewayOverrideAnchor] {
+		if _, ok := deprecationtest.Entries(t)[inferenceGatewayOverrideAnchor]; !ok {
 			t.Errorf("anchor %q names no deprecations.md heading", inferenceGatewayOverrideAnchor)
 		}
 	})

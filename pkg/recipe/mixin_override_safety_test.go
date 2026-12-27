@@ -19,14 +19,12 @@ import (
 	stderrors "errors"
 	"io/fs"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/deprecation/deprecationtest"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/logging/loggingtest"
@@ -1285,34 +1283,16 @@ func TestMergeMixins_DeferredIntroductionRulesWarn(t *testing.T) {
 	}
 }
 
-// deprecationEntryAnchors returns the anchor of each entry heading on
-// docs/user/deprecations.md, slugged as GitHub does.
-func deprecationEntryAnchors(t *testing.T) map[string]bool {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "deprecations.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	drop := regexp.MustCompile(`[^a-z0-9 _-]`)
-	slugs := map[string]bool{}
-	for _, line := range strings.Split(string(data), "\n") {
-		if heading, ok := strings.CutPrefix(line, "### "); ok {
-			slugs[strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")] = true
-		}
-	}
-	return slugs
-}
-
 // TestMixinIntroductionDeprecationsAreDocumented checks each notice's
 // removal release and that its anchor names a heading on
 // docs/user/deprecations.md.
 func TestMixinIntroductionDeprecationsAreDocumented(t *testing.T) {
-	slugs := deprecationEntryAnchors(t)
+	slugs := deprecationtest.Entries(t)
 	for name, notice := range mixinIntroductionDeprecations {
 		if notice.RemovedIn != "v2.0.0" {
 			t.Errorf("%s notice removal release = %q, want v2.0.0", name, notice.RemovedIn)
 		}
-		if !slugs[notice.Anchor] {
+		if _, ok := slugs[notice.Anchor]; !ok {
 			t.Errorf("%s notice anchor %q names no deprecations.md heading", name, notice.Anchor)
 		}
 	}

@@ -41,6 +41,8 @@ import (
 	bundleverifier "aicr.run/pkg/bundler/verifier"
 	aicr "aicr.run/pkg/client/v1"
 	appconfig "aicr.run/pkg/config"
+	"aicr.run/pkg/evidence/catalogevidence"
+	"aicr.run/pkg/evidence/catalogindex"
 	evverifier "aicr.run/pkg/evidence/verifier"
 	"aicr.run/pkg/health"
 	"aicr.run/pkg/oci"
@@ -527,6 +529,8 @@ func TestStability_Verification(t *testing.T) {
 	requireSignature[func(*aicr.Client, context.Context, aicr.RecipeDigestOptions) (string, error)]((*aicr.Client).RecipeDigest)
 	requireSignature[func(*aicr.Client) *aicr.CatalogArtifactVerification]((*aicr.Client).CatalogArtifactVerification)
 	requireSignature[func(*aicr.Client, context.Context, aicr.CatalogArtifactVerifyOptions) (*aicr.CatalogArtifactVerification, error)]((*aicr.Client).VerifyCatalogArtifact)
+	requireSignature[func(*aicr.Client, context.Context, *aicr.RecipeResult, aicr.CatalogEvidenceOptions) (*aicr.CatalogEvidenceVerification, error)]((*aicr.Client).RequireCatalogEvidence)
+	requireSignature[func(*aicr.Client, context.Context, aicr.CatalogEvidenceAddOptions) (*aicr.CatalogEvidenceEntry, bool, error)]((*aicr.Client).AddCatalogEvidence)
 
 	requireSignature[func(context.Context, aicr.BinaryAttestationVerifyOptions) (string, error)](aicr.VerifyBinaryAttestation)
 	requireSignature[func(string) error](aicr.ValidateIdentityPattern)
@@ -586,6 +590,10 @@ func TestStability_Verification(t *testing.T) {
 	_ = ca.Dir
 	_ = ca.Policy
 
+	_ = aicr.CatalogEvidenceOptions{Index: "", Policy: "", TrustRoot: ""}
+	_ = aicr.CatalogEvidenceAddOptions{Index: "", Bundle: "", Catalog: "", Policy: "", Name: "", TrustRoot: "",
+		CatalogDigest: ""}
+
 	var rd aicr.RecipeDigestOptions
 	_ = rd.Path
 	_ = rd.Kubeconfig
@@ -614,6 +622,8 @@ func TestStability_Verification(t *testing.T) {
 		_ *bundleverifier.VerifyResult    = (*aicr.BundleVerifyReport)(nil)
 		_ *evverifier.VerifyResult        = (*aicr.EvidenceVerification)(nil)
 		_ *recipecat.ArtifactVerification = (*aicr.CatalogArtifactVerification)(nil)
+		_ *catalogevidence.Verification   = (*aicr.CatalogEvidenceVerification)(nil)
+		_ *catalogindex.Entry             = (*aicr.CatalogEvidenceEntry)(nil)
 	)
 }
 
