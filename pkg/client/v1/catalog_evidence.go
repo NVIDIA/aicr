@@ -203,7 +203,9 @@ func (c *Client) RequireCatalogEvidence(ctx context.Context, result *RecipeResul
 // AddCatalogEvidence verifies the evidence bundle opts.Bundle for catalog
 // opts.Catalog under the evidence block of the policy's rule for that catalog,
 // and adds an entry for it to the EvidenceIndex at opts.Index, creating the
-// file when it is missing. It returns the entry it added.
+// file when it is missing. It returns the entry and whether it added it: an
+// index that already lists an entry identical in every field is not written,
+// and that entry is returned with added false, so a call can be repeated.
 //
 // The rule is the first dir rule, in policy order, whose match.name is
 // opts.Catalog, or else the first such oci rule; it must carry an evidence
@@ -214,8 +216,9 @@ func (c *Client) RequireCatalogEvidence(ctx context.Context, result *RecipeResul
 // The phases it must cover are the ones the bundled recipe declares.
 //
 // A refused bundle is ErrCodeUnauthorized, and a bundle that could not be
-// checked carries the code of what stopped it. An entry the index already
-// lists is ErrCodeConflict. The nvidia catalog is ErrCodeInvalidRequest: its
+// checked carries the code of what stopped it. An entry with the recipe digest,
+// catalog and bundle digest of a listed one that differs in another field is
+// ErrCodeConflict. The nvidia catalog is ErrCodeInvalidRequest: its
 // evidence is required with RequirePublishedEvidence. So is an opts.Name that
 // differs from an existing index's metadata.name, since Name names only an
 // index this call creates. The file is written
@@ -223,22 +226,24 @@ func (c *Client) RequireCatalogEvidence(ctx context.Context, result *RecipeResul
 // was. Concurrent calls on one file are not serialized: each replaces the
 // whole file, so the last writer wins and an entry another call added in
 // between is lost. The call is bounded by defaults.CatalogEvidenceTimeout.
-func (c *Client) AddCatalogEvidence(ctx context.Context, opts CatalogEvidenceAddOptions) (*CatalogEvidenceEntry, error) {
+func (c *Client) AddCatalogEvidence(ctx context.Context, opts CatalogEvidenceAddOptions) (
+	entry *CatalogEvidenceEntry, added bool, err error) {
+
 	if c == nil {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
+		return nil, false, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
 	}
 	if ctx == nil {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, "context is required (got nil)")
+		return nil, false, errors.New(errors.ErrCodeInvalidRequest, "context is required (got nil)")
 	}
 	bundle, err := opts.check()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err = c.assertOpen(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if c.deps == nil || c.deps.verifyCatalogEvidence == nil {
-		return nil, errors.New(errors.ErrCodeInternal, "the catalog evidence check is unavailable")
+		return nil, false, errors.New(errors.ErrCodeInternal, "the catalog evidence check is unavailable")
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, defaults.CatalogEvidenceTimeout)
@@ -246,44 +251,47 @@ func (c *Client) AddCatalogEvidence(ctx context.Context, opts CatalogEvidenceAdd
 
 	policy, err := trustpolicy.Load(ctx, opts.Policy)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	rule, err := evidenceRuleFor(policy, opts.Catalog)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	index, err := loadIndexForAdd(ctx, opts.Index, opts.Name, opts.Catalog)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	entry := catalogindex.Entry{Catalog: opts.Catalog, Bundle: bundle}
-	res, err := c.deps.verifyCatalogEvidence(ctx, entry, "", catalogevidence.Catalog{Name: opts.Catalog, Rule: rule},
+	e := catalogindex.Entry{Catalog: opts.Catalog, Bundle: bundle}
+	res, err := c.deps.verifyCatalogEvidence(ctx, e, "", catalogevidence.Catalog{Name: opts.Catalog, Rule: rule},
 		catalogevidence.Options{Policy: policy, TrustRoot: opts.TrustRoot})
 	if err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "verify evidence bundle "+opts.Bundle)
+		return nil, false, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "verify evidence bundle "+opts.Bundle)
 	}
 	if res == nil || res.Predicate == nil {
-		return nil, errors.New(errors.ErrCodeInternal, "the evidence check returned no predicate for bundle "+opts.Bundle)
+		return nil, false, errors.New(errors.ErrCodeInternal, "the evidence check returned no predicate for bundle "+opts.Bundle)
 	}
 	if res.PredicateType != evattest.PredicateTypeV4 {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+		return nil, false, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"evidence bundle %s records predicate type %q: an evidence index is keyed by the v4 recipe digest, "+
 				"so only %s evidence can be added. Produce the evidence again with a current aicr",
 			opts.Bundle, res.PredicateType, evattest.PredicateTypeV4))
 	}
-	entry.Recipe = res.RecipeName
-	entry.RecipeDigest = digest.NewDigestFromEncoded(digest.SHA256, res.Predicate.Recipe.Digest).String()
-	entry.CatalogDigest = res.CatalogDigest
-	if err = index.Add(entry); err != nil {
-		return nil, err
+	e.Recipe = res.RecipeName
+	e.RecipeDigest = digest.NewDigestFromEncoded(digest.SHA256, res.Predicate.Recipe.Digest).String()
+	e.CatalogDigest = res.CatalogDigest
+	if slices.Contains(index.Spec.Entries, e) {
+		return &e, false, nil
+	}
+	if err = index.Add(e); err != nil {
+		return nil, false, err
 	}
 	if err = index.Write(ctx, opts.Index); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	slog.Debug("evidence index entry added", "index", opts.Index, "catalog", entry.Catalog,
-		"recipeDigest", entry.RecipeDigest, "bundle", entry.Bundle.OCI+"@"+entry.Bundle.Digest)
-	return &entry, nil
+	slog.Debug("evidence index entry added", "index", opts.Index, "catalog", e.Catalog,
+		"recipeDigest", e.RecipeDigest, "bundle", e.Bundle.OCI+"@"+e.Bundle.Digest)
+	return &e, true, nil
 }
 
 // check refuses options RequireCatalogEvidence cannot run with.
@@ -451,7 +459,7 @@ func (c *Client) admittedCatalog(ctx context.Context, policy *trustpolicy.Policy
 // bundles from. The directory is captured again, alone, for its standalone
 // content digest, and must hold exactly those files.
 func (c *Client) admittedDirCatalog(ctx context.Context, policy *trustpolicy.Policy) (catalogevidence.Catalog, error) {
-	dir := c.source.path
+	dir := c.catalogPath
 	now, err := recipecat.CaptureDir(ctx, dir)
 	if recipe.IsCatalogCaseInsensitive(err) {
 		return catalogevidence.Catalog{}, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(

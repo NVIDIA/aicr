@@ -69,11 +69,25 @@
 CEL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CEL_ROOT="$(cd "${CEL_DIR}/../../../.." && pwd)"
 
-CEL_WORK="${CEL_WORK:-${TMPDIR:-/tmp}/aicr-catalog-evidence-kms}"
+# cel_abs_path prints $1, anchored at the current directory when relative. The
+# configured paths are anchored here, at the caller's directory, because the
+# helpers and the Chainsaw scripts run from others and docker needs them
+# absolute.
+cel_abs_path() {
+  case "$1" in
+    /*) printf '%s\n' "$1" ;;
+    *) printf '%s/%s\n' "${PWD}" "$1" ;;
+  esac
+}
+
+if [ -n "${AICR_BIN:-}" ]; then
+  AICR_BIN="$(cel_abs_path "${AICR_BIN}")"
+fi
+CEL_WORK="$(cel_abs_path "${CEL_WORK:-${TMPDIR:-/tmp}/aicr-catalog-evidence-kms}")"
 CEL_FLOW="${CEL_WORK}/flow"
 # Under $HOME by default so Colima shares it into its VM; a /tmp path is not
 # visible inside the containers there.
-CEL_CERT_DIR="${CEL_CERT_DIR:-${MINISTACK_CERT_DIR:-${HOME}/.aicr-catalog-evidence-tls}}"
+CEL_CERT_DIR="$(cel_abs_path "${CEL_CERT_DIR:-${MINISTACK_CERT_DIR:-${HOME}/.aicr-catalog-evidence-tls}}")"
 
 MINISTACK_PORT="${MINISTACK_PORT:-4566}"
 MINISTACK_ENDPOINT="${MINISTACK_ENDPOINT:-https://localhost:${MINISTACK_PORT}}"

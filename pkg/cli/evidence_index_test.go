@@ -47,11 +47,13 @@ func TestEvidenceIndexAdd(t *testing.T) {
 		name     string
 		args     []string
 		sdkErr   error
+		present  bool
 		want     *aicr.CatalogEvidenceAddOptions
 		wantCode errors.ErrorCode
 		wantMsg  string
 	}{
 		{name: "required flags", args: required, want: &base},
+		{name: "already present", args: required, want: &base, present: true},
 		{name: "name and trust root", args: with("--name", "partner-evidence", "--trust-root", "root.json"), want: &named},
 		{name: "SDK refusal", args: required, want: &base,
 			sdkErr: errors.New(errors.ErrCodeUnauthorized, "refused"), wantCode: errors.ErrCodeUnauthorized, wantMsg: "refused"},
@@ -70,15 +72,15 @@ func TestEvidenceIndexAdd(t *testing.T) {
 			prev := addCatalogEvidenceCall
 			t.Cleanup(func() { addCatalogEvidenceCall = prev })
 			addCatalogEvidenceCall = func(_ *aicr.Client, _ context.Context,
-				opts aicr.CatalogEvidenceAddOptions) (*aicr.CatalogEvidenceEntry, error) {
+				opts aicr.CatalogEvidenceAddOptions) (*aicr.CatalogEvidenceEntry, bool, error) {
 
 				calls = append(calls, opts)
 				if tt.sdkErr != nil {
-					return nil, tt.sdkErr
+					return nil, false, tt.sdkErr
 				}
 				entry := &aicr.CatalogEvidenceEntry{RecipeDigest: "sha256:abc", Catalog: opts.Catalog}
 				entry.Bundle.OCI, entry.Bundle.Digest = "ghcr.io/partner/evidence:run-1", "sha256:def"
-				return entry, nil
+				return entry, !tt.present, nil
 			}
 			cmd := evidenceCmd()
 			var out bytes.Buffer
@@ -98,7 +100,11 @@ func TestEvidenceIndexAdd(t *testing.T) {
 			if err != nil {
 				t.Fatalf("command error = %v", err)
 			}
-			want := "added to " + filepath.Base(tt.want.Index) + ": recipe sha256:abc, catalog team-overlay, " +
+			verb := "added to "
+			if tt.present {
+				verb = "already listed in "
+			}
+			want := verb + filepath.Base(tt.want.Index) + ": recipe sha256:abc, catalog team-overlay, " +
 				"bundle ghcr.io/partner/evidence:run-1@sha256:def\n"
 			if out.String() != want {
 				t.Errorf("output = %q, want %q", out.String(), want)

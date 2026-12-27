@@ -128,12 +128,10 @@ func TestRecipeCatalogEvidenceConflicts(t *testing.T) {
 func TestRecipeCatalogEvidenceFlagsReachSDK(t *testing.T) {
 	t.Setenv(evidenceindex.EnvVar, "")
 	admitted := &aicr.CatalogEvidenceVerification{SignerIdentity: "ci@example.com", Class: "community"}
-	admitted.Entry.Recipe = "gb200-eks-ubuntu-training"
+	admitted.Entry.Recipe = "a-name-only-the-index-says"
 	admitted.Entry.RecipeDigest = "sha256:" + strings.Repeat("a", 64)
 	admitted.Entry.Bundle.OCI = "ghcr.io/partner/evidence:run-1"
 	admitted.Entry.Bundle.Digest = "sha256:" + strings.Repeat("1", 64)
-	unnamed := *admitted
-	unnamed.Entry.Recipe = ""
 	forged := *admitted
 	forged.Entry.Recipe = "x\ncatalog evidence: y"
 	line := func(recipe string) string {
@@ -156,12 +154,9 @@ func TestRecipeCatalogEvidenceFlagsReachSDK(t *testing.T) {
 		{name: "trust root", result: admitted, extra: []string{"--trust-root", "root.json"},
 			want:     aicr.CatalogEvidenceOptions{Index: "index.yaml", Policy: "policy.yaml", TrustRoot: "root.json"},
 			wantLine: line("gb200-eks-ubuntu-training")},
-		{name: "entry without a recipe name", result: &unnamed,
+		{name: "index entry's recipe name is not printed", result: &forged,
 			want:     aicr.CatalogEvidenceOptions{Index: "index.yaml", Policy: "policy.yaml"},
-			wantLine: line(admitted.Entry.RecipeDigest)},
-		{name: "recipe name cannot forge a line", result: &forged,
-			want:     aicr.CatalogEvidenceOptions{Index: "index.yaml", Policy: "policy.yaml"},
-			wantLine: line(`"x\ncatalog evidence: y"`)},
+			wantLine: line("gb200-eks-ubuntu-training")},
 		{name: "refused", gateErr: errors.New(errors.ErrCodeUnauthorized, "no entry"),
 			want:     aicr.CatalogEvidenceOptions{Index: "index.yaml", Policy: "policy.yaml"},
 			wantCode: errors.ErrCodeUnauthorized},

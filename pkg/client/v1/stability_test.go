@@ -530,7 +530,7 @@ func TestStability_Verification(t *testing.T) {
 	requireSignature[func(*aicr.Client) *aicr.CatalogArtifactVerification]((*aicr.Client).CatalogArtifactVerification)
 	requireSignature[func(*aicr.Client, context.Context, aicr.CatalogArtifactVerifyOptions) (*aicr.CatalogArtifactVerification, error)]((*aicr.Client).VerifyCatalogArtifact)
 	requireSignature[func(*aicr.Client, context.Context, *aicr.RecipeResult, aicr.CatalogEvidenceOptions) (*aicr.CatalogEvidenceVerification, error)]((*aicr.Client).RequireCatalogEvidence)
-	requireSignature[func(*aicr.Client, context.Context, aicr.CatalogEvidenceAddOptions) (*aicr.CatalogEvidenceEntry, error)]((*aicr.Client).AddCatalogEvidence)
+	requireSignature[func(*aicr.Client, context.Context, aicr.CatalogEvidenceAddOptions) (*aicr.CatalogEvidenceEntry, bool, error)]((*aicr.Client).AddCatalogEvidence)
 
 	requireSignature[func(context.Context, aicr.BinaryAttestationVerifyOptions) (string, error)](aicr.VerifyBinaryAttestation)
 	requireSignature[func(string) error](aicr.ValidateIdentityPattern)

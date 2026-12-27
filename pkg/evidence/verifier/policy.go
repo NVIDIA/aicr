@@ -110,6 +110,18 @@ func verifyUnderPolicy(
 	}, trace, nil
 }
 
+// EvidenceRegistryRefusal returns the cause Verify records when ref, an
+// evidence reference with no scheme, is under none of prefixes, the
+// registries.evidence of rule, and nil when the rule admits ref. A caller uses
+// it to refuse a reference before Verify pulls it.
+func EvidenceRegistryRefusal(ref string, prefixes []string, rule string) *FailureCause {
+	err := checkEvidenceRegistry(ref, prefixes, rule)
+	if err == nil {
+		return nil
+	}
+	return classifyFailure(stepSignature, err)
+}
+
 // checkEvidenceRegistry refuses an evidence reference outside every prefix of
 // a catalog rule's registries.evidence. Empty prefixes admit any reference. A
 // directory input, ref "", has no registry to check, so a rule with prefixes

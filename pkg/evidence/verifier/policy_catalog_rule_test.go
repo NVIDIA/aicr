@@ -178,3 +178,26 @@ func TestVerifyCallerRuleOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestEvidenceRegistryRefusal(t *testing.T) {
+	tests := []struct {
+		name     string
+		prefixes []string
+		refused  bool
+	}{
+		{name: "no prefixes"},
+		{name: "under a prefix", prefixes: []string{"ghcr.io/other/", "ghcr.io/partner/"}},
+		{name: "under no prefix", prefixes: []string{"ghcr.io/other/"}, refused: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := EvidenceRegistryRefusal("ghcr.io/partner/evidence:v1", tt.prefixes, "partner-x")
+			if (got != nil) != tt.refused {
+				t.Fatalf("EvidenceRegistryRefusal() = %+v, want refused %v", got, tt.refused)
+			}
+			if got != nil && (got.Class != CausePolicy || got.Hint == "" || !strings.Contains(got.Detail, "registries.evidence")) {
+				t.Errorf("cause = %+v", got)
+			}
+		})
+	}
+}

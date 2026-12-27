@@ -258,6 +258,8 @@ type Client struct {
 	// provider opened, whatever the working directory is later. Nil for any
 	// other source.
 	catalogDir os.FileInfo
+	// catalogPath is that directory's absolute path at construction.
+	catalogPath string
 
 	// version is threaded into the Builder via recipe.WithVersion so
 	// resolved recipes carry it in Metadata.Version. Set by WithVersion;
@@ -472,11 +474,8 @@ func newClientWithContextAndDependencies(
 		return nil, err
 	}
 
-	if c.source.kind == sourceKindFilesystem {
-		// A directory that cannot be read is reported by the provider.
-		if info, statErr := os.Stat(c.source.path); statErr == nil {
-			c.catalogDir = info
-		}
+	if err := c.recordCatalogDir(); err != nil {
+		return nil, err
 	}
 	dp, err := c.buildSource(ctx, deps)
 	if err != nil {
@@ -577,6 +576,26 @@ func newClientWithContextAndDependencies(
 	)
 
 	return c, nil
+}
+
+// recordCatalogDir records a filesystem source's directory at construction: its
+// identity, and its absolute path, so a later change of working directory moves
+// neither CheckOutputPath nor the catalog evidence gate's re-capture.
+func (c *Client) recordCatalogDir() error {
+	if c.source.kind != sourceKindFilesystem {
+		return nil
+	}
+	// A directory that cannot be read is reported by the provider.
+	if info, statErr := os.Stat(c.source.path); statErr == nil {
+		c.catalogDir = info
+	}
+	abs, err := filepath.Abs(c.source.path)
+	if err != nil {
+		return errors.Wrap(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("resolve catalog directory %q", c.source.path), err)
+	}
+	c.catalogPath = abs
+	return nil
 }
 
 // validateSourceConfiguration validates the order-independent combination of

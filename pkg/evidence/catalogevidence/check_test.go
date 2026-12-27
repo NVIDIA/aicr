@@ -604,6 +604,46 @@ func TestVerifyEntry(t *testing.T) {
 	}
 }
 
+// An entry outside the evidence rule's registry prefixes is refused before the
+// verifier, which pulls the bundle, is called.
+func TestRegistryPrefixRefusedBeforePull(t *testing.T) {
+	policy := testPolicy(t)
+	c := catalogFor(t, policy, testCatalog)
+	c.Rule.Evidence.Registries.Evidence = []string{"ghcr.io/allowed/"}
+	hexA, d1 := recipeHex(t, recipeA), bundleDigest('1')
+	e := entry(hexA, testCatalog, '1')
+	idx := catalogindex.New(testIndex)
+	if err := idx.Add(e); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	const want = "does not verify (policy): [UNAUTHORIZED] evidence reference " + testRepo + "@"
+
+	tests := []struct {
+		name string
+		run  func(Options) error
+	}{
+		{name: "Require", run: func(o Options) error {
+			o.Index = idx
+			_, err := Require(t.Context(), recipeA, c, o)
+			return err
+		}},
+		{name: "VerifyEntry", run: func(o Options) error {
+			_, err := VerifyEntry(t.Context(), e, "", c, o)
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := &stubVerifier{t: t, policy: policy, rule: c.Rule}
+			err := tt.run(Options{Policy: policy, verify: stub.verify})
+			errorstest.WantError(t, err, errors.ErrCodeUnauthorized, want+d1+" is under none of registries.evidence")
+			if len(stub.calls) > 0 {
+				t.Errorf("verified %v, want no call", stub.calls)
+			}
+		})
+	}
+}
+
 func TestVerifyEntryStoppedContext(t *testing.T) {
 	policy := testPolicy(t)
 	c := catalogFor(t, policy, testCatalog)

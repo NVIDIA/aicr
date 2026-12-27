@@ -123,6 +123,9 @@ func TestReadIndex(t *testing.T) {
 		{"bundle.oci empty", replace("oci: oci://ghcr.io/example/evidence:v1", `oci: ""`), e0 + "bundle.oci", 0},
 		{"bundle.oci scheme only", replace("oci: oci://ghcr.io/example/evidence:v1", "oci: 'oci://'"), e0 + "bundle.oci", 0},
 		{"bundle.oci with digest", replace("evidence:v1", "evidence@"+digestB), e0 + "bundle.oci", 0},
+		{"bundle.oci blank", replace("oci: oci://ghcr.io/example/evidence:v1", "oci: ' '"), e0 + "bundle.oci", 0},
+		{"bundle.oci not a reference", replace("oci://ghcr.io/example/evidence:v1", "'Not A Ref'"), e0 + "bundle.oci", 0},
+		{"bundle.oci uppercase repository", replace("example/evidence:v1", "Example/evidence:v1"), e0 + "bundle.oci", 0},
 		{"duplicate", valid + firstEntry, "spec.entries[2].bundle.digest", 0},
 
 		{"over the cap", valid + "#" + strings.Repeat("x", 2<<20), "exceeds", 0},

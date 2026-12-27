@@ -28,10 +28,14 @@ import (
 	"aicr.run/pkg/errors"
 )
 
-// usageTrustRoot describes --trust-root wherever it verifies evidence.
-const usageTrustRoot = "Verify against a private Sigstore trusted root (a trusted_root.json from a self-hosted Fulcio/Rekor). " +
-	"Additive to AICR's built-in public-good root. Composes with --key. The verify counterpart to " +
-	"--fulcio-url / --rekor-url / --signing-config on the signing commands."
+// The --trust-root description, wherever it verifies evidence. Only evidence
+// verify has --key, so its sentence goes between the two parts there.
+const (
+	usageTrustRootSource = "Verify against a private Sigstore trusted root (a trusted_root.json from a self-hosted Fulcio/Rekor). " +
+		"Additive to AICR's built-in public-good root. "
+	usageTrustRootCounterpart = "The verify counterpart to --fulcio-url / --rekor-url / --signing-config on the signing commands."
+	usageTrustRoot            = usageTrustRootSource + usageTrustRootCounterpart
+)
 
 const (
 	evidenceVerifyFormatText = "text"
@@ -113,7 +117,7 @@ tell 1 from 2.
 			},
 			&cli.StringFlag{
 				Name:     flagTrustRoot,
-				Usage:    usageTrustRoot,
+				Usage:    usageTrustRootSource + "Composes with --key. " + usageTrustRootCounterpart,
 				Category: catEvidence,
 			},
 			&cli.BoolFlag{

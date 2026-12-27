@@ -451,6 +451,49 @@ func TestRequireCatalogEvidenceDirChangedSinceBuilt(t *testing.T) {
 	}
 }
 
+// A relative catalog path is anchored where the client was built, so a later
+// change of working directory neither moves the gate's re-capture nor hides an
+// edit.
+func TestRequireCatalogEvidenceRelativeDir(t *testing.T) {
+	caseSensitiveCapture(t)
+	sources := []struct {
+		name   string
+		source func(string) RecipeSourceOption
+	}{
+		{name: "layered", source: FilesystemSource},
+		{name: "standalone", source: ExternalFilesystemSource},
+	}
+	for _, src := range sources {
+		t.Run(src.name, func(t *testing.T) {
+			dir := providertest.WriteDir(t, teamOverlayCatalog())
+			pin, err := recipecat.ContentDigest(t.Context(), dir)
+			if err != nil {
+				t.Fatalf("ContentDigest() error = %v", err)
+			}
+			policy := newEvidencePolicyRules(t).dir(teamOverlay, pin, true).write()
+			index := writeEvidenceIndex(t)
+			gate := &stubGate{result: &catalogevidence.Verification{Verdict: "demonstrated"}}
+			deps := defaultClientDependencies()
+			deps.requireCatalogEvidence = gate.require
+			t.Chdir(filepath.Dir(dir))
+			client := clientOn(t, deps, src.source(filepath.Base(dir)))
+			result := ownedBy(client)
+			t.Chdir(t.TempDir())
+			opts := CatalogEvidenceOptions{Index: index, Policy: policy}
+
+			if _, err = client.RequireCatalogEvidence(t.Context(), result, opts); err != nil {
+				t.Fatalf("RequireCatalogEvidence() error = %v", err)
+			}
+			path := filepath.Join(dir, "overlays", "eks.yaml")
+			if err = os.WriteFile(path, append(readFile(t, path), "# edited\n"...), 0o600); err != nil {
+				t.Fatalf("edit: %v", err)
+			}
+			_, err = client.RequireCatalogEvidence(t.Context(), result, opts)
+			errorstest.WantError(t, err, errors.ErrCodeConflict, "changed since the client was built")
+		})
+	}
+}
+
 // The gate looks up the digest `aicr evidence digest` reports for the recipe
 // `aicr recipe` writes, from a layered and from a standalone --data client. It
 // runs unstubbed: an index with no entry for the recipe is refused before any
@@ -680,15 +723,18 @@ func TestAddCatalogEvidence(t *testing.T) {
 	deps.verifyCatalogEvidence = verifier.verify
 	client := embeddedCatalogClient(t, deps)
 	indexPath := filepath.Join(t.TempDir(), "index.yaml")
-	add := func(bundle string) (*CatalogEvidenceEntry, error) {
+	add := func(bundle string) (*CatalogEvidenceEntry, bool, error) {
 		verifier.calls = nil
 		return client.AddCatalogEvidence(t.Context(), CatalogEvidenceAddOptions{Index: indexPath,
 			Bundle: bundle, Catalog: teamOverlay, Policy: policy, TrustRoot: "/roots/private.json"})
 	}
 
-	first, err := add("oci://" + evidenceRepo + ":run-1@" + testDigest('1'))
+	first, added, err := add("oci://" + evidenceRepo + ":run-1@" + testDigest('1'))
 	if err != nil {
 		t.Fatalf("AddCatalogEvidence() error = %v", err)
+	}
+	if !added {
+		t.Error("added = false for a new entry")
 	}
 	wantFirst := CatalogEvidenceEntry{Recipe: "recipe-a", RecipeDigest: "sha256:" + hexA, Catalog: teamOverlay,
 		CatalogDigest: testDigest('f'), Bundle: catalogindex.BundleRef{OCI: evidenceRepo + ":run-1", Digest: testDigest('1')}}
@@ -717,9 +763,9 @@ func TestAddCatalogEvidence(t *testing.T) {
 		t.Errorf("index = %+v, want one entry in an index named %s", index, teamOverlay)
 	}
 
-	second, err := add(evidenceRepo + "@" + testDigest('2'))
-	if err != nil {
-		t.Fatalf("AddCatalogEvidence() error = %v", err)
+	second, added, err := add(evidenceRepo + "@" + testDigest('2'))
+	if err != nil || !added {
+		t.Fatalf("AddCatalogEvidence() added = %v, error = %v", added, err)
 	}
 	if second.Bundle.OCI != evidenceRepo || second.CatalogDigest != "" || second.RecipeDigest != "sha256:"+hexB {
 		t.Errorf("second entry = %+v", *second)
@@ -728,8 +774,21 @@ func TestAddCatalogEvidence(t *testing.T) {
 		t.Fatalf("Load() = %+v, %v; want two entries", index, err)
 	}
 
+	// An identical entry succeeds without rewriting the file.
 	before := readFile(t, indexPath)
-	_, err = add(evidenceRepo + ":run-1@" + testDigest('1'))
+	stamp := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err = os.Chtimes(indexPath, stamp, stamp); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	again, added, err := add("oci://" + evidenceRepo + ":run-1@" + testDigest('1'))
+	if err != nil || added || again == nil || *again != wantFirst {
+		t.Errorf("re-add = %+v, added %v, %v; want the listed entry, not added", again, added, err)
+	}
+	if info, statErr := os.Stat(indexPath); statErr != nil || !info.ModTime().Equal(stamp) {
+		t.Errorf("re-add wrote the index: %v", statErr)
+	}
+	// Same key, another tag.
+	_, _, err = add(evidenceRepo + ":run-9@" + testDigest('1'))
 	errorstest.WantError(t, err, errors.ErrCodeConflict, "already listed")
 	if !bytes.Equal(readFile(t, indexPath), before) {
 		t.Error("a duplicate changed the index file")
@@ -812,7 +871,7 @@ func TestAddCatalogEvidenceRefusals(t *testing.T) {
 				opts.Bundle = bundle
 			}
 
-			got, err := client.AddCatalogEvidence(t.Context(), opts)
+			got, _, err := client.AddCatalogEvidence(t.Context(), opts)
 			if called := len(verifier.calls) > 0; called != tt.wantVerify {
 				t.Errorf("verified = %v, want %v", called, tt.wantVerify)
 			}
@@ -860,7 +919,7 @@ func TestAddCatalogEvidenceNewIndexName(t *testing.T) {
 	client := embeddedCatalogClient(t, deps)
 	indexPath := filepath.Join(t.TempDir(), "index.yaml")
 
-	if _, err := client.AddCatalogEvidence(t.Context(), CatalogEvidenceAddOptions{Index: indexPath,
+	if _, _, err := client.AddCatalogEvidence(t.Context(), CatalogEvidenceAddOptions{Index: indexPath,
 		Bundle: evidenceRepo + "@" + testDigest('1'), Catalog: teamOverlay, Policy: policy, Name: "team-evidence"}); err != nil {
 		t.Fatalf("AddCatalogEvidence() error = %v", err)
 	}
@@ -936,7 +995,7 @@ func TestAddCatalogEvidenceOptions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			verifier.calls = nil
-			got, err := tt.client.AddCatalogEvidence(t.Context(), tt.opts)
+			got, _, err := tt.client.AddCatalogEvidence(t.Context(), tt.opts)
 			errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
 			if got != nil {
 				t.Errorf("entry = %+v alongside an error", got)
@@ -955,7 +1014,7 @@ func TestAddCatalogEvidenceOptions(t *testing.T) {
 
 	t.Run("a nil context", func(t *testing.T) {
 		//nolint:staticcheck // SA1012: a nil context is the input under test.
-		_, err := client.AddCatalogEvidence(nil, valid)
+		_, _, err := client.AddCatalogEvidence(nil, valid)
 		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 	})
 }
@@ -971,7 +1030,7 @@ func TestAddCatalogEvidenceDefaultVerifier(t *testing.T) {
 	absent := filepath.Join(t.TempDir(), "index.yaml")
 
 	for _, indexPath := range []string{existing, absent} {
-		_, err := client.AddCatalogEvidence(t.Context(), CatalogEvidenceAddOptions{Index: indexPath,
+		_, _, err := client.AddCatalogEvidence(t.Context(), CatalogEvidenceAddOptions{Index: indexPath,
 			Bundle: "127.0.0.1:1/partner/evidence:run-1@" + testDigest('1'), Catalog: teamOverlay, Policy: policy})
 		errorstest.WantError(t, err, errors.ErrCodeUnavailable, "could not be checked")
 	}

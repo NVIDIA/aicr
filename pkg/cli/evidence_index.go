@@ -132,12 +132,16 @@ func runEvidenceIndexAddCmd(ctx context.Context, cmd *cli.Command) error {
 	if cmd.IsSet(flagIndexName) {
 		opts.Name = cmd.String(flagIndexName)
 	}
-	entry, err := addCatalogEvidenceCall(client, ctx, opts)
+	entry, added, err := addCatalogEvidenceCall(client, ctx, opts)
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(cmd.Root().Writer, "added to %s: recipe %s, catalog %s, bundle %s@%s\n",
-		opts.Index, entry.RecipeDigest, entry.Catalog, entry.Bundle.OCI, entry.Bundle.Digest); err != nil {
+	verb := "added to"
+	if !added {
+		verb = "already listed in"
+	}
+	if _, err := fmt.Fprintf(cmd.Root().Writer, "%s %s: recipe %s, catalog %s, bundle %s@%s\n",
+		verb, opts.Index, entry.RecipeDigest, entry.Catalog, entry.Bundle.OCI, entry.Bundle.Digest); err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "failed to write the confirmation", err)
 	}
 	return nil

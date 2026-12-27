@@ -15,9 +15,12 @@
 package catalogindex
 
 import (
+	stderrors "errors"
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/distribution/reference"
 
 	"aicr.run/pkg/errors"
 )
@@ -103,10 +106,31 @@ func (e *Entry) check(path string) error {
 	if strings.TrimPrefix(e.Bundle.OCI, ociScheme) == "" {
 		return refuse(path+".bundle.oci", "is required")
 	}
-	if strings.Contains(e.Bundle.OCI, "@") {
-		return refuse(path+".bundle.oci", "%q must not carry a digest; set bundle.digest", e.Bundle.OCI)
+	if _, err := ParseBundleOCI(e.Bundle.OCI); err != nil {
+		reason := err.Error()
+		if se, ok := stderrors.AsType[*errors.StructuredError](err); ok {
+			reason = se.Message
+		}
+		return refuse(path+".bundle.oci", "%s", reason)
 	}
 	return checkDigest(path+".bundle.digest", e.Bundle.Digest)
+}
+
+// ParseBundleOCI parses an entry's bundle.oci: an OCI reference with an
+// optional "oci://" and tag, and no digest. Every refusal is
+// ErrCodeInvalidRequest.
+func ParseBundleOCI(ref string) (reference.Named, error) {
+	// A valid reference holds "@" only before a digest.
+	if strings.Contains(ref, "@") {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("%q must not carry a digest; set bundle.digest", ref))
+	}
+	named, err := reference.ParseNormalizedNamed(strings.TrimPrefix(ref, ociScheme))
+	if err != nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("%q is not an OCI reference: %v", ref, err))
+	}
+	return named, nil
 }
 
 func checkName(path, name string) error {

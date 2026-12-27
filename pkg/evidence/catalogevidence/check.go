@@ -300,6 +300,12 @@ func checkEntry(ctx context.Context, e catalogindex.Entry, wantRecipeDigest stri
 	if f != nil {
 		return nil, f
 	}
+	// Verify pulls the bundle before it applies the rule, so a registry the
+	// rule does not admit is refused here and never contacted.
+	if cause := verifier.EvidenceRegistryRefusal(strings.TrimPrefix(input, ociScheme),
+		c.Rule.Evidence.Registries.Evidence, c.Rule.String()); cause != nil {
+		return nil, verifierFailure(&verifier.VerifyResult{Exit: verifier.ExitInvalid, FailureCause: cause})
+	}
 	vctx, cancel := context.WithTimeout(ctx, defaults.VerifyOperationTimeout)
 	defer cancel()
 	res, err := o.verifyFunc()(vctx, verifier.VerifyOptions{
@@ -332,14 +338,13 @@ func pinnedInput(b catalogindex.BundleRef) (string, *entryFailure) {
 		return "", unchecked(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf(": bundle.digest %q must be sha256:<64 lowercase hex>", b.Digest), nil)
 	}
-	named, err := reference.ParseNormalizedNamed(strings.TrimPrefix(b.OCI, ociScheme))
+	named, err := catalogindex.ParseBundleOCI(b.OCI)
 	if err != nil {
-		return "", unchecked(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf(": bundle.oci %q is not an OCI reference", b.OCI), err)
-	}
-	if _, ok := named.(reference.Digested); ok {
-		return "", unchecked(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf(": bundle.oci %q must not carry a digest; set bundle.digest", b.OCI), nil)
+		reason := err.Error()
+		if se, ok := stderrors.AsType[*errors.StructuredError](err); ok {
+			reason = se.Message
+		}
+		return "", unchecked(errors.ErrCodeInvalidRequest, ": bundle.oci "+reason, nil)
 	}
 	ref, err := reference.WithDigest(reference.TrimNamed(named), pin)
 	if err != nil {
