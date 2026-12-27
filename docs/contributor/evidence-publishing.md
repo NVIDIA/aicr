@@ -490,11 +490,46 @@ both digests by name and what was compared.
 
 `pkg/trustpolicy` holds the
 [EvidenceTrustPolicy](../user/artifact-verification.md#evidence-trust-policy)
-format behind `aicr evidence verify --policy`: its read gate (`Load`, `Read`),
-validation, catalog selection (`SelectCatalog`) and rule types, including
-`SignerRule`. It imports only leaf packages, so that
-[#4607](https://github.com/NVIDIA/aicr/issues/4607) can use it for catalog
-signer rules.
+format behind `aicr evidence verify --policy` and the
+[catalog rules](../user/artifact-verification.md#catalog-rules) behind
+`aicr recipe verify-catalog --policy` and `aicr.WithTrustPolicy`: its read gate
+(`Load`, `Read`), validation, rule selection and rule types, including
+`SignerRule`. `SelectCatalog` selects the `embedded` rule that carries
+`evidence`; `CatalogRuleForRepository` selects the `oci` rule whose
+`match.repository` prefix a repository starts with, and `CatalogRuleForDigest`
+the `dir` rule that pins a content digest. Because catalog code imports it,
+`pkg/trustpolicy` imports only `pkg/errors`, `pkg/header`, `pkg/defaults` and
+`pkg/internal/boundedio`, and `TestPackageStaysLeaf` holds it to that. It
+therefore repeats two lists it cannot import, the KMS URI schemes of
+`pkg/bundler/attestation` and the catalog name grammar of `pkg/recipe`, and a
+drift test pins each copy to its source.
+
+`pkg/trustpolicy/sigverify` is the signer matching both verifiers share, kept
+out of `pkg/trustpolicy` because it needs sigstore-go and
+`pkg/bundler/attestation`. `sigverify.Verify` verifies a Sigstore bundle over a
+digest against one rule's signer list. A keyless signature is verified first,
+then matched to the `keyless` and `firstParty` signers in document order,
+checking the certificate's source repository where the rule pins one
+(`firstParty`, and the built-in `nvidia` catalog rule). A key signature is
+tried against the `key` and `kms` signers in document order, resolving a `kms`
+signer only when it is reached. The rule's `transparencyLog` setting decides
+whether a Rekor entry is required. It returns the admitting signer as a
+`Match`, or a `*Refusal` that the caller classifies. Its callers:
+
+- `pkg/evidence/verifier` (`policy.go`) selects the `embedded` rule and maps a
+  refusal to verdict `2` with class `policy`;
+- `pkg/recipe/catalog.VerifyArtifact` checks an OCI catalog before extraction.
+  It keeps only bundles that are catalog statements (SLSA provenance with
+  `attestation.CatalogBuildType`, over the manifest digest), tries the built-in
+  `nvidia` rule and then the policy's `oci` rule, and after extraction checks
+  `metadata.name` against the admitting rule. With a policy or `Enforce` it
+  refuses a catalog it does not admit; otherwise it records warnings and
+  `Admitted: false`. Either way it refuses an extracted catalog that holds
+  `artifacts/inventory.yaml`. The SDK's
+  `OCISource`, `Client.VerifyCatalogArtifact` (behind `verify-catalog --ref`)
+  and `tools/catalog-release fetch` all call it.
+
+`sigverify/sigverifytest` holds the keyless and key fixtures both suites use.
 
 `trustpolicy.FirstParty(workflows, branches)` builds the keyless rule for AICR's
 own GitHub Actions workflows. It pins the issuer, the workflow identity (an

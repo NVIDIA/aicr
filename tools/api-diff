@@ -60,6 +60,7 @@ readonly ALIAS_TARGETS=(
     'BundleArtifact|aicr.run/pkg/bundler/result|Output'
     'CriteriaRegistry|aicr.run/pkg/recipe|CriteriaRegistry'
     'CatalogIdentity|aicr.run/pkg/recipe|CatalogIdentity'
+    'CatalogArtifactVerification|aicr.run/pkg/recipe/catalog|ArtifactVerification'
     'BundleVerifyReport|aicr.run/pkg/bundler/verifier|VerifyResult'
     'EvidenceVerification|aicr.run/pkg/evidence/verifier|VerifyResult'
     'UpgradeReport|aicr.run/pkg/upgrade|Report'

@@ -15,58 +15,19 @@
 package verifier
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	protobundle "github.com/sigstore/protobuf-specs/gen/pb-go/bundle/v1"
-	protorekor "github.com/sigstore/protobuf-specs/gen/pb-go/rekor/v1"
-	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/sign"
 
 	bundleattest "aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/trustpolicy/sigverify/sigverifytest"
 )
-
-// localKeyIdentity signs with an in-memory key and no certificate, the same
-// shape a KMS key signature takes, so a key-signed bundle can be produced
-// offline.
-type localKeyIdentity struct{ kp *sign.EphemeralKeypair }
-
-func (l localKeyIdentity) Keypair(context.Context) (sign.Keypair, error) { return l.kp, nil }
-
-func (localKeyIdentity) CertProvider() (sign.CertificateProvider, *sign.CertificateProviderOptions) {
-	return nil, nil
-}
-
-func (localKeyIdentity) FallbackIdentity() string { return "awskms:///alias/test-evidence" }
-
-func newLocalKeypair(t *testing.T) *sign.EphemeralKeypair {
-	t.Helper()
-	kp, err := sign.NewEphemeralKeypair(nil)
-	if err != nil {
-		t.Fatalf("NewEphemeralKeypair: %v", err)
-	}
-	return kp
-}
-
-// writePublicKeyPEM writes kp's public key to a PEM file and returns its path.
-func writePublicKeyPEM(t *testing.T, kp *sign.EphemeralKeypair) string {
-	t.Helper()
-	pemStr, err := kp.GetPublicKeyPem()
-	if err != nil {
-		t.Fatalf("GetPublicKeyPem: %v", err)
-	}
-	path := filepath.Join(t.TempDir(), "evidence-signer.pub")
-	if err := os.WriteFile(path, []byte(pemStr), 0o600); err != nil {
-		t.Fatalf("write public key: %v", err)
-	}
-	return path
-}
 
 // buildKeySignedBundle builds an evidence bundle and signs its statement with
 // kp and no transparency-log entry, the shape `--signing-key
@@ -86,10 +47,7 @@ func signSummaryWithKey(t *testing.T, summaryDir string, kp *sign.EphemeralKeypa
 	if err != nil {
 		t.Fatalf("read statement: %v", err)
 	}
-	signed, err := bundleattest.SignStatementWith(t.Context(), stmt, localKeyIdentity{kp: kp}, bundleattest.NewNoTLogPolicy())
-	if err != nil {
-		t.Fatalf("SignStatementWith: %v", err)
-	}
+	signed := sigverifytest.SignAttestationWithKey(t, stmt, kp)
 	if err := os.WriteFile(filepath.Join(summaryDir, attestation.AttestationFilename), signed.BundleJSON, 0o600); err != nil {
 		t.Fatalf("write signed attestation: %v", err)
 	}
@@ -101,7 +59,7 @@ func signSummaryWithKey(t *testing.T, summaryDir string, kp *sign.EphemeralKeypa
 // exactly the signer the verifier reports for the same key, so the pointer
 // cross-check passes and the per-source path the signer maps to is stable.
 func TestVerify_KeySignedRoundTrip(t *testing.T) {
-	kp := newLocalKeypair(t)
+	kp := sigverifytest.NewKeypair(t)
 	dir, signed := buildKeySignedBundle(t, kp)
 
 	wantFingerprint, err := bundleattest.PublicKeyFingerprint(kp.GetPublicKey())
@@ -114,7 +72,7 @@ func TestVerify_KeySignedRoundTrip(t *testing.T) {
 
 	res, err := Verify(t.Context(), VerifyOptions{
 		Input:      summaryDirOf(t, dir),
-		Key:        writePublicKeyPEM(t, kp),
+		Key:        sigverifytest.WritePublicKeyPEM(t, kp),
 		IgnoreTLog: true,
 	})
 	if err != nil {
@@ -140,11 +98,11 @@ func TestVerify_KeySignedRoundTrip(t *testing.T) {
 }
 
 func TestVerifySignature_KeyMode(t *testing.T) {
-	kp := newLocalKeypair(t)
+	kp := sigverifytest.NewKeypair(t)
 	dir, _ := buildKeySignedBundle(t, kp)
 	mat := &MaterializedBundle{BundleDir: summaryDirOf(t, dir)}
-	keyPath := writePublicKeyPEM(t, kp)
-	otherKeyPath := writePublicKeyPEM(t, newLocalKeypair(t))
+	keyPath := sigverifytest.WritePublicKeyPEM(t, kp)
+	otherKeyPath := sigverifytest.WritePublicKeyPEM(t, sigverifytest.NewKeypair(t))
 
 	t.Run("the signing key verifies", func(t *testing.T) {
 		res, err := VerifySignature(t.Context(), mat, VerifyOptions{Key: keyPath, IgnoreTLog: true})
@@ -194,7 +152,7 @@ func TestVerifySignature_KeyMode(t *testing.T) {
 }
 
 func TestResolveSignerPolicy_RejectsOperatorErrors(t *testing.T) {
-	keyPath := writePublicKeyPEM(t, newLocalKeypair(t))
+	keyPath := sigverifytest.WritePublicKeyPEM(t, sigverifytest.NewKeypair(t))
 	tests := []struct {
 		name string
 		opts VerifyOptions
@@ -225,27 +183,6 @@ func TestVerify_OperatorErrorIsNotAVerdict(t *testing.T) {
 		t.Errorf("Verify returned a result %+v for an operator error, want nil", res)
 	}
 	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
-}
-
-// TestVerifiedRekorLogIndex pins that a Rekor index is reported only when the
-// transparency log was verified: under IgnoreTLog the entry was never checked.
-func TestVerifiedRekorLogIndex(t *testing.T) {
-	withEntry := &bundle.Bundle{Bundle: &protobundle.Bundle{
-		VerificationMaterial: &protobundle.VerificationMaterial{
-			TlogEntries: []*protorekor.TransparencyLogEntry{{LogIndex: 42}},
-		},
-	}}
-	noEntry := &bundle.Bundle{Bundle: &protobundle.Bundle{VerificationMaterial: &protobundle.VerificationMaterial{}}}
-
-	if got := verifiedRekorLogIndex(withEntry, false); got == nil || *got != 42 {
-		t.Errorf("verified tlog: index = %v, want 42", got)
-	}
-	if got := verifiedRekorLogIndex(withEntry, true); got != nil {
-		t.Errorf("ignored tlog: index = %d, want nil", *got)
-	}
-	if got := verifiedRekorLogIndex(noEntry, false); got != nil {
-		t.Errorf("no entry: index = %d, want nil", *got)
-	}
 }
 
 func TestComparableSignerClaim(t *testing.T) {

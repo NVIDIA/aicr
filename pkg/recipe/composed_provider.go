@@ -45,6 +45,20 @@ const maxCatalogNameLength = 63
 // "nvidia") and no "+", the separator of the composed registry's own name.
 var catalogNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 
+// catalogNameRule states catalogNamePattern and its length bound in errors.
+const catalogNameRule = "a name must be a lowercase DNS label " +
+	"(lowercase letters, digits and '-', starting and ending with a letter or digit, at most %d characters)"
+
+// ValidateCatalogName returns ErrCodeInvalidRequest unless name is a lowercase
+// DNS label. It does not reserve NvidiaCatalogName.
+func ValidateCatalogName(name string) error {
+	if len(name) > maxCatalogNameLength || !catalogNamePattern.MatchString(name) {
+		return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("invalid catalog name %q: "+catalogNameRule, name, maxCatalogNameLength))
+	}
+	return nil
+}
+
 // Node kinds the composition tracks. They name the documents the metadata
 // store loads and appear in collision and dangling-edge errors.
 const (
@@ -154,10 +168,9 @@ func NewComposedDataProvider(ctx context.Context, inputs []CatalogInput) (*Compo
 		case name == "":
 			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 				fmt.Sprintf("catalog %s declares no metadata.name in %s; every catalog passed to --with must declare one", label, registryFileName))
-		case len(name) > maxCatalogNameLength || !catalogNamePattern.MatchString(name):
+		case ValidateCatalogName(name) != nil:
 			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-				fmt.Sprintf("catalog %s declares the name %q in %s; a name must be a lowercase DNS label "+
-					"(lowercase letters, digits and '-', starting and ending with a letter or digit, at most %d characters)",
+				fmt.Sprintf("catalog %s declares the name %q in %s; "+catalogNameRule,
 					label, name, registryFileName, maxCatalogNameLength))
 		case in.Embedded && name != NvidiaCatalogName:
 			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
@@ -222,6 +235,22 @@ func NewComposedDataProvider(ctx context.Context, inputs []CatalogInput) (*Compo
 	names := p.Names()
 	slog.Debug("composed catalogs", "catalogs", names, "files", len(p.owner))
 	return p, nil
+}
+
+// ReadCatalogName returns the metadata.name the registry.yaml of provider
+// declares, or "" when it declares none. A registry that cannot be read or is
+// not a ComponentRegistry is ErrCodeInvalidRequest, unless the read failed with
+// a code of its own. The name is returned as declared; ValidateCatalogName
+// checks its grammar.
+func ReadCatalogName(ctx context.Context, provider DataProvider) (string, error) {
+	if provider == nil {
+		return "", aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "a catalog provider is required to read its name")
+	}
+	reg, err := readCatalogRegistry(ctx, provider, provider.Source(registryFileName))
+	if err != nil {
+		return "", err
+	}
+	return reg.Metadata.Name, nil
 }
 
 func readCatalogRegistry(ctx context.Context, dp DataProvider, label string) (*ComponentRegistry, error) {

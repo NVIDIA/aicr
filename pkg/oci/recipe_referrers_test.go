@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	stderrors "errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -32,6 +33,7 @@ import (
 	ociv1 "github.com/opencontainers/image-spec/specs-go/v1"
 	storeoci "oras.land/oras-go/v2/content/oci"
 
+	"aicr.run/pkg/defaults"
 	apperrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 )
@@ -75,9 +77,10 @@ func stageAnnotatedCatalog(t *testing.T, annotations map[string]string) (*Staged
 }
 
 // addReferrer serves a referrer manifest with one layer holding content, as
-// PushReferrer writes it.
+// PushReferrer writes it, on a page of its own. It returns the bytes of the
+// manifest and layer together.
 func addReferrer(t *testing.T, repo *testRecipeRepository, subject ociv1.Descriptor, content []byte,
-	edit func(*ociv1.Manifest)) {
+	edit func(*ociv1.Manifest)) int64 {
 
 	t.Helper()
 	layer := ociv1.Descriptor{MediaType: testBundleType, Digest: digest.FromBytes(content), Size: int64(len(content))}
@@ -101,6 +104,7 @@ func addReferrer(t *testing.T, repo *testRecipeRepository, subject ociv1.Descrip
 	repo.blobs[desc.Digest] = data
 	repo.blobs[layer.Digest] = content
 	repo.referrerPages = append(repo.referrerPages, []ociv1.Descriptor{desc})
+	return desc.Size + layer.Size
 }
 
 func TestStagedRecipeArtifactAnnotations(t *testing.T) {
@@ -200,4 +204,69 @@ func TestStagedRecipeArtifactReferrerLayersReadFailureIsUnavailable(t *testing.T
 	}
 	_, err := staged.ReferrerLayers(context.Background(), testBundleType, 1<<20)
 	errorstest.WantReportedCode(t, err, apperrors.ErrCodeUnavailable)
+}
+
+// The referrers an artifact lists are capped in number, before any content is
+// read, and in the bytes of their manifests and layers together, before the
+// content that would pass the cap is read. A listing at both caps is read in
+// full.
+func TestStagedRecipeArtifactReferrerLayersCaps(t *testing.T) {
+	want := recipeReferrerLimits{maxCount: defaults.MaxOCIRecipeReferrers, maxBytes: defaults.MaxOCIRecipeReferrerBytes}
+	if got := defaultRecipePullDependencies().referrerLimits; got != want {
+		t.Fatalf("default referrer limits = %+v, want %+v", got, want)
+	}
+
+	tests := []struct {
+		name     string
+		maxCount int
+		// slack is the byte cap less the referrers' manifests and layers.
+		slack    int64
+		wantCode apperrors.ErrorCode
+		wantMsg  string
+	}{
+		{name: "at both caps", maxCount: 3},
+		{name: "over the count cap", maxCount: 2, wantCode: apperrors.ErrCodeInvalidRequest,
+			wantMsg: "has more than 2 referrers of type " + testBundleType},
+		{name: "over the byte cap", maxCount: 3, slack: -1, wantCode: apperrors.ErrCodeInvalidRequest,
+			wantMsg: "-byte total cap"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			staged, repo := stageAnnotatedCatalog(t, nil)
+			if staged.referrerLimits != want {
+				t.Fatalf("staged referrer limits = %+v, want %+v", staged.referrerLimits, want)
+			}
+			var total int64
+			for i := range 3 {
+				total += addReferrer(t, repo, staged.Descriptor(), []byte(fmt.Sprintf(`{"bundle": %d}`, i)), nil)
+			}
+			staged.referrerLimits = recipeReferrerLimits{maxCount: tt.maxCount, maxBytes: total + tt.slack}
+
+			got, err := staged.ReferrerLayers(context.Background(), testBundleType, 1<<20)
+			var read int64
+			for d, data := range repo.blobs {
+				if repo.fetchCalls[d] > 0 {
+					read += int64(len(data))
+				}
+			}
+			if tt.wantCode == "" {
+				if err != nil || len(got) != 3 || read != total {
+					t.Fatalf("ReferrerLayers = %d layers, %d bytes read, err %v; want all 3 and %d bytes",
+						len(got), read, err, total)
+				}
+				return
+			}
+			errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
+			if got != nil {
+				t.Errorf("ReferrerLayers returned %d layers with its error", len(got))
+			}
+			if tt.slack == 0 && read != 0 {
+				t.Errorf("read %d referrer bytes, want none past a refused listing", read)
+			}
+			if read >= total || read > total+tt.slack {
+				t.Errorf("read %d of %d referrer bytes, want the content past the %d-byte cap unread",
+					read, total, total+tt.slack)
+			}
+		})
+	}
 }

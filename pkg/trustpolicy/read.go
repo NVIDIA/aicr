@@ -291,11 +291,12 @@ func foldKey(s string) string {
 // readKeys parses the public key of every key signer.
 func (p *Policy) readKeys(ctx context.Context, name, baseDir string) error {
 	for i, rule := range p.Spec.Catalogs {
-		for j, signer := range rule.Evidence.Signers {
+		block, signers := rule.signers()
+		for j, signer := range signers {
 			if signer.Key == nil {
 				continue
 			}
-			field := fmt.Sprintf("spec.catalogs[%d].evidence.signers[%d].key.publicKey", i, j)
+			field := fmt.Sprintf("spec.catalogs[%d].%s.signers[%d].key.publicKey", i, block, j)
 			if ctx.Err() != nil {
 				return errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "read "+field)
 			}

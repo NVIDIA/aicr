@@ -14,9 +14,13 @@ offline deployment shapes. For the exhaustive per-flag reference, see the
 | Deployment bundle | `aicr bundle` | [`aicr verify`](cli-reference.md#aicr-verify) |
 | Recipe-evidence bundle | `aicr validate --emit-attestation` | [`aicr evidence verify`](cli-reference.md#aicr-evidence-verify) |
 | Embedded recipe catalog | shipped in the `aicr` binary | [`aicr recipe verify-catalog`](cli-reference.md#aicr-recipe-verify-catalog) |
+| OCI recipe catalog | a publisher, with `tools/catalog-release publish` | `aicr recipe verify-catalog --ref`, or the Go SDK's `OCISource` |
+| Local catalog directory | you | `aicr recipe verify-catalog --dir` |
 
-This guide focuses on the first two. Catalog verification is a single
+This guide focuses on the first two. Verifying the embedded catalog is a single
 self-contained command; see its [CLI reference entry](cli-reference.md#aicr-recipe-verify-catalog).
+OCI and directory catalogs are verified against a trust policy; see
+[Catalog rules](#catalog-rules).
 
 Bundles are unsigned by default; attestation is opt-in via `aicr bundle
 --attest`. An unsigned bundle can still have its closed-world inventory
@@ -421,6 +425,9 @@ reviewed and committed instead of repeated as flags:
 aicr evidence verify ./out/pointer.yaml --policy evidence-policy.yaml
 ```
 
+The same file can also name who may publish a third-party recipe catalog; see
+[Catalog rules](#catalog-rules). This section describes the evidence rule.
+
 The document has `kind: EvidenceTrustPolicy` and `apiVersion: aicr.run/v1beta1`,
 in YAML or JSON:
 
@@ -463,14 +470,14 @@ as in YAML. A load error is `INVALID_REQUEST` and names the field, such as
 | Field | Rule |
 |-------|------|
 | `metadata.name` | Required. |
-| `spec.catalogs` | At least one rule, with no duplicate `match`. |
-| `match` | Only `{name: nvidia, source: embedded}`. The `digest` and `signer` match fields are refused until catalog rules arrive with [#4607](https://github.com/NVIDIA/aicr/issues/4607). |
-| `evidence.signers` | At least one signer. Each sets exactly one of `keyless`, `key`, `kms` or `firstParty`, and a `class` of `first-party`, `partner` or `community`. |
+| `spec.catalogs` | At least one rule, with at most one `embedded` rule. |
+| `match` | `source` is `embedded`, `oci` or `dir`. An `embedded` rule takes only `name: nvidia` and carries `evidence`; `repository`, `digest` and a `catalog` block are refused on it. `oci` and `dir` rules are [catalog rules](#catalog-rules), and `evidence` is refused on them. |
+| `evidence.signers` | At least one signer. Each sets exactly one of `keyless`, `key`, `kms` or `firstParty`, and a `class` of `first-party`, `partner` or `community`. A catalog rule's `catalog.signers` follows the same rules. |
 | `keyless` | `issuer` is matched exactly. `identity` is a regular expression anchored as a whole (`^…$`): write alternatives as `^(?:a\|b)$`, not `^a$\|^b$`. Checks the issuer and identity only; the first-party signer additionally requires the source repository `https://github.com/NVIDIA/aicr`, so use `firstParty` for AICR's own workflows. |
 | `key.publicKey` | Path to a PEM public key, relative to the policy file's directory unless absolute. Read when the policy loads, which refuses a key that cannot verify signatures, such as X25519. |
 | `kms` | An `awskms://`, `gcpkms://`, `azurekms://` or `hashivault://` URI. Not resolved when the policy loads. |
 | `firstParty` | Requires `class: first-party`. `workflows` are NVIDIA/aicr workflow names matching `^[a-z0-9]+(-[a-z0-9]+)*$` (`uat-aws` means `.github/workflows/uat-aws.yaml`), with the GitHub Actions issuer. As defense in depth for reusable workflows, the signing certificate's source repository (Fulcio extension `1.3.6.1.4.1.57264.1.12`) must also be exactly `https://github.com/NVIDIA/aicr`. `branches` are literal names or a prefix ending in `*` (`release/*`); `*` alone admits any branch. No `refs/` prefix and no other wildcards. |
-| `transparencyLog` | `required` (default) or `ignore`, per catalog rule. `ignore` is refused when the rule has a `keyless` or `firstParty` signer. |
+| `transparencyLog` | `required` (default) or `ignore`, set in a rule's `evidence` or `catalog` block. `ignore` is refused when that block has a `keyless` or `firstParty` signer. |
 | `registries.evidence`, `registries.validatorImages` | Optional prefixes; an empty or absent list allows any. Each must end in `/`, have no scheme (`oci://` is refused) and not repeat. |
 | `legacyEvidence` | `accept` (default) or `reject`. |
 
@@ -482,7 +489,9 @@ and their order do not change.
 - At the signature step, verify selects the catalog rule, checks the pulled
   reference against `registries.evidence` (a directory input is refused when
   that list is non-empty), verifies the signature, and matches the signer to the
-  signer rules in document order. The first match wins.
+  signer rules in document order. The first match wins. The rule selected is
+  always the `embedded` `nvidia` rule; `oci` and `dir` catalog rules play no
+  part, so a policy without an `embedded` rule refuses all evidence.
 - An unsigned bundle, which would otherwise be
   [pending](cli-reference.md#aicr-evidence-verify), is refused.
 - `key` and `kms` signers are tried only for a key-signed bundle, so a KMS key
@@ -518,6 +527,226 @@ a `trust` block, and the Markdown summary a "Trust" section:
 | `signer` | The rule that accepted the signer, such as `signers[0] first-party: uat-aws on any branch`, `flags: key sha256:…` or `any keyless identity`. |
 | `class` | The trust class that rule grants. |
 | `warnings` | For example, `signature verified but no signer pinned — any Fulcio identity will pass`, recorded when neither flags nor a policy restrict a keyless signer. |
+
+#### Catalog rules
+
+Catalog rules say who may publish a recipe catalog that AICR reads from
+somewhere other than its own binary. They apply in two places:
+
+- `aicr recipe verify-catalog --ref` or `--dir`, with `--policy`, which verifies
+  a catalog without loading it; see the
+  [CLI reference](cli-reference.md#aicr-recipe-verify-catalog).
+- The Go SDK's `aicr.WithTrustPolicy`, which applies them when a `Client` loads
+  an `OCISource` catalog; see
+  [Who published an OCI catalog](../integrator/go-library.md#who-published-an-oci-catalog).
+
+Nothing else reads them. `aicr evidence verify` uses only the `embedded` rule,
+and `--data`, `--with` and the SDK's directory sources load a directory without
+checking any rule.
+
+A rule's `match.source` says how the catalog is identified: an `oci` catalog by
+the repository it is pulled from, a `dir` catalog by its content digest. A
+policy can hold catalog rules alone, or beside the `embedded` evidence rule:
+
+```yaml
+kind: EvidenceTrustPolicy
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: catalogs
+spec:
+  catalogs:
+    # An OCI catalog, selected by the repository it is pulled from.
+    - match:
+        name: partner-x
+        source: oci
+        repository: ghcr.io/example/catalogs/
+      catalog:
+        signers:
+          # The publisher's keyless release workflow.
+          - class: partner
+            keyless:
+              issuer: https://token.actions.githubusercontent.com
+              identity: '^https://github\.com/example/catalog/\.github/workflows/release\.yaml@refs/tags/v.+$'
+          # The publisher's KMS key, as its exported PEM public key.
+          - class: partner
+            key: {publicKey: keys/partner-catalog.pub}
+        transparencyLog: required
+    # A local catalog directory, pinned by its content digest.
+    - match:
+        name: team-overlay
+        source: dir
+        digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+```
+
+| Field | Rule |
+|-------|------|
+| `match.name` | Required. The `metadata.name` the catalog's `registry.yaml` must declare: a lowercase DNS label of at most 63 characters. `nvidia` is refused; it belongs to the built-in rule below. Two rules may share a name when their sources, repositories or digests differ. |
+| `match.repository` | Required for `oci`, refused for `dir`. A `registry/path/` prefix that ends in `/` and has no scheme. It selects the rule for every repository below it: `ghcr.io/example/catalogs/` selects `ghcr.io/example/catalogs/partner-x`, but not `ghcr.io/example/catalogs`. The repository is compared in canonical form, without `oci://`, tag or digest, so a Docker Hub short name such as `example/catalog` is `docker.io/example/catalog`. Two `oci` rules whose prefixes overlap, one starting with the other, are refused. |
+| `match.digest` | Required for `dir`, refused for `oci`. The directory's content digest: `sha256:` and 64 lowercase hex characters. Two `dir` rules with the same digest are refused. |
+| `catalog.signers` | Required for `oci`, refused for `dir`. At least one signer, with the same kinds and checks as `evidence.signers`. |
+| `catalog.transparencyLog` | `required` (default) or `ignore`. `ignore` is refused with a `keyless` or `firstParty` signer. |
+
+**The built-in `nvidia` rule.** To an OCI catalog, AICR always applies one
+catalog rule that no policy holds or changes; a directory catalog is checked
+only against the policy's `dir` rules. The built-in rule admits a catalog that
+AICR's catalog release workflow signed keylessly from a release tag:
+
+- issuer `https://token.actions.githubusercontent.com`;
+- identity `^https://github\.com/NVIDIA/aicr/\.github/workflows/catalog-release\.yaml@refs/tags/v.+$`;
+- source repository `https://github.com/NVIDIA/aicr`;
+- a transparency-log entry, which is required.
+
+It admits only a catalog whose `metadata.name` is `nvidia`, and is reported as
+`built-in nvidia`. A policy cannot extend it: a rule that names `nvidia` with
+`source: oci` or `source: dir`, or an `embedded` rule with a `catalog` block, is
+refused when the policy loads. A catalog that declares `metadata.name: nvidia`
+is admitted under this rule only.
+
+**How an OCI catalog is checked.** The reference must pin a manifest digest.
+
+1. Before extracting anything, AICR reads the Sigstore bundles attached to the
+   artifact as OCI referrers. A bundle counts as a catalog signature only when
+   it is a DSSE in-toto statement of SLSA provenance
+   (`https://slsa.dev/provenance/v1`) whose `buildType` is
+   `https://aicr.run/recipe-catalog/v1` and whose subject digest is the
+   artifact's manifest digest. `tools/catalog-release publish` writes that
+   statement. Any other bundle, such as an SBOM attestation from the same
+   signer, is ignored.
+2. Each catalog signature is verified against the built-in rule, then against
+   the policy's `oci` rule for the artifact's repository. The first signer that
+   verifies admits the catalog.
+3. After extraction, the catalog's `registry.yaml` must declare the
+   `metadata.name` the admitting rule allows: `nvidia` under the built-in rule,
+   or the rule's `match.name` under a policy rule. A catalog that holds
+   `artifacts/inventory.yaml` is refused with `INVALID_REQUEST`, with or
+   without a policy: an OCI catalog cannot supply an artifact inventory.
+
+With a policy, and always with `verify-catalog --ref`, nothing is extracted
+until a signature verifies. A catalog no rule admits, or that declares another
+name or none, is refused with `UNAUTHORIZED`. A catalog whose signatures could
+not be checked is refused with that failure's own code: referrers the registry
+cannot list, a Sigstore trust root that does not load, or a bundle that does
+not parse. Referrer reads are capped, and an artifact with more than 32
+Sigstore bundle referrers, or more than 16 MiB of referrer manifests and layers
+in total, cannot be checked. Without a policy, the SDK's `OCISource` runs the
+same check but still loads such a catalog, with a warning, until v2.0.0; see
+[`OCISource` loading a catalog no trust rule admits](deprecations.md#ocisource-loading-a-catalog-no-trust-rule-admits).
+
+**What admission means.** Admission says who published the catalog, nothing
+more. It does not change how the catalog is used: `OCISource` layers an
+admitted catalog over the embedded one, last file wins, as it always has, so an
+admitted catalog can still replace files of the embedded `nvidia` catalog. That
+no other catalog can claim `nvidia` refers to its declared name and its signer,
+not to the files it carries. Review what a publisher ships before you admit
+them.
+
+**Directory catalogs.** A `dir` rule pins a directory by its content digest, the
+`metadata.catalog.digest` that a recipe resolved with
+`--data <dir> --external-only` records with mode `standalone`. The digest
+covers the path, size and content of every regular file, VCS metadata
+included, with one exception: `artifacts/bindings.yaml` counts only when
+another catalog file uses it as data. Empty directories and file modes do not
+count. See
+[Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes)
+for the full rules. Only `aicr recipe verify-catalog --dir` and the SDK's
+`VerifyCatalogArtifact` check a `dir` rule. Both refuse a directory that holds
+`artifacts/inventory.yaml`, and a directory on a case-insensitive filesystem,
+such as the macOS default, where the digest cannot be computed.
+
+```shell
+# Verify an OCI catalog pinned by its manifest digest, and keep the record.
+DIGEST="sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"  # replace with the catalog's manifest digest
+aicr recipe verify-catalog --ref "ghcr.io/example/catalogs/partner-x@${DIGEST}" \
+  --policy catalog-policy.yaml --report catalog-report.json
+
+# Verify a local catalog directory against the dir rule that pins it.
+aicr recipe verify-catalog --dir ./team-overlay --policy catalog-policy.yaml
+```
+
+Without `--policy`, `--ref` applies only the built-in rule, so it admits only
+AICR's own catalog. A refusal exits non-zero and writes no report. On success,
+the command prints the rule that admitted the catalog and what it checked:
+
+```text
+catalog verified
+  rule:            partner-x (oci ghcr.io/example/catalogs/)
+  signer:          https://github.com/example/catalog/.github/workflows/release.yaml@refs/tags/v1.0.0
+  class:           partner
+  manifest digest: sha256:<hex>
+  content digest:  sha256:<hex>
+```
+
+#### Publishing a signed catalog
+
+A publisher packages, pushes and signs a catalog with
+`tools/catalog-release publish`, the tool AICR's own catalog releases use. Run
+it from a clone of `NVIDIA/aicr`, pinned to a commit you have reviewed.
+`go run aicr.run/tools/catalog-release@<version>` works only with an AICR
+release that contains the tool; v1.5.0 and earlier do not.
+
+`publish` packages the catalog tree that `-dir` names, with `registry.yaml` at
+its root, as the OCI artifact `OCISource` reads. The catalog version and the
+AICR versions it supports go in as manifest annotations: `catalog-release fetch`
+checks that range, and `verify-catalog` and `OCISource` do not. It pushes the
+artifact to `-repository` under `-tag`, using the registry credentials in the
+standard Docker configuration. With `-sign`, it signs the manifest digest and
+attaches the Sigstore bundle to the artifact as an OCI referrer. It writes what
+it published to `-out`, `publish.json` by default. Hand consumers the
+digest-pinned `reference` recorded there, not the tag.
+
+Set `metadata.name` in the catalog's `registry.yaml` first. Consumers' rules
+admit the catalog only under that name, and `nvidia` is reserved.
+
+Without `-signing-key`, `-sign` signs keylessly with the GitHub Actions OIDC
+token, so run it in a GitHub Actions job that has the `id-token: write`
+permission. The signature carries that workflow's identity, such as
+`https://github.com/example/catalog/.github/workflows/release.yaml@refs/tags/v1.0.0`:
+
+```shell
+CATALOG_DIR="${PWD}/catalog"                               # the catalog tree, registry.yaml at its root
+AICR_COMMIT="0123456789abcdef0123456789abcdef01234567"     # replace with the reviewed NVIDIA/aicr commit
+git clone https://github.com/NVIDIA/aicr.git aicr-src
+git -C aicr-src checkout "${AICR_COMMIT}"
+cd aicr-src
+go run ./tools/catalog-release publish \
+  -dir "${CATALOG_DIR}" \
+  -repository ghcr.io/example/catalogs/partner-x \
+  -tag v1.0.0 \
+  -version v1.0.0 \
+  -aicr-versions '>=1.6.0 <1.7.0' \
+  -sign \
+  -out publish.json
+```
+
+To sign with a KMS key instead, add `-signing-key` with an `awskms://`,
+`gcpkms://`, `azurekms://` or `hashivault://` URI. It requires `-sign`, and a
+local key file is refused. The KMS provider's credentials come from the
+environment, and the signature is recorded in the transparency log, as with
+`aicr bundle --signing-key`:
+
+```shell
+go run ./tools/catalog-release publish \
+  -dir "${CATALOG_DIR}" \
+  -repository ghcr.io/example/catalogs/partner-x \
+  -tag v1.0.0 \
+  -version v1.0.0 \
+  -aicr-versions '>=1.6.0 <1.7.0' \
+  -sign \
+  -signing-key awskms:///alias/partner-catalog \
+  -out publish.json
+
+# Export the public key for consumers who verify without KMS access.
+cosign public-key --key awskms:///alias/partner-catalog > partner-catalog.pub
+```
+
+Consumers admit a keyless-signed catalog with a `keyless` signer that pins the
+workflow identity, and a KMS-signed one with a `kms` signer naming the key or a
+`key` signer holding the exported public key, as in the
+[example above](#catalog-rules). `catalog-release fetch` verifies only AICR's
+own catalogs: its one rule is the built-in keyless rule, pinned to
+`NVIDIA/aicr`, so it refuses a catalog signed with `-signing-key` or by any
+other publisher. Consumers verify a third-party catalog through a trust policy,
+with `aicr recipe verify-catalog --ref --policy` or `aicr.WithTrustPolicy`.
 
 ## Per-Source Pointer Layout and the Signer Allowlist
 
