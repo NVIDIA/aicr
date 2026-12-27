@@ -106,16 +106,7 @@ func Render(content []byte, input RenderInput) ([]byte, error) {
 			fmt.Sprintf("manifest content exceeds limit of %d bytes", defaults.MaxSpecFileBytes))
 	}
 
-	funcs := helmFuncMap()
-	if input.SprigDefault {
-		funcs["default"] = sprigDefault
-	}
-	if input.SprigNindent {
-		funcs["nindent"] = sprigNindent
-	}
-	if input.HelmToYaml {
-		funcs["toYaml"] = helmToYaml
-	}
+	funcs := helmFuncMap(input)
 	tmpl, err := template.New("manifest").Option(templateOption(input)).Funcs(funcs).Parse(string(content))
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse manifest template", err)
@@ -160,16 +151,7 @@ func RenderChart(files map[string][]byte, input RenderInput) (map[string][]byte,
 		return strings.Compare(b, a)
 	})
 
-	funcs := helmFuncMap()
-	if input.SprigDefault {
-		funcs["default"] = sprigDefault
-	}
-	if input.SprigNindent {
-		funcs["nindent"] = sprigNindent
-	}
-	if input.HelmToYaml {
-		funcs["toYaml"] = helmToYaml
-	}
+	funcs := helmFuncMap(input)
 	root := template.New("").Option(templateOption(input))
 	included := make(map[string]int)
 	funcs["include"] = func(name string, data any) (string, error) {
@@ -306,9 +288,11 @@ func sprigEmpty(v any) bool {
 	return false
 }
 
-// helmFuncMap returns Helm-compatible template functions for manifest rendering.
-func helmFuncMap() template.FuncMap {
-	return template.FuncMap{
+// helmFuncMap returns Helm-compatible template functions for manifest
+// rendering, with the functions input's SprigDefault, SprigNindent and
+// HelmToYaml select.
+func helmFuncMap(input RenderInput) template.FuncMap {
+	funcs := template.FuncMap{
 		"toYaml": func(v any) string {
 			out, err := serializer.MarshalYAMLDeterministic(v)
 			if err != nil {
@@ -373,4 +357,14 @@ func helmFuncMap() template.FuncMap {
 			return strings.Join(out, " ")
 		},
 	}
+	if input.SprigDefault {
+		funcs["default"] = sprigDefault
+	}
+	if input.SprigNindent {
+		funcs["nindent"] = sprigNindent
+	}
+	if input.HelmToYaml {
+		funcs["toYaml"] = helmToYaml
+	}
+	return funcs
 }

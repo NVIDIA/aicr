@@ -840,10 +840,7 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			file := tt.file
-			if file == "" {
-				file = manifestsFixture
-			}
+			file := cmp.Or(tt.file, manifestsFixture)
 			dp := &inMemoryDataProvider{files: map[string][]byte{
 				declaredPath:    []byte(file),
 				manifestPath:    []byte(tt.manifest),

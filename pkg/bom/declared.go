@@ -506,10 +506,6 @@ func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, err
 		p := repositoryPath(m.OperatorImage)
 		paths[p] = append(paths[p], m.OperatorImage)
 	}
-	running := map[string]bool{}
-	for _, image := range images {
-		running[imageRepository(image)] = true
-	}
 	for _, image := range images {
 		if !declared[image] && repositories[imageRepository(image)] {
 			return nil, d.invalid(fmt.Sprintf("no entry for operator image %s, which its manifests deploy. %s",
@@ -518,7 +514,7 @@ func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, err
 		if repositories[imageRepository(image)] {
 			continue
 		}
-		if op, moved := movedOperator(image, paths[repositoryPath(image)], images, running); moved {
+		if op, moved := movedOperator(image, paths[repositoryPath(image)], images); moved {
 			return nil, d.invalid(fmt.Sprintf("its manifests deploy %s, the repository of operator image %s at "+
 				"another registry, so no manifests entry names the images it launches", image, op))
 		}
@@ -653,13 +649,16 @@ func pathReference(ref string) string {
 // the repository path of image at another registry, that image replaces. That
 // is one with the tag and digest of image that images does not hold, or, when
 // no container runs from the repository of any of ops, the first of them.
-func movedOperator(image string, ops, images []string, running map[string]bool) (string, bool) {
+func movedOperator(image string, ops, images []string) (string, bool) {
 	for _, op := range ops {
 		if pathReference(op) == pathReference(image) && !slices.Contains(images, op) {
 			return op, true
 		}
 	}
-	if len(ops) > 0 && !slices.ContainsFunc(ops, func(op string) bool { return running[imageRepository(op)] }) {
+	runs := func(op string) bool {
+		return slices.ContainsFunc(images, func(i string) bool { return imageRepository(i) == imageRepository(op) })
+	}
+	if len(ops) > 0 && !slices.ContainsFunc(ops, runs) {
 		return ops[0], true
 	}
 	return "", false

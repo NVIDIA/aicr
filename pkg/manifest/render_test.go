@@ -306,7 +306,7 @@ func TestRenderHelmToYaml(t *testing.T) {
 }
 
 func TestHelmFuncMapFunctions(t *testing.T) {
-	funcs := helmFuncMap()
+	funcs := helmFuncMap(RenderInput{})
 
 	t.Run("toYaml", func(t *testing.T) {
 		fn := funcs["toYaml"].(func(any) string)
