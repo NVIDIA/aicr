@@ -50,6 +50,7 @@ type publishOptions struct {
 	aicrVersions string
 	sign         bool
 	signingKey   string
+	noTLog       bool
 	out          string
 }
 
@@ -105,6 +106,10 @@ func publish(ctx context.Context, o publishOptions, deps publishDeps) error {
 			return errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "invalid -signing-key")
 		}
 	}
+	if o.noTLog && o.signingKey == "" {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"-tlog=false requires -signing-key: a keyless signature cannot be verified without a transparency-log entry")
+	}
 
 	work, err := os.MkdirTemp("", "catalog-release-")
 	if err != nil {
@@ -158,8 +163,9 @@ func publish(ctx context.Context, o publishOptions, deps publishDeps) error {
 			AmbientURL:   os.Getenv("ACTIONS_ID_TOKEN_REQUEST_URL"),
 			AmbientToken: os.Getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN"),
 			// A KMS signature records to the same transparency log the aicr
-			// CLI's --signing-key does.
+			// CLI's --signing-key does, unless -tlog=false skips the upload.
 			UseTUFSigningConfig: o.signingKey != "",
+			DisableTLogUpload:   o.noTLog,
 		})
 		if resolveErr != nil {
 			return errors.PropagateOrWrap(resolveErr, errors.ErrCodeUnauthorized, "resolve the attester")

@@ -1074,6 +1074,16 @@ throughout. So does an SDK `Client` built with `FilesystemSource` or
   of the limits. With an inventory, it captures the directory and applies
   them, as the commands above do.
 
+## Requiring evidence for an external catalog
+
+`--data` loads a directory without checking who published it or whether its
+recipes were validated. To return a recipe from an external catalog only when
+signed validation evidence exists for that exact recipe, add
+`--require-catalog-evidence` to `aicr recipe`, with an evidence index and a
+trust policy whose `dir` rule pins the directory. See
+[Evidence for a third-party catalog](../user/artifact-verification.md#evidence-for-a-third-party-catalog).
+The gate takes one catalog, so it refuses a `--with` composition.
+
 ## Pinning your extension catalog
 
 Treat your `--data` directory like any other artifact: tag it (git tag, OCI

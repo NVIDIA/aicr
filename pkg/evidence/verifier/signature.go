@@ -89,6 +89,9 @@ func resolveSignerPolicy(ctx context.Context, opts VerifyOptions) (*signerPolicy
 	if err := checkPolicyExclusions(opts); err != nil {
 		return nil, err
 	}
+	if err := checkCatalogRule(opts); err != nil {
+		return nil, err
+	}
 	if opts.IgnoreTLog && opts.Key == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"ignoring the transparency log requires a key: "+
@@ -155,6 +158,24 @@ func checkPolicyExclusions(opts VerifyOptions) error {
 	return errors.New(errors.ErrCodeInvalidRequest, "Policy cannot be combined with "+field+": "+reason)
 }
 
+// checkCatalogRule refuses a CatalogRule that does not point into
+// Policy.Spec.Catalogs, since only a rule read with its policy was validated.
+func checkCatalogRule(opts VerifyOptions) error {
+	switch {
+	case opts.CatalogRule == nil:
+		return nil
+	case opts.Policy == nil:
+		return errors.New(errors.ErrCodeInvalidRequest, "CatalogRule requires Policy")
+	}
+	for i := range opts.Policy.Spec.Catalogs {
+		if &opts.Policy.Spec.Catalogs[i] == opts.CatalogRule {
+			return nil
+		}
+	}
+	return errors.New(errors.ErrCodeInvalidRequest,
+		"CatalogRule must be a rule of Policy "+opts.Policy.Metadata.Name+", such as CatalogRuleForDigest returns")
+}
+
 // identity returns the verification identity for this run: the resolved key,
 // or the keyless certificate pins over the trust root.
 func (p *signerPolicy) identity(opts VerifyOptions) (bundleattest.VerificationIdentity, error) {
@@ -176,9 +197,10 @@ func (p *signerPolicy) identity(opts VerifyOptions) (bundleattest.VerificationId
 // to the actual pulled artifact digest — a mismatch means someone
 // substituted the bundle and re-pointed at a different signature.
 //
-// Under opts.Policy the signer must match a signer rule of the catalog rule
-// the policy selects; a signer or bundle the policy refuses fails with an
-// error Verify classifies as CausePolicy.
+// Under opts.Policy the signer must match an evidence signer of
+// opts.CatalogRule, or else of the catalog rule the policy selects; a signer or
+// bundle the policy refuses fails with an error Verify classifies as
+// CausePolicy.
 func VerifySignature(ctx context.Context, mat *MaterializedBundle, opts VerifyOptions) (*SignatureResult, error) {
 	if mat == nil || mat.BundleDir == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "materialized bundle is required")
@@ -272,7 +294,7 @@ func verifySignature(
 	}
 
 	if opts.Policy != nil {
-		accepted, trace, err := verifyUnderPolicy(ctx, mat, opts.Policy, sp.src, sigBundle, digestBytes)
+		accepted, trace, err := verifyUnderPolicy(ctx, mat, opts, sp.src, sigBundle, digestBytes)
 		if err != nil {
 			return nil, trace, err
 		}
