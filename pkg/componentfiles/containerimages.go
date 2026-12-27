@@ -17,6 +17,7 @@ package componentfiles
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"maps"
 	"path"
 	"regexp"
@@ -48,6 +49,8 @@ import (
 // component key under .Values set to an empty map when input has no values.
 //
 // It returns an ErrCodeInvalidRequest error when:
+//   - a key of files is not a clean relative path, or primary or pre names a
+//     path that is not a key of files;
 //   - a file calls a named template or printf, or reads data Flux renders differently;
 //   - a file does not render or decode, or its render still holds a template
 //     directive, which the local-format deployers render again at install;
@@ -68,7 +71,17 @@ func ContainerImages(name string, input manifest.RenderInput, files map[string][
 			"aicr bundle --flux-namespace sets, and a template could pick another operator image there. Set "+
 			"the registry entry's defaultNamespace or the leaf recipe's namespace", name))
 	}
+	for _, p := range sets.List(primary.Union(pre)) {
+		if _, ok := files[p]; !ok {
+			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("component %q: a deployment of "+
+				"its manifests names %s, which is not among its manifest files", name, p))
+		}
+	}
 	for _, p := range slices.Sorted(maps.Keys(files)) {
+		if !fs.ValidPath(p) {
+			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("component %q: manifest path %s "+
+				"is not a clean relative path", name, p))
+		}
 		if read := templateRead(files[p]); read != "" {
 			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("component %q: %s uses %s in a "+
 				"template action. A component with manifests entries may not call or define a named template, "+

@@ -15,6 +15,7 @@
 package componentfiles
 
 import (
+	"cmp"
 	"fmt"
 	"io/fs"
 	"math"
@@ -45,7 +46,8 @@ func TestContainerImages(t *testing.T) {
 	tests := []struct {
 		name    string
 		file    string         // content of file
-		role    string         // "primary" file alone, "partial" file alone as _m.yaml, "pre" file beside operator, "" file alone with no Flux check
+		role    string         // "primary" file alone, "partial" file alone as _m.yaml, "unknown" file beside a primary path files lacks, "pre" file beside operator, "" file alone with no Flux check
+		at      string         // path of file, its own when empty
 		values  map[string]any // the input's values, an empty map when nil
 		want    []string
 		wantMsg string // substring of the ErrCodeInvalidRequest error, none when empty
@@ -108,6 +110,14 @@ func TestContainerImages(t *testing.T) {
 			file: "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: op\n  annotations: {\"helm.sh\\u002fhook\": pre-delete}\n" +
 				"spec:\n  template:\n    spec:\n      containers: [{name: op, image: example.com/op/operator:1.0.0}]\n"},
 		{name: "manifest that does not decode", file: "a: [b\n", wantMsg: "extract container images from " + file},
+		{name: "manifest path that is not clean", role: "primary", at: "components/op/manifests/./m.yaml",
+			file: deployment("example.com/op/operator:v1"), wantMsg: "manifests/./m.yaml is not a clean relative path"},
+		{name: "manifest path that is not clean with no Flux check", at: "components/op/manifests/./m.yaml",
+			file: deployment("example.com/op/operator:v1"), wantMsg: "manifests/./m.yaml is not a clean relative path"},
+		{name: "rooted manifest path", role: "primary", at: "/components/op/manifests/m.yaml",
+			file: deployment("example.com/op/operator:v1"), wantMsg: "/m.yaml is not a clean relative path"},
+		{name: "deployment that names a manifest files lacks", role: "unknown", file: deployment("example.com/op/operator:v1"),
+			wantMsg: "names " + operator + ", which is not among its manifest files"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -117,7 +127,7 @@ func TestContainerImages(t *testing.T) {
 			}
 			input := manifest.RenderInput{ComponentName: "op", Namespace: "op-system", ChartName: "op",
 				ChartVersion: "0.1.0", Values: values}
-			p := file
+			p := cmp.Or(tt.at, file)
 			if tt.role == "partial" {
 				p = "components/op/manifests/_m.yaml"
 			}
@@ -126,6 +136,8 @@ func TestContainerImages(t *testing.T) {
 			switch tt.role {
 			case "primary", "partial":
 				primary = sets.New(p)
+			case "unknown":
+				primary = sets.New(p, operator)
 			case "pre":
 				files[operator] = []byte(deployment("example.com/op/operator:v1"))
 				primary, pre = sets.New(operator), sets.New(p)
