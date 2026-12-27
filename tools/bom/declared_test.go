@@ -176,7 +176,7 @@ func TestReadDeclaredImages(t *testing.T) {
 			comp:      component{Name: "op"},
 			manifests: []string{"example.com/op/operator:1.0.0"},
 			wantCode:  errors.ErrCodeInvalidRequest,
-			wantMsg:   `component "op": no entry for an operator image among the images its manifests deploy`,
+			wantMsg:   `component "op": charts entries do not apply to a component that deploys manifests and no chart`,
 		},
 		{
 			name:      "helm component with only manifest entries",
@@ -634,8 +634,7 @@ func TestSurveyComponentDeclaredManifestImages(t *testing.T) {
 		{name: "another tag of the declared operator", file: declaredManifestsFixture, operator: "2.0.0",
 			wantMsg: "no entry for operator image example.com/op/operator:2.0.0, which its manifests deploy"},
 		{name: "only chart entries", file: declaredFixture("op"), operator: "1.0.0",
-			wantMsg: `no entry for an operator image among the images its manifests deploy, ` +
-				`["example.com/op/operator:1.0.0"]`},
+			wantMsg: "charts entries do not apply to a component that deploys manifests and no chart"},
 		{name: "operator moved to another repository, its old reference kept in a ConfigMap",
 			file: declaredManifestsFixture,
 			manifest: strings.Replace(fmt.Sprintf(opManifest, "2.0.0"), "example.com/op/operator", "example.com/new/operator", 1) +

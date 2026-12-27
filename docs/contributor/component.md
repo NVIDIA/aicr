@@ -1087,8 +1087,8 @@ container with no image, when the file is invalid, when a `manifests` entry has 
 template, when a Kustomize component has the file, or when a component in
 `launchingComponents` in `pkg/bom/declared.go` has no file. A Helm
 component with only `manifests` entries fails with an error that names its
-chart, and a manifest component with only `charts` entries fails as a
-version with no entry does.
+chart, and a manifest component with only `charts` entries fails with an
+error that says to replace them with `manifests` entries.
 An entry of a component in `launchingComponents` that lists no `launched`
 images makes the file invalid. `make bom-docs` also fails when a template
 does not resolve to its `image`, or reads a value from one of the

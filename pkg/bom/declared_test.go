@@ -695,7 +695,8 @@ manifests:
 		{"colon in place of @ before a declared operator's digest beside a match", d,
 			[]string{"example.com/c/helper:sha256:" + testDigest, op}, nil,
 			"no entry for operator image example.com/c/helper:sha256:"},
-		{"file with only chart entries", chartsOnly, []string{op}, nil, "no entry for an operator image"},
+		{"file with only chart entries", chartsOnly, []string{op}, nil,
+			"charts entries do not apply to a component that deploys manifests and no chart"},
 		{"declared operator at another registry beside a match", d, []string{"registry.internal/c/helper:v1", op}, nil,
 			"its manifests deploy registry.internal/c/helper:v1, the repository of operator image example.com/c/helper:v1 " +
 				"at another registry"},

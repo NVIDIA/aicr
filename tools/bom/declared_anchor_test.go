@@ -784,7 +784,7 @@ manifests:
 			deployed:  map[chartPin][]string{current: {"the registry"}, previous: {"leaf recipe a"}},
 			manifests: []manifestPin{{images: both, by: sets.New("leaf recipe b")}},
 			want: []string{"manifests of leaf recipe b: [INVALID_REQUEST] declared images of component " +
-				`"op": no entry for an operator image among the images its manifests deploy`}},
+				`"op": charts entries do not apply to a component that deploys manifests and no chart`}},
 		{name: "deployed pin with no entry",
 			deployed: map[chartPin][]string{current: {"the registry"}, previous: {"leaf recipe a"}, bumped: {"leaf recipe b"}},
 			want: []string{`chart oci://example.com/charts op@2.0.0, deployed by leaf recipe b: [INVALID_REQUEST] ` +
