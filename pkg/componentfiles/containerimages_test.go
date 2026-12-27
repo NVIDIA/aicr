@@ -117,8 +117,6 @@ func TestContainerImages(t *testing.T) {
 			file: "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: op\n  annotations: {\"helm.sh\\u002fhook\": pre-delete}\n" +
 				"spec:\n  template:\n    spec:\n      containers: [{name: op, image: example.com/op/operator:1.0.0}]\n"},
 		{name: "manifest that does not decode", file: "a: [b\n", wantMsg: "extract container images from " + file},
-		{name: "manifest path that is not clean", role: "primary", at: "components/op/manifests/./m.yaml",
-			file: deployment("example.com/op/operator:v1"), wantMsg: "manifests/./m.yaml is not a clean relative path"},
 		{name: "manifest path that is not clean with no Flux check", at: "components/op/manifests/./m.yaml",
 			file: deployment("example.com/op/operator:v1"), wantMsg: "manifests/./m.yaml is not a clean relative path"},
 		{name: "rooted manifest path", role: "primary", at: "/components/op/manifests/m.yaml",
