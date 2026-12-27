@@ -29,7 +29,11 @@ whole, and one that a later entry of the same name always replaces is
 skipped. The reference must carry a tag or digest, and its registry host must
 contain a `.` or be `localhost`, optionally with a port. A chart passes an
 operator an image it launches at run time as such an argument or environment
-value.
+value. For a component that deploys manifests and no chart, the manifests are
+scanned as written, before values render them. An image a value supplies is
+listed only when it is a container's `image:` and the component's
+`images.yaml` has `manifests` entries, and a mapping-valued `image`
+descriptor that a value makes invalid does not stop the command.
 
 An `args`, `command` or `env` value with neither a tag nor a digest is not
 listed, nor is one such as `registry:5000/team/app:v1` or
