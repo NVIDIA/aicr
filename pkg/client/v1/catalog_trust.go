@@ -143,40 +143,49 @@ func (c *Client) verifyCatalogRef(ctx context.Context, ref string, pin catalogPi
 // verifyCatalogDir admits the catalog directory dir only under the policy's
 // dir rule that pins its content digest and allows its metadata.name.
 func verifyCatalogDir(ctx context.Context, dir string, policy *trustpolicy.Policy) (*CatalogArtifactVerification, error) {
+	v, _, err := admitCatalogDir(ctx, dir, policy)
+	return v, err
+}
+
+// admitCatalogDir is verifyCatalogDir, and also returns the admitting rule, a
+// pointer into policy.Spec.Catalogs.
+func admitCatalogDir(ctx context.Context, dir string,
+	policy *trustpolicy.Policy) (*CatalogArtifactVerification, *trustpolicy.CatalogRule, error) {
+
 	// One capture serves both the digest the rule pins and the name it
 	// allows, so the two describe the same bytes. Read alone, a tree with no
 	// registry.yaml cannot take the embedded catalog's name.
 	snapshot, err := recipecat.CaptureDir(ctx, dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	identity, err := snapshot.CatalogIdentity()
 	if err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "identify the catalog at "+dir)
+		return nil, nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "identify the catalog at "+dir)
 	}
 	content := identity.Digest
 	rule, err := policy.CatalogRuleForDigest(content)
 	if stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")) {
-		return nil, errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
+		return nil, nil, errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
 			"no catalog rule admits catalog directory %s: evidence trust policy %s has no dir rule whose "+
 				"match.digest is its content digest %s. To fix: check that the directory holds the catalog you "+
 				"expect, then pin that digest in the match.digest of a dir catalog rule",
 			dir, cmp.Or(policy.Metadata.Name, "(unnamed)"), content))
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	name, err := recipe.ReadCatalogName(ctx, snapshot)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if name != rule.Match.Name {
 		declared := "no metadata.name"
 		if name != "" {
 			declared = fmt.Sprintf("metadata.name %q", name)
 		}
-		return nil, errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
+		return nil, nil, errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
 			"catalog directory %s declares %s in %s, and catalog rule %s admits only %q",
 			dir, declared, recipe.RegistryFileName, rule, rule.Match.Name))
 	}
@@ -186,5 +195,5 @@ func verifyCatalogDir(ctx context.Context, dir string, policy *trustpolicy.Polic
 		CatalogName:   name,
 		Admitted:      true,
 		Rule:          rule.String(),
-	}, nil
+	}, rule, nil
 }

@@ -1,0 +1,492 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package aicr
+
+import (
+	"cmp"
+	"context"
+	stderrors "errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"slices"
+	"strings"
+
+	"github.com/distribution/reference"
+	"github.com/opencontainers/go-digest"
+
+	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/errors"
+	evattest "aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/evidence/catalogevidence"
+	"aicr.run/pkg/evidence/catalogindex"
+	"aicr.run/pkg/oci"
+	"aicr.run/pkg/recipe"
+	recipecat "aicr.run/pkg/recipe/catalog"
+	"aicr.run/pkg/serializer"
+	"aicr.run/pkg/trustpolicy"
+)
+
+// CatalogEvidenceVerification records the index entry that admitted a recipe
+// from a third-party catalog and what the verifier found in its bundle: the
+// signer rule and trust class that accepted the signature, the verified signer
+// identity, the recomputed verdict, and the phases of the recomputed outcome.
+//
+// Deliberate transparent alias of pkg/evidence/catalogevidence.Verification,
+// the record the gate itself returns, so the SDK and the gate cannot disagree
+// about what admitted a recipe.
+type CatalogEvidenceVerification = catalogevidence.Verification
+
+// CatalogEvidenceEntry is one entry of an EvidenceIndex: the recipe's v4
+// digest and the catalog name it is keyed by, the catalog digest it records,
+// and the evidence bundle it points at, pinned by digest.
+//
+// Deliberate transparent alias of pkg/evidence/catalogindex.Entry, the entry
+// as the index file stores it, so the entry AddCatalogEvidence returns is the
+// one it wrote.
+type CatalogEvidenceEntry = catalogindex.Entry
+
+// CatalogEvidenceOptions configures Client.RequireCatalogEvidence.
+type CatalogEvidenceOptions struct {
+	// Index is the path of the EvidenceIndex file that lists evidence bundles
+	// by recipe digest and catalog name. Required.
+	Index string
+
+	// Policy is the path of the EvidenceTrustPolicy file that admits the
+	// catalog and names who may sign its evidence. Required. For an
+	// OCISource it is the file the Client was built with through
+	// WithTrustPolicy.
+	Policy string
+
+	// TrustRoot is the path of a private Sigstore trusted_root.json, added to
+	// the public-good root. Empty uses the public-good root alone.
+	TrustRoot string
+}
+
+// CatalogEvidenceAddOptions configures Client.AddCatalogEvidence.
+type CatalogEvidenceAddOptions struct {
+	// Index is the path of the EvidenceIndex file to add the entry to. A
+	// missing file is created. Required.
+	Index string
+
+	// Bundle is the evidence bundle, registry/repository[:tag]@sha256:<hex>,
+	// with an optional oci:// scheme. Required.
+	Bundle string
+
+	// Catalog is the name of the catalog the evidence is for. Required.
+	Catalog string
+
+	// Policy is the path of the EvidenceTrustPolicy file whose rule for
+	// Catalog names who may sign its evidence. Required.
+	Policy string
+
+	// Name is the metadata.name of an index this call creates. Empty uses
+	// Catalog. An existing index keeps its name; a Name that differs from it
+	// is refused.
+	Name string
+
+	// TrustRoot is the path of a private Sigstore trusted_root.json, added to
+	// the public-good root. Empty uses the public-good root alone.
+	TrustRoot string
+}
+
+// RequireCatalogEvidence admits result, resolved from this Client's
+// third-party catalog, only when the EvidenceIndex at opts.Index holds an
+// entry for the recipe's v4 digest and the catalog's name whose evidence
+// bundle verifies under the policy at opts.Policy. It returns the entry that
+// passed and what its bundle showed.
+//
+// The policy must first admit the catalog the Client resolves from:
+//
+//   - FilesystemSource or ExternalFilesystemSource: the directory's
+//     standalone content digest, the one a recipe resolved with
+//     ExternalFilesystemSource records, must be the match.digest of a dir
+//     rule, and the directory's metadata.name must be that rule's match.name.
+//     The directory is captured again for this check. Layered and standalone
+//     use of one directory are admitted by the same rule. A directory the
+//     capture refuses, such as one on a case-insensitive filesystem, is an
+//     error, never an admission.
+//   - OCISource: the catalog must have been admitted when the Client was
+//     built, under WithTrustPolicy, by the oci rule that opts.Policy selects
+//     for its repository.
+//
+// The embedded catalog and a ComposedSource are ErrCodeInvalidRequest: the
+// embedded catalog's evidence is required with RequirePublishedEvidence, and
+// a composition records no catalog identity. A catalog the policy does not
+// admit is ErrCodeUnauthorized. The index entries are then checked as
+// catalogevidence.Require describes: no entry for the key, or a refused entry
+// when none passes, is ErrCodeUnauthorized, and when every entry could not be
+// checked the error carries the first entry's code, such as ErrCodeNotFound.
+//
+// A nil result is ErrCodeInternal and a result this Client did not produce is
+// ErrCodeInvalidRequest, as for RequirePublishedEvidence. The call is bounded
+// by defaults.CatalogEvidenceTimeout. ResolveRecipe does not call it.
+func (c *Client) RequireCatalogEvidence(ctx context.Context, result *RecipeResult,
+	opts CatalogEvidenceOptions) (*CatalogEvidenceVerification, error) {
+
+	if result == nil || result.Resolved() == nil {
+		return nil, errors.New(errors.ErrCodeInternal, "resolved recipe is missing")
+	}
+	if c == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
+	}
+	if ctx == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "context is required (got nil)")
+	}
+	if err := opts.check(); err != nil {
+		return nil, err
+	}
+	if err := c.assertOpen(); err != nil {
+		return nil, err
+	}
+	if err := c.checkCatalogEvidenceSource(); err != nil {
+		return nil, err
+	}
+	if err := c.assertOwns(result); err != nil {
+		return nil, err
+	}
+	if c.deps == nil || c.deps.requireCatalogEvidence == nil {
+		return nil, errors.New(errors.ErrCodeInternal, "the catalog evidence check is unavailable")
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, defaults.CatalogEvidenceTimeout)
+	defer cancel()
+
+	policy, err := trustpolicy.Load(ctx, opts.Policy)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := c.admittedCatalog(ctx, policy)
+	if err != nil {
+		return nil, err
+	}
+	index, err := catalogindex.Load(ctx, opts.Index)
+	if err != nil {
+		return nil, err
+	}
+	// The bytes the v4 digest is computed over, as for evidence and for
+	// RecipeDigest.
+	recipeYAML, err := serializer.MarshalYAMLDeterministic(result.Resolved())
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "serialize the resolved recipe")
+	}
+	v, err := c.deps.requireCatalogEvidence(ctx, recipeYAML, catalog,
+		catalogevidence.Options{Index: index, Policy: policy, TrustRoot: opts.TrustRoot})
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "check the evidence for catalog "+catalog.Name)
+	}
+	if v == nil {
+		return nil, errors.New(errors.ErrCodeInternal, "the catalog evidence check returned no verification")
+	}
+	return v, nil
+}
+
+// AddCatalogEvidence verifies the evidence bundle opts.Bundle for catalog
+// opts.Catalog under the evidence block of the policy's rule for that catalog,
+// and adds an entry for it to the EvidenceIndex at opts.Index, creating the
+// file when it is missing. It returns the entry it added.
+//
+// The rule is the first dir rule, in policy order, whose match.name is
+// opts.Catalog, or else the first such oci rule; it must carry an evidence
+// block. The bundle is pulled by its digest and must pass every check
+// RequireCatalogEvidence applies to an entry except the recipe match: there
+// is no resolved recipe, and the entry's key, the v4 digest of the bundled
+// recipe, comes from the bundle, which must therefore be recipe-evidence v4.
+// The phases it must cover are the ones the bundled recipe declares.
+//
+// A refused bundle is ErrCodeUnauthorized, and a bundle that could not be
+// checked carries the code of what stopped it. An entry the index already
+// lists is ErrCodeConflict. The nvidia catalog is ErrCodeInvalidRequest: its
+// evidence is required with RequirePublishedEvidence. The file is written
+// once, atomically, after the entry is added; on any error it is left as it
+// was. Concurrent calls on one file are not serialized: each replaces the
+// whole file, so the last writer wins and an entry another call added in
+// between is lost. The call is bounded by defaults.CatalogEvidenceTimeout.
+func (c *Client) AddCatalogEvidence(ctx context.Context, opts CatalogEvidenceAddOptions) (*CatalogEvidenceEntry, error) {
+	if c == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
+	}
+	if ctx == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "context is required (got nil)")
+	}
+	bundle, err := opts.check()
+	if err != nil {
+		return nil, err
+	}
+	if err = c.assertOpen(); err != nil {
+		return nil, err
+	}
+	if c.deps == nil || c.deps.verifyCatalogEvidence == nil {
+		return nil, errors.New(errors.ErrCodeInternal, "the catalog evidence check is unavailable")
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, defaults.CatalogEvidenceTimeout)
+	defer cancel()
+
+	policy, err := trustpolicy.Load(ctx, opts.Policy)
+	if err != nil {
+		return nil, err
+	}
+	rule, err := evidenceRuleFor(policy, opts.Catalog)
+	if err != nil {
+		return nil, err
+	}
+	index, err := loadIndexForAdd(ctx, opts.Index, opts.Name, opts.Catalog)
+	if err != nil {
+		return nil, err
+	}
+
+	entry := catalogindex.Entry{Catalog: opts.Catalog, Bundle: bundle}
+	res, err := c.deps.verifyCatalogEvidence(ctx, entry, "", catalogevidence.Catalog{Name: opts.Catalog, Rule: rule},
+		catalogevidence.Options{Policy: policy, TrustRoot: opts.TrustRoot})
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "verify evidence bundle "+opts.Bundle)
+	}
+	if res == nil || res.Predicate == nil {
+		return nil, errors.New(errors.ErrCodeInternal, "the evidence check returned no predicate for bundle "+opts.Bundle)
+	}
+	if res.PredicateType != evattest.PredicateTypeV4 {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"evidence bundle %s records predicate type %q: an evidence index is keyed by the v4 recipe digest, "+
+				"so only %s evidence can be added. Produce the evidence again with a current aicr",
+			opts.Bundle, res.PredicateType, evattest.PredicateTypeV4))
+	}
+	entry.Recipe = res.RecipeName
+	entry.RecipeDigest = digest.NewDigestFromEncoded(digest.SHA256, res.Predicate.Recipe.Digest).String()
+	entry.CatalogDigest = res.CatalogDigest
+	if err = index.Add(entry); err != nil {
+		return nil, err
+	}
+	if err = index.Write(ctx, opts.Index); err != nil {
+		return nil, err
+	}
+	slog.Debug("evidence index entry added", "index", opts.Index, "catalog", entry.Catalog,
+		"recipeDigest", entry.RecipeDigest, "bundle", entry.Bundle.OCI+"@"+entry.Bundle.Digest)
+	return &entry, nil
+}
+
+// check refuses options RequireCatalogEvidence cannot run with.
+func (o CatalogEvidenceOptions) check() error {
+	if err := requireOptions(
+		optionValue{"Index", o.Index, "the path of an EvidenceIndex file"},
+		optionValue{"Policy", o.Policy, "the path of an EvidenceTrustPolicy file"},
+	); err != nil {
+		return err
+	}
+	return refuseBlank(optionValue{"TrustRoot", o.TrustRoot, "a trusted_root.json path"})
+}
+
+// check refuses options AddCatalogEvidence cannot run with, before any I/O,
+// and returns the bundle Bundle names.
+func (o CatalogEvidenceAddOptions) check() (catalogindex.BundleRef, error) {
+	if err := requireOptions(
+		optionValue{"Index", o.Index, "the path of an EvidenceIndex file"},
+		optionValue{"Bundle", o.Bundle, "an evidence bundle, registry/repository[:tag]@sha256:<hex>"},
+		optionValue{"Catalog", o.Catalog, "the name of the catalog the evidence is for"},
+		optionValue{"Policy", o.Policy, "the path of an EvidenceTrustPolicy file"},
+	); err != nil {
+		return catalogindex.BundleRef{}, err
+	}
+	if err := refuseBlank(
+		optionValue{"Name", o.Name, "an evidence index name"},
+		optionValue{"TrustRoot", o.TrustRoot, "a trusted_root.json path"},
+	); err != nil {
+		return catalogindex.BundleRef{}, err
+	}
+	if o.Catalog == trustpolicy.CatalogNVIDIA {
+		return catalogindex.BundleRef{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"catalog %s is the embedded catalog, whose evidence an evidence index does not list: "+
+				"require it with --require-evidence (RequirePublishedEvidence)", o.Catalog))
+	}
+	return parseEvidenceBundle(o.Bundle)
+}
+
+// optionValue is one string option, by field name, and what it holds.
+type optionValue struct {
+	field, value, holds string
+}
+
+// requireOptions refuses the first option that is empty or only whitespace.
+func requireOptions(opts ...optionValue) error {
+	for _, o := range opts {
+		if strings.TrimSpace(o.value) == "" {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("%s is required: %s", o.field, o.holds))
+		}
+	}
+	return nil
+}
+
+// refuseBlank refuses the first option that is set but only whitespace.
+func refuseBlank(opts ...optionValue) error {
+	for _, o := range opts {
+		if o.value != "" && strings.TrimSpace(o.value) == "" {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("%s must be %s, not blank", o.field, o.holds))
+		}
+	}
+	return nil
+}
+
+// parseEvidenceBundle splits ref, registry/repository[:tag]@sha256:<hex> with
+// an optional oci:// scheme, into an index entry's bundle: the canonical
+// reference with any tag, and the digest that pins it.
+func parseEvidenceBundle(ref string) (catalogindex.BundleRef, error) {
+	named, err := reference.ParseNormalizedNamed(oci.TrimScheme(ref))
+	if err != nil {
+		return catalogindex.BundleRef{}, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"Bundle %q is not an OCI reference: registry/repository[:tag]@sha256:<hex>", ref), err)
+	}
+	pinned, ok := named.(reference.Digested)
+	if !ok || pinned.Digest().Algorithm() != digest.SHA256 {
+		return catalogindex.BundleRef{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"Bundle %q must pin a sha256 digest: registry/repository[:tag]@sha256:<64 lowercase hex>", ref))
+	}
+	name := reference.TrimNamed(named).String()
+	if tagged, isTagged := named.(reference.Tagged); isTagged {
+		name += ":" + tagged.Tag()
+	}
+	return catalogindex.BundleRef{OCI: name, Digest: pinned.Digest().String()}, nil
+}
+
+// evidenceRuleFor returns the rule of policy that names who may sign evidence
+// for catalog: the first dir rule whose match.name is catalog, or else the
+// first such oci rule. It is a pointer into policy.Spec.Catalogs.
+func evidenceRuleFor(policy *trustpolicy.Policy, catalog string) (*trustpolicy.CatalogRule, error) {
+	at := -1
+	for _, source := range []string{trustpolicy.CatalogSourceDir, trustpolicy.CatalogSourceOCI} {
+		at = slices.IndexFunc(policy.Spec.Catalogs, func(r trustpolicy.CatalogRule) bool {
+			return r.Match.Source == source && r.Match.Name == catalog
+		})
+		if at >= 0 {
+			break
+		}
+	}
+	policyName := cmp.Or(policy.Metadata.Name, "(unnamed)")
+	if at < 0 {
+		return nil, errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
+			"evidence trust policy %s has no dir or oci catalog rule whose match.name is %q: "+
+				"add one, with an evidence block naming who may sign evidence for catalog %s", policyName, catalog, catalog))
+	}
+	rule := &policy.Spec.Catalogs[at]
+	if rule.Evidence == nil {
+		return nil, errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
+			"catalog rule %s of evidence trust policy %s has no evidence block, so it admits no evidence for catalog %s: "+
+				"add spec.catalogs[%d].evidence naming who may sign it", rule, policyName, catalog, at))
+	}
+	return rule, nil
+}
+
+// loadIndexForAdd loads the index at path, or returns a new one when there is
+// no file, named name or else catalog. A name that is not an existing index's
+// is refused.
+func loadIndexForAdd(ctx context.Context, path, name, catalog string) (*catalogindex.Index, error) {
+	index, err := catalogindex.Load(ctx, path)
+	switch {
+	case err == nil:
+		if name != "" && name != index.Metadata.Name {
+			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"evidence index %s is named %s, not %s: Name applies only to an index this call creates; omit it or pass %s",
+				path, index.Metadata.Name, name, index.Metadata.Name))
+		}
+		return index, nil
+	case stderrors.Is(err, fs.ErrNotExist):
+		return catalogindex.New(cmp.Or(name, catalog)), nil
+	default:
+		return nil, err
+	}
+}
+
+// checkCatalogEvidenceSource refuses a source whose catalog an evidence index
+// cannot name.
+func (c *Client) checkCatalogEvidenceSource() error {
+	switch c.source.kind {
+	case sourceKindFilesystem, sourceKindOCI:
+		return nil
+	case sourceKindEmbedded:
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"an evidence index does not list evidence for the embedded catalog: "+
+				"require it with --require-evidence (RequirePublishedEvidence)")
+	case sourceKindComposed:
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"a catalog composed with --with (ComposedSource) records no catalog identity, so no evidence index "+
+				"entry can name it: resolve from one catalog (--data, FilesystemSource)")
+	case sourceKindUnset:
+		return errors.New(errors.ErrCodeInvalidRequest, "no recipe source configured")
+	default:
+		return errors.New(errors.ErrCodeInvalidRequest, "unknown recipe source kind")
+	}
+}
+
+// admittedCatalog returns the catalog this Client resolves from as policy
+// admits it.
+func (c *Client) admittedCatalog(ctx context.Context, policy *trustpolicy.Policy) (catalogevidence.Catalog, error) {
+	if c.source.kind == sourceKindOCI {
+		return c.admittedOCICatalog(policy)
+	}
+	v, rule, err := admitCatalogDir(ctx, c.source.path, policy)
+	if recipe.IsCatalogCaseInsensitive(err) {
+		return catalogevidence.Catalog{}, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"catalog directory %s cannot be admitted on a case-insensitive filesystem, where its content digest "+
+				"cannot be computed: move it to a case-sensitive filesystem", c.source.path), err)
+	}
+	if err != nil {
+		return catalogevidence.Catalog{}, err
+	}
+	return catalogevidence.Catalog{Name: v.CatalogName, Rule: rule}, nil
+}
+
+// admittedOCICatalog returns the OCI catalog this Client was built from, when
+// it was admitted then by the rule policy selects for its repository.
+func (c *Client) admittedOCICatalog(policy *trustpolicy.Policy) (catalogevidence.Catalog, error) {
+	ref := c.source.registry + "@" + c.source.selector
+	record := c.CatalogArtifactVerification()
+	switch {
+	case record == nil:
+		return catalogevidence.Catalog{}, errors.New(errors.ErrCodeInternal,
+			"OCI catalog "+ref+" kept no record of its signature check")
+	case !record.Admitted:
+		why := ""
+		if len(record.Warnings) > 0 {
+			why = ": " + strings.Join(record.Warnings, "; ")
+		}
+		return catalogevidence.Catalog{}, errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
+			"OCI catalog %s was not admitted when the client was built%s. Build the client with WithTrustPolicy "+
+				"naming a policy whose oci catalog rule admits its signer", ref, why))
+	case record.CatalogName == trustpolicy.CatalogNVIDIA:
+		return catalogevidence.Catalog{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"OCI catalog %s is the %s catalog, whose evidence an evidence index does not list", ref, record.CatalogName))
+	}
+	repository, err := recipecat.CanonicalRepository(c.source.registry)
+	if err != nil {
+		return catalogevidence.Catalog{}, err
+	}
+	policyName := cmp.Or(policy.Metadata.Name, "(unnamed)")
+	rule, err := policy.CatalogRuleForRepository(repository)
+	if stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")) {
+		return catalogevidence.Catalog{}, errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
+			"no catalog rule admits OCI catalog %s: evidence trust policy %s has no oci rule whose match.repository "+
+				"is a prefix of %s. Add one, with the catalog block that admits it and an evidence block",
+			ref, policyName, repository))
+	}
+	if err != nil {
+		return catalogevidence.Catalog{}, err
+	}
+	if rule.Match.Name != record.CatalogName || rule.String() != record.Rule {
+		return catalogevidence.Catalog{}, errors.New(errors.ErrCodeUnauthorized, fmt.Sprintf(
+			"OCI catalog %s was admitted as %q by catalog rule %s when the client was built, and evidence trust "+
+				"policy %s selects catalog rule %s for it: pass the policy the client was built with (WithTrustPolicy)",
+			ref, record.CatalogName, record.Rule, policyName, rule))
+	}
+	return catalogevidence.Catalog{Name: record.CatalogName, Rule: rule}, nil
+}
