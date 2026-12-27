@@ -660,10 +660,9 @@ count. See
 for the full rules. `aicr recipe verify-catalog --dir`, the SDK's
 `VerifyCatalogArtifact` and the
 [external-catalog gate](#evidence-for-a-third-party-catalog) check a `dir`
-rule's digest and name. `verify-catalog --dir` and `VerifyCatalogArtifact`
-refuse a directory that holds `artifacts/inventory.yaml`, and all three refuse
-a directory on a case-insensitive filesystem, such as the macOS default, where
-the digest cannot be computed.
+rule's digest and name. All three refuse a directory that holds
+`artifacts/inventory.yaml`, and a directory on a case-insensitive filesystem,
+such as the macOS default, where the digest cannot be computed.
 
 ```shell
 # Verify an OCI catalog pinned by its manifest digest, and keep the record.
@@ -948,10 +947,11 @@ satisfy the rule's `evidence` block.
    signing use `-tlog=false`, described there.
 2. **Consumer:** verify it by digest with
    `aicr recipe verify-catalog --ref --policy`, which prints the content
-   digest.
-3. **Consumer:** pull that digest into a directory (for example with
-   `oras pull`), and add a `dir` rule that pins the content digest and carries
-   the `evidence` block.
+   digest. The policy needs an `oci` rule with a `catalog.signers` block.
+3. **Consumer:** pull the same `repo@sha256:<manifest digest>` that was passed
+   to `--ref` into a directory (for example with `oras pull`), and add a `dir`
+   rule that pins the content digest step 2 printed and carries the `evidence`
+   block.
 4. **Partner:** resolve a recipe from the catalog with `--data`, validate it
    with `aicr validate --emit-attestation`, and sign and push the bundle (see
    [Publishing Recipe Evidence](../contributor/evidence-publishing.md)).
