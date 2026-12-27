@@ -79,8 +79,8 @@ type Policy struct {
 }
 
 // ContentDigest identifies what the policy admits: a sha256 digest of the
-// document Load or Read parsed and of every key.publicKey file it read, in
-// document order. Two policies with the same digest admit the same signers,
+// document Load or Read parsed and of every key.publicKey file it read, rule
+// by rule in document order with each rule's evidence keys first. Two policies with the same digest admit the same signers,
 // wherever their files are. It is empty for a Policy that Load or Read did not
 // return.
 func (p *Policy) ContentDigest() string {

@@ -77,6 +77,12 @@ on:
       - 'pkg/evidence/**'
       - 'pkg/trustpolicy/**'
       - 'pkg/client/v1/catalog_*.go'
+      # Which phases the gate requires, and the embedded overlays that join the
+      # suite's partner recipe, whose phase set the suite asserts exactly.
+      - 'pkg/validator/phases.go'
+      - 'recipes/overlays/base.yaml'
+      - 'recipes/overlays/h100-any.yaml'
+      - 'recipes/overlays/monitoring-hpa.yaml'
 
 # Least privilege at the workflow level; id-token is granted only to the job
 # that needs it (below).

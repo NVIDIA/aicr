@@ -58,19 +58,29 @@ var PhaseOrder = []Phase{PhaseDeployment, PhaseConformance, PhasePerformance}
 
 // DeclaredPhases returns the names of the phases of PhaseOrder that v
 // configures, in PhaseOrder. Readiness and scale are not in PhaseOrder, so
-// they are never returned. A nil v declares none.
+// they are never returned. A nil v declares none. A phase of PhaseOrder that
+// DeclaredPhases does not know counts as declared, so that a caller requiring
+// evidence for every declared phase fails closed.
 func DeclaredPhases(v *recipe.ValidationConfig) []string {
 	if v == nil {
 		return nil
 	}
-	configured := map[Phase]bool{
-		PhaseDeployment:  v.Deployment != nil,
-		PhaseConformance: v.Conformance != nil,
-		PhasePerformance: v.Performance != nil,
-	}
 	var declared []string
 	for _, p := range PhaseOrder {
-		if configured[p] {
+		var configured bool
+		switch p {
+		case PhaseDeployment:
+			configured = v.Deployment != nil
+		case PhaseConformance:
+			configured = v.Conformance != nil
+		case PhasePerformance:
+			configured = v.Performance != nil
+		case PhaseScale:
+			configured = v.Scale != nil
+		default:
+			configured = true
+		}
+		if configured {
 			declared = append(declared, string(p))
 		}
 	}

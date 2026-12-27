@@ -228,3 +228,25 @@ func TestDeclaredPhases(t *testing.T) {
 		})
 	}
 }
+
+// An empty config catches a phase added to PhaseOrder that DeclaredPhases does
+// not handle, because an unhandled phase counts as declared.
+func TestDeclaredPhasesCoversPhaseOrder(t *testing.T) {
+	var all recipe.ValidationConfig
+	fields := reflect.ValueOf(&all).Elem()
+	for i := range fields.NumField() {
+		if f := fields.Field(i); f.Kind() == reflect.Pointer {
+			f.Set(reflect.New(f.Type().Elem()))
+		}
+	}
+	want := make([]string, len(PhaseOrder))
+	for i, p := range PhaseOrder {
+		want[i] = string(p)
+	}
+	if got := DeclaredPhases(&all); !slices.Equal(got, want) {
+		t.Errorf("DeclaredPhases(every phase) = %q, want %q", got, want)
+	}
+	if got := DeclaredPhases(&recipe.ValidationConfig{}); len(got) != 0 {
+		t.Errorf("DeclaredPhases(no phases) = %q, want none: handle each phase of PhaseOrder", got)
+	}
+}

@@ -1,6 +1,7 @@
 # The partner's one leaf recipe. Its criteria name a service no embedded
-# overlay matches, so the resolved recipe declares exactly the deployment and
-# conformance phases below, which its evidence must cover.
+# overlay names, so only the embedded wildcard overlays (h100-any) join its
+# resolution and the resolved recipe declares exactly the deployment and
+# conformance phases, which its evidence must cover.
 kind: RecipeMetadata
 apiVersion: aicr.run/v1beta1
 metadata:

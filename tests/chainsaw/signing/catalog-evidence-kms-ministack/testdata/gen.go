@@ -142,7 +142,10 @@ func run(ctx context.Context, recipePath, out string) error {
 		}
 		fmt.Printf("%s\t%s\n", v.name, res.Bundle.SummaryDir)
 	}
-	return os.Remove(bom)
+	if err = os.Remove(bom); err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "remove "+bom, err)
+	}
+	return nil
 }
 
 func readRecipe(path string) (*recipe.RecipeResult, error) {

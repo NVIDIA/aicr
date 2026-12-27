@@ -230,12 +230,44 @@ func TestRunPublishSigningKeyFlag(t *testing.T) {
 		{"without -sign", []string{"-signing-key", "awskms:///alias/x"}, "-signing-key requires -sign"},
 		{"-tlog=false without -signing-key", []string{"-sign", "-tlog=false"}, "-tlog=false requires -signing-key"},
 		{"-tlog=false unsigned", []string{"-tlog=false"}, "-tlog=false requires -signing-key"},
+		{"-tlog false as two arguments", []string{"-sign", "-tlog", "false", "-signing-key", "awskms:///alias/x"},
+			`unexpected publish arguments ["false" "-signing-key" "awskms:///alias/x"]`},
+		{"stray positional", []string{"extra"}, `unexpected publish arguments ["extra"]`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			args := append([]string{"publish", "-repository", "ghcr.io/nvidia/aicr/catalog", "-tag", "t",
 				"-version", "v1.6.0", "-aicr-versions", ">=1.6.0"}, tt.args...)
 			errorstest.WantError(t, run(context.Background(), args), errors.ErrCodeInvalidRequest, tt.wantErr)
+		})
+	}
+}
+
+func TestRunFetchRefusesPositionalArguments(t *testing.T) {
+	args := []string{"fetch", "-reference", "ghcr.io/nvidia/aicr/catalog@" + testDigest, "extra", "-out", "catalog"}
+	errorstest.WantError(t, run(context.Background(), args), errors.ErrCodeInvalidRequest,
+		`unexpected fetch arguments ["extra" "-out" "catalog"]`)
+}
+
+func TestParsePublishFlagsTLog(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		wantNoTLog bool
+	}{
+		{name: "omitted uploads to the transparency log"},
+		{name: "-tlog=true", args: []string{"-tlog=true"}},
+		{name: "-tlog=false", args: []string{"-tlog=false"}, wantNoTLog: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o, err := parsePublishFlags(tt.args)
+			if err != nil {
+				t.Fatalf("parsePublishFlags() error = %v", err)
+			}
+			if o.noTLog != tt.wantNoTLog {
+				t.Errorf("noTLog = %v, want %v", o.noTLog, tt.wantNoTLog)
+			}
 		})
 	}
 }
