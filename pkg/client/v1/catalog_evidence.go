@@ -207,6 +207,7 @@ func (c *Client) RequireCatalogEvidence(ctx context.Context, result *RecipeResul
 	if v == nil {
 		return nil, errors.New(errors.ErrCodeInternal, "the catalog evidence check returned no verification")
 	}
+	v.Recipe = cmp.Or(evattest.RecipeNameFor(result.Resolved()), v.Entry.RecipeDigest)
 	return v, nil
 }
 

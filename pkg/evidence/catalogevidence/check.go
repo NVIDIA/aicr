@@ -89,6 +89,12 @@ func (o Options) verifyFunc() func(context.Context, verifier.VerifyOptions) (*ve
 // Verification records the index entry that admitted a recipe and what the
 // verifier found in its bundle.
 type Verification struct {
+	// Recipe is the name of the resolved recipe, whose v4 digest selected
+	// the entry, or that digest when the recipe derives no name. It is not
+	// Entry.Recipe, which nothing verifies. Client.RequireCatalogEvidence
+	// sets it; Require, which sees only the recipe's bytes, does not.
+	Recipe string `json:"recipe" yaml:"recipe"`
+
 	// Entry is the admitting index entry.
 	Entry catalogindex.Entry `json:"entry" yaml:"entry"`
 

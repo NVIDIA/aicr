@@ -1168,3 +1168,43 @@ func TestAddCatalogEvidenceDefaultVerifier(t *testing.T) {
 		t.Error("a bundle that could not be checked created an index")
 	}
 }
+
+// The verification names the resolved recipe, not the index entry's free text,
+// and falls back to the entry's recipe digest when the recipe derives no name.
+func TestRequireCatalogEvidenceRecipeName(t *testing.T) {
+	caseSensitiveCapture(t)
+	dir := providertest.WriteDir(t, teamOverlayCatalog())
+	pin, err := recipecat.ContentDigest(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("ContentDigest() error = %v", err)
+	}
+	policy := newEvidencePolicyRules(t).dir(teamOverlay, pin, true).write()
+	index := writeEvidenceIndex(t)
+	gate := &stubGate{}
+	deps := defaultClientDependencies()
+	deps.requireCatalogEvidence = gate.require
+	client := clientOn(t, deps, ExternalFilesystemSource(dir))
+
+	tests := []struct {
+		name   string
+		result *RecipeResult
+		want   string
+	}{
+		{name: "a resolved recipe", result: resolvedBy(t, client), want: "eks"},
+		{name: "a recipe with no criteria", result: ownedBy(client), want: testDigest('e')},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gate.result = &catalogevidence.Verification{Entry: catalogindex.Entry{
+				Recipe: "a-name-only-the-index-says", RecipeDigest: testDigest('e')}}
+			got, err := client.RequireCatalogEvidence(t.Context(), tt.result,
+				CatalogEvidenceOptions{Index: index, Policy: policy})
+			if err != nil {
+				t.Fatalf("RequireCatalogEvidence() error = %v", err)
+			}
+			if got.Recipe != tt.want {
+				t.Errorf("Recipe = %q, want %q", got.Recipe, tt.want)
+			}
+		})
+	}
+}

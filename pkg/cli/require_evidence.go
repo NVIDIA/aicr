@@ -15,7 +15,6 @@
 package cli
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -24,7 +23,6 @@ import (
 
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
-	"aicr.run/pkg/evidence/attestation"
 )
 
 // requireCatalogEvidenceCall is a variable so tests can observe the options
@@ -140,11 +138,8 @@ func requireCatalogEvidence(ctx context.Context, cmd *cli.Command, client *aicr.
 	if err != nil {
 		return err
 	}
-	// Named from the resolved recipe, whose digest selected the entry: the
-	// entry's own recipe name is free text that nothing verifies.
-	name := cmp.Or(attestation.RecipeNameFor(result.Resolved()), v.Entry.RecipeDigest)
 	if _, err = fmt.Fprintf(cmd.Root().ErrWriter, "catalog evidence: %s admitted by %s@%s (signer %s, %s)\n",
-		name, v.Entry.Bundle.OCI, v.Entry.Bundle.Digest, v.SignerIdentity, v.Class); err != nil {
+		v.Recipe, v.Entry.Bundle.OCI, v.Entry.Bundle.Digest, v.SignerIdentity, v.Class); err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "failed to write the catalog evidence line", err)
 	}
 	return nil

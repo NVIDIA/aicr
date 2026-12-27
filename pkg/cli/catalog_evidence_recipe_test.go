@@ -128,6 +128,7 @@ func TestRecipeCatalogEvidenceConflicts(t *testing.T) {
 func TestRecipeCatalogEvidenceFlagsReachSDK(t *testing.T) {
 	t.Setenv(evidenceindex.EnvVar, "")
 	admitted := &aicr.CatalogEvidenceVerification{SignerIdentity: "ci@example.com", Class: "community"}
+	admitted.Recipe = "gb200-eks-ubuntu-training"
 	admitted.Entry.Recipe = "a-name-only-the-index-says"
 	admitted.Entry.RecipeDigest = "sha256:" + strings.Repeat("a", 64)
 	admitted.Entry.Bundle.OCI = "ghcr.io/partner/evidence:run-1"

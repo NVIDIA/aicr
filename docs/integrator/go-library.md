@@ -2458,8 +2458,11 @@ log.Printf("admitted by %s@%s, signer %s (%s)",
 
 `CatalogEvidenceOptions` has `Index` and `Policy`, both required, and an
 optional `TrustRoot` (a private `trusted_root.json` added to the public-good
-root). The returned `CatalogEvidenceVerification` holds `Entry`, `Signer` (the
-signer rule), `Class`, `SignerIdentity`, `Verdict` and `Phases`.
+root). The returned `CatalogEvidenceVerification` holds `Recipe` (the resolved
+recipe's name, whose v4 digest selected the entry, or that digest when the
+recipe derives no name), `Entry`, `Signer` (the signer rule), `Class`,
+`SignerIdentity`, `Verdict` and `Phases`. Show `Recipe`, not `Entry.Recipe`,
+which nothing verifies.
 
 The Client's source decides how the catalog is admitted:
 
