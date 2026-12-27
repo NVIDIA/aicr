@@ -547,6 +547,35 @@ fails because the readiness Test reads a group nothing covers.
 
 See [API groups the gate reads](../integrator/recipe-development.md#api-groups-the-gate-reads).
 
+### YAML aliases that lead to more than 100,000 nodes in a chart render or manifest
+
+**Surface:** CLI, Go SDK (`pkg/client/v1`) ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+`aicr mirror list` and `aicr assess`, and `Client.MirrorInventory` and
+`Client.Assess` in the Go SDK, find images by walking each chart render and
+manifest, following every YAML alias into the node it refers to. Aliases
+nested in aliases make that walk take time exponential in the size of the
+document, so it is limited to 100,000 nodes reached through aliases in one
+chart render or manifest file, counted across all of its YAML documents and
+the YAML embedded in its string values. No chart AICR ships comes close.
+
+Through v1.x, a chart render or manifest past that limit is still read in
+full. The command logs a warning that names the component, and the manifest
+when it is one, and warns once per process that v2.0.0 rejects it. Go SDK
+callers see both warnings through `slog`. No identifier is deprecated, so
+`staticcheck` reports nothing. From v2.0.0 the command fails with an
+`INVALID_REQUEST` error instead. An alias inside the node it refers to is not
+part of this change. In a manifest file, or in YAML embedded in a string value,
+it crashed the command before, and now fails it. In a chart template,
+`helm template` refuses the render, so the component's chart images are left
+out with a render warning, as before.
+
+**What to do.** Write out the content a repeated alias stands for. Splitting
+a chart render or manifest file into more YAML documents does not help, since
+the limit counts all of them. A manifest can instead be split into separate
+files listed in the component's `manifestFiles`, each counted on its own.
+
 ### `upgrade-check --operator-namespace` and `UpgradeCheckRequest.OperatorNamespace`
 
 **Surface:** CLI, Go SDK (`pkg/client/v1`) ·

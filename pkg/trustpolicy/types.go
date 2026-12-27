@@ -74,6 +74,17 @@ type Policy struct {
 	APIVersion string   `json:"apiVersion" yaml:"apiVersion"`
 	Metadata   Metadata `json:"metadata" yaml:"metadata"`
 	Spec       Spec     `json:"spec" yaml:"spec"`
+
+	contentDigest string
+}
+
+// ContentDigest identifies what the policy admits: a sha256 digest of the
+// document Load or Read parsed and of every key.publicKey file it read, rule
+// by rule in document order with each rule's evidence keys first. Two policies with the same digest admit the same signers,
+// wherever their files are. It is empty for a Policy that Load or Read did not
+// return.
+func (p *Policy) ContentDigest() string {
+	return p.contentDigest
 }
 
 // Metadata names a Policy.
@@ -87,7 +98,8 @@ type Spec struct {
 }
 
 // CatalogRule holds the trust rule for one catalog. An embedded rule carries
-// Evidence, an oci rule carries Catalog, and a dir rule carries neither.
+// Evidence, an oci rule carries Catalog, and both oci and dir rules may carry
+// Evidence.
 type CatalogRule struct {
 	Match    CatalogMatch  `json:"match" yaml:"match"`
 	Evidence *EvidenceRule `json:"evidence,omitempty" yaml:"evidence,omitempty"`
@@ -112,17 +124,22 @@ const (
 	blockCatalog  = "catalog"
 )
 
-// signers returns the signers of the block r carries and that block's field
-// name.
-func (r *CatalogRule) signers() (string, []EvidenceSigner) {
-	switch {
-	case r.Evidence != nil:
-		return blockEvidence, r.Evidence.Signers
-	case r.Catalog != nil:
-		return blockCatalog, r.Catalog.Signers
-	default:
-		return "", nil
+// signerBlock is the signers of one trust block and the block's field name.
+type signerBlock struct {
+	field   string
+	signers []EvidenceSigner
+}
+
+// signerBlocks returns the signers of each block r carries.
+func (r *CatalogRule) signerBlocks() []signerBlock {
+	var blocks []signerBlock
+	if r.Evidence != nil {
+		blocks = append(blocks, signerBlock{blockEvidence, r.Evidence.Signers})
 	}
+	if r.Catalog != nil {
+		blocks = append(blocks, signerBlock{blockCatalog, r.Catalog.Signers})
+	}
+	return blocks
 }
 
 // CatalogMatch selects the catalog a CatalogRule applies to.
@@ -192,6 +209,8 @@ type KeyRule struct {
 	PublicKey string `json:"publicKey" yaml:"publicKey"`
 
 	pub crypto.PublicKey
+	// pem is the file pub was parsed from.
+	pem []byte
 }
 
 // Parsed returns the key read from PublicKey when the policy was loaded.

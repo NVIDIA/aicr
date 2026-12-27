@@ -170,13 +170,17 @@ func TestPublishSigningKey(t *testing.T) {
 		name    string
 		key     string
 		sign    bool
+		noTLog  bool
 		wantErr string
 		wantTUF bool
 	}{
 		{name: "KMS key", key: "awskms:///alias/x", sign: true, wantTUF: true},
+		{name: "KMS key without a transparency log", key: "awskms:///alias/x", sign: true, noTLog: true, wantTUF: true},
 		{name: "keyless", sign: true},
 		{name: "key file", key: "file.pem", sign: true, wantErr: "KMS key URI"},
 		{name: "key without -sign", key: "awskms:///alias/x", wantErr: "-signing-key requires -sign"},
+		{name: "keyless without a transparency log", sign: true, noTLog: true, wantErr: "-tlog=false requires -signing-key"},
+		{name: "unsigned without a transparency log", noTLog: true, wantErr: "-tlog=false requires -signing-key"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -184,7 +188,7 @@ func TestPublishSigningKey(t *testing.T) {
 			err := publish(context.Background(), publishOptions{
 				dir: t.TempDir(), repository: "ghcr.io/nvidia/aicr/catalog", tag: "candidate-42",
 				version: "v1.6.0", aicrVersions: ">=1.6.0 <1.7.0", sign: tt.sign, signingKey: tt.key,
-				out: filepath.Join(t.TempDir(), "publish.json"),
+				noTLog: tt.noTLog, out: filepath.Join(t.TempDir(), "publish.json"),
 			}, fake.deps())
 			if tt.wantErr != "" {
 				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
@@ -201,10 +205,11 @@ func TestPublishSigningKey(t *testing.T) {
 				t.Fatal("no attester resolved")
 			}
 			if !got.Attest || got.SigningKey != tt.key || got.UseTUFSigningConfig != tt.wantTUF ||
+				got.DisableTLogUpload != tt.noTLog ||
 				got.AmbientURL != "https://token.example.test" || got.AmbientToken != "fake-request-token" {
 
-				t.Errorf("resolve options = Attest %v, SigningKey %q, UseTUFSigningConfig %v, AmbientURL %q",
-					got.Attest, got.SigningKey, got.UseTUFSigningConfig, got.AmbientURL)
+				t.Errorf("resolve options = Attest %v, SigningKey %q, UseTUFSigningConfig %v, DisableTLogUpload %v, AmbientURL %q",
+					got.Attest, got.SigningKey, got.UseTUFSigningConfig, got.DisableTLogUpload, got.AmbientURL)
 			}
 			if fake.attached == nil {
 				t.Error("no signature attached")
@@ -224,12 +229,46 @@ func TestRunPublishSigningKeyFlag(t *testing.T) {
 		{"empty value", []string{"-sign", "-signing-key", " "}, "must not be empty"},
 		{"key file", []string{"-sign", "-signing-key", "file.pem"}, "KMS key URI"},
 		{"without -sign", []string{"-signing-key", "awskms:///alias/x"}, "-signing-key requires -sign"},
+		{"-tlog=false without -signing-key", []string{"-sign", "-tlog=false"}, "-tlog=false requires -signing-key"},
+		{"-tlog=false unsigned", []string{"-tlog=false"}, "-tlog=false requires -signing-key"},
+		{"-tlog false as two arguments", []string{"-sign", "-tlog", "false", "-signing-key", "awskms:///alias/x"},
+			`unexpected publish arguments ["false" "-signing-key" "awskms:///alias/x"]`},
+		{"stray positional", []string{"extra"}, `unexpected publish arguments ["extra"]`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			args := append([]string{"publish", "-repository", "ghcr.io/nvidia/aicr/catalog", "-tag", "t",
 				"-version", "v1.6.0", "-aicr-versions", ">=1.6.0"}, tt.args...)
 			errorstest.WantError(t, run(context.Background(), args), errors.ErrCodeInvalidRequest, tt.wantErr)
+		})
+	}
+}
+
+func TestRunFetchRefusesPositionalArguments(t *testing.T) {
+	args := []string{"fetch", "-reference", "ghcr.io/nvidia/aicr/catalog@" + testDigest, "extra", "-out", "catalog"}
+	errorstest.WantError(t, run(context.Background(), args), errors.ErrCodeInvalidRequest,
+		`unexpected fetch arguments ["extra" "-out" "catalog"]`)
+}
+
+func TestParsePublishFlagsTLog(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		wantNoTLog bool
+	}{
+		{name: "omitted uploads to the transparency log"},
+		{name: "-tlog=true", args: []string{"-tlog=true"}},
+		{name: "-tlog=false", args: []string{"-tlog=false"}, wantNoTLog: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o, err := parsePublishFlags(tt.args)
+			if err != nil {
+				t.Fatalf("parsePublishFlags() error = %v", err)
+			}
+			if o.noTLog != tt.wantNoTLog {
+				t.Errorf("noTLog = %v, want %v", o.noTLog, tt.wantNoTLog)
+			}
 		})
 	}
 }

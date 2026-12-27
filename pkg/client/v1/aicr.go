@@ -29,6 +29,10 @@
 //   - RequirePublishedEvidence — reject a resolved recipe that has no
 //     committed evidence pointer. Callers decide whether to invoke it;
 //     ResolveRecipe does not.
+//   - RequireCatalogEvidence — reject a recipe resolved from a third-party
+//     catalog unless an EvidenceIndex lists evidence for it that verifies
+//     under a trust policy. Like RequirePublishedEvidence, it is the
+//     caller's to invoke.
 //   - BundleComponents — resolve Helm values and stitched manifests for
 //     each component in a *RecipeResult.
 //   - CollectSnapshot — deploy the snapshotter Job and retrieve a *Snapshot.
@@ -68,6 +72,8 @@
 //     records, for CI gates detecting stale evidence.
 //   - EmitRecipeEvidence / PublishEvidence — build, then sign and push, a
 //     recipe-evidence bundle.
+//   - AddCatalogEvidence — verify a third-party catalog's evidence bundle
+//     under a trust policy and add it to an EvidenceIndex.
 //   - RenderCNCFEvidence writes CNCF AI Conformance evidence markdown from a
 //     CTRF report. CollectCNCFEvidence collects behavioral submission
 //     evidence from a live cluster.
@@ -79,11 +85,12 @@
 // PhaseResult, AllowLists) are facade-owned structs translated to and from the
 // upstream pkg/* shapes, so internal field renames don't churn external callers.
 //
-// Fifteen types remain deliberate transparent aliases: ArtifactOptions,
+// Seventeen types remain deliberate transparent aliases: ArtifactOptions,
 // BundleConfig, BundleAttester, BundleArtifact, OIDCResolveOptions,
 // CriteriaRegistry, CatalogIdentity, CatalogArtifactVerification,
-// BundleVerifyReport, EvidenceVerification, UpgradeReport,
-// CNCFRequirementAggregate, RecipeSummary, ImageAssessment, and ImageScan.
+// BundleVerifyReport, EvidenceVerification, CatalogEvidenceVerification,
+// CatalogEvidenceEntry, UpgradeReport, CNCFRequirementAggregate,
+// RecipeSummary, ImageAssessment, and ImageScan.
 // They preserve direct interoperability with the configuration builders,
 // attestation implementations, bundle results, provider-scoped criteria
 // registry, and the records and reports that other AICR packages and tools
@@ -181,6 +188,9 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/evidence/catalogevidence"
+	"aicr.run/pkg/evidence/catalogindex"
+	evverifier "aicr.run/pkg/evidence/verifier"
 	"aicr.run/pkg/fingerprint"
 	"aicr.run/pkg/inventory"
 	"aicr.run/pkg/oci"
@@ -248,6 +258,8 @@ type Client struct {
 	// provider opened, whatever the working directory is later. Nil for any
 	// other source.
 	catalogDir os.FileInfo
+	// catalogPath is that directory's absolute path at construction.
+	catalogPath string
 
 	// version is threaded into the Builder via recipe.WithVersion so
 	// resolved recipes carry it in Metadata.Version. Set by WithVersion;
@@ -291,6 +303,10 @@ type Client struct {
 	// trustPolicyPath is the WithTrustPolicy path, nil when the option is not
 	// given.
 	trustPolicyPath *string
+
+	// trustPolicyDigest is the ContentDigest of the policy WithTrustPolicy
+	// loaded, empty when the option is not given.
+	trustPolicyDigest string
 
 	// catalogArtifact is an OCISource's provider, which keeps the record of
 	// its catalog check. Nil for any other source.
@@ -356,6 +372,15 @@ type clientDependencies struct {
 	// Sigstore trust root that sign test catalogs are otherwise out of reach.
 	stageCatalog       func(context.Context, oci.RecipePullOptions) (stagedCatalogArtifact, error)
 	catalogTrustedRoot attestation.TrustedRootSource
+
+	// requireCatalogEvidence and verifyCatalogEvidence are the checks
+	// RequireCatalogEvidence and AddCatalogEvidence run on indexed evidence.
+	// They are seams because the evidence bundles they pull are otherwise out
+	// of reach of unit tests.
+	requireCatalogEvidence func(context.Context, []byte, catalogevidence.Catalog,
+		catalogevidence.Options) (*catalogevidence.Verification, error)
+	verifyCatalogEvidence func(context.Context, catalogindex.Entry, string, catalogevidence.Catalog,
+		catalogevidence.Options) (*evverifier.VerifyResult, error)
 }
 
 func defaultClientDependencies() clientDependencies {
@@ -368,13 +393,15 @@ func defaultClientDependencies() clientDependencies {
 
 			return ocisource.New(ctx, embedded, config)
 		},
-		deployAndCollect: snapshotter.DeployAndCollect,
-		readInventory:    inventory.Read,
-		scanAtRisk:       inventory.ScanAtRisk,
-		scanCRDOwners:    inventory.ScanCRDOwners,
-		sweepPlan:        sweep.Plan,
-		sweepApply:       sweep.Execute,
-		stageCatalog:     stageCatalogArtifact,
+		deployAndCollect:       snapshotter.DeployAndCollect,
+		readInventory:          inventory.Read,
+		scanAtRisk:             inventory.ScanAtRisk,
+		scanCRDOwners:          inventory.ScanCRDOwners,
+		sweepPlan:              sweep.Plan,
+		sweepApply:             sweep.Execute,
+		stageCatalog:           stageCatalogArtifact,
+		requireCatalogEvidence: catalogevidence.Require,
+		verifyCatalogEvidence:  catalogevidence.VerifyEntry,
 	}
 }
 
@@ -447,11 +474,8 @@ func newClientWithContextAndDependencies(
 		return nil, err
 	}
 
-	if c.source.kind == sourceKindFilesystem {
-		// A directory that cannot be read is reported by the provider.
-		if info, statErr := os.Stat(c.source.path); statErr == nil {
-			c.catalogDir = info
-		}
+	if err := c.recordCatalogDir(); err != nil {
+		return nil, err
 	}
 	dp, err := c.buildSource(ctx, deps)
 	if err != nil {
@@ -552,6 +576,26 @@ func newClientWithContextAndDependencies(
 	)
 
 	return c, nil
+}
+
+// recordCatalogDir records a filesystem source's directory at construction: its
+// identity, and its absolute path, so a later change of working directory moves
+// neither CheckOutputPath nor the catalog evidence gate's re-capture.
+func (c *Client) recordCatalogDir() error {
+	if c.source.kind != sourceKindFilesystem {
+		return nil
+	}
+	// A directory that cannot be read is reported by the provider.
+	if info, statErr := os.Stat(c.source.path); statErr == nil {
+		c.catalogDir = info
+	}
+	abs, err := filepath.Abs(c.source.path)
+	if err != nil {
+		return errors.Wrap(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("resolve catalog directory %q", c.source.path), err)
+	}
+	c.catalogPath = abs
+	return nil
 }
 
 // validateSourceConfiguration validates the order-independent combination of

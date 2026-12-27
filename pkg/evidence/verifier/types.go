@@ -122,6 +122,13 @@ type VerifyOptions struct {
 	// prefixes ending in "/".
 	Policy *trustpolicy.Policy
 
+	// CatalogRule is the rule whose evidence block names the trusted
+	// signers, in place of the embedded NVIDIA rule Policy selects
+	// otherwise. It must point into Policy.Spec.Catalogs, as the rules
+	// CatalogRuleForDigest and CatalogRuleForRepository return do. A rule
+	// without an evidence block refuses every bundle.
+	CatalogRule *trustpolicy.CatalogRule
+
 	// StrictResults turns a valid bundle whose results fail strict results
 	// (outcome.StrictFindings) from ExitValidPassed into
 	// ExitValidPhaseFailures. It changes no other verdict. The findings are
@@ -236,4 +243,12 @@ type VerifyResult struct {
 
 	// StrictResults records that VerifyOptions.StrictResults was set.
 	StrictResults bool `json:"strictResults,omitempty" yaml:"strictResults,omitempty"`
+
+	// CatalogDigest is the metadata.catalog.digest of the bundled recipe, and
+	// ValidationPhases are the phases it declares (validator.DeclaredPhases).
+	// Both are read from the manifest-verified recipe.yaml, never from the
+	// predicate, and are empty when the manifest hash check did not pass or
+	// the recipe records none. Neither is rendered.
+	CatalogDigest    string   `json:"-" yaml:"-"`
+	ValidationPhases []string `json:"-" yaml:"-"`
 }

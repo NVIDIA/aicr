@@ -166,7 +166,7 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	keep := false
 	defer func() {
 		if !keep {
-			_ = os.RemoveAll(o.out)
+			_ = os.RemoveAll(o.out) //nolint:gosec // G703: -out is the operator's own path, refused above if it existed
 		}
 	}()
 	if err = os.CopyFS(o.out, os.DirFS(extracted)); err != nil {
