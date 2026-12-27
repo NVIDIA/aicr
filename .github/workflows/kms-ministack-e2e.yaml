@@ -83,6 +83,8 @@ on:
       - 'recipes/overlays/base.yaml'
       - 'recipes/overlays/h100-any.yaml'
       - 'recipes/overlays/monitoring-hpa.yaml'
+      # Restores the suite's registry image from the KWOK image cache.
+      - 'kwok/scripts/lib/image-cache.sh'
 
 # Least privilege at the workflow level; id-token is granted only to the job
 # that needs it (below).
@@ -182,6 +184,8 @@ jobs:
           install_oras: 'true'
           oras_version: ${{ steps.versions.outputs.oras }}
           oras_sha256: ${{ steps.versions.outputs.oras_sha256_linux_amd64 }}
+          # kwok/scripts/lib/image-cache.sh reads the registry pin with yq.
+          install_yq: 'true'
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
@@ -335,9 +339,33 @@ jobs:
           echo "KMS_PEM_FILE=/tmp/kms-e2e/signing-key.pem" >> "$GITHUB_ENV"
           echo "Public key exported to /tmp/kms-e2e/signing-key.pem"
 
+      # Restore the pinned registry image from the tarball the prime-images job
+      # in kwok-recipes.yaml saves, as cli-e2e does, so this job does not pull
+      # it from ECR Public: anonymous pulls there are throttled per runner
+      # egress IP (toomanyrequests). Best effort: a miss falls back to the pull.
+      - name: Resolve image pins and cache keys
+        id: images
+        run: |
+          set -euo pipefail
+          bash kwok/scripts/lib/image-cache.sh settings .settings.yaml | tee -a "$GITHUB_OUTPUT"
+
+      - name: Restore registry image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: /tmp/kwok-image-cache/registry
+          key: ${{ steps.images.outputs.registry_key }}
+
+      - name: Load cached registry image
+        env:
+          REGISTRY_IMAGE: ${{ steps.images.outputs.registry_image }}
+        run: |
+          if ! bash kwok/scripts/lib/image-cache.sh load /tmp/kwok-image-cache/registry "${REGISTRY_IMAGE}"; then
+            echo "::warning::Image cache miss for ${REGISTRY_IMAGE}; the registry step will pull it"
+          fi
+
       - name: Start TLS registry
         env:
-          CEL_REGISTRY_IMAGE: ${{ steps.versions.outputs.registry_image }}
+          CEL_REGISTRY_IMAGE: ${{ steps.images.outputs.registry_image }}
         run: |
           set -euo pipefail
           # The catalog-evidence suite's registry, serving TLS with the mkcert
