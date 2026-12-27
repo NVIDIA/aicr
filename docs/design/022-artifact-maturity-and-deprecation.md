@@ -128,6 +128,7 @@ implemented.
 | Wire kind or artifact | Today | Target | Rationale |
 |---|---|---|---|
 | `EvidenceTrustPolicy` | Not shipped | `aicr.run/v1beta1` | Verifier-supplied signer rules for evidence and catalogs (`aicr evidence verify --policy`); starts on the authoring track with a kind-specific read gate, and is never read from the catalog it verifies. |
+| `EvidenceIndex` | Not shipped | `aicr.run/v1beta1` | Operator-supplied evidence pointers for the external-catalog gate; starts on the authoring track with a kind-specific read gate, and is never read from a catalog. |
 
 `BundleProvenance` here means the bundle-root `provenance.yaml` document emitted
 by deployers through `localformat.WriteProvenance`, not the in-toto provenance
