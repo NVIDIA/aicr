@@ -205,3 +205,43 @@ func TestCatalogEvidenceFlagsOnRecipeOnly(t *testing.T) {
 		}
 	}
 }
+
+// The gate flags apply to `aicr recipe` alone. At either position around a
+// subcommand they are refused, never accepted and dropped.
+func TestCatalogEvidenceFlagsRejectedBySubcommands(t *testing.T) {
+	flags := []struct {
+		name string
+		args []string
+	}{
+		{flagRequireCatalogEvidence, []string{"--require-catalog-evidence"}},
+		{flagEvidenceIndex, []string{"--evidence-index", "i.yaml"}},
+		{flagEvidencePolicy, []string{"--policy", "p.yaml"}},
+		{flagTrustRoot, []string{"--trust-root", "r.json"}},
+	}
+	for _, sub := range []string{"list", "validate", "sign-catalog", "verify-catalog"} {
+		for _, flag := range flags {
+			t.Run(sub+" after --"+flag.name, func(t *testing.T) {
+				_, err := runFresh(t, append(append([]string{"aicr", "recipe"}, flag.args...), sub)...)
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "--"+flag.name+" was given before")
+			})
+			// verify-catalog declares its own --policy.
+			if sub == "verify-catalog" && flag.name == flagEvidencePolicy {
+				continue
+			}
+			t.Run(sub+" with --"+flag.name, func(t *testing.T) {
+				_, err := runFresh(t, append([]string{"aicr", "recipe", sub}, flag.args...)...)
+				if err == nil || !strings.Contains(err.Error(), "flag provided but not defined: -"+flag.name) {
+					t.Errorf("error = %v, want --%s unknown to %s", err, flag.name, sub)
+				}
+			})
+		}
+	}
+}
+
+func TestVerifyCatalogKeepsItsOwnPolicyFlag(t *testing.T) {
+	t.Setenv(envCatalogIdentityPattern, "")
+	dir, policy, _ := teamOverlayCatalog(t)
+	if _, err := runFresh(t, "aicr", "recipe", "verify-catalog", "--dir", dir, "--policy", policy); err != nil {
+		t.Errorf("verify-catalog --policy: %v", err)
+	}
+}

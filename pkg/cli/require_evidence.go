@@ -36,27 +36,50 @@ var requireCatalogEvidenceCall = (*aicr.Client).RequireCatalogEvidence
 func catalogEvidenceFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.BoolFlag{
-			Name: flagRequireCatalogEvidence,
+			Name:  flagRequireCatalogEvidence,
+			Local: true,
 			Usage: "Refuse a recipe from a non-embedded catalog unless --evidence-index holds evidence " +
 				"for it that verifies under --policy.",
 			Category: catQueryParameters,
 		},
 		&cli.StringFlag{
 			Name:     flagEvidenceIndex,
+			Local:    true,
 			Usage:    "EvidenceIndex file listing evidence bundles by recipe digest and catalog name.",
 			Category: catQueryParameters,
 		},
 		&cli.StringFlag{
 			Name:     flagEvidencePolicy,
+			Local:    true,
 			Usage:    "EvidenceTrustPolicy file that admits the catalog and names who may sign its evidence.",
 			Category: catQueryParameters,
 		},
 		&cli.StringFlag{
 			Name:     flagTrustRoot,
+			Local:    true,
 			Usage:    usageTrustRoot,
 			Category: catQueryParameters,
 		},
 	}
+}
+
+// rejectCatalogEvidenceFlagsBeforeSubcommand refuses a gate flag given to
+// `aicr recipe` ahead of one of its subcommands. Local keeps a subcommand from
+// accepting the flag, but the parent still parses it there and no subcommand
+// applies it.
+func rejectCatalogEvidenceFlagsBeforeSubcommand(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+	sub := cmd.Command(cmd.Args().First())
+	if sub == nil {
+		return ctx, nil
+	}
+	for _, f := range catalogEvidenceFlags() {
+		if name := f.Names()[0]; cmd.IsSet(name) {
+			return ctx, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"--%s was given before %q, which does not take it: it applies to %s alone",
+				name, sub.Name, cmd.FullName()))
+		}
+	}
+	return ctx, nil
 }
 
 // checkCatalogEvidenceFlags refuses a gate flag that is blank, lacks a flag it

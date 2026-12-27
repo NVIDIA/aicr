@@ -196,7 +196,8 @@ Override snapshot-detected criteria:
 		},
 		// Not part of recipeCmdFlags: query and mirror share those and do not
 		// apply the catalog evidence gate.
-		Flags: append(recipeCmdFlags(), catalogEvidenceFlags()...),
+		Flags:  append(recipeCmdFlags(), catalogEvidenceFlags()...),
+		Before: rejectCatalogEvidenceFlagsBeforeSubcommand,
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if err := validateSingleValueFlags(cmd, flagService, flagAccelerator, flagIntent, flagOS,
 				flagPlatform, flagProfile, flagSlurmAccountingMode, flagRuntimeInventory, flagGKETCPXOInterfaces,
