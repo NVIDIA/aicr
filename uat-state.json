@@ -19,9 +19,7 @@
   },
   {
     "id": "aws-h100/inference",
-    "status": "fail",
-    "detail": "install (apply) failed",
-    "signal": "ambiguous"
+    "status": "pass"
   },
   {
     "id": "aws-h100/training",
