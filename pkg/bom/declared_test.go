@@ -699,6 +699,8 @@ manifests:
 		{"declared operator at another registry beside a match", d, []string{"registry.internal/c/helper:v1", op}, nil,
 			"its manifests deploy registry.internal/c/helper:v1, the repository of operator image example.com/c/helper:v1 " +
 				"at another registry"},
+		{"declared operator's path at another registry beside that operator", d,
+			[]string{"registry.internal/c/op:v1", op}, []string{op}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

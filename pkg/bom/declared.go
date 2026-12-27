@@ -487,7 +487,8 @@ func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredC
 // matches, or when images
 // holds a reference no entry names to the repository an entry's OperatorImage
 // names, such as another tag, digest, letter case or Docker Hub spelling, or
-// to that repository's path at another registry.
+// to that repository's path at another registry when images holds nothing
+// from that repository.
 func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, error) {
 	if len(images) == 0 {
 		return nil, d.invalid("its manifests run no container, so no manifests entry can match them")
@@ -500,12 +501,16 @@ func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, err
 		repositories[imageRepository(m.OperatorImage)] = true
 		paths[repositoryPath(m.OperatorImage)] = m.OperatorImage
 	}
+	running := map[string]bool{}
+	for _, image := range images {
+		running[imageRepository(image)] = true
+	}
 	for _, image := range images {
 		if !declared[image] && repositories[imageRepository(image)] {
 			return nil, d.invalid(fmt.Sprintf("no entry for operator image %s, which its manifests deploy. %s",
 				image, declaredManifestRereadHint))
 		}
-		if op, ok := paths[repositoryPath(image)]; ok && !repositories[imageRepository(image)] {
+		if op, ok := paths[repositoryPath(image)]; ok && !repositories[imageRepository(image)] && !running[imageRepository(op)] {
 			return nil, d.invalid(fmt.Sprintf("its manifests deploy %s, the repository of operator image %s at "+
 				"another registry, so no manifests entry names the images it launches", image, op))
 		}

@@ -950,11 +950,11 @@ charts:
   tag or digest of a declared operator fails until the file has an entry for
   it, and so does an operator from another repository when no other entry
   matches. Beside another declared operator, an operator from another
-  repository passes, unless it is a declared operator's repository path at
-  another registry, and the old operator's entry fails as stale once no
-  deployment runs the old operator. Add the replacement's entry before
-  deleting the stale one. A manifest component's manifests must be `.yaml`
-  or `.yml` files under
+  repository passes, and the old operator's entry fails as stale once no
+  deployment runs the old operator. A declared operator's repository path at
+  another registry fails unless that operator's repository still runs too.
+  Add the replacement's entry before deleting the stale one. A manifest
+  component's manifests must be `.yaml` or `.yml` files under
   `recipes/components/<name>/manifests/`, the files `make bom-docs`
   surveys, and the component needs a registry entry, since `make bom-docs`
   surveys only registry components. A template resolves only against a chart
@@ -1069,17 +1069,19 @@ the operator runs. References compare as written, so `operatorImage` must be
 spelled as the container's `image` spells it. No entry matching is an error,
 and so is a container that runs another tag or digest of a repository an
 entry's `operatorImage` names, or that repository's path at another
-registry, even beside a matching one. So are manifests that run no container
-at all, which no entry can match, and a container with no image, such as one
-whose image a value leaves unset, which Kubernetes rejects.
+registry when no container runs from that repository. So are manifests that
+run no container at all, which no entry can match, and a container with no
+image, such as one whose image a value leaves unset, which Kubernetes
+rejects.
 
 `make bom-docs`, `make lint` (through `bom-pinning-check`) and so
 `make qualify` fail when a surveyed version has no entry, when several
 entries from other repositories match, when the embedded manifests of a
 manifest component run no declared operator image as a container, or
-run another tag or digest of one or its repository path at another
-registry, when a manifest of such a component does not render, uses what
-that rule refuses, or renders a template directive,
+run another tag or digest of one, or its repository path at another
+registry and nothing from its repository, when a manifest of such a
+component does not render, uses what that rule refuses, or renders a
+template directive,
 `helm.sh/hook` or YAML that Kubernetes does not decode, such as a workload whose containers are not a valid pod spec or a
 container with no image, when the file is invalid, when a `manifests` entry has a
 template, when a Kustomize component has the file, or when a component in
@@ -1197,12 +1199,13 @@ changes the operator's image changes the entries it lists. It lists the
 rendered container images too, since the scan of the files as written does
 not see an image a value supplies. Manifests that run no container run no
 operator, so they add no `launched` image. The command fails, naming the
-component, when no entry matches or a container image is another tag or
-digest of a declared operator or its repository path at another registry,
-when a manifest cannot be read, does not render or does not decode, when a
-manifest uses a form the template rule above refuses, renders a template
-directive or mentions `helm.sh/hook`, when the deployment names no
-namespace, and when Flux would render other container images.
+component, when no entry matches, when a container image is another tag
+or digest of a declared operator, or its repository path at another
+registry while no container runs from that repository, when a manifest
+cannot be read, does not render or does not decode, when a manifest uses a
+form the template rule above refuses, renders a template directive or
+mentions `helm.sh/hook`, when the deployment names no namespace, and when
+Flux would render other container images.
 
 A file that is invalid, as described above, a `manifests` entry with a
 `template`, a file with `manifests` entries on a component that deploys a
