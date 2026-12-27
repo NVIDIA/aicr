@@ -10,21 +10,21 @@ Status follows the lane's most recent result, which must come from the
 most recent nightly batch that was due — a lane that missed it reads `no-run`
 with its last result still linked. The pass count covers the whole window.
 
-Generated 2026-12-26T07:24:58Z from `bf5dece1c` ([run](https://github.com/NVIDIA/aicr/actions/runs/51915176061)).
+Generated 2026-12-27T07:39:59Z from `e60ab80a5` ([run](https://github.com/NVIDIA/aicr/actions/runs/52076288291)).
 
-**12 lanes** — 8 passing, 1 failing, 0 not reporting, 3 opted out.
+**12 lanes** — 9 passing, 0 failing, 0 not reporting, 3 opted out.
 
 | Lane | Service / GPU | Status | Window | Last run | Detail | Notes |
 |---|---|---|---|---|---|---|
-| `aws-h100/training` | EKS / H100 | ✅ pass | 3/3 | [12-26 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/51894132756) |  |  |
-| `aws-l4/inference` | EKS / L4 | ✅ pass | 3/3 | [12-26 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/51894141977) |  |  |
-| `azure-h100/inference` | AKS / H100 | ✅ pass | 3/3 | [12-26 05:41Z](https://github.com/NVIDIA/aicr/actions/runs/51904408822) |  |  |
-| `azure-h100/training` | AKS / H100 | ✅ pass | 3/3 | [12-26 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/51894123794) |  |  |
-| `gcp-h100/inference` | GKE / H100 | ✅ pass | 3/3 | [12-26 05:08Z](https://github.com/NVIDIA/aicr/actions/runs/51900918829) |  |  |
-| `gcp-h100/training` | GKE / H100 | ✅ pass | 3/3 | [12-26 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/51894132013) |  |  |
-| `kind-h100/inference` | Kind / H100 | ✅ pass | 3/3 | [12-26 04:33Z](https://github.com/NVIDIA/aicr/actions/runs/51897356240) |  |  |
-| `kind-h100/training` | Kind / H100 | ✅ pass | 3/3 | [12-26 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/51894128832) |  |  |
-| `aws-h100/inference` | EKS / H100 | ❌ fail | 2/4 | [12-26 05:45Z](https://github.com/NVIDIA/aicr/actions/runs/51904746517) | install (apply) failed _(ambiguous)_ |  |
+| `aws-h100/inference` | EKS / H100 | ✅ pass | 2/4 | [12-27 05:42Z](https://github.com/NVIDIA/aicr/actions/runs/52064297100) |  |  |
+| `aws-h100/training` | EKS / H100 | ✅ pass | 3/3 | [12-27 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/52054236289) |  |  |
+| `aws-l4/inference` | EKS / L4 | ✅ pass | 3/3 | [12-27 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/52054251155) |  |  |
+| `azure-h100/inference` | AKS / H100 | ✅ pass | 3/3 | [12-27 05:39Z](https://github.com/NVIDIA/aicr/actions/runs/52064021001) |  |  |
+| `azure-h100/training` | AKS / H100 | ✅ pass | 3/3 | [12-27 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/52054247490) |  |  |
+| `gcp-h100/inference` | GKE / H100 | ✅ pass | 3/3 | [12-27 05:08Z](https://github.com/NVIDIA/aicr/actions/runs/52060816777) |  |  |
+| `gcp-h100/training` | GKE / H100 | ✅ pass | 3/3 | [12-27 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/52054241480) |  |  |
+| `kind-h100/inference` | Kind / H100 | ✅ pass | 3/3 | [12-27 04:31Z](https://github.com/NVIDIA/aicr/actions/runs/52057174856) |  |  |
+| `kind-h100/training` | Kind / H100 | ✅ pass | 3/3 | [12-27 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/52054238560) |  |  |
 | `aws-gb300-1` | EKS / GB300 | ➖ opted-out | — | — | not in the nightly batch (nightly-intents: []) | GB300 bring-up; future daytime slot |
 | `aws-gb300-2` | EKS / GB300 | ➖ opted-out | — | — | not in the nightly batch (nightly-intents: []) | GB300 bring-up; future nightly slot, enrolled once the lane is proven |
 | `aws-h100-dev-1` | EKS / H100 | ➖ opted-out | — | — | not in the nightly batch (nightly-intents: []) | daytime slot: hosts the held human-access cluster |
