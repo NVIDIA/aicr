@@ -34,6 +34,12 @@ const (
 	CatalogSourceEmbedded = "embedded"
 )
 
+// The sources of a third-party catalog.
+const (
+	CatalogSourceOCI = "oci"
+	CatalogSourceDir = "dir"
+)
+
 // Class is the trust class a signer rule grants.
 type Class string
 
@@ -44,8 +50,7 @@ const (
 	ClassCommunity  Class = "community"
 )
 
-// TransparencyLog says whether evidence signatures need a transparency-log
-// entry.
+// TransparencyLog says whether signatures need a transparency-log entry.
 type TransparencyLog string
 
 // The transparency-log settings.
@@ -81,21 +86,59 @@ type Spec struct {
 	Catalogs []CatalogRule `json:"catalogs" yaml:"catalogs"`
 }
 
-// CatalogRule holds the evidence rule for one catalog.
+// CatalogRule holds the trust rule for one catalog. An embedded rule carries
+// Evidence, an oci rule carries Catalog, and a dir rule carries neither.
 type CatalogRule struct {
-	Match    CatalogMatch `json:"match" yaml:"match"`
-	Evidence EvidenceRule `json:"evidence" yaml:"evidence"`
+	Match    CatalogMatch  `json:"match" yaml:"match"`
+	Evidence *EvidenceRule `json:"evidence,omitempty" yaml:"evidence,omitempty"`
+	Catalog  *CatalogTrust `json:"catalog,omitempty" yaml:"catalog,omitempty"`
 }
 
 // String returns the matched catalog, such as "nvidia (embedded)".
 func (r *CatalogRule) String() string {
-	return fmt.Sprintf("%s (%s)", r.Match.Name, r.Match.Source)
+	switch r.Match.Source {
+	case CatalogSourceOCI:
+		return fmt.Sprintf("%s (%s %s)", r.Match.Name, r.Match.Source, r.Match.Repository)
+	case CatalogSourceDir:
+		return fmt.Sprintf("%s (%s %s)", r.Match.Name, r.Match.Source, r.Match.Digest)
+	default:
+		return fmt.Sprintf("%s (%s)", r.Match.Name, r.Match.Source)
+	}
+}
+
+// The field names of the trust blocks a CatalogRule can carry.
+const (
+	blockEvidence = "evidence"
+	blockCatalog  = "catalog"
+)
+
+// signers returns the signers of the block r carries and that block's field
+// name.
+func (r *CatalogRule) signers() (string, []EvidenceSigner) {
+	switch {
+	case r.Evidence != nil:
+		return blockEvidence, r.Evidence.Signers
+	case r.Catalog != nil:
+		return blockCatalog, r.Catalog.Signers
+	default:
+		return "", nil
+	}
 }
 
 // CatalogMatch selects the catalog a CatalogRule applies to.
 type CatalogMatch struct {
 	Name   string `json:"name" yaml:"name"`
 	Source string `json:"source" yaml:"source"`
+	// Repository is the "registry/path/" prefix of an oci catalog.
+	Repository string `json:"repository,omitempty" yaml:"repository,omitempty"`
+	// Digest is the "sha256:<hex>" content pin of a dir catalog.
+	Digest string `json:"digest,omitempty" yaml:"digest,omitempty"`
+}
+
+// CatalogTrust says which signatures an oci catalog accepts.
+type CatalogTrust struct {
+	Signers         []EvidenceSigner `json:"signers" yaml:"signers"`
+	TransparencyLog TransparencyLog  `json:"transparencyLog,omitempty" yaml:"transparencyLog,omitempty"`
 }
 
 // EvidenceRule says which evidence a catalog accepts.
@@ -136,8 +179,7 @@ func (s EvidenceSigner) Describe() string {
 	}
 }
 
-// SignerRule names one signer; exactly one field is set. #4607 reuses it for
-// catalog signers.
+// SignerRule names one signer; exactly one field is set.
 type SignerRule struct {
 	Keyless    *KeylessRule    `json:"keyless,omitempty" yaml:"keyless,omitempty"`
 	Key        *KeyRule        `json:"key,omitempty" yaml:"key,omitempty"`

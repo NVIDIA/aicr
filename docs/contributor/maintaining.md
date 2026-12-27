@@ -491,15 +491,18 @@ by the next release, not by republishing. `crane tag` is idempotent, so a
 failed `promote` is safe to re-run.
 
 **Verifying a published catalog.** Fetch it by digest; the tool refuses to
-extract it unless a signature from the release identity verifies. The steps
-below work as described only when `catalog` is on a case-sensitive filesystem.
-On a case-insensitive filesystem, such as the macOS default, this catalog
-cannot be captured. There `fetch` verifies and extracts it, then fails,
-removes `catalog` and writes no report, so `aicr recipe` does not run.
-`aicr recipe` checks no signature on a `--data` directory, so a catalog is
-verified only when `fetch` produced it. Given such a catalog another way,
-`aicr recipe --external-only` resolves a recipe from it without verifying it,
-logs a warning, and the recipe records no `metadata.catalog`. See
+extract it unless a signature from the release identity verifies. `fetch`
+records the catalog's content digest from its staged extraction under the
+temporary directory (`TMPDIR`), not from `-out`, and refuses the catalog when
+it cannot compute that digest. On a case-insensitive filesystem, such as the
+macOS default, it cannot: there `fetch` verifies the signature, then fails
+without writing `catalog` or the report, so `aicr recipe` does not run. To
+fetch on such a host, point `TMPDIR` at a case-sensitive volume. `aicr recipe`
+then reads `catalog` itself, and records the report's `contentDigest` only when
+`catalog` is on a case-sensitive filesystem too; on a case-insensitive one it
+resolves the recipe without capturing the catalog, logs a warning, and the
+recipe records no `metadata.catalog`. `aicr recipe` checks no signature on a
+`--data` directory, so a catalog is verified only when `fetch` produced it. See
 [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ```shell
@@ -512,8 +515,15 @@ aicr recipe --data catalog --external-only --service eks --accelerator h100 --in
 
 The recipe's `metadata.catalog` records mode `standalone` and the report's
 `contentDigest`. Go callers can load the catalog by the report's
-`manifestDigest` with `aicr.OCISource(repository, digest)`, which does not
-check the signature, so verify first. Resolving a named catalog by reference belongs to #3913.
+`manifestDigest` with `aicr.OCISource(repository, digest)`, which checks the
+same signature before extracting it; without `aicr.WithTrustPolicy` it only
+warns when that check does not admit the catalog. See
+[Who published an OCI catalog](../integrator/go-library.md#who-published-an-oci-catalog).
+`fetch` verifies only catalogs AICR's release workflow signed: its one rule is
+the built-in keyless rule. A catalog signed with `publish -signing-key`, or by
+another publisher, is verified through a trust policy instead; see
+[Catalog rules](../user/artifact-verification.md#catalog-rules). Resolving a
+named catalog by reference belongs to #3913.
 
 ## Registry Chart Drift Report
 
