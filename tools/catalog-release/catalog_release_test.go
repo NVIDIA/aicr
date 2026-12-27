@@ -169,13 +169,17 @@ func TestPublishSigningKey(t *testing.T) {
 		name    string
 		key     string
 		sign    bool
+		noTLog  bool
 		wantErr string
 		wantTUF bool
 	}{
 		{name: "KMS key", key: "awskms:///alias/x", sign: true, wantTUF: true},
+		{name: "KMS key without a transparency log", key: "awskms:///alias/x", sign: true, noTLog: true, wantTUF: true},
 		{name: "keyless", sign: true},
 		{name: "key file", key: "file.pem", sign: true, wantErr: "KMS key URI"},
 		{name: "key without -sign", key: "awskms:///alias/x", wantErr: "-signing-key requires -sign"},
+		{name: "keyless without a transparency log", sign: true, noTLog: true, wantErr: "-tlog=false requires -signing-key"},
+		{name: "unsigned without a transparency log", noTLog: true, wantErr: "-tlog=false requires -signing-key"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -183,7 +187,7 @@ func TestPublishSigningKey(t *testing.T) {
 			err := publish(context.Background(), publishOptions{
 				dir: t.TempDir(), repository: "ghcr.io/nvidia/aicr/catalog", tag: "candidate-42",
 				version: "v1.6.0", aicrVersions: ">=1.6.0 <1.7.0", sign: tt.sign, signingKey: tt.key,
-				out: filepath.Join(t.TempDir(), "publish.json"),
+				noTLog: tt.noTLog, out: filepath.Join(t.TempDir(), "publish.json"),
 			}, fake.deps())
 			if tt.wantErr != "" {
 				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
@@ -200,10 +204,11 @@ func TestPublishSigningKey(t *testing.T) {
 				t.Fatal("no attester resolved")
 			}
 			if !got.Attest || got.SigningKey != tt.key || got.UseTUFSigningConfig != tt.wantTUF ||
+				got.DisableTLogUpload != tt.noTLog ||
 				got.AmbientURL != "https://token.example.test" || got.AmbientToken != "fake-request-token" {
 
-				t.Errorf("resolve options = Attest %v, SigningKey %q, UseTUFSigningConfig %v, AmbientURL %q",
-					got.Attest, got.SigningKey, got.UseTUFSigningConfig, got.AmbientURL)
+				t.Errorf("resolve options = Attest %v, SigningKey %q, UseTUFSigningConfig %v, DisableTLogUpload %v, AmbientURL %q",
+					got.Attest, got.SigningKey, got.UseTUFSigningConfig, got.DisableTLogUpload, got.AmbientURL)
 			}
 			if fake.attached == nil {
 				t.Error("no signature attached")
@@ -223,6 +228,8 @@ func TestRunPublishSigningKeyFlag(t *testing.T) {
 		{"empty value", []string{"-sign", "-signing-key", " "}, "must not be empty"},
 		{"key file", []string{"-sign", "-signing-key", "file.pem"}, "KMS key URI"},
 		{"without -sign", []string{"-signing-key", "awskms:///alias/x"}, "-signing-key requires -sign"},
+		{"-tlog=false without -signing-key", []string{"-sign", "-tlog=false"}, "-tlog=false requires -signing-key"},
+		{"-tlog=false unsigned", []string{"-tlog=false"}, "-tlog=false requires -signing-key"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

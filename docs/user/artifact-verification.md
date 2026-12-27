@@ -739,6 +739,12 @@ go run ./tools/catalog-release publish \
 cosign public-key --key awskms:///alias/partner-catalog > partner-catalog.pub
 ```
 
+For offline signing, add `-tlog=false`, as with
+`aicr evidence sign --tlog-upload=false`. It requires `-signing-key`, and no
+transparency-log entry is written. Consumers then admit the catalog only with a
+rule whose `catalog.transparencyLog` is `ignore`; without a transparency log
+there is no trusted proof of when the signature was made.
+
 Consumers admit a keyless-signed catalog with a `keyless` signer that pins the
 workflow identity, and a KMS-signed one with a `kms` signer naming the key or a
 `key` signer holding the exported public key, as in the

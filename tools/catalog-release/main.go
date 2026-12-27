@@ -26,7 +26,9 @@
 // as manifest annotations, and pushes it. With -sign it signs the manifest
 // digest, keylessly with the GitHub Actions OIDC token or with the KMS key
 // -signing-key names, and attaches the Sigstore bundle as an OCI 1.1 referrer.
-// Signing the manifest digest covers the whole tree and the annotations.
+// Signing the manifest digest covers the whole tree and the annotations. A KMS
+// signature is recorded in the transparency log unless -tlog=false, which
+// mirrors `aicr evidence sign --tlog-upload=false`.
 //
 // fetch stages the artifact by digest and checks it with
 // catalog.VerifyArtifact on the built-in nvidia rule alone, its identity
@@ -74,10 +76,13 @@ func run(ctx context.Context, args []string) error {
 			}
 			return nil
 		})
+		tlog := fs.Bool("tlog", true,
+			"upload the -signing-key signature to the transparency log; false for offline signing, which requires -signing-key")
 		fs.StringVar(&o.out, "out", "publish.json", "where to write what was published")
 		if err := fs.Parse(args[1:]); err != nil {
 			return errors.Wrap(errors.ErrCodeInvalidRequest, "parse publish flags", err)
 		}
+		o.noTLog = !*tlog
 		return publish(ctx, o, defaultPublishDeps())
 	case "fetch":
 		var o fetchOptions
