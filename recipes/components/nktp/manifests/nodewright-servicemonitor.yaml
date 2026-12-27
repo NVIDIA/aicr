@@ -43,9 +43,13 @@ metadata:
     # behind on uninstall.
     aicr/skip-hook-validation: "true"
 spec:
-  # nodewright runs in another namespace, which differs on Talos.
+  # Only nodewright's own namespaces: the default and the os-talos mixin's. The
+  # scraper sends its token to every match without verifying the certificate, so
+  # a Service with these labels elsewhere must not match.
   namespaceSelector:
-    any: true
+    matchNames:
+      - nodewright
+      - privileged-nodewright-operator
   selector:
     matchLabels:
       app.kubernetes.io/component: metrics

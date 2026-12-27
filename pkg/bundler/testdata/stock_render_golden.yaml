@@ -74,7 +74,7 @@ a100-aks-ubuntu-training-kubeflow:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -92,7 +92,7 @@ a100-aks-ubuntu-training-kubeflow:
   README.md: 28fbb4303217734104d390e623877e03186a4d55a070d773828b45a032f16332
   UPGRADING.md: f761c9bb699149b4d029ab5bc51c00fb1b8c8bbc5240a7258bd981e4e0286bbd
   bundle-info.yaml: bd87cd4166e72f99b33d89ab839d0a3474ae6057608cab1bb3c11c5d604a2f91
-  checksums.txt: cda5fed66967ec56339a0aeaba0f9030177b3a65a8f98e35d4210f7eb835cf4c
+  checksums.txt: 3d4a9725c68a3579d4c4e99062ed010de16e03faf75d82e2aa271c80a2017759
   deploy.sh: a7d4ffacaf0b3095d5ba3eb10d071252f09557f8ab8d14ac7d1d0a237b07273c
   recipe.yaml: d75842ad31e2d9fe6144651058e8286b75c8f3517a5ab0a24a619f62305fd333
 a100-any:
@@ -136,7 +136,7 @@ a100-any:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   011-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -154,7 +154,7 @@ a100-any:
   README.md: ed68f8ea131e74bb2dac6a1655fe3d414db9303978a00bb76e0d51e1669d3773
   UPGRADING.md: 655247c7f3b9f08115c941b25a9009301895b50fff404c5626cf540fcc651c1a
   bundle-info.yaml: 474d3f18ef1cfacb30a649125fc4cadb57dc42b0177bfa6e274c71f1d8cadcc1
-  checksums.txt: 2bdc696939af2583bf271a67f5548999ebc80d95f324eb96d6e748b8301c769d
+  checksums.txt: e9f2ffc6109ace8b10e2ac03b9e3fbe5e202741775ed527dd471e3a3f532f516
   deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: a65d3a699b58ff06758a655c851a67703aa9eba72696d48507f31ceb507136f3
 a100-eks-ubuntu-training-kubeflow:
@@ -220,7 +220,7 @@ a100-eks-ubuntu-training-kubeflow:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -238,7 +238,7 @@ a100-eks-ubuntu-training-kubeflow:
   README.md: 1dc17b4b2958089977407fa36596e7302ec44afda2618c9c1d015b6140d2661c
   UPGRADING.md: 23be0455d8b620f7c38390680b88ee80d99ded5072303660c33e5290b62c510e
   bundle-info.yaml: 89177e64ecb5b282546b72dca5422bee31c748907235fe71a74a9a6a6d7e2bbf
-  checksums.txt: 0047cdb4a944e0f79af295606e2e7c19cdef642cf6637d98a3300914fdd3d659
+  checksums.txt: c5453ad58d70db356e7792e92b35c9f352bbb4b558a6645c83641caf164ea269
   deploy.sh: 9e47c9310435ee9983765a2b115ac5c7f28504c04fb0f7ca232fc1b4a7c44648
   recipe.yaml: f270dde20bae803390ef457d747248ae5f35db83d2444cc41cf0636dd857ec6a
 a100-gke-cos-training-kubeflow:
@@ -305,7 +305,7 @@ a100-gke-cos-training-kubeflow:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -323,7 +323,7 @@ a100-gke-cos-training-kubeflow:
   README.md: 3225ff34a026a9d085e903af2279733bb7266ce3e789fa344dbb4b4c32998bcc
   UPGRADING.md: 0be8a9ff6c4e4752029bae3622f8aef2e775b411b670e6bbf26989cea879d47c
   bundle-info.yaml: 7defcd08194eae28259f6d7e710509e2362ea4c67f2979196a9277b83309cc29
-  checksums.txt: fe4da62a352b9022b7fa0daa134dc2a71fc51667aa2a80cd7b79f2b823e36d82
+  checksums.txt: 94dc3327b7dd2e2b6cce27e26c19d0e0ca9528443a7beb5ce62ee385133a4a7c
   deploy.sh: d21b767284fd2b05653d15b0cebc6aa0ad62d6283436c9b5a83e059f49bc4f76
   recipe.yaml: b17d8b8adc9af622edfb53f192b08f069f21e501009a53a059ced888df8c9261
 a100-oke-ubuntu-training-kubeflow:
@@ -381,7 +381,7 @@ a100-oke-ubuntu-training-kubeflow:
   013-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   013-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  013-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  013-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   013-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   014-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -399,7 +399,7 @@ a100-oke-ubuntu-training-kubeflow:
   README.md: 4dcf3bf9edf2149ebee964db9ff19420bc804f81c321deaec35af3597ec8aa82
   UPGRADING.md: 0be8a9ff6c4e4752029bae3622f8aef2e775b411b670e6bbf26989cea879d47c
   bundle-info.yaml: 795835ad6f816db8ff3a0805970a2a7ca25237daba6386c2b9f15998de4f2202
-  checksums.txt: 8f5836c320514cceb41924064cad60b77bd852c712595267ffda3e409ec1a0a1
+  checksums.txt: a699673caca937aa4a7b5af312ef5398d580d98d1fbf31302c528029791f9360
   deploy.sh: 7cc9d841516896ef5dd41700e3051ddf82a851d42bcbe1fedcb2d509ab5a454f
   recipe.yaml: 9503b59c0cf3a11976b533e49ba3db62ea9067d8348510681b0981a066283d87
 aks-ubuntu:
@@ -459,7 +459,7 @@ aks-ubuntu:
   013-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   013-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  013-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  013-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   013-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   014-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -477,7 +477,7 @@ aks-ubuntu:
   README.md: 1359cbce078ebab45cfef07694e3e28354d19f338a7e1dab5cb72730645bc1b3
   UPGRADING.md: 9ef18c07418899ddd96015b06c021dec1a2f0ddbb071372f612098a3e085cd3a
   bundle-info.yaml: 1b37164fe8c71ebfa9110ed69217edff7f303c2b3994eeb7414cd297c5efd579
-  checksums.txt: 8bf42773088c766328f447fddc367306bffcf45c4f4013d2c9263700303295ab
+  checksums.txt: f47f10f27fbf6c140b763263460ac6bf3a9476e10ddf4547f63cf83578d4ab6a
   deploy.sh: d2638b2f30b0656af3830a7c668b6752c33f5d32876912f527fe91594beaba63
   recipe.yaml: 58749bbc2e815ebea34102fbb3b1f409dd197e133e94cc6964b56096ba6933d8
 b200-any:
@@ -521,7 +521,7 @@ b200-any:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   011-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -539,7 +539,7 @@ b200-any:
   README.md: 4df00738c28f157679af9c5791c526cba049224ed9f38b88a9970a8e254910d0
   UPGRADING.md: 655247c7f3b9f08115c941b25a9009301895b50fff404c5626cf540fcc651c1a
   bundle-info.yaml: d8df88fc0e548635c2a110f0e56d06b3115612770c99ea271e24256d557380e3
-  checksums.txt: 94ce8d76fdcc44bcedb7a8ed34fa59c6d28ae15c2056fdb55d5c17ae736eb552
+  checksums.txt: 6386860256c1b9559489b2ec255c3df5dcd51228db5ccaa6976443e7344e036a
   deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: dcc179e107e4084c7ae0584dbdbb1b5b39486f1628a27466d265915aa8342fa9
 b200-gke-cos-inference-dynamo:
@@ -629,7 +629,7 @@ b200-gke-cos-inference-dynamo:
   020-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   020-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   020-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  020-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  020-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   020-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   021-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -647,7 +647,7 @@ b200-gke-cos-inference-dynamo:
   README.md: 18e87cb0ee581c0f24f09c3dcff6c334702652d3a83c05c152dbf0285859d799
   UPGRADING.md: 046bced5daca06aa7aad1f757ac86971b2dd20cc65dfe06906e7fd2a753a5e85
   bundle-info.yaml: 00553d52c4a5e0587387a3d4cfd40f1886d01003e342f60bfcf64c5716d667a1
-  checksums.txt: 2851aefbcf807243ed9af179f918026385c9daceee480f679ec21234e0103b19
+  checksums.txt: 892ca6c898b464c001482082201ef990df3d06b8627eb6ae8d0a3cab2c1d1da7
   deploy.sh: 4cecce815c94e390f824ddffbdd14ab97abce553175b1dbed7c666710e432732
   recipe.yaml: 862482e254d2a9a3335b9c79c4f43b487787ccaca383e83becbe9ee63e33370c
 b200-gke-cos-training-kubeflow:
@@ -714,7 +714,7 @@ b200-gke-cos-training-kubeflow:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -732,7 +732,7 @@ b200-gke-cos-training-kubeflow:
   README.md: cd28a8d4c43bc68e72cf6587d0a54fa26d1494dadc591b75201dd7a0a06fff57
   UPGRADING.md: 0be8a9ff6c4e4752029bae3622f8aef2e775b411b670e6bbf26989cea879d47c
   bundle-info.yaml: 8f7dc228f14563128879c3aa66ff1916ecbc60e4a7c194cf50f8d3f3e7634483
-  checksums.txt: 7c6c37dbd44d8d393931b4e88f93c89e1fba1351dc1bc848a85867d3c4d10ad4
+  checksums.txt: 10e2d48ef11e86f00ee48d012f866457b516bbbd6adaacaec5f8844f703131ae
   deploy.sh: d21b767284fd2b05653d15b0cebc6aa0ad62d6283436c9b5a83e059f49bc4f76
   recipe.yaml: 67109aa30ea6358763fa1b41439bd7b850fd89bc0816d0abfff8f9e09703090b
 b300-any:
@@ -776,7 +776,7 @@ b300-any:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   011-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -794,7 +794,7 @@ b300-any:
   README.md: e7f79cf3616934f136f3bff55a8f2fed6cd2ec0f5be0973f8fceb399875b6828
   UPGRADING.md: 655247c7f3b9f08115c941b25a9009301895b50fff404c5626cf540fcc651c1a
   bundle-info.yaml: b7c81cc74f7a484bbbd5d84fe0fd19b7b8f712d58bb2d1cce14769506fe0d11f
-  checksums.txt: 67bb6cc46337001becac0f9f7c7ab70000991ad47c55f7ba638545ec25218c9b
+  checksums.txt: 0f0f75708e2675bd044de1015f4efe0d85cc81a45194417eb7fffb622467fb78
   deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 6dc9752e9cbb34a20669807531037be60fa276aa401df4df89e1d8f6c519bf1d
 b300-mk8s-ubuntu-inference-dynamo:
@@ -907,7 +907,7 @@ bcm-inference:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -925,7 +925,7 @@ bcm-inference:
   README.md: 450cdfd3d0e791624b1ce7179beedc06c2178b0cb744a3b9ef00a6d05b0e3cc5
   UPGRADING.md: a210c5890569e06534508f972caeed9fc73832342c4ea60c451ba6ec08a16454
   bundle-info.yaml: 686b7d1bfe85f5e86790dd91afd10409902e1bb109c0314a28d0f2afb39a7814
-  checksums.txt: 65a591aa2a70747c530492492cb9f8d471a2b32ecb28593845a95642b54a0799
+  checksums.txt: e997a8508184ae9eba4e3b4dcf914c8bffb7ab171f70a9234407a7dae8007830
   deploy.sh: e9ee4c3865d535669e73495f906a30c4e7d1f1279ccc06db39d04a679f9b32cb
   recipe.yaml: 229a24ca43beee935227f65c84e42359e388cba977c5db2a26f7ebab8ba1c0db
 eks-ubuntu:
@@ -977,7 +977,7 @@ eks-ubuntu:
   012-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   012-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  012-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  012-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   012-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   013-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -995,7 +995,7 @@ eks-ubuntu:
   README.md: c5fb281aff863b9fd03ae61607ee3a9a5e348877ee24762f95b77fb651e20fd3
   UPGRADING.md: cce9034806133ed93f98f07ae2726ee7f080ef8e0dcbb8bf9a1d9e7beb15bdff
   bundle-info.yaml: 8bc58641bfc316c9e9baf741e1c9c6098caae5fd9c18f44db3d064e2d8d2e81a
-  checksums.txt: 4291ee45446444eb15857482af5ec87eec317604802dc1a0c1204d7def745ca9
+  checksums.txt: eec7f1cddd5a91a6a333ab28e842706300f60ff8c400a46d45034f5701f00534
   deploy.sh: 08eaedd46da060c9f3c205059a0cfbfc200140e9314986bc737f0a1eb95860de
   recipe.yaml: 3669f4ea28f44e7b3bd7b2317030bc1cf1bc2765631813f6c986fb24ebdc7833
 gb10-nvke-ubuntu-inference-dynamo:
@@ -1071,7 +1071,7 @@ gb10-nvke-ubuntu-inference-dynamo:
   017-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   017-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  017-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  017-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   017-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   018-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -1089,7 +1089,7 @@ gb10-nvke-ubuntu-inference-dynamo:
   README.md: 96bb2020a7cb344a6a5e04fcc34a08e56cbec3a04df6e185f79020ffb5a1b691
   UPGRADING.md: 046bced5daca06aa7aad1f757ac86971b2dd20cc65dfe06906e7fd2a753a5e85
   bundle-info.yaml: 1caf79edb0d629958bebaf92c0caf5e816f5062334635e08b195194e3801eb17
-  checksums.txt: 753944e80ee6341058596066fb60ae49e7bc7d6d379d1c0c09d57bfed1568504
+  checksums.txt: eba6596c8cdc534e4b4d09a2a62aaa00f09c7eb29a54145838fefb38fb737130
   deploy.sh: 2c6df160a10bde34298638bd7d582e70fd10bdf5fe57aa8a594c01fc483188af
   recipe.yaml: effba2a6d7a0b0c746c2bc36a0b8ae4bb10708bcea9a7ecbc357de2bc9344021
 gb10-nvke-ubuntu-training-kubeflow:
@@ -1151,7 +1151,7 @@ gb10-nvke-ubuntu-training-kubeflow:
   014-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   014-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  014-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  014-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   014-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   015-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -1169,7 +1169,7 @@ gb10-nvke-ubuntu-training-kubeflow:
   README.md: 4587db17ea7009ba50258a62ba96f64d85e95568e851f47be66c9c853c6436bb
   UPGRADING.md: da4c7c08c327307c32aeb659755f0a4ca4482377d617be116a9e6ec5ebf01253
   bundle-info.yaml: 3b0dd4cf2fe924e304813c5ade17a5d57f58a8901ee40c603d7ec9c0b966bbd2
-  checksums.txt: 134b84579ab541e669b3a92fbc5189405ad87db05fa60602c52af4701c86b15a
+  checksums.txt: 1a42b7ecfab3114dbc373247706027429ffb5b1654414d008af6454883ae514c
   deploy.sh: 11631671e219c08eb26cbd8eb4c83bcf1f77ca15b722663d15f3d547a66280ed
   recipe.yaml: 43209a2bdb2cc67190b00942f117ec6fc1c57248e22a910115b20d412497c903
 gb200-any:
@@ -1213,7 +1213,7 @@ gb200-any:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   011-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -1231,7 +1231,7 @@ gb200-any:
   README.md: 8ae2131d4a04be57f643f8a1063fd69fc584efd01948213de2a1b9971de1809c
   UPGRADING.md: 655247c7f3b9f08115c941b25a9009301895b50fff404c5626cf540fcc651c1a
   bundle-info.yaml: 8015afc2795bf4c7d6783f3fab326378bff7590125827a16f8dfe9c0d43e4501
-  checksums.txt: fec3bb6edcc4800aeef5b15a10117fb77b08448e3abf5c17dd270d68633cd4d2
+  checksums.txt: caba56f2102dbb434725d6a707dc0642b2c5b7f4b5dda966d44f6eefa552edd2
   deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: cb3f3e2abceea83042dc6eb81d55f10887abe6699f28f097ed89f6013df1e8e1
 gb200-eks-amazonlinux-inference:
@@ -1307,7 +1307,7 @@ gb200-eks-amazonlinux-inference:
   017-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   017-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  017-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  017-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   017-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   018-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -1325,7 +1325,7 @@ gb200-eks-amazonlinux-inference:
   README.md: ca3703a489230e2fd79eb7280907b7d5472885e501ab63267d381717adc545f8
   UPGRADING.md: e7ca4a2916fee23155080dbbb7f141a9daf3f35fa0132382b40bd83bda1c75c5
   bundle-info.yaml: 0be943038500fb8925f6d194ae72531f9cf350abd7b833fbf63f4623d117c89b
-  checksums.txt: 391106a993f217f84ed26b965d1d81dc1c33297e9fc8e7fb1c295a33719af1f0
+  checksums.txt: a0e0e0dd52bbec7447c5333b034776e7856d15befb1399bc7b3fa93c97e01d42
   deploy.sh: ecac0ccb25269b79ca93807d9f518138d4c116fd51a33a57deaf0e710cd07f4f
   recipe.yaml: 8e9880207ae6d2b50c0d7ebca34a83964e34ba3dcef82527aa6a990780b81f57
 gb200-eks-ubuntu-inference-dynamo:
@@ -1419,7 +1419,7 @@ gb200-eks-ubuntu-inference-dynamo:
   021-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   021-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  021-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  021-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   021-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   022-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   022-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -1437,7 +1437,7 @@ gb200-eks-ubuntu-inference-dynamo:
   README.md: ded97092a5c999b0b951cd3c439eaf334ed3bce39c968dd982d974d629771d91
   UPGRADING.md: a2d904fd026db1401508762855a6e98b6ec2390db6d223744cdc82eac462d448
   bundle-info.yaml: 7f7d10b4918cde8f02ffed21da3f83248bf58fbc2526137af64130e139adabdb
-  checksums.txt: de832749f3e571b9b06513954fddc9e0cf5c81b861e240e10e1355b1c1373f95
+  checksums.txt: 5c231b842d0075220a7c2929215189344b3db2dfa31a9518e74047fc0afbd992
   deploy.sh: ade5270e3e4be7789da84407ca79a7ad24b7b28d2fa15d434dc0212340223ad1
   recipe.yaml: 32d78c1324f7fe581721357623dce4a80ad3a7aaabfbdec9e34839ff06a474cd
 gb200-eks-ubuntu-training-kubeflow:
@@ -1508,7 +1508,7 @@ gb200-eks-ubuntu-training-kubeflow:
   016-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   016-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  016-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  016-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   016-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   017-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -1526,7 +1526,7 @@ gb200-eks-ubuntu-training-kubeflow:
   README.md: afcc28a3105c7312b0e2b6d7703b152d5a854152fe20c1c098b51d11600e1d50
   UPGRADING.md: 23be0455d8b620f7c38390680b88ee80d99ded5072303660c33e5290b62c510e
   bundle-info.yaml: 51a3ab28f8005491a104b6b1fc7350713bb97ac6b1e3099555296a6fb4547732
-  checksums.txt: 17dca52078549be0218e8874bd7df04b663ab074640905d4664dcaded7773da8
+  checksums.txt: 5c5c3ff681e33639813e87c3ca665cac613fdf8587fb812190634ca64192d0b1
   deploy.sh: 9e47c9310435ee9983765a2b115ac5c7f28504c04fb0f7ca232fc1b4a7c44648
   recipe.yaml: f1c184be2e35ad0bd020b5d40035e30b3357a1a476417bc6c00ba479f988f694
 gb200-eks-ubuntu-training-slurm:
@@ -1588,7 +1588,7 @@ gb200-eks-ubuntu-training-slurm:
   014-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   014-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  014-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  014-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   014-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   015-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -1624,7 +1624,7 @@ gb200-eks-ubuntu-training-slurm:
   README.md: 6ffbfe782f3117eeccc9b802336d1041e75032c5ff81c1af2bc6c4f6a2b7531e
   UPGRADING.md: ef1a5382764cebd570ea47b38ed630c80a99888af5a07728dc5ae363ffea5cb0
   bundle-info.yaml: cc038078f0a4098128811830b3088c799c9ee60f28d2d9a7196d0768137cca8d
-  checksums.txt: fbc990d5d3c43e07c9a99071007c62a37835631786622a0cc33b23a56db110fc
+  checksums.txt: 93d5774e666b95654d4410aa11ef63aac4c993f9af8c86259fac1a187a54fde7
   deploy.sh: 25facad111fa2e2f8debf05fb63aaa6c595a3584dde3b1160faf872241fda994
   recipe.yaml: 8047c26d9f363b4bb0de819fa8ee27910d9fbff296b0ad9f23ebb9bdca1d125e
 gb200-gke-cos-inference-dynamo:
@@ -1725,7 +1725,7 @@ gb200-gke-cos-inference-dynamo:
   022-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   022-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   022-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  022-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  022-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   022-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   023-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   023-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -1743,7 +1743,7 @@ gb200-gke-cos-inference-dynamo:
   README.md: 77d015f1efd22a9ac6d6cd32dce242628d8f325f0c069c6b757c79bb48389739
   UPGRADING.md: 046bced5daca06aa7aad1f757ac86971b2dd20cc65dfe06906e7fd2a753a5e85
   bundle-info.yaml: af7fc6121e2202b5136538f0e2d8767159b8dd5cd52db700027ebd7bd11038d3
-  checksums.txt: 567a787cf08958ebdb174d67da3a3ea953d53dd6f963b5456eb73c3727a78fc5
+  checksums.txt: c718772a803e334e80c82d3426e9266049f16f57ffbbc95efce8620c5d5d8f0f
   deploy.sh: a5f68f969ac2fc8677990adb579fe9bbff5097cb1e3da1635deb2800d93aae57
   recipe.yaml: b1dcbafc07b260c37578125ad34c751a0db7d18a5196c05cfc0ec83ce0931d83
 gb200-gke-cos-training-kubeflow:
@@ -1817,7 +1817,7 @@ gb200-gke-cos-training-kubeflow:
   016-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   016-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  016-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  016-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   016-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   017-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -1835,7 +1835,7 @@ gb200-gke-cos-training-kubeflow:
   README.md: 5799b1614ac556a4a570ce274f4e28fa822ab5f0891b868299b68c330a6e6aa3
   UPGRADING.md: 0be8a9ff6c4e4752029bae3622f8aef2e775b411b670e6bbf26989cea879d47c
   bundle-info.yaml: 0c2322e95513affd10a5ed5654ac0c15689aa4299f491d6c65d8ee73c0de19bd
-  checksums.txt: 73c87de12005e8502fff4768d7a100c628d72de514570ee725a8afff52a07e13
+  checksums.txt: 9c557d5c8156bd1c75d702419deb01c0f11dca055276a1edfacf076ca9a38e89
   deploy.sh: 6d0fb88a51f4f6209f66ce7029069427c77dbdfe467cce8f12596c520133a888
   recipe.yaml: bf3712e6eb8e32172c0ea8107f917dea29967daacdc5c98f3cf7051b64eac63a
 gb200-gke-cos-training-slurm:
@@ -1899,7 +1899,7 @@ gb200-gke-cos-training-slurm:
   014-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   014-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  014-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  014-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   014-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   015-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -1935,7 +1935,7 @@ gb200-gke-cos-training-slurm:
   README.md: e4b767d6e93edefe70d493baf6d3af41d9ce46d06545e7f93f51bc33435b6e11
   UPGRADING.md: 9517bd601ffc1f237a6e1251eb9d41876d1356cb70525bd293071159171c2c76
   bundle-info.yaml: 41f6447c7212d02e6334b611690f7fe579484cb4e9e2e16a66d57ecaefec0b92
-  checksums.txt: 1eac9b7a6c717b7c4f0f298b008f20fa0800c6125def332491ebac1ed6e0dc7c
+  checksums.txt: 420db0e98682a1305f940681e43a2f6c27e2269a268437bf2299eee3ce143218
   deploy.sh: 5c5f311eeeb7b425a627a847daabd650b16037e106b5f988cf992e35717d7db0
   recipe.yaml: 949db0b048d54b08cc987d747e6b312e4ed27eae72e67fd1f7e3857752a50d3a
 gb200-nvke-ubuntu-inference-dynamo:
@@ -2011,7 +2011,7 @@ gb200-nvke-ubuntu-inference-dynamo:
   017-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   017-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  017-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  017-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   017-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   018-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -2029,7 +2029,7 @@ gb200-nvke-ubuntu-inference-dynamo:
   README.md: 79d3028dc6a59ca90ac60df5175c84edc1179831d060a8d9419b9d0596bce63f
   UPGRADING.md: 046bced5daca06aa7aad1f757ac86971b2dd20cc65dfe06906e7fd2a753a5e85
   bundle-info.yaml: 5891d74af972403aa470200877f064be50f014d25181739b9b9bdc6fbd367ece
-  checksums.txt: a845cd8f29166b53e0086edee9f725b7fe5302f4df692dbec3434f2092afbdb8
+  checksums.txt: 5cfb884494c474381e4d0f12d510d87426bda87d074ac093ac0f951888f0cb46
   deploy.sh: 273144a8a1ea1176625964ec530c2d1eb055ca92a027ff83fd97c4bb0da2c822
   recipe.yaml: a84eb598a6ae5f0d7b40e901e09535f1bf2df10eea6e3d52b84f5781b511535b
 gb200-nvke-ubuntu-training-kubeflow:
@@ -2065,7 +2065,7 @@ gb200-nvke-ubuntu-training-kubeflow:
   008-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   008-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  008-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  008-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   008-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   009-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   009-prometheus-adapter/install.sh: 1b688af7a7212e093aa073c5c123b64a25ab1d69beeb9c51addcb5be247a4fc1
@@ -2124,7 +2124,7 @@ gb200-nvke-ubuntu-training-kubeflow:
   README.md: 24361f9adf47f0b8e9e7002b72cf54a0a06b02ff75035fec6655a0b76bec9e71
   UPGRADING.md: ef7c2e50e2902b965fd990792db9a4fb53e30a3aa8b8d13bedc081a0c62df6b5
   bundle-info.yaml: 65115bb0901b7e643e5c854ec065f2bb015203eb23e866d508b5f65ff78fcce8
-  checksums.txt: 28f18a31795e214184d96c9c71b35a254a7c59e676f58a71ccca5a6caaa6ad71
+  checksums.txt: 0fdb92159299f23e4e873477eaffe291813bba5411dff97cfec666a94d173460
   deploy.sh: e519612005b4e6a13a96c49522ce1d1a8f9777699511a68c42653ed4091ebb1b
   recipe.yaml: acacf6f78f6946177fc48612e6f9596e669812c038a35a933a390ae221c7ff96
 gb200-oke-ubuntu-inference-dynamo:
@@ -2205,7 +2205,7 @@ gb200-oke-ubuntu-inference-dynamo:
   018-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   018-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  018-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  018-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   018-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   019-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   019-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -2223,7 +2223,7 @@ gb200-oke-ubuntu-inference-dynamo:
   README.md: 993ba4d755ce599a6dcf2b611ee30dbe9335675c384c597034cc8a91c1d6c625
   UPGRADING.md: 046bced5daca06aa7aad1f757ac86971b2dd20cc65dfe06906e7fd2a753a5e85
   bundle-info.yaml: 15f2d2b8ca9733e306898a62cc13702f47e24bde0497c448f9796f577ce6ad55
-  checksums.txt: cd1c8380c564be3447be942b262c4476cb80174cbaa4cb100bf7b7ff36610932
+  checksums.txt: 205d7bb1c727055178b466d64e3de20a179f77536609bd867a5f85d76c70f53b
   deploy.sh: cf6ca647ab1dcde39e3fea77896e263d95322890aab31700d79333d5baad9e3f
   recipe.yaml: 44af05bac3b7259968dec9295b535120a2e3a042316cb1092aa53e579e751472
 gb200-oke-ubuntu-training-kubeflow:
@@ -2295,7 +2295,7 @@ gb200-oke-ubuntu-training-kubeflow:
   016-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   016-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  016-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  016-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   016-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   017-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -2313,7 +2313,7 @@ gb200-oke-ubuntu-training-kubeflow:
   README.md: 0d93704eb1b167dc9a18bcaba68c2a90aa87aeaa4baa14904b134a7aaa255f1f
   UPGRADING.md: da4c7c08c327307c32aeb659755f0a4ca4482377d617be116a9e6ec5ebf01253
   bundle-info.yaml: a1c34b55e545deb328af93db2bc86b4719647f094668df1cc991bf06ffdfdb90
-  checksums.txt: ae56ba49b69f5a29b469d9d2d6e5cae40e72aa7e0dbcf63f52c8deeea55ff476
+  checksums.txt: 2f1becf6e7a305028b6d97fe0641d3c1d03912edfc4718037450e0e90401f499
   deploy.sh: 532817342760ea9544801af794d9176dbd749aaad3262f3fe25d4743bb83d41e
   recipe.yaml: a70441e7e7d9e456ba5af1ba314e512f2320c2ab7ca141bd4a23a341b7e89ea0
 gb300-any:
@@ -2357,7 +2357,7 @@ gb300-any:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   011-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -2375,7 +2375,7 @@ gb300-any:
   README.md: eaf5be8aaa194eff2c95b0079e6c8aed3e4c0c6b7202796acb2a0913e8d217ae
   UPGRADING.md: 655247c7f3b9f08115c941b25a9009301895b50fff404c5626cf540fcc651c1a
   bundle-info.yaml: 6c58a08f1e8d27ab8cc6d3c24ca8cc532e067df700738db0a56a988cd6ac3c9c
-  checksums.txt: 9d9cab5be005dfb66ccae7013077ee4305386786ef0e930942b57cd82c0f4c58
+  checksums.txt: beae0acd5d27a04bcece623e022f154bc544c8f0169eec86d9d139f86a503daa
   deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: bcf6cbc5af467079089e09c085d194042a66f9192a6172f1b01ab7ea7d55a44e
 gb300-eks-amazonlinux-inference:
@@ -2451,7 +2451,7 @@ gb300-eks-amazonlinux-inference:
   017-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   017-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  017-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  017-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   017-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   018-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -2469,7 +2469,7 @@ gb300-eks-amazonlinux-inference:
   README.md: 9ab89a2e281e50e5c4744757d71eb4e03f6d05a1e1146a0225f4ff1a0cae12c6
   UPGRADING.md: e7ca4a2916fee23155080dbbb7f141a9daf3f35fa0132382b40bd83bda1c75c5
   bundle-info.yaml: 54b4ba874daf2b83e263d6f27b34515af3daf5ed18a9cf95361557a9c0ea17fe
-  checksums.txt: 715cadf2c6f318b14954be418bc709aa41f9c0811550eaced5989d8be8071f73
+  checksums.txt: 5f44438b694aded402992db0e00ed8e07315e857789ee5cc0a2d797a68ff7d06
   deploy.sh: ecac0ccb25269b79ca93807d9f518138d4c116fd51a33a57deaf0e710cd07f4f
   recipe.yaml: 86bfee88d8906d5bea0ac75f17cb0c972ceb8126f4778d9f8be028f5294f914f
 gb300-eks-ubuntu-inference-dynamo:
@@ -2563,7 +2563,7 @@ gb300-eks-ubuntu-inference-dynamo:
   021-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   021-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  021-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  021-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   021-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   022-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   022-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -2581,7 +2581,7 @@ gb300-eks-ubuntu-inference-dynamo:
   README.md: 87ca2dd34c3e119d2f94523753616bc72e46b57b7f86c88d599f0be2fcdcce01
   UPGRADING.md: a2d904fd026db1401508762855a6e98b6ec2390db6d223744cdc82eac462d448
   bundle-info.yaml: 86773106f467297caf9a1e60a8ea60ddded9dc435d426f1598330bc4a2e47f70
-  checksums.txt: 9f3bd4569202cfa0104424dce61587cca697107420048f16c28f11feefabce1b
+  checksums.txt: 8a64f91b7d887edd73b6641d005af8e76cdc1ab187b0ef3b413cdab52723c093
   deploy.sh: ade5270e3e4be7789da84407ca79a7ad24b7b28d2fa15d434dc0212340223ad1
   recipe.yaml: ebb8be0220d52fa62940e407bf1c1a414196e2f5db6ee649b52422e7cf3bf0d4
 gb300-eks-ubuntu-training-kubeflow:
@@ -2652,7 +2652,7 @@ gb300-eks-ubuntu-training-kubeflow:
   016-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   016-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  016-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  016-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   016-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   017-nvcre/apply-crds.sh: 4f8ccc8fc9987885bf48366bc3c20ceb2f17c14e19f5ebc153172252722ac302
   017-nvcre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2675,7 +2675,7 @@ gb300-eks-ubuntu-training-kubeflow:
   README.md: df13ab4316dccf9bd812573da0595023da958803a7eb8d2df29037119688e7ed
   UPGRADING.md: 9faa83f4d0499df30eea44456fa7cda6073dd21271968bb18a7369e887eaab58
   bundle-info.yaml: 944d392e1019e6a9e520abb14a60e5b8b7e1e2c753a8c057e14542c5ed1ee918
-  checksums.txt: 3c85f01aebc936c418a5cbe5d5dc44388e65bf0d4a9e0a352dfb68d1cd0ee483
+  checksums.txt: 2c4416e5dc5b8b196f0ebdf522b3e699d2e4566dc48add0b2b90e69b27fa0a37
   deploy.sh: c71db74efb1312887f4a8cde12be2e0a7c36c533d66e0db4353c5fda5b1d90fa
   recipe.yaml: 32676cdb402a6790f27af94f8ea0cf4934a5f115998c91c4e48a881fea53d162
 gb300-eks-ubuntu-training-slurm:
@@ -2737,7 +2737,7 @@ gb300-eks-ubuntu-training-slurm:
   014-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   014-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  014-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  014-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   014-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   015-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -2773,7 +2773,7 @@ gb300-eks-ubuntu-training-slurm:
   README.md: ad5d5e483dea4b040c2225b611d5ca5f56f6ff0b42f7b271032b03833fcbbf08
   UPGRADING.md: ef1a5382764cebd570ea47b38ed630c80a99888af5a07728dc5ae363ffea5cb0
   bundle-info.yaml: 1455d2ecc6915aceab2fc9ed7221667d890669dbc97e004d80133fe1a373263f
-  checksums.txt: ff81ffac7d6b88e94e001b3e35dbad3e2dbb569b6b31ed55a020f84059668b96
+  checksums.txt: 164c6f6061458de964ea0bab381039e4eaca55830f57255a3ae696540bff8401
   deploy.sh: 25facad111fa2e2f8debf05fb63aaa6c595a3584dde3b1160faf872241fda994
   recipe.yaml: bad6019b7f74c16ecea1bdd0b80bbf8f0a0f529d55db8541458e80b367390f4b
 gb300-generic-ubuntu-training:
@@ -2831,7 +2831,7 @@ gb300-generic-ubuntu-training:
   013-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   013-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  013-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  013-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   013-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   014-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -2849,7 +2849,7 @@ gb300-generic-ubuntu-training:
   README.md: cd1d8a13303c441a5747d7bc8c8221d9900f7af20f758fd4c0b4f2162310e12e
   UPGRADING.md: 812ae20a0ecf4c976e8a29db48dd7e091504964ac146b69ac29f8470e341ed6e
   bundle-info.yaml: 3bfb8c56711128a0674c201ec7cecff2c3c8924658af62fb92a1655fda5ba23a
-  checksums.txt: f42e1f53c4af9400041403195ab283383423f622e3d4544ebb894f5a12f00871
+  checksums.txt: 759ec4d805a4b1608a8c55008e10b3ccf8df2d1036fca733fa620b5e9036f898
   deploy.sh: 97595428110679485fd06185556831272cd4812b3a4bc3600f484b3eab3cd54b
   recipe.yaml: 7e0cadb1c508121e196a0fc3f6962a1e65739a65ec794d32196bfcd8fe30f03f
 gb300-gke-cos-inference-dynamo:
@@ -2939,7 +2939,7 @@ gb300-gke-cos-inference-dynamo:
   020-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   020-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   020-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  020-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  020-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   020-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   021-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -2957,7 +2957,7 @@ gb300-gke-cos-inference-dynamo:
   README.md: 6c4cbaa756b2a8008b7ba0ddf8564bf4640b0f889b96dd546551d7d0f609822e
   UPGRADING.md: 046bced5daca06aa7aad1f757ac86971b2dd20cc65dfe06906e7fd2a753a5e85
   bundle-info.yaml: c9285bf6763230059a5152058db3eb600a3557db91c583ffc786181ca205f116
-  checksums.txt: 4d83bc50037f9239384d68aaad92b8dbc876869db080cdf01cf4ac7f85b2305e
+  checksums.txt: 4817a364d9cdc38e945fbb3c938c5f1873e497aea1db45fd682442b7cf12b09f
   deploy.sh: 4cecce815c94e390f824ddffbdd14ab97abce553175b1dbed7c666710e432732
   recipe.yaml: 35d1d7733bf874d0d35e42d43bbfec3d59a656a0fba380362af831782a04096a
 gb300-gke-cos-training-kubeflow:
@@ -3024,7 +3024,7 @@ gb300-gke-cos-training-kubeflow:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -3042,7 +3042,7 @@ gb300-gke-cos-training-kubeflow:
   README.md: 1518d8391f7ec173ee34b25a9bc558a5700affe06fc13f219ecbe34848df59b5
   UPGRADING.md: 0be8a9ff6c4e4752029bae3622f8aef2e775b411b670e6bbf26989cea879d47c
   bundle-info.yaml: 0b8438bee7d50068bda8bf1d390f32965ccf5f2013e6fcb6711f22ec61b36656
-  checksums.txt: 73a9169a4db16b4b8840ca51e75cbf33d655d0b066994f3f2cd22be0127e9d55
+  checksums.txt: a7367fe4b86c4dd71ba0fcf85c47b9f9e73563d0c5ea42314cbd56f1400fedbd
   deploy.sh: d21b767284fd2b05653d15b0cebc6aa0ad62d6283436c9b5a83e059f49bc4f76
   recipe.yaml: 7fa2b0c4ccc07bfdd29fff94aee54a284fe50340f112843ace5c4625676d613e
 gb300-mistral-ubuntu-training:
@@ -3087,7 +3087,7 @@ gb300-mistral-ubuntu-training:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: 4f9914bd6b49188d2cdc04ec9ae1242e558b5e3baa88255cd0ac485799bc1a1d
   011-nvsentinel/apply-crds.sh: d78ef055738ddea3a85ff07e8e55e96866a3a0396beff37414a3439f52c5fe33
   011-nvsentinel/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3097,7 +3097,7 @@ gb300-mistral-ubuntu-training:
   README.md: 616bdec21ab58fb8ec3ca2a8f593bdde65f53be350319294fc280b9a683d5465
   UPGRADING.md: 75aef0b1045bce4682b4d7488c5d07203135fc51add86b7c01b2e02f6fbd8951
   bundle-info.yaml: 47ceabe19d2bae56954f9b33853ea898aa0793002d523c25f457f44f2bbc27e7
-  checksums.txt: 6c659979041e641c22bff7a415c9a4a6ba29322e70b0a0ff0d59069bf6d7b703
+  checksums.txt: 76f45e5164558cfb261d6c12fde418b978488e15809e0ba380593efc688eb14a
   deploy.sh: e00ef60ac11d7fdaa4b04ce22b69e0f73a27ae37b899734f4884fc6914fc450c
   recipe.yaml: 93d65a2c5e2154f3e3dbbf1fc14f48ca26cc403fc9a68326b698585b558b657d
 gb300-nvke-ubuntu-inference-dynamo:
@@ -3173,7 +3173,7 @@ gb300-nvke-ubuntu-inference-dynamo:
   017-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   017-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  017-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  017-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   017-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   018-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -3191,7 +3191,7 @@ gb300-nvke-ubuntu-inference-dynamo:
   README.md: b6b1144e8fbf7e101a2d173dee3445cd6ae6e99b004f97be83edc71470cd2f9d
   UPGRADING.md: 046bced5daca06aa7aad1f757ac86971b2dd20cc65dfe06906e7fd2a753a5e85
   bundle-info.yaml: 07f671f23a6099f399f89a188c20c2f13ae5f58fd427240d7b84b4b2139a441b
-  checksums.txt: 509c68cf99a9d4e5d8e7dcaedfc00e2f3d26034754bab21f5f026793fc2fcbac
+  checksums.txt: 3750353e5f57a437a6557da692e920f17c9f98338746a0242f7232879face8d1
   deploy.sh: 273144a8a1ea1176625964ec530c2d1eb055ca92a027ff83fd97c4bb0da2c822
   recipe.yaml: 7f398074ca2ae2c32e34413fa34b470cb2f091d540f15f5c69366967d4d7f5be
 gb300-nvke-ubuntu-training-kubeflow:
@@ -3244,7 +3244,7 @@ gb300-nvke-ubuntu-training-kubeflow:
   012-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   012-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  012-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  012-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   012-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   013-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -3262,7 +3262,7 @@ gb300-nvke-ubuntu-training-kubeflow:
   README.md: cba78478b5267ba86b6a4e1e658280c699c413f33ff39ce33b10ca84cdd93bb1
   UPGRADING.md: 0be8a9ff6c4e4752029bae3622f8aef2e775b411b670e6bbf26989cea879d47c
   bundle-info.yaml: a7b54f90ca5941ea326fad640f66390a7dd686fa5850550e2e528e17e6a73039
-  checksums.txt: d4cf30e105323f9685e9013f6f8ff872634c8f46889e257de18955988c889728
+  checksums.txt: 031068a461e466210f99e63602ac8a468806f0e69f5964ab8240e3137d79374d
   deploy.sh: 6c3e8b9c23b153929492937ae3b443c17a2a31af746fd5267b1a715d1808d87d
   recipe.yaml: f566810c31efb4c9beb544489a3af30cd22d4fb6fa253ba6c6cde1ff57aea2cb
 gb300-oke-ubuntu-training:
@@ -3308,7 +3308,7 @@ gb300-oke-ubuntu-training:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   011-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   011-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3340,7 +3340,7 @@ gb300-oke-ubuntu-training:
   README.md: d78900c8228e13a64d40836c53c097d4b96c65cbdec40d89e463e108980d582e
   UPGRADING.md: 47a59f1fe461e918e1434cd8a35e61aa577a2350482f91a775bba0436ff7080e
   bundle-info.yaml: 29fab639c5b0c9d8f71d4ddaf8e02873b3be8665ad9ff3b979f24c66b9e6d1a4
-  checksums.txt: 1a93594132539f731da6f76c449ce5169374ca287379c8ce6f411c1c15714530
+  checksums.txt: 95634a5ac93f316dd9d13f034e8f6495b8306a425b261ffa32935c925c8d8ee6
   deploy.sh: e0adb2eea85c770f559885f8dd1e7bdd46da25131b4cdee588cccb3ccea5e7d0
   recipe.yaml: 4a2bdd4c29f20fce81a08cf100be59159cca86a967982af58464e9c4d9b533ba
 h100-aks-ubuntu-inference-dynamo:
@@ -3433,7 +3433,7 @@ h100-aks-ubuntu-inference-dynamo:
   020-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   020-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   020-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  020-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  020-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   020-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   021-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -3451,7 +3451,7 @@ h100-aks-ubuntu-inference-dynamo:
   README.md: cb57cfb23c6a16754d76dbd9efdb133d35a09be224fc1e837a05a55454b74c09
   UPGRADING.md: 5b18cceee4396b4ba9b4b4b2c3e5bdbb6ca31bd2bf51abd51de73f1fec9fcc11
   bundle-info.yaml: c501365ac5611bc21c5d3b93b933d1a79a728b281b22b4241ce6a42ca191a77f
-  checksums.txt: 3d94e3c88ff4e35a925649cb0395b9a5628b3fe0b55c9ae00dbd345bcaf84a26
+  checksums.txt: 1035990b6dff0a307ed69f91701cb8f261da7006c4d4a60e6820e33fdead34e7
   deploy.sh: 0f630853d1964aab478296874fe0d31d749c19285bd32991b7eac2fce645db23
   recipe.yaml: 2c0170eba808c92013238097f4e8ef3d5ac1d4ceb6eb5c46f39e90c04a414c6d
 h100-aks-ubuntu-training-kubeflow:
@@ -3521,7 +3521,7 @@ h100-aks-ubuntu-training-kubeflow:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   016-nvcre/apply-crds.sh: 4f8ccc8fc9987885bf48366bc3c20ceb2f17c14e19f5ebc153172252722ac302
   016-nvcre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3544,7 +3544,7 @@ h100-aks-ubuntu-training-kubeflow:
   README.md: c06d2fe99b7b6d1eb96aa11a06c9cbf4095a2430a5fe221aa9d42443239e3007
   UPGRADING.md: 0b313e9461f68f828e1ebb6b6ac53a7ca03a0eb89521fb91bedf326c4ffc37c9
   bundle-info.yaml: a4b03eb52a6d17e3d3ff41cd6e6d0b994bb4aae0cc78222372ce3512cba29c41
-  checksums.txt: 7534ed93263f1c3937e860621918bec99153bac63d466e3ad5d37eef080e6ce0
+  checksums.txt: 0aea82a4c595e5460cea164d9f3e4f7306ef0992a48e639b0bf0336fdb0ef0c0
   deploy.sh: 56cf609c2b4c8fcd7cff29e2d5375bf28b11113eb109020c18c1fbecebc2366f
   recipe.yaml: d862dd8cb657f78b43c2f2c987c06c0f4065c372640f88a74831e94553582340
 h100-aks-ubuntu-training-slurm:
@@ -3605,7 +3605,7 @@ h100-aks-ubuntu-training-slurm:
   013-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   013-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  013-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  013-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   013-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   014-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -3640,7 +3640,7 @@ h100-aks-ubuntu-training-slurm:
   README.md: 7dea4c6923608fc71ea91e6ef8bc8edf009bfbacad7aa06707f58dfa378fc0ef
   UPGRADING.md: 6a779563d1972dc0ad07e819749c573f8d9350a9f71bfbc9606ebe4639b27dbd
   bundle-info.yaml: a205440944e815cf5987039fc6e11b183f33282617f32eaff71a209cc026f00b
-  checksums.txt: 5d09b927b22368391cfa1ee85bd342a54df4954cc44353eeac25b1d12db1eb3f
+  checksums.txt: fcd964f3acab26945f658a7257f7ec64c1f041b56e359a5fe09c22a2a7fc58db
   deploy.sh: 14997daa9fc3042c42d586c5afd581ff8301073c2c073eed53026d169550252e
   recipe.yaml: c988ad8632a1474a55aacb7be91b4db369949f3e76d7185a66501bc527e77667
 h100-any:
@@ -3684,7 +3684,7 @@ h100-any:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   011-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -3702,7 +3702,7 @@ h100-any:
   README.md: 2f7096506bbae044a4cb544fb5b515200ca680c63025d5e25f3b7da95e362060
   UPGRADING.md: 655247c7f3b9f08115c941b25a9009301895b50fff404c5626cf540fcc651c1a
   bundle-info.yaml: 01f2a613b9e556b6f03c576cc96830b2a28fca2a9cb5c1a94f5b093799bed789
-  checksums.txt: de37dbe6f13817756882803decc76a0b2fae8f2e71acbadc0c1abb833f232f47
+  checksums.txt: fa8e34496bf3b7c44caf142e3f241bb166d79b77123bad096dd55f58fbb9c033
   deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 4d021e6ab7b96b8a52fdcac3dcbe8c1765012abcdeb4c10db3408e1c58a7a3ea
 h100-bcm-ubuntu-training-kubeflow:
@@ -3760,7 +3760,7 @@ h100-bcm-ubuntu-training-kubeflow:
   013-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   013-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  013-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  013-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   013-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   014-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -3778,7 +3778,7 @@ h100-bcm-ubuntu-training-kubeflow:
   README.md: 31664504f4df0bb903c896572336681087ec1b3fcd11446d3d0044ae71ff44fb
   UPGRADING.md: 0be8a9ff6c4e4752029bae3622f8aef2e775b411b670e6bbf26989cea879d47c
   bundle-info.yaml: 38796b568d04cd26b8606b5215188ab772ea984c817ab5543d164a8c113dd168
-  checksums.txt: 53bc4b1718c1bb9a70579f7dd3958df053016253080bcb8c6771b420732ff1d7
+  checksums.txt: 9f2e4cf22b7a3e1b3dd91db9852854a6bc17a0e29a6ff5893555e3136db56e20
   deploy.sh: 5359d02148a4258aa0867da771a14990ca77ad255d112ba0ae3e92f3eb0d6c57
   recipe.yaml: 30c9f4c52e25d31d79dea3a563fa47210682b391f52ad4d4c4de4215866d1e95
 h100-cks-ubuntu-training:
@@ -3814,12 +3814,12 @@ h100-cks-ubuntu-training:
   008-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   008-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  008-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  008-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   008-nktp-post/values.yaml: e824842101005302e90b5b0a6bdfc922b3953c3c1ca3cf00a969ce4287a0122b
   README.md: 09eef256882fd8b4cf5062465f93c779038def2aab843cc70ca74acc9e58de77
   UPGRADING.md: 6e32258f65d785a1ecc4fe3b4429f1a5e47ff3f5f0aaabde2e39a34554cd007d
   bundle-info.yaml: 5cf8605cf06d2cc4de95b280e9da192dd3ba45c8902087b7e0c2db01a6f8701e
-  checksums.txt: fe18044b2f2411958039b9a1269cc8164b9dfb3f54a241abc4638ba4b53b73ad
+  checksums.txt: 20d18f092bd9f831c4208b480cb34a6c4f05fc619a1c67a1244d8a751f58df72
   deploy.sh: 7e5119e25908ec22de882b5f003fa0d1c050371bcf7264a8baf0a6885d08abcb
   recipe.yaml: a2f084fa099d7381fe10e7a562824972a6f414009e9ee41e6dc2ceecddf4261f
 h100-eks-amazonlinux-inference-dynamo:
@@ -3903,7 +3903,7 @@ h100-eks-amazonlinux-inference-dynamo:
   019-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   019-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   019-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  019-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  019-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   019-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   020-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   020-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -3921,7 +3921,7 @@ h100-eks-amazonlinux-inference-dynamo:
   README.md: 7bcbe89e927fb3a33ab025575e370fbf6cd1f6033f739a0778d982ca3b4b64c6
   UPGRADING.md: a2d904fd026db1401508762855a6e98b6ec2390db6d223744cdc82eac462d448
   bundle-info.yaml: c0886a491851ea2685cf226a0b54364db668e780f806142bd825a14b2f057776
-  checksums.txt: 35c992ba5aec28a53ad3bffa2bbf05e7183d393dcecff8debcccbb8244660bc5
+  checksums.txt: db9d806cdf02791328d77ea961c855bd08ef07a75157015e90cb7bf76e0802e8
   deploy.sh: 52f5cee76a0dd59bbf325fc8c81779aac97658b85d45e44cd72b24e3be10d60a
   recipe.yaml: 94892c3678def84d55403ebde42728aac248bd67d2a795a2995a8ed063978a13
 h100-eks-ubuntu-inference-dynamo:
@@ -4010,7 +4010,7 @@ h100-eks-ubuntu-inference-dynamo:
   020-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   020-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   020-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  020-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  020-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   020-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   021-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -4028,7 +4028,7 @@ h100-eks-ubuntu-inference-dynamo:
   README.md: f40f198d1bd10b855be297513fa00503177f6beea1cdcdc64114d0c132a7d630
   UPGRADING.md: a2d904fd026db1401508762855a6e98b6ec2390db6d223744cdc82eac462d448
   bundle-info.yaml: 89f2535f1cf5798beb41c775e7ae09f306ed058c220ae94e51d0ababc4d11284
-  checksums.txt: befa2eb48203c1499631c84db3f82faec4dbd35f032eb0f1ee8d1e4413a824b1
+  checksums.txt: d187749abdb4e4ae550f3eff372f0592bbe4a764d14687810b7725f903789126
   deploy.sh: ade5270e3e4be7789da84407ca79a7ad24b7b28d2fa15d434dc0212340223ad1
   recipe.yaml: 8878bf7d32e11038bd775a466af43a68fee8edbb4475f978feccc12fe345fded
 h100-eks-ubuntu-inference-dynamo+dynamo-snapshot:
@@ -4113,7 +4113,7 @@ h100-eks-ubuntu-inference-dynamo+dynamo-snapshot:
   019-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   019-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   019-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  019-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  019-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   019-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   020-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   020-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -4139,7 +4139,7 @@ h100-eks-ubuntu-inference-dynamo+dynamo-snapshot:
   README.md: be736f0411ec92e0f34a18c2b9f973397e64c898ce75f9a760f1c64b6c9a37e7
   UPGRADING.md: fca55a0aaa1b17a8f5a0c3cfbdf66aeff99dbd1ccf7bfded33634b78822bd352
   bundle-info.yaml: 55e153cbb14f400e9aa018009c0e2770c93c02367598fd35aba9ab1952748fc7
-  checksums.txt: a003599114eb0b32e1a5b1b560704403a89bde77b134aeaadf5247886e0d60f9
+  checksums.txt: 4bdab864c57fffa46bf4432ab32a6331763d70e649c8491b64549300792747ab
   data/overlays/stock-render-opt-in.yaml: 0f887f9a0fb121b8c76921417cab1c6a2b1ba08b365106f44ad081dd97e66815
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 6628563b0858f80d3c8af7d33a8ccba29bfb2a7399ec2f9442985c80b4b2cfac
@@ -4221,7 +4221,7 @@ h100-eks-ubuntu-inference-nim:
   018-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   018-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  018-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  018-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   018-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   019-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   019-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -4239,7 +4239,7 @@ h100-eks-ubuntu-inference-nim:
   README.md: fdf70dadbb17bdae6a436f9da94fd134da2c194c8f9d840833a21511e377b5ca
   UPGRADING.md: 5134179fe2ad04eb7e102a4bdfe8d55d7b9ff0a6f722bd52771a046b855a4355
   bundle-info.yaml: 651fdadd43121a6812887404dfea1d3fa806b9eaadab0c03b6bac1109b6e9c80
-  checksums.txt: 1d34cfa2d423a2c09d6201ae82e6597b1bc9c144e732c479f42847014c1cd183
+  checksums.txt: 0a46e28bae84d387f77ed451ceef5d2c477ab3413f6a48c8fc6a0ec420e3a4de
   deploy.sh: 56a202d2ca2fbe3d46db9cb69c1953b6e91cbac7fdcc88baafa2e49378b14cde
   recipe.yaml: c1a989462c48ae76a55d508f7fca9d094e5d3fb70cd612fb595d1a42cbcb5aa0
 h100-eks-ubuntu-inference-nim+lws:
@@ -4323,7 +4323,7 @@ h100-eks-ubuntu-inference-nim+lws:
   019-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   019-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   019-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  019-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  019-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   019-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   020-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   020-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -4341,7 +4341,7 @@ h100-eks-ubuntu-inference-nim+lws:
   README.md: 7e3c3d63f16695dc61611f33221cc1f785a0ec08f11e55cdc5c439c2ccbb254a
   UPGRADING.md: 5134179fe2ad04eb7e102a4bdfe8d55d7b9ff0a6f722bd52771a046b855a4355
   bundle-info.yaml: 3d765aea3917123a2ad90c3acd1d9791dd4743d4bd564fae19d3c9ce21ff40e1
-  checksums.txt: 1fa1a57f200fd9e30db2afbff92516e02bd768fe77cb739d0efc3c8748f1eca6
+  checksums.txt: 9e8d91d8d1fd5861024d009913fdb351de118af9fdd5c219aa8ffbd1819bcfe2
   data/overlays/stock-render-opt-in.yaml: e9edcffa5bcbdb0d8b4d3417351f10384501f368791b9cc30934d0deaed6100b
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 062316a30414e24eb6418e8fdadb57922eea913cebf11d232c3e9cb0c23592e1
@@ -4432,7 +4432,7 @@ h100-eks-ubuntu-inference-runai:
   020-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   020-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   020-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  020-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  020-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   020-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   021-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -4454,7 +4454,7 @@ h100-eks-ubuntu-inference-runai:
   README.md: c6f674bca5ffd03b98f7fe0d6174c0f5447e34c89698e29d9faafd839f16445d
   UPGRADING.md: e60f8c0e66cba387a5d37b97f2ed87d00728b8934ff709779829318249b6ba80
   bundle-info.yaml: 420d37f66390acd91fa51d595953baee85b1557a7d3911151e0a692c21188502
-  checksums.txt: 2a6e8a4104430f9319d7b236f7df31bf964649c6aba8ad00291880cdb94e23fc
+  checksums.txt: ca5c9c1fe743f1a403cc9ad4f837742b5d11ca3a1765abcb29eda53cd1e64400
   deploy.sh: 6f1552433ca41d14ba99377fd77d99d05d50d219e0190a28340724a2a0d6ad52
   recipe.yaml: 20d380d906bc189f73a78d592ebf53563db242cf36c2093960680a8248241cd8
 h100-eks-ubuntu-training-kubeflow:
@@ -4520,7 +4520,7 @@ h100-eks-ubuntu-training-kubeflow:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   016-nvcre/apply-crds.sh: 4f8ccc8fc9987885bf48366bc3c20ceb2f17c14e19f5ebc153172252722ac302
   016-nvcre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4543,7 +4543,7 @@ h100-eks-ubuntu-training-kubeflow:
   README.md: 88a2178a461f793e22408c492bf555ec65df8702eda9923be03f10602b73ef10
   UPGRADING.md: 3653f540ffa7cc720d199b1c9d52f67f7109c5ea5afa05bc3ac04a3e2f3710c3
   bundle-info.yaml: 3b2e112f2ed6794c6319dc95f60b0396e6130525ea65bf3e7a2219d12daa4d8b
-  checksums.txt: 6ac611deb0257648e3c286aa7ff8f06ff3691613da4abbe157c23aa7a9dc9c02
+  checksums.txt: 668931b7e9dafb68d1e7cb6ba796dfc69fecdb6bb24c60981ad61929f3de814b
   deploy.sh: c71db74efb1312887f4a8cde12be2e0a7c36c533d66e0db4353c5fda5b1d90fa
   recipe.yaml: b5c1ab7e5a668f810795a94bae7feaa240d41b5cfaa0c4bfd0f664c906fdc0a9
 h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
@@ -4614,7 +4614,7 @@ h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   016-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   016-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  016-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  016-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   016-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   017-nvcre/apply-crds.sh: 4f8ccc8fc9987885bf48366bc3c20ceb2f17c14e19f5ebc153172252722ac302
   017-nvcre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4637,7 +4637,7 @@ h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   README.md: e5a81addc9a8723ba8eb5222a5ec8c9331b2d5a9fc4b5d27d55e07aab8e3f853
   UPGRADING.md: 3653f540ffa7cc720d199b1c9d52f67f7109c5ea5afa05bc3ac04a3e2f3710c3
   bundle-info.yaml: a6fc188f868166f52fbbcc9b3baf7e37b4abe1cd2790de960786e77dc4eafe6c
-  checksums.txt: d9ca788ba7dc9797935236ce6d6cd32aa62d8ead6e5cce917fa8f54fcf00d54f
+  checksums.txt: 6a8b93c500615de43bd4a7f2fefb47cf5839f72da69f266ca39944cf707ed823
   deploy.sh: 2566219240f0f164be2849da17d97da1a5de8efe7681294fb1c596d5312f2820
   recipe.yaml: 85b4c271c4749bcf9fe3d029a40d07967295497705f0bf74644a3c66aaf9a719
 h100-eks-ubuntu-training-kubeflow+gateway-api-crds:
@@ -4709,7 +4709,7 @@ h100-eks-ubuntu-training-kubeflow+gateway-api-crds:
   016-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   016-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  016-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  016-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   016-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   017-nvcre/apply-crds.sh: 4f8ccc8fc9987885bf48366bc3c20ceb2f17c14e19f5ebc153172252722ac302
   017-nvcre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4732,7 +4732,7 @@ h100-eks-ubuntu-training-kubeflow+gateway-api-crds:
   README.md: 72df19f09acc5056b225397335f78ae4a90fba63e54be9783d2620c7e8c1ef0d
   UPGRADING.md: 3653f540ffa7cc720d199b1c9d52f67f7109c5ea5afa05bc3ac04a3e2f3710c3
   bundle-info.yaml: a04385188e986a68451e5868b9f18732458ea209d8c26fb047560f7914b21d3c
-  checksums.txt: 859526307f685b74698cd7903522e586dd02a958801d128d3a066aaeb73ea803
+  checksums.txt: 766ba1506159d6879a6fed087b9dc2d50079039d52b58fb180212dacaa98cb6b
   data/overlays/stock-render-opt-in.yaml: f535ed282bac88a7db8b83a67d41298bc8bc80ad1f6c95ec5b1513c82b296da2
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: fb85b48434699dadcdde7d4e149a086576f34563a995b9fbeab96fd7bf029992
@@ -4800,7 +4800,7 @@ h100-eks-ubuntu-training-kubeflow+nktp:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: 580c80d1952e4b7faccacdb0f4a26152f8d700eef76b35e98de76a507a8a0aaf
   016-nvcre/apply-crds.sh: 4f8ccc8fc9987885bf48366bc3c20ceb2f17c14e19f5ebc153172252722ac302
   016-nvcre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4823,7 +4823,7 @@ h100-eks-ubuntu-training-kubeflow+nktp:
   README.md: 88a2178a461f793e22408c492bf555ec65df8702eda9923be03f10602b73ef10
   UPGRADING.md: 3653f540ffa7cc720d199b1c9d52f67f7109c5ea5afa05bc3ac04a3e2f3710c3
   bundle-info.yaml: 4440e9266e5975dc92f75ed8fc2487ba2313ee83b137b5ed5d773b893d95502a
-  checksums.txt: af6df0bb1619329cfe34b9c50ec755ab7cc449f8309dcd1a8c385aa83b1d76ab
+  checksums.txt: cd1c3434db6ae9c123f6a338bc90b7cdf2d2aca96bc7837df04f7bc73b25252a
   data/overlays/stock-render-opt-in.yaml: 28518490ca46ac3ecf1b7cb220cfc55c3c4d3e3f595446b6aab9894f15f80557
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: c71db74efb1312887f4a8cde12be2e0a7c36c533d66e0db4353c5fda5b1d90fa
@@ -4891,7 +4891,7 @@ h100-eks-ubuntu-training-kubeflow+size-memory:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   016-nvcre/apply-crds.sh: 4f8ccc8fc9987885bf48366bc3c20ceb2f17c14e19f5ebc153172252722ac302
   016-nvcre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4914,7 +4914,7 @@ h100-eks-ubuntu-training-kubeflow+size-memory:
   README.md: 88a2178a461f793e22408c492bf555ec65df8702eda9923be03f10602b73ef10
   UPGRADING.md: 3653f540ffa7cc720d199b1c9d52f67f7109c5ea5afa05bc3ac04a3e2f3710c3
   bundle-info.yaml: 3b2e112f2ed6794c6319dc95f60b0396e6130525ea65bf3e7a2219d12daa4d8b
-  checksums.txt: df9352a80cec6bd4164e70a3e3d5a4b5179628f68e60634b857ea2c22dbf130a
+  checksums.txt: 1c3340be98ddc64dca2358778c294e092b8de5f86ba4c5265b264da2ba9fb31a
   deploy.sh: c71db74efb1312887f4a8cde12be2e0a7c36c533d66e0db4353c5fda5b1d90fa
   recipe.yaml: b5c1ab7e5a668f810795a94bae7feaa240d41b5cfaa0c4bfd0f664c906fdc0a9
 h100-eks-ubuntu-training-kubeflow+user-overlay-components:
@@ -4985,7 +4985,7 @@ h100-eks-ubuntu-training-kubeflow+user-overlay-components:
   016-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   016-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  016-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  016-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   016-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   017-node-problem-detector/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-node-problem-detector/install.sh: 30a3be81df03fde017e9f63413a82e35f7311c14e44c81554e52ad9d9ea6e439
@@ -5012,7 +5012,7 @@ h100-eks-ubuntu-training-kubeflow+user-overlay-components:
   README.md: ea178767626fc4f267f0a22ebdb749a4978a4e787418698cdba831cbba13ef14
   UPGRADING.md: 3653f540ffa7cc720d199b1c9d52f67f7109c5ea5afa05bc3ac04a3e2f3710c3
   bundle-info.yaml: a9eb29557b473e9a41d580fe8142e8a611a619f4948b9be48860c267609fc5c0
-  checksums.txt: 37250d89f543ace53a59253cd6f82be87801778ba50db60110ffd0485bf117ec
+  checksums.txt: 97c4c3872ed43b9c58818d7512ec0b94919f7df39dfca729c5e137b70172141b
   data/overlays/stock-render-opt-in.yaml: 100a230e36a3fe11b9678bb4ad0dcd59fe8ae0a51534814dace25056bb9a2ba3
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 51d7d3a4670a7d7c361994ef6fa6d8d7f2d866551487df5c033c9738f7581e0e
@@ -5071,7 +5071,7 @@ h100-eks-ubuntu-training-kueue:
   013-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   013-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  013-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  013-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   013-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   014-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -5105,7 +5105,7 @@ h100-eks-ubuntu-training-kueue:
   README.md: 178cd59266478f48335c738fc6f61685b673d2864f9699b70e30ab4946678275
   UPGRADING.md: a8dbd431ab93f683b426e5f88f0cf13863b3677660f36bf1d5ef7d4b14fb2a5e
   bundle-info.yaml: 27f0c2c056127f11211c4772fec338dbae4627013e1aa8d90131db5666d0be2b
-  checksums.txt: 6dc5cfb4d64f1deefa6485ef7b75c5e34adc70a73e4c86ed10b8918268b4ff9e
+  checksums.txt: e0f2221ec30835aec23bc0fc4e037088525734609f8de163cb9fa9ccccc83642
   deploy.sh: 30042835824825675faae218bb54496188d79d6e841614f06cd21f7f94c46a80
   recipe.yaml: be02c26a81bf2d9276f22a9e27948c75109efc3bb92fd7b4ae9f8ff3bab52cd9
 h100-eks-ubuntu-training-runai:
@@ -5174,7 +5174,7 @@ h100-eks-ubuntu-training-runai:
   014-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   014-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  014-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  014-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   014-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   015-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -5196,7 +5196,7 @@ h100-eks-ubuntu-training-runai:
   README.md: a880c27830c36999b4a5e8f4ca65059edfe8be5796b3c57f96045bc87a0d673c
   UPGRADING.md: 6c20fcb473722485869606d5978ae26e3e3c2e84f2c71490021ab56586beb9b6
   bundle-info.yaml: 9c323345e41902d34faf7748203e1be69fce227e175e7a3a394710742bb88ec1
-  checksums.txt: 6b4b7e9026761c58993a78db25b252cf31c322b79972c77f26c7ddf823bd327f
+  checksums.txt: 296652ab844a029b6a9f35a8899f0737eeccb6ca5584bc1f1e1409388e8c3430
   deploy.sh: b9a36086e4ae274fc1da4dcf968b89571defb95e88ab46aad304d371c8fd5740
   recipe.yaml: e80bb7c41df77bb7b8e86731893530dc32f7e79474aa06a6de7235ddeab8fd09
 h100-eks-ubuntu-training-slurm:
@@ -5253,7 +5253,7 @@ h100-eks-ubuntu-training-slurm:
   013-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   013-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  013-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  013-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   013-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   014-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -5288,7 +5288,7 @@ h100-eks-ubuntu-training-slurm:
   README.md: 3025b2ea68e798d3ec387c2c352c3aea8b25aa26fa2d94f0399187741cad61f3
   UPGRADING.md: ef1a5382764cebd570ea47b38ed630c80a99888af5a07728dc5ae363ffea5cb0
   bundle-info.yaml: 3a4508dc722d067063107d311c18d86833e67d70fc078aa459f4b3aa73d69570
-  checksums.txt: ba2d538587ef7c40242dfd74997f0cf65e800a85f7483c703d3ab0841edeb0ca
+  checksums.txt: 8f6802e3950f32ad5239c202807be5e8e73d5edb022a7912300d2a26999661ad
   deploy.sh: 25facad111fa2e2f8debf05fb63aaa6c595a3584dde3b1160faf872241fda994
   recipe.yaml: d53d4c9b5a4ef769d8e03292e54cd0a2597fbbb8c8dde9feff8123f70e618a70
 h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
@@ -5345,7 +5345,7 @@ h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   013-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   013-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  013-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  013-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   013-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   014-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -5406,7 +5406,7 @@ h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   README.md: 680839391e85629bdf52695df8b1b2eb2c61a54a4186f1263e56a44dee01df22
   UPGRADING.md: d38cea9891b9aa7c9cd05ee035e56d071450583a4a40a4716994c30c8e97bf66
   bundle-info.yaml: 7cf71e723fe699e61301e2be7d87fb87b9e58bc2825fb7047b2ff68d9abb5abd
-  checksums.txt: 7d92c9e90308ba72c4da5c1950135cedc77b03a9e1f720b3ab9df81042a9e807
+  checksums.txt: 402d4a38b55fcb2f131f01e149c2864e6872e7a68fe80122cda504ef51e6d17a
   data/overlays/stock-render-opt-in.yaml: 328e7217055d4c00c950d690a1579830a95456e9953214a1ec0803416edaaaf3
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 0a7fe8630a0129483191f3c925301927e5ba663475dd5e86f74baa3e3ceb1151
@@ -5473,7 +5473,7 @@ h100-eks-ubuntu-training-slurm+slurm-accounting-aicr-provided:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -5512,7 +5512,7 @@ h100-eks-ubuntu-training-slurm+slurm-accounting-aicr-provided:
   README.md: 2f9f9a357cb0979aae73aa1984a79ecfc49fb5086c54399dcf03965f7dd63c65
   UPGRADING.md: 57b88850ecd119a45e45260d243edd80517032923962b8e85b0ac0256b878a41
   bundle-info.yaml: 6171235e677f7fb2dbd948cf1a5da612d2c0dd3612136cfc059de6171ca84437
-  checksums.txt: d770be92dcd3cedaabd2eb8f382756ac5cb47bffef4d76f9cd0d77243457ea29
+  checksums.txt: b42e763bbdd6126dedb6c219a6b0caf35d0ac4e8a019dd315a73559ff4ade154
   deploy.sh: 6e491ea57ca8c5bc30842f35a6d73ebe4dfe99bac84e85df70208abd9e210571
   recipe.yaml: 7e0edeaeb585b830a7b3d3bd0c2d6fc71b97fea6b3cfdf3223c9d9b4fee7c57b
 h100-gke-cos-inference-dynamo:
@@ -5607,7 +5607,7 @@ h100-gke-cos-inference-dynamo:
   021-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   021-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  021-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  021-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   021-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   022-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   022-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -5625,7 +5625,7 @@ h100-gke-cos-inference-dynamo:
   README.md: ae5a8f3e1bb827d9bc216f8084ad71de962416860bec474bbf037fa69ec39bcb
   UPGRADING.md: ea535df5b3a77de433769302065916822ea8f27861241b1ada7d6c0d7b869a56
   bundle-info.yaml: bf152750936cb6f19eeebe01abef2902664f612141f166deb4cca41a4da435f7
-  checksums.txt: 95396f23893dbd11e44b3645f781776f9ee744bc8d22f1c5cf1b030d7c9da178
+  checksums.txt: 6d0579bea5e9cce0f2f4e6ed4d1b5e854b8c86f86323f07a47cc38941539983a
   deploy.sh: 6e0a02055b32ddaa1c52ce4d479c7a4e8960a4537161d70f19ff74fb8ad5c427
   recipe.yaml: 2a0a9b58c69df34fe7ddb4c2c29d80514e0c244e0037049265a71ff3575a26b5
 h100-gke-cos-inference-dynamo+knative:
@@ -5729,7 +5729,7 @@ h100-gke-cos-inference-dynamo+knative:
   023-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   023-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   023-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  023-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  023-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   023-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   024-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   024-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -5747,7 +5747,7 @@ h100-gke-cos-inference-dynamo+knative:
   README.md: 3e11fe92d4ba17560dc563d98e3b1e1de29b5943d78e7573ad7209f5c54c53b2
   UPGRADING.md: ea535df5b3a77de433769302065916822ea8f27861241b1ada7d6c0d7b869a56
   bundle-info.yaml: 7dfbcb67042e9b602a729dd4edd716860b42ee00bbc572624ab9e2b2b063c404
-  checksums.txt: d97b200eb643da7713fee923969c9544deab985e13c2e8b8d9cf9017e1f1a6b1
+  checksums.txt: 0f574a3505a0d92040a99f649777f2f306cea3cbd96415e877f3f33580547261
   data/overlays/stock-render-opt-in.yaml: aca45cd707e9340ba67a197f6464662cc8a401d3cd566a58f254a1ea6a325453
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 6f0ac65ff781e980e4e49e9b59d1243768e7f6b54d58e1c45b265d6713649317
@@ -5844,7 +5844,7 @@ h100-gke-cos-inference-runai:
   021-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   021-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  021-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  021-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   021-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   022-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   022-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -5866,7 +5866,7 @@ h100-gke-cos-inference-runai:
   README.md: 463ab765203e63a65f73f2062f1a8e9bf8627722a9d740da9c74300b42ac13d2
   UPGRADING.md: cd5f8285ddd843a267a09b623233b6d31430aa2ae8991f71d26964d7b427662f
   bundle-info.yaml: e10eaaac3e839c5a0100b7371b2f85301bf6056ea54cc78e2b23b617f2ce48b9
-  checksums.txt: 3f1254a4bbcacab9329e9af63a6152b367a2cb146d7a13914457ca964843188b
+  checksums.txt: fc9649d6b9fb19507a0a058733d1f3d119357ab741110b702817b30feee84abc
   deploy.sh: ee074e43a8c43327ac67ebbc3d9e2b5016afa46f428c4a03e7382739351e4df5
   recipe.yaml: 0f29bac118b45cc520edae4078a0a0533044986818ffd0ad30b4d62bff44d338
 h100-gke-cos-training-kubeflow:
@@ -5940,7 +5940,7 @@ h100-gke-cos-training-kubeflow:
   016-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   016-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  016-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  016-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   016-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   017-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -5958,7 +5958,7 @@ h100-gke-cos-training-kubeflow:
   README.md: 1d059fb74d10cb0d539f176d1895b0d8231d17e36187d20d262eea1a12ce332c
   UPGRADING.md: 0be8a9ff6c4e4752029bae3622f8aef2e775b411b670e6bbf26989cea879d47c
   bundle-info.yaml: 3d00ea8c893788729083b116c41eead4de648bb3e026f8af4f4c2a75a542b365
-  checksums.txt: 3ee5cb85422b3753c723ddca6a3733041fb6144ad480cfe194386bd0fdb7731a
+  checksums.txt: 21bfaed01de5dd00d2e9c14b9fdda98666dac7afb0104e1339c89cecbdf7f440
   deploy.sh: bc018b8ab7e70442bb53e3f10d079a4846721a833f5537a5d84bd7e3b594d630
   recipe.yaml: 5f2e85781c60b9a02edfff63bdac93979f1ad9d759cfbacf2bdfb996e7a6a8b5
 h100-gke-cos-training-kubeflow+gpustack-dra:
@@ -6033,7 +6033,7 @@ h100-gke-cos-training-kubeflow+gpustack-dra:
   016-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   016-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  016-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  016-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   016-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   017-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -6051,7 +6051,7 @@ h100-gke-cos-training-kubeflow+gpustack-dra:
   README.md: 074ad232fcb1385080de59e9aeee69c57eb7489e86c6eae1d63311f0c09dec7e
   UPGRADING.md: 0be8a9ff6c4e4752029bae3622f8aef2e775b411b670e6bbf26989cea879d47c
   bundle-info.yaml: 24ab714d271b294c661bf333ab3edd455618c06f0361df29333af3055c15a241
-  checksums.txt: 41740bbd5f814c12f810aed2cd4b3526f49ea7c793636a4cf3c4d980f3f3b632
+  checksums.txt: 1df8bd00bbb8d5e42d1c2ec2c5dc1c0f82def02c6fe71bd955d87a79f14f0b3f
   deploy.sh: bc018b8ab7e70442bb53e3f10d079a4846721a833f5537a5d84bd7e3b594d630
   recipe.yaml: e2e70080e6e24e02b9be34810efb13592ae58c27c46361645e6006e7d9de10f9
 h100-gke-cos-training-kueue:
@@ -6115,7 +6115,7 @@ h100-gke-cos-training-kueue:
   014-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   014-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  014-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  014-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   014-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   015-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -6149,7 +6149,7 @@ h100-gke-cos-training-kueue:
   README.md: b64ca56e423dc54aba6a858795c1c2b3e368ee7d2780ab4cdf8ee2d623d3a148
   UPGRADING.md: aca841f547693e963003973bdafdbf5f9c7c3ea8e3ac2dc3e7f95d2867976877
   bundle-info.yaml: 5ad40d58f755a08985560ebc30479dfc5cb45f9abb93ceba0fd9e7c55767e422
-  checksums.txt: 0441990316ac17847b91b4cc910815194bfd1ec055ecf73a966126b375790438
+  checksums.txt: cc3b1e21178fb6b6ceeeae2999c70b8160a9191dfbca2628b6b1990d6503824e
   deploy.sh: 1ef8d29dad4b590bbe7f8c4ba93307120be3e187115e2dd9d3df0ac865a03f49
   recipe.yaml: a44f315f49b3a6ca53b42265e897b4a2b174633a1d7773133b5c4d64a95e22ca
 h100-gke-cos-training-runai:
@@ -6225,7 +6225,7 @@ h100-gke-cos-training-runai:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -6247,7 +6247,7 @@ h100-gke-cos-training-runai:
   README.md: 956d57a2677b7e0c1b3d7d8e3d359062b9e0dedd47a925b4a9970c6150c577cc
   UPGRADING.md: 3a6d6fdcbb5b6527c73aab314680aeda4c38dc70dc09a1b61ace375e76c55742
   bundle-info.yaml: 007c9ad98f1c0af682fa0ad3aaec2ef855c6e4875a537d75e93430a58d5233d5
-  checksums.txt: 4154bd112b23d772dacb3d3b3ad71f08c66deff4a9a839a5d847ed66aeb53b61
+  checksums.txt: 12e71f7609b678ec3a6950f483f33d256088300fc0c9a40d9c35e9ad04e2f53d
   deploy.sh: b5eee77f35528deb9139845d3158f3b498141d37d6379cd81596b84b7e2bb68d
   recipe.yaml: 8ce595059fca681150347711b7fa2f2e91056d81287df960808e273be1b4358f
 h100-gke-cos-training-slurm:
@@ -6311,7 +6311,7 @@ h100-gke-cos-training-slurm:
   014-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   014-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  014-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  014-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   014-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   015-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -6350,7 +6350,7 @@ h100-gke-cos-training-slurm:
   README.md: 1b6be8bc9716644a2dfb7681b6a9ca5c4bf568a83daeaa3722f4095b26d99811
   UPGRADING.md: 9517bd601ffc1f237a6e1251eb9d41876d1356cb70525bd293071159171c2c76
   bundle-info.yaml: 0b4c54e113e853a5b799f14ab6ef7406ff86070d59c3abeb522d3c77f9117cf0
-  checksums.txt: 9e64f75b28a20f689f24a2df5f79079a1e418b391d33aa5696c0edbbf3e64f56
+  checksums.txt: 13fd92fe99685c2e7b6ea22f68bcea5fde9ac44e09039e1b50fef439d83cc2ae
   deploy.sh: d8090cfa1bdd0d1c9b4b6e7cb07030a99ac26bcffa791c0e54ad2b8a6cd234fa
   recipe.yaml: 4aaddb34e353dc69fff5c7fe20f16e399afa49ce4ab4a29a7d100b207a0c3d6c
 h100-kind-inference-dynamo:
@@ -6430,7 +6430,7 @@ h100-kind-inference-dynamo:
   018-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   018-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  018-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  018-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   018-nktp-post/values.yaml: 95d85d173957297c0f9528b41353de8d7a211478a4eb631ca215e77da3bd9f7a
   019-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   019-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -6448,7 +6448,7 @@ h100-kind-inference-dynamo:
   README.md: 5101b19a2335e69808b17c97238d5a08d553d5cf4ffacbfaa38139662deab047
   UPGRADING.md: 1a32e4a9a2031058419425ac3aa2bcbdf9ab86a88e322918099934729f57105f
   bundle-info.yaml: 027b3fb7fd523c5e4074512747e92b459008cd371320bb3dea9e94d8a3426473
-  checksums.txt: 83a360854003b0479a9f061a303997a2175b5dd3c71df8fd0bc22061da874487
+  checksums.txt: 760373f358a671e6619656a8117af8efd3c53df759f11cb5e15d574d020bd841
   deploy.sh: c8d2ca6b26dfb24566469d8f89ba24b0cd40f59da2f65cd0f0b0c4b8d03a7801
   recipe.yaml: f887aad764bbcad065a82220421c72b39bd1862eceae01389354317c9ed5ccec
 h100-kind-inference-dynamo+workload-map:
@@ -6528,7 +6528,7 @@ h100-kind-inference-dynamo+workload-map:
   018-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   018-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  018-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  018-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   018-nktp-post/values.yaml: 95d85d173957297c0f9528b41353de8d7a211478a4eb631ca215e77da3bd9f7a
   019-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   019-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -6550,7 +6550,7 @@ h100-kind-inference-dynamo+workload-map:
   README.md: 8540126db4cbcb40c573b29c491069908265c4f2a8b810b06567f19291a380ff
   UPGRADING.md: 1a32e4a9a2031058419425ac3aa2bcbdf9ab86a88e322918099934729f57105f
   bundle-info.yaml: bf128f76334f3a3d93e7e4d31a9dda75ec9b23ab0da22f4fb1f4372923f1011b
-  checksums.txt: 674a012335160a0f34d50eb40562008b76d9bd1c12c26dec070a87280416964e
+  checksums.txt: 1065902976a578bb6347d4da178c7af71f1e126545513c6ebb0ec94039275be0
   data/overlays/stock-render-opt-in.yaml: 59b766cb4eb99747d7396d8a8617739cd25f0c75f82b3f2ff95d8a9df6447062
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 6abc9189e2d7f6032d85a159d216acb0e2d3d638a78fccafdb448f0a86fe3f30
@@ -6609,7 +6609,7 @@ h100-kind-training-kubeflow:
   013-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   013-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  013-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  013-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   013-nktp-post/values.yaml: 95d85d173957297c0f9528b41353de8d7a211478a4eb631ca215e77da3bd9f7a
   014-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -6627,7 +6627,7 @@ h100-kind-training-kubeflow:
   README.md: 0007d983cd9f13529f5ba8f5b75aba5eb7454f4b95fca2df058ca82cd3c74d48
   UPGRADING.md: da4c7c08c327307c32aeb659755f0a4ca4482377d617be116a9e6ec5ebf01253
   bundle-info.yaml: 2064157b2afd8630b62d4fd21bc10ed9f25bc4a924e743db5d2b3df9a2b48f79
-  checksums.txt: f707689f86906005b0d837e920e07b8fffd1f87e2036c17460b6994d377d3b31
+  checksums.txt: f65f85ca000b2cc01e391609330d1ca499f5f3f03b6a7ca832421bb884343a63
   deploy.sh: 11631671e219c08eb26cbd8eb4c83bcf1f77ca15b722663d15f3d547a66280ed
   recipe.yaml: 8ce6964f8c40ba0d81a3f740291f2cd88fe0fe879b317540937762084049d47b
 h100-kind-training-kueue:
@@ -6675,7 +6675,7 @@ h100-kind-training-kueue:
   011-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   011-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  011-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  011-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   011-nktp-post/values.yaml: 95d85d173957297c0f9528b41353de8d7a211478a4eb631ca215e77da3bd9f7a
   012-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -6709,7 +6709,7 @@ h100-kind-training-kueue:
   README.md: 34bcc06183168f61a6ff8e4b74089fde4690cb42fe0d89903ba077f2b66bc483
   UPGRADING.md: f88b296c0c9da12b88cf0d5150fd5208efa503b13906211a2f65d2daeb19bdc8
   bundle-info.yaml: fdce551e6c736aa56065a199c67ab115bc2fda937c9923bf247f0089ab898ee8
-  checksums.txt: f89856f3b3aa0cbae2062b9c5ef1ec4733c8b903010556dba08f4ccc397e54b1
+  checksums.txt: faa5689d7db8611a9a14d31d3c1e6cb7882bc93a83b0f8a6f9c21d10887f16a9
   deploy.sh: a24ef0d52a2697d48d5b553370a6a2952a1e2d6f1d05aec03b5da0818c51026f
   recipe.yaml: 5cbbaa77731fa0ec4042d2381ec6a64dddc59b6c36e0686f17ca3730737cb22e
 h100-kind-training-slurm:
@@ -6757,7 +6757,7 @@ h100-kind-training-slurm:
   011-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   011-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  011-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  011-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   011-nktp-post/values.yaml: 95d85d173957297c0f9528b41353de8d7a211478a4eb631ca215e77da3bd9f7a
   012-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -6796,7 +6796,7 @@ h100-kind-training-slurm:
   README.md: 4a1a2062864621a6a708e912be2f3cee881e82d77e46cecc090abec8c0534bb4
   UPGRADING.md: eb2873dbe7ad577e5a62da557145d30ca562d52085996b80b069b874b5026c8c
   bundle-info.yaml: e914e7f3373ea4e9b9a7af379abde4798a7b687a36b25af4d2a7f96384f42451
-  checksums.txt: bdd82723cfebadd42daaaa4a8d5623f3e7d6d7e0e470098c3db41c9120a2f3ec
+  checksums.txt: 0f5bd8f0ac68566ddbffbe1e5d5370910a7d031470070c84c97b8e1949bb8121
   deploy.sh: 637170f6ad030a0c03c1b9827feb014b951c97a9ab5b24a04e1c3aaa65e6d6ac
   recipe.yaml: f2a2647311c15adb910411f2326716fc8da9fa63e1105d9d6d5ca889ca906f77
 h200-any:
@@ -6840,7 +6840,7 @@ h200-any:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   011-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -6858,7 +6858,7 @@ h200-any:
   README.md: 91883766f5d3bb6f50100e189947f831190a3894c139786a371201303bb2f7c5
   UPGRADING.md: 655247c7f3b9f08115c941b25a9009301895b50fff404c5626cf540fcc651c1a
   bundle-info.yaml: 4dbf3660724d26031cd59c4c99ae9181c407c167d61bc216b3aca1ed8f386f60
-  checksums.txt: 06c2614488645c1742adfc47be6d33f65d16490d7fc9fe5bd7f3a5e9255c182c
+  checksums.txt: 58b6ee52f3098325fe3a3d4438c7532cfa97c59d6352b19e7c169df2c66686f3
   deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 38e00ecbde4f69b154b5d49d026b54d9fe0836588f8d94987f4b05efce320bb7
 h200-eks-inference:
@@ -6934,7 +6934,7 @@ h200-eks-inference:
   017-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   017-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  017-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  017-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   017-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   018-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -6952,7 +6952,7 @@ h200-eks-inference:
   README.md: c4f8c3e0208ff4d5bdd6c9a18af0c987468a231d3d3bcb7d4e53baca1d7e8827
   UPGRADING.md: e7ca4a2916fee23155080dbbb7f141a9daf3f35fa0132382b40bd83bda1c75c5
   bundle-info.yaml: d34520bdd4eed325d0b80e95f5b6718ecf605260e6bc7b556847f3d7d4319f27
-  checksums.txt: cecf2e41567a0eaeb86fa3baf306316e103cf97ee6925cbefe2f344d1d7e19de
+  checksums.txt: 792c80dc225087e162826485fb323360887011c6fcde92935d4e9d0425facead
   deploy.sh: 1ae06f573db9d1c972c87605820bd3fce3f57af65541b28d47dddd73c17a6b96
   recipe.yaml: 687bc7cdc0ab7a88975b460733cb0ff2be0081219c6ffdbaa6be7d16434a7893
 h200-eks-training-kubeflow:
@@ -7018,7 +7018,7 @@ h200-eks-training-kubeflow:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -7036,7 +7036,7 @@ h200-eks-training-kubeflow:
   README.md: 02993eea5c6a4d5c160cdb54d99da257aafed0e62a5f33632c0a0a57c8d6286d
   UPGRADING.md: 23be0455d8b620f7c38390680b88ee80d99ded5072303660c33e5290b62c510e
   bundle-info.yaml: 47ac47202c99bb915d8799f396b82a7f7676a2a804aa6c398f9f0ab3a7612f36
-  checksums.txt: 76cb575fa4df00413a0961916c65bda751a8882ca65f641b39cbe72c16786f8c
+  checksums.txt: 480bf868fa7978ab68f74615b827f022d01038e0ee72e695d0225d94363c31d3
   deploy.sh: 9e47c9310435ee9983765a2b115ac5c7f28504c04fb0f7ca232fc1b4a7c44648
   recipe.yaml: 593ebd64458fb6ad412e5726066c842a6ba689987471dbbde6605d1036340403
 h200-k0s-ubuntu-training:
@@ -7080,7 +7080,7 @@ h200-k0s-ubuntu-training:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   011-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -7098,7 +7098,7 @@ h200-k0s-ubuntu-training:
   README.md: 51857c1ba289fa55e20710332cf7fe521c93d59c20be01dcabaa8feb979e78a6
   UPGRADING.md: 655247c7f3b9f08115c941b25a9009301895b50fff404c5626cf540fcc651c1a
   bundle-info.yaml: 0b51780c8fda1621479a7260574139173a8024ab69b6989e97c2b8f616ea6dcd
-  checksums.txt: 7d809983dd504923e3c116847909c4b7ccfc6437b5bdbb97a3f4c629ab3aa328
+  checksums.txt: b070ff3848a3ab8016ea0b8fa38b03a6115f3a18151de6baa19ca5f77baad490
   deploy.sh: e7b988500d6bbb73fd31fa05d81e00d4b8b0ae214cd4fe985f8e43bc0c09be9f
   recipe.yaml: fdf6d6b6f11f75a708dd140350ceac196e3b65481ce30533eb6ef4506c49b29f
 l4-any:
@@ -7142,7 +7142,7 @@ l4-any:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   011-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -7160,7 +7160,7 @@ l4-any:
   README.md: 352322960af83529c54451705f95d0fb97a1d00a9988a207dfd1f680eca631fc
   UPGRADING.md: 655247c7f3b9f08115c941b25a9009301895b50fff404c5626cf540fcc651c1a
   bundle-info.yaml: 37eb82b3a986b20620b95f330354711ad1c0f6a6e7152217086e7fb9228775a2
-  checksums.txt: 773ef9c6eeae1d53f3e961d40485c7799cc979d8661efb3a69f5cf7d71b0d770
+  checksums.txt: 6febbc315dfa9463813ba3973a27d1c2557ebe2586643b639e7a772cbc5f015f
   deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 33695fac4fb6f775c996250c75d63f41c213e58af0332a7c8f771e5b7dbed666
 l4-eks-ubuntu-inference:
@@ -7231,7 +7231,7 @@ l4-eks-ubuntu-inference:
   016-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   016-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  016-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  016-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   016-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   017-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -7249,7 +7249,7 @@ l4-eks-ubuntu-inference:
   README.md: 2962576441af6cd3ed174203878148d7655464eeeee1f1430f463eacf0d6ecd4
   UPGRADING.md: e7ca4a2916fee23155080dbbb7f141a9daf3f35fa0132382b40bd83bda1c75c5
   bundle-info.yaml: 4e5a4cdaa408244d7849a6ce5e5b1894ac8018e66b5db0e995c05ebcae7673cb
-  checksums.txt: 71e02c0c61e2be9903664c8e788ecda2f1effddb447532e92f5745610bdd2aea
+  checksums.txt: 73c3581a0b0e40ba88b94e6b25201f2ed28833a4547877c55f1de65dddc939b6
   deploy.sh: 90918bb7b04442840f5633949ff554108a190654d5a7fa26c77eb1159bf67d6a
   recipe.yaml: 5065de4cddedb40e894e996b0be516564a62a6a1da01299575f88de76b749ca1
 l40-any:
@@ -7293,7 +7293,7 @@ l40-any:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   011-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -7311,7 +7311,7 @@ l40-any:
   README.md: 01ab3e02e9c403ddcb8e762bb9848cdce01495742c77d88e464dbb3133702e39
   UPGRADING.md: 655247c7f3b9f08115c941b25a9009301895b50fff404c5626cf540fcc651c1a
   bundle-info.yaml: cac9f67b1daddfa3d5562a166f0f39823f334a853092829b88dfff05497e8ba1
-  checksums.txt: 24b4e94658a5bf5e1df245fb024955252a2ed6e37dcc9b219393af38c37d0bb0
+  checksums.txt: 49d2b7389bf333d46d41170b4f351d946c2a10e85f16f66718a9466c8a9ece0d
   deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: b6c7edcf7f41992692b23e5c0d426797e1358665c66d2d35554bdee337ab0765
 l40s-any:
@@ -7355,7 +7355,7 @@ l40s-any:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   011-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -7373,7 +7373,7 @@ l40s-any:
   README.md: dd2bfcfce5719fd23b035dc4c4775da618371bec2a609e8f96919c168e73d493
   UPGRADING.md: 655247c7f3b9f08115c941b25a9009301895b50fff404c5626cf540fcc651c1a
   bundle-info.yaml: dad1722022dffb6d7d09d46c483c089444fe36de91d84b58172e8c67faae180b
-  checksums.txt: 6e1e04d431ca23c8844ad5f62780374743075913470370f09adaf3eb5aa4cb7e
+  checksums.txt: 94cf511bd323d0aa99ff41688fabe42df56afa82df85dad16a77905738fbb516
   deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 8cfbc869fd49186e4c8a9d18b6bfec8c44e27142c20054e0290d8eb0063a8c73
 l40s-oke-inference:
@@ -7441,7 +7441,7 @@ l40s-oke-inference:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -7459,7 +7459,7 @@ l40s-oke-inference:
   README.md: 55ccc85fc1fbdc94e870e2ac657373093f03fb4dcd58b22198222e8849ca8e04
   UPGRADING.md: a210c5890569e06534508f972caeed9fc73832342c4ea60c451ba6ec08a16454
   bundle-info.yaml: d96a797697fa77be779a6ce4df9e89e6a6d2a899879915689cae61d788330c30
-  checksums.txt: f03f84b5c498eff9209c46eb674548e8f9a13687b15c9782eecfc5567fb0d44d
+  checksums.txt: b32afe3ddeb128f82779f15dc9ada08dd69e4ae90943d948f451e6832919d971
   deploy.sh: aa00b8b165a917b8a8b37ac1ea407be5bc7d1a30af9b34ec4ced0b6523180529
   recipe.yaml: df9ec7dc140ff1a715f1478cf5417d5e73814933c77ba43e2013f0f5d4ca37a2
 l40s-oke-training-kubeflow:
@@ -7526,7 +7526,7 @@ l40s-oke-training-kubeflow:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -7544,7 +7544,7 @@ l40s-oke-training-kubeflow:
   README.md: 4c25c854682150e798c1a266de2d4c624a88f18c8b309775d998078482cc1502
   UPGRADING.md: da4c7c08c327307c32aeb659755f0a4ca4482377d617be116a9e6ec5ebf01253
   bundle-info.yaml: 0d7fcb47e2f673cea6cc0ceffd9e8d92e37476d97f5c1a04e1b2f533b2364e19
-  checksums.txt: e5abb67206efc46efa2cceed6d8e37342305a72cc48d2a1deab1f83240979e52
+  checksums.txt: cb7826218ca4e9de6682b5af83d10cbd7c2985a72df063346caf89844d98a717
   deploy.sh: 532817342760ea9544801af794d9176dbd749aaad3262f3fe25d4743bb83d41e
   recipe.yaml: 21cc64868ea2642ca1df1bde147f5244a49f6946c689ff23cc6630a0c85210f3
 monitoring-hpa:
@@ -7588,7 +7588,7 @@ monitoring-hpa:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   011-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -7606,7 +7606,7 @@ monitoring-hpa:
   README.md: 7848f5c9c938f83b133bcd2b553fa39057188cd714144ae1a8f3956100d7d84b
   UPGRADING.md: 655247c7f3b9f08115c941b25a9009301895b50fff404c5626cf540fcc651c1a
   bundle-info.yaml: 61adbcbee4d382dc8bbfe237a2136fec58525551ca4c383dbdd66a7c27b80abe
-  checksums.txt: 755da112edbf58a1024a1dfee1ab349b2b01c7af176c43b6161afb3716510d39
+  checksums.txt: 09cbb89e87a3a4df1c8c08353aa943f0c7021a8608414fefa33c828fa4f9c5f0
   deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 392fa8aa16afdb2a903c4acfbe4c08f25f840f8478b060f4bb7b2f76da296a10
 ocp-inference-nim:
@@ -7815,7 +7815,7 @@ rke2-sles:
   011-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   011-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  011-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  011-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   011-nktp-post/values.yaml: b1914ade5fef5cf24ed2565fe23ce4c0469988799da2ee1aaa13e7ec8b6b056d
   012-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -7833,7 +7833,7 @@ rke2-sles:
   README.md: fbf85e75bbe3b03af34a8ff8e53979ba917f7fe52ed54b0d6c21f202b229ee48
   UPGRADING.md: 655247c7f3b9f08115c941b25a9009301895b50fff404c5626cf540fcc651c1a
   bundle-info.yaml: 8049c342620039a38103da6459b138c2f76014b0c152f580045bce2341cbf2e1
-  checksums.txt: 20e2a6cc0da13170e10dfefc11a1a0352471f6893e847458ecf2f1d1c337b7b2
+  checksums.txt: 1a6ae1bf5dfb895288d27a8eb438bf96f03ae59d581b22dec6688649551c8a1f
   deploy.sh: 2cccf1fd45b2b3c8ae2ed0df063306825c24a0d74a6e4ebf2dbc9635167ea4fd
   recipe.yaml: 30eca4da1af4289a71e5b16722ae472c70a7d057eac1cdbe8dcfe3e0a555bd96
 rtx-pro-6000-any:
@@ -7877,7 +7877,7 @@ rtx-pro-6000-any:
   010-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   010-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  010-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  010-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   010-nktp-post/values.yaml: 604c290a312c9e4ef4eead55a43fbde4d58a4181efb06b3c86bdfac6c4d1fdd4
   011-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -7895,7 +7895,7 @@ rtx-pro-6000-any:
   README.md: 7e5278ca50bdbd6647920d3acb148ca1bc2546f24b66fc431f92c2fd0c43d83e
   UPGRADING.md: 655247c7f3b9f08115c941b25a9009301895b50fff404c5626cf540fcc651c1a
   bundle-info.yaml: 229d8340250d2a94b8390c30b61b7817142f9a794fff67cb1caf81ab0f00d38e
-  checksums.txt: 4b4921cf1e972e03ffae9cdbf1249cd0960412ed6f8e3e609ddae517cde2a2e7
+  checksums.txt: 69ad99a3a3b2748fd4d38e0594871d34c53cb9715e56c1a71cb8279e9fd144d4
   deploy.sh: 21ecadc6f29488e683728bddac0491e4f253f23450b17fbf5f81c019e741696d
   recipe.yaml: 9e866005a0123ecc8b488e2b686ad9e7c985ad56cd5cfd63a7e40cd716bc03c5
 rtx-pro-6000-cks-ubuntu-training:
@@ -7931,12 +7931,12 @@ rtx-pro-6000-cks-ubuntu-training:
   008-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   008-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  008-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  008-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   008-nktp-post/values.yaml: e824842101005302e90b5b0a6bdfc922b3953c3c1ca3cf00a969ce4287a0122b
   README.md: 339c14023948ccda18af70861fbf2c2f82e671a06a79eda879eb044038300618
   UPGRADING.md: 6e32258f65d785a1ecc4fe3b4429f1a5e47ff3f5f0aaabde2e39a34554cd007d
   bundle-info.yaml: 33f78925e9ff13c52cf7df74e2c8328df30492ad4b0f412e9b203dd1dec204c3
-  checksums.txt: a580a185e4516d476a9b04d97a9b638262dbc9155a8e9cc6134f4e8d1eb69bf9
+  checksums.txt: 249851d9270bf68be0ad90fc47c2adc8c779904d7422db15e509614163f9f885
   deploy.sh: 7e5119e25908ec22de882b5f003fa0d1c050371bcf7264a8baf0a6885d08abcb
   recipe.yaml: 5f85d91b9325736d1772928a2f0ca9d02e28e5c440e7c7575f0825a6b089fbc4
 rtx-pro-6000-eks-amazonlinux-inference:
@@ -8007,7 +8007,7 @@ rtx-pro-6000-eks-amazonlinux-inference:
   016-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   016-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  016-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  016-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   016-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   017-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -8025,7 +8025,7 @@ rtx-pro-6000-eks-amazonlinux-inference:
   README.md: 8bea1711984d7ad75f0d66fee3e0841087ca8f38a595078323105f043c7ae2b9
   UPGRADING.md: e7ca4a2916fee23155080dbbb7f141a9daf3f35fa0132382b40bd83bda1c75c5
   bundle-info.yaml: 0e93ee823898395241b1db7968c3e6debbbc8a1b59770f3a4ea29487bb5614b9
-  checksums.txt: dd412edb1dc72345a5e45c89e74253d47c2d6247a9406a3bacaf590b6189f92e
+  checksums.txt: 5062be73106f860007786f0e0f49bb5803c195159914a27205bf5e931b7a7b6b
   deploy.sh: ecac0ccb25269b79ca93807d9f518138d4c116fd51a33a57deaf0e710cd07f4f
   recipe.yaml: 4ba093e3f64873f34d17104bb36c2f3b9cf2ed790d3cefcad027d216c585c094
 rtx-pro-6000-eks-ubuntu-inference-dynamo:
@@ -8114,7 +8114,7 @@ rtx-pro-6000-eks-ubuntu-inference-dynamo:
   020-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   020-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   020-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  020-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  020-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   020-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   021-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -8132,7 +8132,7 @@ rtx-pro-6000-eks-ubuntu-inference-dynamo:
   README.md: c52bf004a17f1e2ca1cb13404dd902e00ddb3225abd8ffd7f9ee9908dbb63011
   UPGRADING.md: a2d904fd026db1401508762855a6e98b6ec2390db6d223744cdc82eac462d448
   bundle-info.yaml: 5d438ff3e75b23dcbb9c5e5699c4cb948b99f67a4dd1a7c64253807586533d15
-  checksums.txt: ec1111d6c50db8ad1506eca7b6c5d643c877cf52f26ed531a9f88213b64b79ff
+  checksums.txt: 8a82beeba933b1fbf248b01941bcc917cabbdbd249f5d7f678dd4de497f17e0e
   deploy.sh: ade5270e3e4be7789da84407ca79a7ad24b7b28d2fa15d434dc0212340223ad1
   recipe.yaml: 79dab25fcafb6047118cfd2a98d7a78681199f56098ce41911001e2ca4a1e5aa
 rtx-pro-6000-eks-ubuntu-inference-nim:
@@ -8212,7 +8212,7 @@ rtx-pro-6000-eks-ubuntu-inference-nim:
   018-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   018-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  018-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  018-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   018-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   019-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   019-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -8230,7 +8230,7 @@ rtx-pro-6000-eks-ubuntu-inference-nim:
   README.md: 88bbca268aa843f45714c24ec3c4cf842f28d5d57e21494cd3502427a3ab5e4f
   UPGRADING.md: 5134179fe2ad04eb7e102a4bdfe8d55d7b9ff0a6f722bd52771a046b855a4355
   bundle-info.yaml: 7519a153ee199090554c8e9ce05ff0f1260456d950e50846ce2bf72da85d1804
-  checksums.txt: 85026a100784a866271b42242a050028b1b516cae8af43f928ab7f96da33b8dc
+  checksums.txt: 4eebc70fc0c0bfd674531fb2145c3d81205557a2abd962cdc9707430ceea49a8
   deploy.sh: 56a202d2ca2fbe3d46db9cb69c1953b6e91cbac7fdcc88baafa2e49378b14cde
   recipe.yaml: 0e46e1a0a8c0bd01164c1bc9454dd1a02e78f85abb89c2fb8cad10723225fa90
 rtx-pro-6000-eks-ubuntu-training-kubeflow:
@@ -8296,7 +8296,7 @@ rtx-pro-6000-eks-ubuntu-training-kubeflow:
   015-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   015-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  015-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  015-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   015-nktp-post/values.yaml: 1f22fa5f2848bd5ddb7f139a7109dfddcf753b608e195db851a1defed45857fe
   016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -8314,7 +8314,7 @@ rtx-pro-6000-eks-ubuntu-training-kubeflow:
   README.md: bfc24faef7be918904dc6e0f3890950b1d16c44bfe76f2e41c8718a218394648
   UPGRADING.md: 23be0455d8b620f7c38390680b88ee80d99ded5072303660c33e5290b62c510e
   bundle-info.yaml: c45320e568435c38a3357d81e79d39639a71f6bb0d34a2763388ed0f01a98474
-  checksums.txt: b2d245e58b4ed893de03f7ffee07a94b8096e9bc4c1935941dd4d3c350dafa49
+  checksums.txt: c514f153e85889108aa4d719d042a9da9ce5a8c6c3b4c2f0eba3333c574afbfa
   deploy.sh: 9e47c9310435ee9983765a2b115ac5c7f28504c04fb0f7ca232fc1b4a7c44648
   recipe.yaml: 249e5749de2d6c3f8e51bbd6b113f169d31965e5afe1644e12aaf255979a2e5f
 rtx-pro-6000-lke-ubuntu-inference:
@@ -8377,7 +8377,7 @@ rtx-pro-6000-lke-ubuntu-inference:
   014-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   014-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  014-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  014-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   014-nktp-post/values.yaml: 4f9914bd6b49188d2cdc04ec9ae1242e558b5e3baa88255cd0ac485799bc1a1d
   015-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -8395,7 +8395,7 @@ rtx-pro-6000-lke-ubuntu-inference:
   README.md: d65c8f83077cee78d411dd52fcecfd579cfc20b39c48bfc6a7f124070315ff7c
   UPGRADING.md: a210c5890569e06534508f972caeed9fc73832342c4ea60c451ba6ec08a16454
   bundle-info.yaml: 08d1205b111ad88ab692850560829c914b30ed1c81625618b62e3b54b736d118
-  checksums.txt: eb2651b6401a5eb907ede369fc658b8bfc944c580aea744d10a90f2ab856ee37
+  checksums.txt: 53baacade01a637556709577e7eb4068540322dada6f68e3be309f36f8a14f0f
   deploy.sh: 3c9d09466181918519c995393b6d9d71b9050092de01deffbfa05ca13a1c1e73
   recipe.yaml: dc6911670cbbcfc1aeb70b995c4918835ee3ee08710911b902ac72ec2b550650
 rtx-pro-6000-lke-ubuntu-training-kubeflow:
@@ -8448,7 +8448,7 @@ rtx-pro-6000-lke-ubuntu-training-kubeflow:
   012-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   012-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  012-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  012-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   012-nktp-post/values.yaml: 4f9914bd6b49188d2cdc04ec9ae1242e558b5e3baa88255cd0ac485799bc1a1d
   013-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -8466,7 +8466,7 @@ rtx-pro-6000-lke-ubuntu-training-kubeflow:
   README.md: ab9c21ff3a90e3e128ae3c36c995a9b4a1516efb699efefe2468bcbfe83e256b
   UPGRADING.md: 0be8a9ff6c4e4752029bae3622f8aef2e775b411b670e6bbf26989cea879d47c
   bundle-info.yaml: 27fc3c5e2ed950f0020c2bbd4d4d10fd9b37ab8329cc2e8424d54ce80964d79f
-  checksums.txt: 87150e102f8cca012fbb66123fc80f10a4b77124addf2a9bec6be031a6fae8b6
+  checksums.txt: 0491c32306005d5401fb7eb81ea2b9daa8ec3d66fa9fd63d06a4de2117180273
   deploy.sh: 6c3e8b9c23b153929492937ae3b443c17a2a31af746fd5267b1a715d1808d87d
   recipe.yaml: 706691510069a9a4b8f9c1e5ad004fd87401f1729877253008c8a8d1c5310955
 vera-rubin-nvl72-nvke-ubuntu-inference-dynamo:
@@ -8542,7 +8542,7 @@ vera-rubin-nvl72-nvke-ubuntu-inference-dynamo:
   017-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   017-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  017-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  017-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   017-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   018-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -8560,7 +8560,7 @@ vera-rubin-nvl72-nvke-ubuntu-inference-dynamo:
   README.md: cf1a7aa0fdaa02e95b2cb4fb42acecdd0f4c0ccf207dc88c2b75f32a8292e515
   UPGRADING.md: 046bced5daca06aa7aad1f757ac86971b2dd20cc65dfe06906e7fd2a753a5e85
   bundle-info.yaml: e9cb61e433aa4bf7edfebbdfa43ec902d787d3175db549db75ed68638c037ede
-  checksums.txt: e451423b367a41e54a65ddf70b1cf55c62bc63aca09ced81e63eb500884ea863
+  checksums.txt: e7455d6be52060a3b28bff873dad602e6c2df1095892fe991ee5e217bb36089c
   deploy.sh: 273144a8a1ea1176625964ec530c2d1eb055ca92a027ff83fd97c4bb0da2c822
   recipe.yaml: 9a8f7ac0a90f26b5d4952101077f1478884b511c61aa5b146bda8dfee8901231
 vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
@@ -8596,7 +8596,7 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   008-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   008-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  008-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  008-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   008-nktp-post/values.yaml: b81b08eb5387f7d40d62e658933c87a5028c550d8900046b4311375d14ae3a01
   009-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   009-prometheus-adapter/install.sh: 1b688af7a7212e093aa073c5c123b64a25ab1d69beeb9c51addcb5be247a4fc1
@@ -8650,7 +8650,7 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   README.md: c1e82c40d0d0b7570746f7618c6316b4066e2a2f025713ab91e97a1512d9a2ed
   UPGRADING.md: ef7c2e50e2902b965fd990792db9a4fb53e30a3aa8b8d13bedc081a0c62df6b5
   bundle-info.yaml: 07bcf14cfe4a14f983802a870cd7c05a9cf01f87ab470c25a3cc7324ddd02ba3
-  checksums.txt: 33a2ab09f931e1669b6e0a9c641a38072ac703edc90885f8e658fea031fdce33
+  checksums.txt: aa7175ee8dc60aa26a42a399051ea0d7570f2c7f51fe484b8dadf9ceb5aeeb49
   deploy.sh: e519612005b4e6a13a96c49522ce1d1a8f9777699511a68c42653ed4091ebb1b
   recipe.yaml: b6e25887e8dfac37d535991f2f73ace2a6ac153556f21b027a8933f6be84edcd
 vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
@@ -8737,7 +8737,7 @@ vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
   019-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   019-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   019-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  019-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  019-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   019-nktp-post/values.yaml: b1914ade5fef5cf24ed2565fe23ce4c0469988799da2ee1aaa13e7ec8b6b056d
   020-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   020-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -8755,7 +8755,7 @@ vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
   README.md: 5016b96e3205ec593b00317d12b48350d2c049bd9b393d81fef2c34844a3fa85
   UPGRADING.md: 046bced5daca06aa7aad1f757ac86971b2dd20cc65dfe06906e7fd2a753a5e85
   bundle-info.yaml: 391abaff7664099579b78339ebf80ec086d29afe2bcaa33043c29599979f1420
-  checksums.txt: 826e3d57f9c80169f5361fb4ea84bcf66cdf9af502426ff09067aba8ad847cff
+  checksums.txt: 2fbf4476b95b713aa9c7e37fb2ece4400c4a74285023e11e90dbcd7a68c7e61d
   deploy.sh: 4cecce815c94e390f824ddffbdd14ab97abce553175b1dbed7c666710e432732
   recipe.yaml: f352181dd6987c8e4ea0a10e73205702ec4502d9518b9bac6ab9ec2930637d5f
 vera-rubin-nvl72-rke2-ubuntu-training-kubeflow:
@@ -8818,7 +8818,7 @@ vera-rubin-nvl72-rke2-ubuntu-training-kubeflow:
   014-nktp-post/Chart.yaml: 3aaa44e9dd83c29fdcacb9c2256cf56bc5e655dc5cfb6f19f80f47183f3fdf76
   014-nktp-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nktp-post/install.sh: cb2cc687b9dd07ce9c4b3a1b59f77167a3863d5a9f05abc8bbe29f4cff8186d9
-  014-nktp-post/templates/nodewright-servicemonitor.yaml: 472ae0105880566e349352b088e8792280792cbed244f3579288abff59065f82
+  014-nktp-post/templates/nodewright-servicemonitor.yaml: 7149c2c0570905819fa21cb7b119e96e022050c174526b16ed201ee1355034b2
   014-nktp-post/values.yaml: b1914ade5fef5cf24ed2565fe23ce4c0469988799da2ee1aaa13e7ec8b6b056d
   015-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-nvidia-dra-driver-gpu/install.sh: 68272cfec79d85e78e1d608efb883a0c4e86e2d3aa54c404666dc7c0e0a73a2a
@@ -8836,6 +8836,6 @@ vera-rubin-nvl72-rke2-ubuntu-training-kubeflow:
   README.md: 1da6bbde2138db22858a214e61c1077461027dc9f96473d5b08e89173f488ee0
   UPGRADING.md: 0be8a9ff6c4e4752029bae3622f8aef2e775b411b670e6bbf26989cea879d47c
   bundle-info.yaml: 8567b9bd84454101d74130cd58dfe308628dd7d4f4eb98f046532db678b1022c
-  checksums.txt: ca5e13fb476805e65ab3a5984d4d4684b49e90409139797fab56ba2d127c92c5
+  checksums.txt: 3883270351f2fbdaeee996567c1efdb90064236710d1dad60a1f03f7e049104f
   deploy.sh: d21b767284fd2b05653d15b0cebc6aa0ad62d6283436c9b5a83e059f49bc4f76
   recipe.yaml: 4ec21ba4d08c1a56c7477eeab257142c59bafb7ba45fd9b3941156c0c7602e32

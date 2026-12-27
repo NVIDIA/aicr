@@ -15,6 +15,7 @@
 package bundler
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,7 +27,8 @@ import (
 
 // TestNodewrightServiceMonitor checks the ServiceMonitor NKTP ships for the
 // nodewright manager (#3268): it renders by default in NKTP's namespace and
-// selects nodewright in any namespace, since Talos moves both, and it renders
+// selects only the namespaces AICR installs nodewright in, so a Service that
+// copies its labels elsewhere cannot receive the scraper's token. It renders
 // nothing when turned off, so a bundle still applies to a cluster without the
 // ServiceMonitor CRD.
 func TestNodewrightServiceMonitor(t *testing.T) {
@@ -42,6 +44,36 @@ func TestNodewrightServiceMonitor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read template: %v", err)
 	}
+
+	// The namespaces come from the registry and the os-talos mixin, so moving
+	// nodewright without updating the monitor fails here.
+	registry, err := recipe.GetComponentRegistry()
+	if err != nil {
+		t.Fatalf("registry: %v", err)
+	}
+	const nodewright = "nodewright-operator"
+	config := registry.Get(nodewright)
+	if config == nil {
+		t.Fatalf("%s is not in the registry", nodewright)
+	}
+	wantNamespaces := []string{config.Helm.DefaultNamespace}
+	mixinYAML, err := recipe.GetEmbeddedFS().ReadFile("mixins/os-talos.yaml")
+	if err != nil {
+		t.Fatalf("read os-talos mixin: %v", err)
+	}
+	var talos recipe.RecipeMixin
+	if err := sigsyaml.Unmarshal(mixinYAML, &talos); err != nil {
+		t.Fatalf("parse os-talos mixin: %v", err)
+	}
+	for _, ref := range talos.Spec.ComponentRefs {
+		if ref.Name == nodewright {
+			wantNamespaces = append(wantNamespaces, ref.Namespace)
+		}
+	}
+	if len(wantNamespaces) != 2 {
+		t.Fatalf("nodewright namespaces = %v, want the default and the os-talos one", wantNamespaces)
+	}
+
 	monitorValues := func(enabled bool) map[string]any {
 		return map[string]any{"nodewrightServiceMonitor": map[string]any{"enabled": enabled}}
 	}
@@ -81,7 +113,8 @@ func TestNodewrightServiceMonitor(t *testing.T) {
 				} `json:"metadata"`
 				Spec struct {
 					NamespaceSelector struct {
-						Any bool `json:"any"`
+						Any        bool     `json:"any"`
+						MatchNames []string `json:"matchNames"`
 					} `json:"namespaceSelector"`
 					Endpoints []struct {
 						Port   string `json:"port"`
@@ -95,8 +128,11 @@ func TestNodewrightServiceMonitor(t *testing.T) {
 			if doc.Metadata.Namespace != tt.namespace {
 				t.Errorf("namespace = %q, want %q", doc.Metadata.Namespace, tt.namespace)
 			}
-			if !doc.Spec.NamespaceSelector.Any {
-				t.Error("namespaceSelector.any = false, want true: nodewright runs in another namespace")
+			if doc.Spec.NamespaceSelector.Any {
+				t.Error("namespaceSelector.any = true, want only nodewright's namespaces")
+			}
+			if got := doc.Spec.NamespaceSelector.MatchNames; !slices.Equal(got, wantNamespaces) {
+				t.Errorf("namespaceSelector.matchNames = %v, want %v", got, wantNamespaces)
 			}
 			if len(doc.Spec.Endpoints) != 1 || doc.Spec.Endpoints[0].Port != "metrics" || doc.Spec.Endpoints[0].Scheme != "https" {
 				t.Errorf("endpoints = %+v, want one https endpoint on port metrics", doc.Spec.Endpoints)
