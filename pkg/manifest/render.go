@@ -34,6 +34,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/serializer"
 	"github.com/Masterminds/sprig/v3"
+	sigsyaml "sigs.k8s.io/yaml"
 )
 
 // RenderInput provides the data needed to render a manifest template.
@@ -56,6 +57,11 @@ type RenderInput struct {
 	// SprigNindent makes nindent indent every line, an empty one too, as
 	// Helm's does. A caller that predicts what Helm will render sets it.
 	SprigNindent bool
+	// HelmToYaml makes toYaml marshal as Helm's does, through JSON, which
+	// changes list indentation, long-string folding and how a float that is
+	// a whole number prints. A caller that predicts what Helm will render
+	// sets it.
+	HelmToYaml bool
 	// HelmMissingKey reads a missing map key as Helm's engine does, with
 	// missingkey=zero, so a field read through a missing key fails the render
 	// as it fails Helm's.
@@ -107,6 +113,9 @@ func Render(content []byte, input RenderInput) ([]byte, error) {
 	if input.SprigNindent {
 		funcs["nindent"] = sprigNindent
 	}
+	if input.HelmToYaml {
+		funcs["toYaml"] = helmToYaml
+	}
 	tmpl, err := template.New("manifest").Option(templateOption(input)).Funcs(funcs).Parse(string(content))
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse manifest template", err)
@@ -157,6 +166,9 @@ func RenderChart(files map[string][]byte, input RenderInput) (map[string][]byte,
 	}
 	if input.SprigNindent {
 		funcs["nindent"] = sprigNindent
+	}
+	if input.HelmToYaml {
+		funcs["toYaml"] = helmToYaml
 	}
 	root := template.New("").Option(templateOption(input))
 	included := make(map[string]int)
@@ -260,6 +272,13 @@ func sprigDefault(def any, given ...any) any {
 
 // sprigNindent is Sprig's nindent, which Helm's engine renders with.
 var sprigNindent = sprig.TxtFuncMap()["nindent"]
+
+// helmToYaml is Helm's toYaml, which renders a value that does not marshal
+// as an empty string.
+func helmToYaml(v any) string {
+	out, _ := sigsyaml.Marshal(v)
+	return strings.TrimSuffix(string(out), "\n")
+}
 
 // sprigEmpty mirrors Sprig's empty.
 func sprigEmpty(v any) bool {

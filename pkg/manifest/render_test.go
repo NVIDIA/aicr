@@ -274,6 +274,37 @@ func TestRenderSprigNindent(t *testing.T) {
 	}
 }
 
+func TestRenderHelmToYaml(t *testing.T) {
+	long := strings.Repeat("a", 44) + " " + strings.Repeat("b", 70) + " c"
+	tests := []struct {
+		name     string
+		value    any
+		want     string
+		wantHelm string
+	}{
+		{"list under a key", map[string]any{"a": []any{"x"}}, "a:\n  - x", "a:\n- x"},
+		{"long string", long, long, strings.Repeat("a", 44) + " " + strings.Repeat("b", 70) + "\n  c"},
+		{"float that is a whole number of a million or more", 1e6, "1e+06", "1000000"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, mode := range []struct {
+				helm bool
+				want string
+			}{{false, tt.want}, {true, tt.wantHelm}} {
+				got, err := Render([]byte(`{{ toYaml (index .Values "app").value }}`), RenderInput{ComponentName: "app",
+					Values: map[string]any{"value": tt.value}, HelmToYaml: mode.helm})
+				if err != nil {
+					t.Fatalf("Render(HelmToYaml=%v) error = %v", mode.helm, err)
+				}
+				if string(got) != mode.want {
+					t.Errorf("Render(HelmToYaml=%v) = %q, want %q", mode.helm, got, mode.want)
+				}
+			}
+		})
+	}
+}
+
 func TestHelmFuncMapFunctions(t *testing.T) {
 	funcs := helmFuncMap()
 

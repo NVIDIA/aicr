@@ -149,6 +149,7 @@ func fluxRenderInput(input manifest.RenderInput, chart string) (manifest.RenderI
 	// Helm's default replaces an explicit false or zero with its fallback.
 	input.SprigDefault = true
 	input.SprigNindent = true
+	input.HelmToYaml = true
 	input.HelmMissingKey = true
 	return input, nil
 }

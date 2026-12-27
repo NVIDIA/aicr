@@ -84,6 +84,9 @@ func TestContainerImages(t *testing.T) {
 			file: deployment("'{{ if eq (nindent 2 .Values.op.note) \"\\n  a\\n  \\n  b\" }}example.com/op/new:v1{{ else }}" +
 				"example.com/op/operator:v1{{ end }}'"),
 			values: map[string]any{"note": "a\n\nb"}, wantMsg: "differ when rendered as Flux renders it"},
+		{name: "operator tag a float value gives, which Helm's toYaml prints whole", role: "primary",
+			file:   deployment("'example.com/op/operator:{{ toYaml .Values.op.tag }}'"),
+			values: map[string]any{"tag": 1e6}, wantMsg: "differ when rendered as Flux renders it"},
 		{name: "manifest that defines a named template", wantMsg: "m.yaml uses define in a template action",
 			file: "{{- define \"op.image\" }}example.com/op/operator:v1{{ end }}\n" + deployment("{{ template \"op.image\" }}")},
 		{name: "operator image tagged with the chart version", file: deployment("'example.com/op/operator:{{ .Chart.Version }}'"),
