@@ -39,7 +39,8 @@ var probeDigest = "sha256:" + strings.Repeat("0", 64)
 
 // crdDigestMatchStrings returns the crd-digest customManager matchStrings
 // from .github/renovate.json5, keyed by the CRD field holding the digest.
-// They are the only matchStrings that capture a sha256 currentDigest.
+// They are the only matchStrings that capture a sha256 currentDigest, apart
+// from the `# renovate-image:` manager, which reads .settings.yaml.
 func crdDigestMatchStrings(t *testing.T) map[string]*regexp.Regexp {
 	t.Helper()
 	cfg, err := os.ReadFile("../.github/renovate.json5")
@@ -48,7 +49,7 @@ func crdDigestMatchStrings(t *testing.T) map[string]*regexp.Regexp {
 	}
 	out := map[string]*regexp.Regexp{}
 	for _, line := range strings.Split(string(cfg), "\n") {
-		if !strings.Contains(line, `(?<currentDigest>sha256:`) {
+		if !strings.Contains(line, `(?<currentDigest>sha256:`) || strings.Contains(line, "# renovate-image: ") {
 			continue
 		}
 		first, last := strings.Index(line, `"`), strings.LastIndex(line, `"`)

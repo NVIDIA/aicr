@@ -233,6 +233,26 @@ fall back to anonymous Docker Hub pulls.
     crane_version: 'v0.21.0'
 ```
 
+#### `setup-buildx/`
+**Purpose**: Set up Docker Buildx with the BuildKit daemon image pinned by digest
+in `build_tools.buildkit_image`
+**When to use**: Every buildx setup. Workflows do not call
+`docker/setup-buildx-action` directly: its default daemon image is a mutable tag
+(`TestBuildxSetupsPinBuildKit` enforces this)
+**Input**: `dockerhub_mirror: 'true'` pulls the daemon image and `docker.io` base
+images through `build.dockerhub_mirror` (default `'false'`)
+**Requires**: a prior checkout
+**Failure**: fails unless `build_tools.buildkit_image` is
+`moby/buildkit:vX.Y.Z@sha256:<digest>` with no registry host, or when
+`dockerhub_mirror` is not `true` or `false`
+
+**Example**:
+```yaml
+- uses: ./.github/actions/setup-buildx
+  with:
+    dockerhub_mirror: 'true'
+```
+
 #### `release-go-env/`
 **Purpose**: Pin Go module resolution for release builds: `GOPROXY` is the
 public module proxy alone (no `direct` fallback), `GOSUMDB` stays on, every

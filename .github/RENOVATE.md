@@ -31,6 +31,7 @@ Policy choices (schedule, cooldown, auto-merge scope, group consolidation) are d
 | `recipes/registry.yaml` (35 chart pins) | custom regex manager (`# renovate:` annotations) — **report-only**, see [Registry drift report](#registry-drift-report) |
 | `.settings.yaml` (39 tool entries) | custom regex manager (`# renovate:` annotations) |
 | `.settings.yaml` `nvkind` SHA | dedicated git-refs digest customManager (`# renovate-digest:`) |
+| `.settings.yaml` `buildkit_image` | dedicated tag-and-digest customManager (`# renovate-image:`); own `buildkit` PR, never auto-merged |
 | `.settings.yaml` `chainsaw_checksums` | `postUpgradeTasks` → `tools/update-chainsaw-checksums` |
 | `.settings.yaml` `helmfile_checksums` | `postUpgradeTasks` → `tools/update-helmfile-checksums` |
 | `.settings.yaml` `helm_diff_checksums` | `postUpgradeTasks` → `tools/update-helm-diff-checksums` |
@@ -68,6 +69,15 @@ some_list:
 `depType` must come immediately after `depName` (the regex captures it as the next whitespace-separated token). Block scalars (`|` / `>`) and unquoted values are not supported — keep version pins as quoted scalars.
 
 Optional metadata (`extractVersion`, `versioning`, `packageNames`, `registryUrls`) belongs in `renovate.json5`'s `packageRules` keyed off `matchDepNames`, not in the annotation comment.
+
+### Tracking an image by tag and digest
+
+For an image pinned as `repo:tag@sha256:...`, use the distinct `# renovate-image:` prefix, which moves the tag and digest together:
+
+```yaml
+# renovate-image: datasource=docker depName=example/image depType=build_tools
+my_image: 'example/image:v1.2.3@sha256:<64-hex index digest>'
+```
 
 ### Tracking a git-refs SHA
 
@@ -171,4 +181,4 @@ Bot PRs never run the Merge Gate on their own (copy-pr-bot holds their workflows
 - **`recipes/components/*/values.yaml`** is partially covered, and cannot be extended in place. `helm-values` auto-detects two shapes under any key ending in `image`: a `{ repository, tag }` (or `version`) map, and a single `name:tag` string such as the `mariadb.image` pin in `slurm-accounting-mariadb`, which a `packageRules` cap holds below MariaDB 12. Anything else goes undetected. No custom manager's `managerFilePatterns` covers this path, so a `# renovate:` annotation added in one of these files rotates nothing and reports nothing — extending coverage means adding a custom manager, as `.settings.yaml` and `recipes/registry.yaml` each do.
 - **aiperf PRs need a manual license refresh and VEX re-audit.** The committed `validators/performance/licenses/python-notices.md` records the sha256 of `requirements.txt`, so an `aiperf` group PR fails `notices-generator` until a maintainer runs `make python-licenses` (network access to PyPI) and pushes the regenerated fragment; no `postUpgradeTasks` entry regenerates it. The same maintainer must re-audit `.openvex.json` against the new closure with the `aicr-managing-openvex` skill: its statements cite the installed aiperf version as evidence, and nothing gates them against `requirements.txt`.
 - **No vulnerability fast-path.** Self-hosted Renovate cannot consume GitHub vulnerability alerts (Mend-hosted feature). The weekday cron is the mitigation.
-- **The Renovate runner image** (`ghcr.io/renovatebot/renovate`) is not yet auto-managed. The digest is pinned in two places — the `RENOVATE_VALIDATOR_IMAGE` variable in `Makefile` and the `renovate-version` input in the workflow — and must be bumped manually in lockstep. The custom regex doesn't yet capture `image:tag@sha256:...` shapes.
+- **The Renovate runner image** (`ghcr.io/renovatebot/renovate`) is not yet auto-managed. The digest is pinned in two places — the `RENOVATE_VALIDATOR_IMAGE` variable in `Makefile` and the `renovate-version` input in the workflow — and must be bumped manually in lockstep. The `# renovate-image:` manager reads only `.settings.yaml`, and neither pin is there.
