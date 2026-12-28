@@ -1070,7 +1070,7 @@ func TestScanGPUSliceTopology(t *testing.T) {
 		// #1008, seen on GKE/COS): kai sets HasDRAGPUs only for a POSITIVE
 		// aggregate device count, so the node must NOT enter the raw
 		// kai-attributable map — a zero entry would emit false
-		// kai-rejection evidence in Mode.Summary. Pool attribution is kept
+		// kai evidence in Mode.Summary. Pool attribution is kept
 		// (the slice still names the pool's home node).
 		*testResourceSlice("empty", draDriverGPU, "pool-z", 1, 1,
 			map[string]any{"nodeName": "node-z"},
