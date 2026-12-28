@@ -29,9 +29,9 @@
 //
 // Usage:
 //
-//	registry-inventory -repo-root . -out-dir dist/registry-inventory      # emit inventory
-//	registry-inventory -repo-root . -list-hosts               # print distinct hosts
-//	registry-inventory -repo-root . -check                    # fail on non-allowlisted host
+//	registry-inventory -repo-root . -out-dir dist/registry-inventory      # emit inventory, then fail if a source failed
+//	registry-inventory -repo-root . -list-hosts               # print distinct hosts, or fail if a source failed
+//	registry-inventory -repo-root . -check                    # fail on non-allowlisted host or failed source
 package main
 
 import (
@@ -126,9 +126,9 @@ func main() {
 	)
 	flag.StringVar(&repoRoot, "repo-root", ".", "path to the AICR repository root")
 	flag.StringVar(&outDir, "out-dir", "dist/registry-inventory", "directory to write registry-inventory.{yaml,md}")
-	flag.StringVar(&docOut, "doc-out", "", "write the committed host-level docs page to this path and exit")
-	flag.BoolVar(&listHosts, "list-hosts", false, "print the distinct host set (one per line) and exit")
-	flag.BoolVar(&check, "check", false, "fail if any extracted host is absent from the committed allowlist")
+	flag.StringVar(&docOut, "doc-out", "", "write the committed host-level docs page to this path and exit, or fail if a source failed")
+	flag.BoolVar(&listHosts, "list-hosts", false, "print the distinct host set (one per line) and exit, or fail if a source failed")
+	flag.BoolVar(&check, "check", false, "fail if any extracted host is absent from the committed allowlist, or if a source failed")
 	flag.Parse()
 
 	if err := run(repoRoot, outDir, docOut, listHosts, check); err != nil {
@@ -139,6 +139,12 @@ func main() {
 
 func run(repoRoot, outDir, docOut string, listHosts, check bool) error {
 	inv := Collect(repoRoot)
+
+	if listHosts || docOut != "" {
+		if err := refuseSourceErrors(inv); err != nil {
+			return err
+		}
+	}
 
 	if listHosts {
 		for _, h := range inv.Hosts {
@@ -194,9 +200,23 @@ func run(repoRoot, outDir, docOut string, listHosts, check bool) error {
 	if err := writeMarkdown(filepath.Join(outDir, "registry-inventory.md"), inv); err != nil {
 		return err
 	}
-	fmt.Printf("registry-inventory: wrote %s (%d records, %d hosts, %d warnings)\n",
-		outDir, len(inv.Records), len(inv.Hosts), len(inv.Warnings))
-	return nil
+	fmt.Printf("registry-inventory: wrote %s (%d records, %d hosts, %d warnings, %d source failure(s))\n",
+		outDir, len(inv.Records), len(inv.Hosts), len(inv.Warnings), len(inv.SourceErrors))
+	return refuseSourceErrors(inv)
+}
+
+// refuseSourceErrors prints each of inv's source errors and returns an
+// invalid-request error when it has any, since the inventory may then be
+// missing hosts.
+func refuseSourceErrors(inv *Inventory) error {
+	if len(inv.SourceErrors) == 0 {
+		return nil
+	}
+	for _, e := range inv.SourceErrors {
+		fmt.Fprintf(os.Stderr, "SOURCE FAILED (dropped from inventory): %s\n", e)
+	}
+	return errors.New(errors.ErrCodeInvalidRequest,
+		fmt.Sprintf("%d source failure(s); fix the failed source", len(inv.SourceErrors)))
 }
 
 func writeYAML(path string, inv *Inventory) error {
