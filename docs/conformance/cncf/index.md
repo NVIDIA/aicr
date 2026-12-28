@@ -286,7 +286,7 @@ The directory is written under
 pinned upstream validator, `cncf/k8s-ai-conformance` `scripts/validate.go`
 compiled into the binary at the commit the README records
 (`pkg/evidence/cncf/upstreamvalidator`, vendored by
-`tools/vendor-cncf-validator` with a digest pin). Only when every applicable
+`make vendor-cncf-validator` with a digest pin). Only when every applicable
 MUST is established and the validator accepts the directory is it moved to
 `--evidence-dir`, so a `PRODUCT.yaml` at that path is complete by
 construction (an empty directory that existed before an incomplete run
@@ -309,17 +309,27 @@ rejection.
 README.md Validation section reads "not run; the validator could not start"
 or "interrupted" is a complete, redacted directory lacking only the
 validator's acceptance; every check has run. Rather than re-running the
-checks, validate it by hand from the staging root, where the layout is the
-one the validator reads (`docs/AIConformance-X.Y.yaml` beside
-`vX.Y/<name>/PRODUCT.yaml`):
+checks, check out the commit the README's Validation section records, build
+the validator there, and run it by hand from the staging root, where the
+layout is the one the validator reads (`docs/AIConformance-X.Y.yaml` beside
+`vX.Y/<name>/PRODUCT.yaml`). Build it first: `go run` on the script from the
+staging root fails, because the staging root has no `go.mod` to resolve the
+script's imports. The steps are chained, so the tree moves to
+`--evidence-dir` only when the validator accepts it and that directory is
+absent or empty, as for `aicr validate`: an empty one is removed first, and a
+non-empty one stops the move.
 
 ```bash
 EVIDENCE_DIR="submission"                # the --evidence-dir you passed
-VALIDATOR_SRC="$HOME/src/k8s-ai-conformance"  # cncf/k8s-ai-conformance at the pinned commit
+VALIDATOR_SRC="$HOME/src/k8s-ai-conformance"  # a clone of cncf/k8s-ai-conformance
+VALIDATOR_COMMIT="<commit>"              # the commit the README's Validation section records
 PRODUCT="v1.35/nvidia-aicr"             # the vX.Y/<name> directory under the staging root
-cd "${EVIDENCE_DIR}.incomplete"
-go run -tags validate "${VALIDATOR_SRC}/scripts/validate.go" "${PRODUCT}/PRODUCT.yaml"
-mv "${PRODUCT}" "../${EVIDENCE_DIR}" && cd .. && rm -r "${EVIDENCE_DIR}.incomplete"
+git -C "${VALIDATOR_SRC}" checkout --detach "${VALIDATOR_COMMIT}" &&
+  go build -C "${VALIDATOR_SRC}" -tags validate -o validate ./scripts/ &&
+  cd "${EVIDENCE_DIR}.incomplete" &&
+  "${VALIDATOR_SRC}/validate" "${PRODUCT}/PRODUCT.yaml" &&
+  { [ ! -e "../${EVIDENCE_DIR}" ] || rmdir "../${EVIDENCE_DIR}"; } &&
+  mv "${PRODUCT}" "../${EVIDENCE_DIR}" && cd .. && rm -r "${EVIDENCE_DIR}.incomplete"
 ```
 
 The README's Validation section still records the interrupted outcome; say

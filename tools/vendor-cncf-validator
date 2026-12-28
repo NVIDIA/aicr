@@ -46,7 +46,7 @@
 # script, review the diff against the assumptions listed in
 # docs/conformance/cncf/index.md, then update vendoredDigest.
 #
-# Usage: tools/vendor-cncf-validator
+# Usage: make vendor-cncf-validator (or tools/vendor-cncf-validator)
 # Needs network access to raw.githubusercontent.com.
 
 set -euo pipefail
