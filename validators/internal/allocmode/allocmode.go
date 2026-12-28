@@ -285,7 +285,7 @@ func (m *Mode) Summary() string {
 			parts = append(parts, fmt.Sprintf("%s=%d", n, m.NodeLocalGPUSliceDevices[n]))
 		}
 		lines = append(lines, fmt.Sprintf(
-			"node-local raw %s ResourceSlice devices (unvalidated, kai-attributable): [%s] — kai-scheduler adds these to the node's GPU count, so AICR does not use device-plugin GPU requests there",
+			"node-local raw %s ResourceSlice devices (unvalidated, kai-attributable): [%s] — kai-scheduler adds these to the node's GPU count, so inference-perf workers do not request device-plugin GPUs there",
 			draDriverGPU, strings.Join(parts, ",")))
 	}
 	if len(m.ForeignGPUSliceDrivers) > 0 {

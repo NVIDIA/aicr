@@ -1140,6 +1140,11 @@ func TestDetect_KaiRawSetPopulatedWithoutDeviceClass(t *testing.T) {
 	if !strings.Contains(mode.Summary(), "node-local raw") {
 		t.Errorf("Summary() missing the kai raw-slice evidence line:\n%s", mode.Summary())
 	}
+	// Other checks record this line too, and secure-access does request
+	// device-plugin GPUs on such nodes.
+	if !strings.Contains(mode.Summary(), "so inference-perf workers do not request device-plugin GPUs there") {
+		t.Errorf("Summary() must limit the raw-slice policy to inference-perf workers:\n%s", mode.Summary())
+	}
 }
 
 // TestDetect_ProbeReadErrorClassification pins the shared read-error
