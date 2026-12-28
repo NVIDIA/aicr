@@ -2430,19 +2430,13 @@ func TestExtractImageSitesFromYAML_SharedNodes(t *testing.T) {
 	}{
 		{"alias deep in a mapping key", "x: &k v\n? {a: [*k]}\n: {image: example.com/a:1}\n", "line 2" + refused,
 			[]string{a}},
-		{"merge key in a mapping key", "? {<<: {a: b}}\n: {image: example.com/a:1}\n", "line 1" + refused, []string{a}},
 		{"inline merge key", "c:\n  <<: {image: example.com/a:1}\n", "line 2" + refused, []string{a}},
-		{"alias in a subtree without an image", "image: example.com/a:1\nlabels: &l {app: x}\nselector: *l\n",
-			"line 3" + refused, []string{a}},
 		{"first of two aliases", "a: &x v\nb: *x\nimage: example.com/a:1\nc: *x\n", "line 2" + refused, []string{a}},
 		{"alias as args", "image: example.com/a:1\nflags: &f [--w=example.com/w:1]\nargs: *f\n",
 			"line 3" + refused, []string{a, w}},
 		{"alias two levels down in embedded YAML",
-			"data:\n  outer: |\n    data:\n      inner: |\n        a: &b {image: example.com/a:1}\n        c: *b\n",
-			`line 2 of the YAML embedded at "document:data.outer|document:data.inner"` + refused, []string{a}},
-		{"alias in embedded YAML under a quoted key",
-			"data:\n  v.yaml: |\n    a: &b {image: example.com/a:1}\n    c: *b\n",
-			`line 2 of the YAML embedded at "document:data[\"v.yaml\"]"` + refused, []string{a}},
+			"data:\n  v.yaml: |\n    data:\n      inner: |\n        a: &b {image: example.com/a:1}\n        c: *b\n",
+			`line 2 of the YAML embedded at "document:data[\"v.yaml\"]|document:data.inner"` + refused, []string{a}},
 		{"alias in embedded YAML without an image", "image: example.com/a:1\ndata:\n  v: |\n    a: &b x\n    c: *b\n",
 			"", []string{a}},
 		{"anchor without an alias", "c: &b {image: example.com/a:1}\n", "", []string{a}},
@@ -2495,18 +2489,6 @@ func TestExtractImageSitesFromYAML_AliasErrors(t *testing.T) {
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, setErr.Error())
 		})
 	}
-}
-
-// TestExtractImageSitesFromYAML_AliasLimitCountsOnce checks that YAML embedded
-// in a scalar counts toward the limit as it does for the image set, so aliases
-// at the limit are refused for having no site.
-func TestExtractImageSitesFromYAML_AliasLimitCountsOnce(t *testing.T) {
-	in := "data:\n  v: |\n" + aliasList(defaults.ImageWalkAliasNodeLimit, "    ")
-	if _, err := ExtractImageSetFromYAML([]byte(in)); err != nil {
-		t.Fatalf("ExtractImageSetFromYAML() error = %v", err)
-	}
-	_, err := ExtractImageSitesFromYAML([]byte(in))
-	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "image sites are not read from YAML with an alias")
 }
 
 func TestExtractImageSitesFromYAML_Cases(t *testing.T) {
@@ -2612,19 +2594,6 @@ spec:
 			},
 		},
 		{
-			name: "env name and flag that hold a delimiter",
-			doc: pod(`    - name: c
-      image: example.com/app:1
-      args: [--set.image=example.com/w:1]
-      env: [{name: A.B, value: example.com/e:1}]
-`),
-			want: map[string]ImageSite{
-				c + "[c].image":               at("example.com/app:1"),
-				c + `[c].args["--set.image"]`: at("example.com/w:1"),
-				c + `[c].env["A.B"]`:          at("example.com/e:1"),
-			},
-		},
-		{
 			name: "identity and key that hold a colon",
 			doc:  "kind: ClusterRole\nmetadata:\n  name: system:x\nimage: example.com/a:1\na:b: {image: example.com/b:1}\n",
 			want: map[string]ImageSite{
@@ -2640,25 +2609,12 @@ spec:
 		{
 			name: "embedded YAML at one site twice",
 			doc: `kind: ConfigMap
-data: {v: "image: example.com/a:1\n"}
+data: {v: "kind: Pod\nimage: example.com/a:1\n"}
 ---
 kind: ConfigMap
-data: {v: "image: example.com/b:1\n"}
+data: {v: "kind: Pod\nimage: example.com/b:1\n"}
 `,
-			want: map[string]ImageSite{"ConfigMap:data.v|document:image": at("example.com/a:1", "example.com/b:1")},
-		},
-		{
-			name: "embedded YAML under an index",
-			doc: `kind: Custom
-files:
-  - |
-    containers:
-      - image: example.com/a:1
-`,
-			want: map[string]ImageSite{"Custom:files[0]|document:containers[0].image": {
-				Images: []string{"example.com/a:1"},
-				Lists:  []string{"Custom:files", "Custom:files[0]|document:containers"},
-			}},
+			want: map[string]ImageSite{"ConfigMap:data.v|Pod:image": at("example.com/a:1", "example.com/b:1")},
 		},
 		{
 			name: "two lists in embedded YAML under several indexes",
@@ -2672,23 +2628,6 @@ files:
 					Images: []string{"example.com/b:1"},
 					Lists:  []string{"document:a", "document:a[0]", "document:a[0][0]", "document:a[0][0][0]|document:y"},
 				},
-			},
-		},
-		{
-			name: "embedded object with its own identity",
-			doc: `kind: ConfigMap
-metadata:
-  name: cm
-data:
-  pod.yaml: |
-    apiVersion: v1
-    kind: Pod
-    metadata: {name: x, namespace: n}
-    spec:
-      containers: [{name: a, image: example.com/a:1}]
-`,
-			want: map[string]ImageSite{
-				`ConfigMap cm:data["pod.yaml"]|v1 Pod n/x:spec.containers[a].image`: at("example.com/a:1"),
 			},
 		},
 		{

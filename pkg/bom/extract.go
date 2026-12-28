@@ -376,7 +376,7 @@ func WithAliasLimitWarning(ctx context.Context, warn func(error)) ExtractOption 
 // extractImageSet is ExtractImageSetFromYAML with aliases, the guard shared
 // with the walks of YAML embedded in data. A nil ctx never ends the walk.
 func extractImageSet(ctx context.Context, data []byte, aliases *yamlalias.Guard) (ImageSet, error) {
-	x := newExtraction(aliases, false)
+	x := newExtraction(aliases)
 	x.ctx = ctx
 	if err := x.walk(data); err != nil {
 		return ImageSet{}, err
@@ -420,7 +420,8 @@ type ImageSite struct {
 // key. YAML embedded in a scalar is checked only when it holds an image other
 // than a driver. It also returns the errors ExtractImageSetFromYAML returns.
 func ExtractImageSitesFromYAML(data []byte) (map[string]ImageSite, error) {
-	x := newExtraction(yamlalias.New(yamlalias.WithMaxAliasedNodes(defaults.ImageWalkAliasNodeLimit)), true)
+	x := newExtraction(yamlalias.New(yamlalias.WithMaxAliasedNodes(defaults.ImageWalkAliasNodeLimit)))
+	x.sites = map[string]ImageSite{}
 	if err := x.walk(data); err != nil {
 		return nil, err
 	}
@@ -430,17 +431,15 @@ func ExtractImageSitesFromYAML(data []byte) (map[string]ImageSite, error) {
 	return x.sites, nil
 }
 
-// newExtraction returns an empty extraction guarded by aliases that keeps sites
-// when withSites is set.
-func newExtraction(aliases *yamlalias.Guard, withSites bool) *extraction {
+// newExtraction returns an empty extraction guarded by aliases that keeps no
+// sites.
+func newExtraction(aliases *yamlalias.Guard) *extraction {
 	return &extraction{
 		seen:       map[string]struct{}{},
 		uses:       map[string][]ImageUse{},
 		containers: map[*yaml.Node]*containerFields{},
 		scanned:    map[*yaml.Node]bool{},
 		aliases:    aliases,
-		withSites:  withSites,
-		sites:      map[string]ImageSite{},
 	}
 }
 
@@ -450,8 +449,8 @@ func (x *extraction) walk(data []byte) error {
 		x.kind = documentKind(node)
 		x.use = documentUse(node, x.kind)
 		x.driverOff = x.kind == kindClusterPolicy && clusterPolicyDriverOff(node)
-		if x.withSites {
-			x.path = []pathSegment{{key: objectIdentity(node)}}
+		if x.sites != nil {
+			x.site = x.base + objectIdentity(node) + ":"
 		}
 		return walkForImages(node, "", x)
 	})
@@ -507,10 +506,10 @@ func EachYAMLDocument(data []byte, fn func(*yaml.Node) error) error {
 // again through each alias. aliases guards the walk and the walks of YAML
 // embedded in it. A nil ctx never ends the walk.
 //
-// When withSites is set, path holds the document's identity and the keys from
-// it to the node being walked, and sites holds the images found so far. For YAML
-// embedded in a scalar, base is the scalar's site followed by "|", and baseLists
-// holds the lists that place the scalar by position. sitesErr is the error of a
+// sites holds the images found so far by site, and is nil when x keeps no
+// sites. site is the site of the node being walked, and lists the site of each
+// list that places it by position, outermost first. For YAML embedded in a
+// scalar, base is the scalar's site followed by "|". sitesErr is the error of a
 // walk that stopped keeping sites.
 type extraction struct {
 	seen       map[string]struct{}
@@ -523,18 +522,11 @@ type extraction struct {
 	scanned    map[*yaml.Node]bool
 	aliases    *yamlalias.Guard
 	ctx        context.Context
-	withSites  bool
-	path       []pathSegment
 	sites      map[string]ImageSite
+	site       string
+	lists      []string
 	base       string
-	baseLists  []string
 	sitesErr   error
-}
-
-// pathSegment is one key of the path of the node being walked. list is the
-// site of the list that names the element by its index, or empty.
-type pathSegment struct {
-	key, list string
 }
 
 // aliasCycleError reports an alias the walk reaches inside the node it refers
@@ -618,55 +610,38 @@ func (x *extraction) add(img, pullPolicy, leaf, list string) {
 	use := x.use
 	use.PullPolicy = pullPolicy
 	x.addUse(img, use)
-	if !x.withSites {
+	if x.sites == nil {
 		return
 	}
-	lists := x.indexLists()
+	lists := slices.Clone(x.lists)
 	if list != "" {
-		lists = append(lists, x.site(list))
+		lists = append(lists, x.siteOf(list))
 	}
 	// The lists follow from the site, so each image at it has the same.
-	site := x.site(leaf)
+	site := x.siteOf(leaf)
 	x.sites[site] = ImageSite{Images: append(x.sites[site].Images, img), Lists: lists}
 }
 
-// site returns the site of leaf below the node being walked, or of that node
-// when leaf is empty.
-func (x *extraction) site(leaf string) string {
-	var b strings.Builder
-	for _, p := range append(slices.Clip(x.path[1:]), pathSegment{key: leaf}) {
-		if b.Len() > 0 && p.key != "" && !strings.HasPrefix(p.key, "[") {
-			b.WriteString(".")
-		}
-		b.WriteString(p.key)
+// siteOf returns the site of key, a path key below the node being walked.
+func (x *extraction) siteOf(key string) string {
+	if strings.HasSuffix(x.site, ":") || strings.HasPrefix(key, "[") {
+		return x.site + key
 	}
-	return x.base + x.path[0].key + ":" + b.String()
-}
-
-// indexLists returns the site of each list that names an element on the path
-// of the node being walked by its index, outermost first.
-func (x *extraction) indexLists() []string {
-	lists := slices.Clone(x.baseLists)
-	for _, p := range x.path {
-		if p.list != "" {
-			lists = append(lists, p.list)
-		}
-	}
-	return lists
+	return x.site + "." + key
 }
 
 // dropSites stops x keeping sites because of the alias or merge key at node n.
 // The walk goes on, so that it still returns the errors of a walk without
 // sites.
 func (x *extraction) dropSites(n *yaml.Node) {
-	if !x.withSites {
+	if x.sites == nil {
 		return
 	}
 	at := ""
 	if x.base != "" {
 		at = fmt.Sprintf(" of the YAML embedded at %q", strings.TrimSuffix(x.base, "|"))
 	}
-	x.withSites, x.sitesErr = false, errors.New(errors.ErrCodeInvalidRequest,
+	x.sites, x.sitesErr = nil, errors.New(errors.ErrCodeInvalidRequest,
 		fmt.Sprintf("line %d%s: image sites are not read from YAML with an alias or a merge key", n.Line, at))
 }
 
@@ -887,48 +862,42 @@ func holdsAlias(n *yaml.Node) bool {
 
 // walkMappingValues walks the value of each key of mapping n.
 func walkMappingValues(n *yaml.Node, x *extraction) error {
-	depth := len(x.path)
+	site := x.site
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k := n.Content[i]
-		if x.withSites && holdsAlias(k) {
-			x.dropSites(k)
+		if x.sites != nil {
+			if holdsAlias(k) {
+				x.dropSites(k)
+			}
+			x.site = x.siteOf(mapKey(k.Value))
 		}
-		if x.withSites {
-			x.path = append(x.path, pathSegment{key: mapKey(k.Value)})
-		}
-		err := walkForImages(n.Content[i+1], k.Value, x)
-		x.path = x.path[:depth]
-		if err != nil {
+		if err := walkForImages(n.Content[i+1], k.Value, x); err != nil {
 			return err
 		}
+		x.site = site
 	}
 	return nil
 }
 
-// walkSequence walks each element of list n, naming it in the path by its
-// name field, or by its index when it has none.
+// walkSequence walks each element of list n, naming it in its site by its name
+// field, or by its index when it has none.
 func walkSequence(n *yaml.Node, parentKey string, x *extraction) error {
-	depth, list := len(x.path), ""
-	if x.withSites {
-		list = x.site("")
-	}
+	site, lists := x.site, x.lists
 	for i, c := range n.Content {
-		if x.withSites {
+		if x.sites != nil {
 			name := ""
 			if c.Kind == yaml.MappingNode {
 				name = siteScalar(c, "name")
 			}
-			seg := pathSegment{key: elementKey(name, i)}
 			if name == "" {
-				seg.list = list
+				x.lists = append(x.lists, site)
 			}
-			x.path = append(x.path, seg)
+			x.site = x.siteOf(elementKey(name, i))
 		}
-		err := walkForImages(c, parentKey, x)
-		x.path = x.path[:depth]
-		if err != nil {
+		if err := walkForImages(c, parentKey, x); err != nil {
 			return err
 		}
+		x.site, x.lists = site, lists
 	}
 	return nil
 }
@@ -948,10 +917,10 @@ func walkEmbeddedYAMLScalar(n *yaml.Node, x *extraction) error {
 		return nil
 	}
 	x.scanned[n] = true
-	inner := newExtraction(x.aliases, x.withSites)
+	inner := newExtraction(x.aliases)
 	inner.ctx = x.ctx
-	if x.withSites {
-		inner.base, inner.baseLists = x.site("")+"|", x.indexLists()
+	if x.sites != nil {
+		inner.sites, inner.base, inner.lists = map[string]ImageSite{}, x.site+"|", x.lists
 	}
 	if err := inner.walk([]byte(n.Value)); err != nil {
 		if x.ctx != nil && x.ctx.Err() != nil {
@@ -976,7 +945,7 @@ func walkEmbeddedYAMLScalar(n *yaml.Node, x *extraction) error {
 		x.sites[site] = ImageSite{Images: append(x.sites[site].Images, s.Images...), Lists: s.Lists}
 	}
 	if inner.sitesErr != nil && len(inner.seen) > 0 {
-		x.withSites, x.sitesErr = false, inner.sitesErr
+		x.sites, x.sitesErr = nil, inner.sitesErr
 	}
 	return nil
 }
