@@ -337,57 +337,41 @@ func (r *Reader) Deserialize(v any) error {
 		return err
 	}
 
+	var decoder interface{ Decode(v any) error }
 	switch r.format {
 	case FormatJSON:
-		decoder := json.NewDecoder(r.input)
-		if !strict {
-			if err := decoder.Decode(v); err != nil {
-				return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode JSON", err)
-			}
-			return nil
+		dec := json.NewDecoder(r.input)
+		if strict {
+			dec.DisallowUnknownFields()
 		}
-		decoder.DisallowUnknownFields()
-		switch found, err := fileformat.DecodeOne(decoder, v, new(any)); found {
-		case fileformat.NoDocument, fileformat.BadDocument:
-			return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode JSON", err)
-		case fileformat.ExtraDocument:
-			return errors.New(errors.ErrCodeInvalidRequest,
-				"strict JSON input contains a trailing document")
-		case fileformat.BadExtraDocument:
-			return errors.Wrap(errors.ErrCodeInvalidRequest,
-				"failed to validate trailing JSON input", err)
-		case fileformat.OneDocument:
-		}
-		return nil
-
+		decoder = dec
 	case FormatYAML:
-		decoder := yaml.NewDecoder(r.input)
-		if !strict {
-			if err := decoder.Decode(v); err != nil {
-				return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode YAML", err)
-			}
-			return nil
-		}
-		decoder.KnownFields(true)
-		switch found, err := fileformat.DecodeOne(decoder, v, new(any)); found {
-		case fileformat.NoDocument, fileformat.BadDocument:
-			return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode YAML", err)
-		case fileformat.ExtraDocument:
-			return errors.New(errors.ErrCodeInvalidRequest,
-				"strict YAML input contains a trailing document")
-		case fileformat.BadExtraDocument:
-			return errors.Wrap(errors.ErrCodeInvalidRequest,
-				"failed to validate trailing YAML input", err)
-		case fileformat.OneDocument:
-		}
-		return nil
-
+		dec := yaml.NewDecoder(r.input)
+		dec.KnownFields(strict)
+		decoder = dec
 	case FormatTable:
 		return errors.New(errors.ErrCodeInvalidRequest, "table format is not supported for deserialization")
-
 	default:
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("unsupported format for deserialization: %s", r.format))
 	}
+
+	name := strings.ToUpper(string(r.format))
+	if !strict {
+		if err := decoder.Decode(v); err != nil {
+			return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode "+name, err)
+		}
+		return nil
+	}
+	switch found, err := fileformat.DecodeOne(decoder, v, new(any)); found {
+	case fileformat.NoDocument, fileformat.BadDocument:
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to decode "+name, err)
+	case fileformat.ExtraDocument:
+		return errors.New(errors.ErrCodeInvalidRequest, "strict "+name+" input contains a trailing document")
+	case fileformat.BadExtraDocument:
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to validate trailing "+name+" input", err)
+	case fileformat.OneDocument:
+	}
+	return nil
 }
 
 func (r *Reader) resolveStrictMode() (bool, error) {

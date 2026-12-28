@@ -15,6 +15,7 @@
 package fileformat
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -64,11 +65,7 @@ func TestDecodeOne(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var first, second doc
-			extra := tt.extra
-			if extra == nil {
-				extra = &second
-			}
-			got, err := DecodeOne(decoders[tt.format](tt.input), &first, extra)
+			got, err := DecodeOne(decoders[tt.format](tt.input), &first, cmp.Or[any](tt.extra, &second))
 			if got != tt.want {
 				t.Errorf("DecodeOne() = %d, want %d", got, tt.want)
 			}
