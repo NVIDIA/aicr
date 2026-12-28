@@ -15,10 +15,13 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"aicr.run/pkg/errors"
 
@@ -235,12 +238,137 @@ func TestWalkScalarsResolvesAliases(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := map[string]string{}
-	walkScalars(&root, func(k, v string) { seen[k] = v })
+	if refusal := walkScalars(&root, func(k, v string) { seen[k] = v }); refusal != "" {
+		t.Fatal(refusal)
+	}
 	if seen["image1"] != "nvcr.io/x/y:v1" {
 		t.Errorf("alias not resolved: image1 = %q, want nvcr.io/x/y:v1", seen["image1"])
 	}
 	if seen["list"] != "ghcr.io/a/b:v2" {
 		t.Errorf("sequence scalar missed: list = %q", seen["list"])
+	}
+}
+
+func TestWalkScalarsRefusesUnknownNode(t *testing.T) {
+	if refusal := walkScalars(&yaml.Node{}, func(_, _ string) {}); refusal == "" {
+		t.Error("walkScalars read a node of no kind, want a refusal")
+	}
+}
+
+// --- extractSettings: aliases, mapping keys, nested lists and documents ---
+
+// aliasFanOut returns a document of levels mappings. The first holds width
+// scalars and each later one holds width aliases of the mapping before it, so
+// a walk that follows every alias steps into about width^levels nodes.
+func aliasFanOut(levels, width int) string {
+	var b strings.Builder
+	b.WriteString("a0: &a0 {")
+	for k := range width {
+		fmt.Fprintf(&b, "k%d: v, ", k)
+	}
+	b.WriteString("}\n")
+	for i := 1; i < levels; i++ {
+		fmt.Fprintf(&b, "a%d: &a%d {", i, i)
+		for k := range width {
+			fmt.Fprintf(&b, "k%d: *a%d, ", k, i-1)
+		}
+		b.WriteString("}\n")
+	}
+	return b.String()
+}
+
+func TestExtractSettings(t *testing.T) {
+	tests := []struct {
+		name     string
+		settings string
+		want     []string // "Detail Host Pin" of each record
+		wantErr  string
+	}{
+		{
+			name:     "alias inside the node it refers to",
+			settings: "img: nvcr.io/x/y:v1\na: &a\n  b: *a\n",
+			wantErr:  ".settings.yaml parse: alias *a at line 3, column 6 refers to a node that contains it",
+		},
+		{
+			name:     "aliases nested seven levels deep",
+			settings: "img: nvcr.io/x/y:v1\n" + aliasFanOut(7, 10),
+			wantErr:  ".settings.yaml parse: aliases expand to more than 100000 nodes, passing the limit inside alias *a3 at line 6, column 41",
+		},
+		{
+			name:     "alias as a mapping key",
+			settings: "img: nvcr.io/x/y:v1\nk: &k image_ref\nl:\n  - *k : ghcr.io/org/img\n",
+			wantErr:  ".settings.yaml parse: mapping key at line 4, column 5 is an alias or not a scalar",
+		},
+		{
+			name:     "mapping as a mapping key",
+			settings: "img: nvcr.io/x/y:v1\n? {image: evil.example/x:v1}\n: v\n",
+			wantErr:  ".settings.yaml parse: mapping key at line 2, column 3 is an alias or not a scalar",
+		},
+		{
+			name:     "anchored mapping used twice",
+			settings: "defaults: &d\n  image: nvcr.io/x/y:v1\nfirst: *d\nsecond: *d\n",
+			want:     []string{"image nvcr.io v1", "image nvcr.io v1", "image nvcr.io v1"},
+		},
+		{
+			name:     "merge key with a list",
+			settings: "a: &a\n  image: nvcr.io/x/y:v1\nb: &b\n  sidecar: ghcr.io/a/b:v2\nsvc:\n  <<: [*a, *b]\n",
+			want:     []string{"image nvcr.io v1", "sidecar ghcr.io v2", "image nvcr.io v1", "sidecar ghcr.io v2"},
+		},
+		{
+			name:     "alias to a list in a list",
+			settings: "l: &l [nvcr.io/x/y:v1]\nm:\n  - *l\n",
+			want:     []string{"l nvcr.io v1", "m nvcr.io v1"},
+		},
+		{
+			name:     "URL in a list inside a list",
+			settings: "urls:\n  - - https://evil.example/x\n",
+			want:     []string{"urls evil.example "},
+		},
+		{
+			name:     "untagged image in a list inside a list under an image key",
+			settings: "nvml_mock_image:\n  - - ghcr.io/nvidia/nvml-mock\n",
+			want:     []string{"nvml_mock_image ghcr.io "},
+		},
+		{
+			name:     "top-level list",
+			settings: "- https://evil.example/x\n- nvcr.io/x/y:v1\n",
+			want:     []string{" evil.example ", " nvcr.io v1"},
+		},
+		{
+			name:     "second document",
+			settings: "first: nvcr.io/a/b:v1\n---\nsecond: https://evil.example/x\n",
+			wantErr:  ".settings.yaml parse: settings must be a single YAML document",
+		},
+		{
+			name:     "malformed second document",
+			settings: "first: nvcr.io/a/b:v1\n---\nsecond: [\n",
+			wantErr:  ".settings.yaml parse: settings must be a single YAML document",
+		},
+		{
+			name:     "malformed only document",
+			settings: "first: [\n",
+			wantErr:  ".settings.yaml parse: yaml: line 1: did not find expected node content",
+		},
+		{name: "empty file"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, ".settings.yaml"), []byte(tt.settings), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			res := extractSettings(root)
+			got := make([]string, 0, len(res.records))
+			for _, r := range res.records {
+				got = append(got, r.Detail+" "+r.Host+" "+r.Pin)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("records = %q, want %q", got, tt.want)
+			}
+			if gotErr := strings.Join(res.sourceErrors, "\n"); gotErr != tt.wantErr {
+				t.Errorf("sourceErrors = %q, want %q", gotErr, tt.wantErr)
+			}
+		})
 	}
 }
 
@@ -264,6 +392,110 @@ func TestRunCheckPasses(t *testing.T) {
 	// source-error escalation) against the committed allowlist.
 	if err := run(repoRootForTest(), "", "", false, true); err != nil {
 		t.Errorf("run check should pass on the committed allowlist: %v", err)
+	}
+}
+
+// --- run in each mode on a minimal repo where .settings.yaml is the only source that can fail ---
+
+func TestRunRefusesSourceErrors(t *testing.T) {
+	const (
+		clean  = "a: &a v\nb: *a\n"
+		cyclic = "a: &a\n  b: *a\n"
+	)
+	tests := []struct {
+		name      string
+		settings  string
+		listHosts bool
+		docOut    bool
+		check     bool
+		emit      bool
+		wantErr   string
+	}{
+		{name: "check fails on a source error", settings: cyclic, check: true,
+			wantErr: "0 unallowlisted host(s), 1 source failure(s)"},
+		{name: "list-hosts passes", settings: clean, listHosts: true},
+		{name: "list-hosts fails on a source error", settings: cyclic, listHosts: true,
+			wantErr: "1 source failure(s); fix the failed source"},
+		{name: "doc-out passes", settings: clean, docOut: true},
+		{name: "doc-out fails on a source error", settings: cyclic, docOut: true,
+			wantErr: "1 source failure(s); fix the failed source"},
+		{name: "emit passes", settings: clean, emit: true},
+		{name: "emit writes its files and fails on a source error", settings: cyclic, emit: true,
+			wantErr: "1 source failure(s); fix the failed source"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			output := captureOutput(t)
+			if err := os.CopyFS(root, fstest.MapFS{
+				".settings.yaml":        {Data: []byte(tt.settings)},
+				"recipes/registry.yaml": {Data: []byte("components:\n  - name: c\n    helm:\n      defaultRepository: https://nvcr.io/c\n")},
+				".goreleaser.yaml":      {},
+				".ko.yaml":              {},
+				"tools/setup-tools":     {},
+				".github/actions/gpu-cluster-setup/install-nvkind.sh": {},
+				"tools/registry-inventory/" + allowlistFile:           {Data: []byte("hosts: [nvcr.io]\n")},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var docOut, outDir string
+			if tt.docOut {
+				docOut = filepath.Join(t.TempDir(), "registry-egress.md")
+			}
+			if tt.emit {
+				outDir = t.TempDir()
+			}
+			err := run(root, outDir, docOut, tt.listHosts, tt.check)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Errorf("run: %v", err)
+				}
+			} else {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
+			}
+			out, readErr := os.ReadFile(output)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			const banner = "SOURCE FAILED (dropped from inventory): .settings.yaml parse: "
+			if printed := strings.Contains(string(out), banner); printed != (tt.wantErr != "") {
+				t.Errorf("source error printed = %v, want %v", printed, tt.wantErr != "")
+			}
+			if printed := strings.Contains(string(out), "nvcr.io"); tt.listHosts && printed != (tt.wantErr == "") {
+				t.Errorf("hosts printed = %v, want %v", printed, tt.wantErr == "")
+			}
+			if docOut != "" {
+				_, statErr := os.Stat(docOut)
+				if written := statErr == nil; written != (tt.wantErr == "") {
+					t.Errorf("doc written = %v, want %v", written, tt.wantErr == "")
+				}
+			}
+			if outDir != "" {
+				summary := ", 0 source failure(s))"
+				if tt.wantErr != "" {
+					summary = ", 1 source failure(s))"
+				}
+				if !strings.Contains(string(out), summary) {
+					t.Errorf("output %q does not hold %q", out, summary)
+				}
+				const cycle = "alias *a at line 2, column 6 refers to a node that contains it"
+				for name, marks := range map[string][]string{
+					"registry-inventory.yaml": {"\nsourceErrors:\n", cycle},
+					"registry-inventory.md":   {"\n- Source errors: **1**\n", "\n## Source errors\n", cycle},
+				} {
+					body, readErr := os.ReadFile(filepath.Join(outDir, name))
+					if readErr != nil {
+						t.Errorf("read %s: %v", name, readErr)
+						continue
+					}
+					for _, mark := range marks {
+						if got := strings.Contains(string(body), mark); got != (tt.wantErr != "") {
+							t.Errorf("%s holds %q = %v, want %v", name, mark, got, tt.wantErr != "")
+						}
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -329,4 +561,23 @@ func TestInstallTokens(t *testing.T) {
 			}
 		})
 	}
+}
+
+// captureOutput sends os.Stdout and os.Stderr to one file until the test ends
+// and returns the file's path.
+func captureOutput(t *testing.T) string {
+	t.Helper()
+	f, err := os.Create(filepath.Join(t.TempDir(), "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = f, f
+	t.Cleanup(func() {
+		os.Stdout, os.Stderr = stdout, stderr
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return f.Name()
 }
