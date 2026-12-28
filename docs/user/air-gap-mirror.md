@@ -106,9 +106,11 @@ same repository path and tag, or that moves every container of its repository
 there. A move that also changes the path while another declared operator still
 matches, or the tag while another container runs from the operator's
 repository, is not detected, and the launched images of the operator it moved
-are then left out of the list. A malformed `images.yaml`, or one with an
-`enabledBy` that has a value, which `mirror list` does not read yet, fails the
-command too. See
+are then left out of the list with no warning. After such a move, add the images
+that operator launches to the list yourself, or declare its new image in a
+`manifests` entry of an `images.yaml` you pass with `--data`. A malformed
+`images.yaml`, or one with an `enabledBy` that has a value, which `mirror list`
+does not read yet, fails the command too. See
 [Declared Images](../contributor/component.md#declared-images).
 
 **Enforcing signatures on the mirror:** to admit only images you have signed,
