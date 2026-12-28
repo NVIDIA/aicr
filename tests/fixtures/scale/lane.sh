@@ -699,26 +699,39 @@ cmd_case5() {
         -o jsonpath='{range .items[0:1]}{.metadata.name}{end}')"
     [[ -n "${job_ns}" && -n "${job_name}" ]] ||
         fail "the killed run left no validator Job carrying run ID ${run_id}"
-    # The runner pod goes first, forcibly and without a grace period, and the
-    # Job is then orphaned rather than cascaded. kubectl's default background
-    # cascade would garbage-collect the pod, the kubelet would SIGTERM it, and
-    # the runner's deferred cleanup would delete the load namespace itself --
-    # leaving the sweep nothing to recover and this case asserting on the
-    # runner's cleanup instead. A force-deleted pod never runs that defer,
-    # which is the killed-run residue the case is about.
+    # The runner's container is SIGKILLed on its node, the way a lost node or
+    # an OOM kill ends it, so its deferred cleanup never runs and the load it
+    # applied is the killed-run residue this case is about. Deleting the pod
+    # does not do that, forcibly or not: the kubelet still stops the
+    # container with a stop signal and a grace period, and the runner then
+    # deletes its own load namespace, leaving the sweep nothing to recover.
+    # crictl stop with a zero timeout sends SIGKILL without a stop signal
+    # first. The Job runs with restartPolicy Never and backoffLimit 0, so
+    # nothing replaces the container.
     # By the pod's own labels, not the run ID: the run ID is on the Job, and
     # the pod template carries only name, component and validator (see
-    # RUNNER_POD_SELECTOR). A selector matching nothing exits 0, so this step
-    # would silently delete no pod and the case would credit the sweep for a
-    # namespace the still-running runner removed itself.
-    local runner_pods
-    runner_pods="$(kubectl get pods -n "${job_ns}" -l "${RUNNER_POD_SELECTOR}" -o name)" ||
-        fail "cannot list the runner pod of run ${run_id}; the force delete would be a no-op"
-    [[ -n "${runner_pods}" ]] ||
-        fail "the killed run left no runner pod to force-delete; the sweep would have nothing to recover"
-    kubectl delete pod -n "${job_ns}" -l "${RUNNER_POD_SELECTOR}" \
-        --grace-period=0 --force --wait=true
+    # RUNNER_POD_SELECTOR).
+    local runner_pod runner_node runner_container
+    runner_pod="$(kubectl get pods -n "${job_ns}" -l "${RUNNER_POD_SELECTOR}" \
+        -o jsonpath='{range .items[0:1]}{.metadata.name}{end}')" ||
+        fail "cannot list the runner pod of run ${run_id}"
+    [[ -n "${runner_pod}" ]] ||
+        fail "the killed run left no runner pod to kill; the sweep would have nothing to recover"
+    runner_node="$(kubectl get pod -n "${job_ns}" "${runner_pod}" -o jsonpath='{.spec.nodeName}')" ||
+        fail "cannot read the node of runner pod ${runner_pod}"
+    [[ -n "${runner_node}" ]] || fail "runner pod ${runner_pod} is not bound to a node"
+    # A kind node is a container named after the node.
+    runner_container="$(docker exec "${runner_node}" crictl ps -q --name validator \
+        --label "io.kubernetes.pod.name=${runner_pod}")" ||
+        fail "cannot list the containers on node ${runner_node}"
+    [[ -n "${runner_container}" ]] ||
+        fail "runner pod ${runner_pod} has no running validator container on ${runner_node}"
+    docker exec "${runner_node}" crictl stop --timeout 0 "${runner_container}" >/dev/null ||
+        fail "could not SIGKILL the runner container ${runner_container} on ${runner_node}"
+    # Orphaned rather than cascaded, then the pod removed: its container is
+    # already dead, so nothing is left to run the runner's cleanup.
     kubectl delete job -n "${job_ns}" "${job_name}" --cascade=orphan --wait=true
+    kubectl delete pod -n "${job_ns}" "${runner_pod}" --grace-period=0 --force --wait=true
 
     # DECOY 1: the name shape of a load namespace, no labels at all. It is
     # the weaker of the two: Plan lists namespaces with a label selector, so
@@ -786,8 +799,8 @@ cmd_case5() {
     # Re-checked here, not only before the Job deletion: a runner that got a
     # SIGTERM best-effort deletes its own load inside its termination grace,
     # so the namespace could be gone or Terminating by now -- and then "sweep
-    # deleted it" would pass with the sweep having done nothing. The force
-    # delete above is what keeps that from being the normal path.
+    # deleted it" would pass with the sweep having done nothing. The SIGKILL
+    # above is what keeps that from being the normal path.
     [[ "$(kubectl get namespace "${owned}" -o jsonpath='{.status.phase}')" == "Active" ]] ||
         fail "the load namespace ${owned} was already going away before the sweep ran"
     local sweep_rc=0
