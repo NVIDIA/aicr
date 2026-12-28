@@ -784,11 +784,13 @@ wherever it reads component values, which covers resolving a component's
 values, the check that a mixin's overrides do not collide with a values file,
 and binding an artifact image into a values file. From v2.0.0 AICR refuses the
 file with an `INVALID_REQUEST` error that names it. Go SDK callers see the
-warning through `slog`. No identifier is deprecated, so `staticcheck` reports
-nothing. An API server logs the warning in its own log, once per file while it
-runs, and responses carry no `Deprecation` or `Link` header for it. Every
-values file in the embedded catalog holds one document, so only a values file
-that an external catalog supplies, such as one under `--data` or
+warning through `slog`. A process that loads several catalogs warns once for
+each path relative to the catalog root, so files at the same path in two
+catalogs share one warning. No identifier is deprecated, so `staticcheck`
+reports nothing. An API server logs the warning in its own log, once per file
+while it runs, and responses carry no `Deprecation` or `Link` header for it.
+Every values file in the embedded catalog holds one document, so only a values
+file that an external catalog supplies, such as one under `--data` or
 `AICR_DATA_DIR`, is affected.
 
 A values file whose first document does not parse, or whose top level is not a
