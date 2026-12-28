@@ -76,36 +76,58 @@ func readDeclaredImages(ctx context.Context, dp recipe.DataProvider, name string
 	return d, nil, err
 }
 
-// declaredImages returns the launched images of the entry in ref's images.yaml
-// that bom.DeclaredImages.ChartFor selects for the chart repository, chart and
-// version ref deploys, as resolveLaunched resolves them against renders, the
-// rendered documents of the component. A component with no images.yaml
-// declares nothing.
+// declaredImages returns the launched images d, ref's parsed images.yaml,
+// declares for the deployment ref describes. For charts entries they are
+// those of the entry bom.DeclaredImages.ChartFor selects for the chart
+// repository, chart and version ref deploys, as resolveLaunched resolves them
+// against renders, the rendered documents of the component. For manifests
+// entries they are those bom.DeclaredImages.LaunchedFor selects for
+// manifestImages, the container images ref's rendered manifests run, and none
+// when ref deploys neither a chart nor a Kustomize source and manifestImages
+// is empty. A nil d declares nothing.
 //
 // The following declare nothing and add a warning to ci:
-//   - a file that cannot be read
-//   - a file with no entry for the deployed chart version, or one in which
-//     several entries from other repositories match, unless no entry lists
-//     launched images, since then no declared image is omitted
+//   - readErr, the error of a read of the file that failed
+//   - a file with no charts entry for the deployed chart version, or one in
+//     which several entries from other repositories match, unless no entry
+//     lists launched images, since then no declared image is omitted
 //   - a file with charts entries on a component that deploys no external
 //     Helm chart
 //
-// It returns the other errors of ReadDeclaredImages, and an
-// ErrCodeInvalidRequest error for a file with manifests entries or an image
-// with enabledBy, which it does not read yet.
-func declaredImages(ctx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, renders [][]byte, ci *ComponentImages) ([]string, error) {
-	d, readErr, err := readDeclaredImages(ctx, dp, ref.Name)
+// It returns an ErrCodeInvalidRequest error for an image with enabledBy,
+// which it does not read yet, for a launched image of a manifests entry with
+// a template, and the errors of LaunchedFor for a file with manifests entries.
+func declaredImages(ref recipe.ComponentRef, d *bom.DeclaredImages, readErr error, manifestImages []string,
+	renders [][]byte, ci *ComponentImages) ([]string, error) {
+
 	if readErr != nil {
 		warn(ci, ref.Name, "declared images omitted", readErr)
 		return nil, nil
 	}
-	if err != nil || d == nil {
-		return nil, err
+	if d == nil {
+		return nil, nil
+	}
+	if image, operatorImage, ok := d.TemplatedManifestImage(); ok {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"component %q: launched image %s of the %s entry for operator image %s has a template, which "+
+				"nothing resolves for a manifests entry", ref.Name, image, bom.DeclaredImagesFile, operatorImage))
 	}
 	if len(d.Manifests) > 0 {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"component %q has manifests entries in %s, which mirror list does not read yet, so it cannot "+
-				"list the images their operator launches", ref.Name, bom.DeclaredImagesFile))
+		// A render that runs no container runs no operator.
+		if deployedType(ref) == bom.TypeManifest && len(manifestImages) == 0 {
+			return nil, nil
+		}
+		launched, err := d.LaunchedFor(bom.DeployedComponent{
+			Type:           deployedType(ref),
+			Repository:     ref.Source,
+			Chart:          ref.EffectiveChart(),
+			Version:        ref.Version,
+			ManifestImages: manifestImages,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return resolveLaunched(ci, ref.Name, launched, nil), nil
 	}
 	if image, gated := d.GatedImage(); gated {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
@@ -127,6 +149,18 @@ func declaredImages(ctx context.Context, dp recipe.DataProvider, ref recipe.Comp
 		return nil, nil
 	}
 	return resolveLaunched(ci, ref.Name, entry.Launched, renders), nil
+}
+
+// deployedType returns how ref deploys, as bom.TypeKustomize, bom.TypeHelm for
+// an external Helm chart, or bom.TypeManifest for neither.
+func deployedType(ref recipe.ComponentRef) string {
+	switch {
+	case ref.Type == recipe.ComponentTypeKustomize:
+		return bom.TypeKustomize
+	case ref.HasExternalChart():
+		return bom.TypeHelm
+	}
+	return bom.TypeManifest
 }
 
 // resolveLaunched returns the reference bom.DeclaredImage.Resolve gives each
