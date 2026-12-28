@@ -4181,9 +4181,16 @@ no entry in the file lists `launched` images, since then no declared image is om
 For a component with no chart or Kustomize source whose `images.yaml` has `manifests`
 entries, the list includes the container images its manifests run, rendered with the
 recipe's values and any `--set` override, and the `launched` images of each entry whose
-operator image is one of them. Manifests that no entry matches, or that do not render,
-fail the command. A malformed `images.yaml`, or one with an `enabledBy` that
-has a value, which `mirror list` does not read yet, fails the command (see
+operator image is one of them. Manifests that run no container add no `launched` image.
+An operator image you put in place of a declared one, through `--set`, `--data` or an
+edited recipe, is listed without the `launched` images of the entry for the image it
+replaces, and with no warning. An entry applies only when its `operatorImage` is written
+exactly as the container's image, tag and digest included (see
+[Air-Gapped Mirroring](air-gap-mirror.md)). For such a component, manifests that cannot
+be read, do not render or run a container image that is not a valid reference fail the
+command. So do `manifests` entries on a component that deploys a chart or Kustomize
+source, a `template` on an image of a `manifests` entry, a malformed `images.yaml`, and
+one with an `enabledBy` that has a value, which `mirror list` does not read yet (see
 [Declared Images](../contributor/component.md#declared-images)).
 
 For an end-to-end walkthrough covering Hauler and Zarf workflows, see

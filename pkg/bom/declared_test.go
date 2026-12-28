@@ -805,6 +805,48 @@ func TestDeclaredImagesLaunchedFor(t *testing.T) {
 	}
 }
 
+func TestIsUndeclaredOperator(t *testing.T) {
+	d, err := ParseDeclaredImages("c", []byte(declaredManifests))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
+	op := "example.com/c/op:v1@sha256:" + testDigest
+
+	tests := []struct {
+		name         string
+		c            DeployedComponent
+		want         bool
+		wantLaunched []string // launched images that come with the error
+	}{
+		{"no match", DeployedComponent{Type: TypeManifest, ManifestImages: []string{"example.com/x:1"}}, true, nil},
+		{"another tag beside a declared operator", DeployedComponent{Type: TypeManifest,
+			ManifestImages: []string{"example.com/c/helper:v2", op}}, true, []string{"docker.io/library/alpine:3.10"}},
+		{"another registry beside a declared operator", DeployedComponent{Type: TypeManifest,
+			ManifestImages: []string{op, "registry.internal/c/helper:v1"}}, true, []string{"docker.io/library/alpine:3.10"}},
+		{"no container", DeployedComponent{Type: TypeManifest}, false, nil},
+		{"helm chart", DeployedComponent{Type: TypeHelm, Chart: "c", Version: "1.0.0"}, false, nil},
+		{"kustomize", DeployedComponent{Type: TypeKustomize}, false, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			launched, err := d.LaunchedFor(tt.c)
+			if err == nil {
+				t.Fatal("LaunchedFor() error = nil, want an error")
+			}
+			if got := IsUndeclaredOperator(err); got != tt.want {
+				t.Errorf("IsUndeclaredOperator(%v) = %v, want %v", err, got, tt.want)
+			}
+			var images []string
+			for _, i := range launched {
+				images = append(images, i.Image)
+			}
+			if !slices.Equal(images, tt.wantLaunched) {
+				t.Errorf("LaunchedFor() = %v, want %v", images, tt.wantLaunched)
+			}
+		})
+	}
+}
+
 func TestDeclaredImagesChartFor(t *testing.T) {
 	d, err := ParseDeclaredImages("c", []byte(declaredValid+`  - repository: https://third.example.com
     chart: other

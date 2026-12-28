@@ -150,11 +150,16 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 // It adds the images each component declares in its images.yaml for the
 // chart version it deploys, or, for a component with no chart or Kustomize
 // source, for the container images its rendered manifests run, which it lists
-// too. An image with a template is listed at the reference the template
-// resolves to in the chart render, and one with no template, or whose template
-// does not resolve, at the reference the file names, the latter with a
-// warning. It fails on a malformed images.yaml, and on manifests entries that
-// the rendered manifests do not match or manifests that do not render.
+// too. Manifests that run no container add no declared image. An operator
+// image that replaces a declared one is listed with no warning, without the
+// images declared for the one it replaces. An image with a template is listed
+// at the reference the template resolves to in the chart render, and one with
+// no template, or whose template does not resolve, at the reference the file
+// names, the latter with a warning. It fails on a malformed images.yaml, on
+// manifests entries that have an image with a template or whose component
+// deploys a chart or Kustomize source, and on manifests of a component with
+// manifests entries that cannot be read, do not render or run a container image
+// that is not a valid reference.
 //
 // This performs real work: it renders every component's chart. Callers should
 // pass a context with a deadline appropriate to the recipe's size.

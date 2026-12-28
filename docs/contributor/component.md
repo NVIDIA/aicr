@@ -1201,14 +1201,20 @@ component and any `--set` override, through the `pkg/componentfiles` code
 changes the operator's image changes the entries it lists. It lists the
 rendered container images too, since the scan of the files as written does
 not see an image a value supplies. Manifests that run no container run no
-operator, so they add no `launched` image. The command fails, naming the
-component, when no entry matches, when a container image is another tag or
-digest of a declared operator, or a declared operator moved to another
-registry as described above, when a manifest cannot be read, does not render
-or does not decode, when a manifest uses a form the template rule above
-refuses, renders a template directive or mentions `helm.sh/hook`, when the
-deployment names no namespace, and when Flux would render other container
-images.
+operator, so they add no `launched` image. An operator image no entry names
+is not an error here, unlike in `make bom-docs` and
+`TestDeclaredImagesAnchored`. Those two hold the embedded manifests to the
+embedded `images.yaml`, so in `mirror list` such an image is one the user put
+in place of a declared one, through `--set`, `--data` or an edited recipe. It
+is listed with no warning, and without the `launched` images of the entry for
+the image it replaces, which were recorded for that image. An entry whose
+operator the manifests still run adds its images as usual. The command fails,
+naming the component, when a container image of a component with
+`manifests` entries is not a valid reference, when a manifest cannot be
+read, does not render or does not decode, when a manifest uses a form the
+template rule above refuses, renders a template directive or mentions
+`helm.sh/hook`, when the deployment names no namespace, and when Flux would
+render other container images.
 
 A file that is invalid, as described above, a `manifests` entry with a
 `template`, a file with `manifests` entries on a component that deploys a

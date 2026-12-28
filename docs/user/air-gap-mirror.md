@@ -100,17 +100,28 @@ no chart or Kustomize source keys its `manifests` entries on its operator image
 instead. `mirror list` renders its manifests with the recipe's values and any
 `--set` override, lists the container images they run, and adds the
 `launched` images of each entry whose operator image is one of them. Manifests
-that no entry matches, or that do not render, fail the command. So does an
-override that points a declared operator image at another registry under the
-same repository path and tag, or that moves every container of its repository
-there. A move that also changes the path while another declared operator still
-matches, or the tag while another container runs from the operator's
-repository, is not detected, and the launched images of the operator it moved
-are then left out of the list with no warning. After such a move, add the images
-that operator launches to the list yourself, or declare its new image in a
-`manifests` entry of an `images.yaml` you pass with `--data`. A malformed
-`images.yaml`, or one with an `enabledBy` that has a value, which `mirror list`
-does not read yet, fails the command too. See
+that run no container add no `launched` image, with no warning.
+
+You can replace a declared operator image, through `--set`, your `--data`
+directory or an edited recipe, with another version, a copy in a private
+registry or another operator. `mirror list` then lists your operator image. It
+leaves out the `launched` images of the entry for the image you replaced, with
+no warning, because they were recorded for that image and not for yours. Check
+which images your operator launches at run time. A copy of the same operator in
+another registry usually launches the same images. Add them to the list
+yourself, or declare them in a `manifests` entry for your operator image, in an
+`images.yaml` of your own under `components/<name>/` in the `--data` directory.
+
+An entry applies only when its `operatorImage` is written exactly as the
+container's image in the rendered manifest, tag and digest included. The same
+image with a digest added, or spelled another way, counts as replaced.
+
+Manifests that cannot be read, do not render or run a container image that is
+not a valid reference fail the command when the component's `images.yaml` has
+`manifests` entries. So do `manifests` entries on a component that deploys a
+chart or Kustomize source, a `template` on an image of a `manifests` entry, a
+malformed `images.yaml`, and one with an `enabledBy` that has a value, which
+`mirror list` does not read yet. See
 [Declared Images](../contributor/component.md#declared-images).
 
 **Enforcing signatures on the mirror:** to admit only images you have signed,
@@ -400,14 +411,19 @@ generate the deployment-specific manifest for a specific deployment.
 > otherwise the mirrored set may be silently incomplete. A run with no warnings
 > can still miss declared images. A component with no `images.yaml` in the data
 > source, such as an `--external-only` directory that does not provide one,
-> declares nothing and gives no warning. Invalid members in a recognized
+> declares nothing and gives no warning. The images an operator launches are also
+> missing with no warning when you replaced the operator image an entry names, or
+> when the manifests run no container. Invalid members in a recognized
 > mapping-valued `image` or `scalingPodImage` descriptor, a YAML alias inside
 > the node it refers to in a manifest file or in YAML embedded in a string
 > value, a malformed `images.yaml`, an `images.yaml` with an `enabledBy` that
-> has a value, `manifests` entries the manifests do not match or manifests that
-> do not render, and an `images.yaml` read that times out or is canceled, are
-> the exception: `mirror list` exits nonzero instead of emitting a
-> known-incomplete image set. In a chart template, such an alias fails
+> has a value, `manifests` entries on a component that deploys a chart or
+> Kustomize source, a `template` on an image of a `manifests` entry, manifests
+> that cannot be read, do not render or run a container image that is not a
+> valid reference on a component with `manifests` entries, and an `images.yaml`
+> read that times out or is canceled, are the exception.
+> For these, `mirror list` exits nonzero instead of emitting a known-incomplete
+> image set. In a chart template, such an alias fails
 > `helm template`, which is a warning like any failed render. To find images a
 > running cluster uses that the list misses, such as ones an operator launches
 > that no `images.yaml` declares, see
