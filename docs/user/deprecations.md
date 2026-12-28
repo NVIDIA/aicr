@@ -659,7 +659,8 @@ when no node selector is set and the target GPU nodes carry different
 `nvidia.com/gpu.product` values, or only some of them carry one. The error
 names the products. The same applies to a config file with no
 `spec.validate.agent.nodeSelector`, and to a Go SDK run with no
-`WithValidationNodeSelector`.
+`WithValidationNodeSelector`. A benchmark runtime the recipe supplies or ships
+keeps its own worker placement, so the check does not apply to it.
 
 These runs used to give their workers no node selector. When the accelerator
 filter had set GPU nodes of another product aside, the workers could schedule

@@ -314,22 +314,24 @@ the validator there, and run it by hand from the staging root, where the
 layout is the one the validator reads (`docs/AIConformance-X.Y.yaml` beside
 `vX.Y/<name>/PRODUCT.yaml`). Build it first: `go run` on the script from the
 staging root fails, because the staging root has no `go.mod` to resolve the
-script's imports. The steps are chained, so the tree moves to
+script's imports. Run it from the directory you ran `aicr validate` in; only
+the validator runs from the staging root, in a subshell, so a failure leaves
+your shell where it was. The steps are chained, so the tree moves to
 `--evidence-dir` only when the validator accepts it and that directory is
 absent or empty, as for `aicr validate`: an empty one is removed first, and a
 non-empty one stops the move.
 
 ```bash
-EVIDENCE_DIR="submission"                # the --evidence-dir you passed
-VALIDATOR_SRC="$HOME/src/k8s-ai-conformance"  # a clone of cncf/k8s-ai-conformance
+EVIDENCE_DIR="submission"                # the --evidence-dir you passed, no trailing slash
+VALIDATOR_SRC="$HOME/src/k8s-ai-conformance"  # absolute path to a clone of cncf/k8s-ai-conformance
 VALIDATOR_COMMIT="<commit>"              # the commit the README's Validation section records
 PRODUCT="v1.35/nvidia-aicr"             # the vX.Y/<name> directory under the staging root
 git -C "${VALIDATOR_SRC}" checkout --detach "${VALIDATOR_COMMIT}" &&
   go build -C "${VALIDATOR_SRC}" -tags validate -o validate ./scripts/ &&
-  cd "${EVIDENCE_DIR}.incomplete" &&
-  "${VALIDATOR_SRC}/validate" "${PRODUCT}/PRODUCT.yaml" &&
-  { [ ! -e "../${EVIDENCE_DIR}" ] || rmdir "../${EVIDENCE_DIR}"; } &&
-  mv "${PRODUCT}" "../${EVIDENCE_DIR}" && cd .. && rm -r "${EVIDENCE_DIR}.incomplete"
+  (cd "${EVIDENCE_DIR}.incomplete" && "${VALIDATOR_SRC}/validate" "${PRODUCT}/PRODUCT.yaml") &&
+  { [ ! -e "${EVIDENCE_DIR}" ] || rmdir "${EVIDENCE_DIR}"; } &&
+  mv "${EVIDENCE_DIR}.incomplete/${PRODUCT}" "${EVIDENCE_DIR}" &&
+  rm -r "${EVIDENCE_DIR}.incomplete"
 ```
 
 The README's Validation section still records the interrupted outcome; say
