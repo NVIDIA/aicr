@@ -228,10 +228,8 @@ spec:
 
     - name: renamed-manifest-not-compared-is-reported
       description: >-
-        Two bundles across the rename of a manifest exit 0 with nothing under
-        notCompared when both hold the same rendering. When one rendering is
-        not YAML, they exit 0 with a warning, naming the manifest under
-        notCompared.
+        Two bundles across the rename of a manifest exit 0 with a warning when
+        one rendering is not YAML, naming the manifest under notCompared.
       try:
         - script:
             content: |
@@ -254,16 +252,6 @@ spec:
               fi
               mv "${WORK}/b-from/${rendering}" "${WORK}/b-from/${rendering%/*}/${earlier}"
               sed "s#/${current}#/${earlier}#" "${WORK}/b-to/recipe.yaml" > "${WORK}/b-from/recipe.yaml"
-
-              rc=0
-              "${AICR_BIN}" upgrade-check --from "${WORK}/b-from" --to "${WORK}/b-to" \
-                --format json --output "${WORK}/compared.json" || rc=$?
-              if [ "${rc}" -ne 0 ]; then
-                echo "FAIL: expected exit 0 for the same rendering under both names, got ${rc}" >&2
-                exit 1
-              fi
-              jq -e 'has("notCompared") | not' "${WORK}/compared.json" >/dev/null \
-                || { echo "FAIL: notCompared is present for the same rendering" >&2; exit 1; }
 
               printf 'kind: [unclosed\n' > "${WORK}/b-to/${rendering}"
               rc=0

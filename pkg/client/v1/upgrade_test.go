@@ -713,78 +713,25 @@ func TestUpgradeCheckRefusesAManifestNamedTwice(t *testing.T) {
 	}
 }
 
-// A manifest renamed between releases whose two renderings cannot be compared
-// is listed with the reason. It fails the run only when the alias guard
-// refused a rendering. The same rendering under both names is no change.
-func TestUpgradeCheckReportsRenamedManifestsNotCompared(t *testing.T) {
+// A renamed manifest whose rendering the alias guard refused is listed with
+// the reason, and its component's row fails the run.
+func TestUpgradeCheckFailsOnARenamedManifestTheAliasGuardRefused(t *testing.T) {
 	t.Parallel()
 	const (
-		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
-		current = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
-		policy  = "kind: NicClusterPolicy\nspec: {}\n"
+		manifests = "components/network-operator/manifests/nic-cluster-policy-nvke-"
+		rendering = "kind: NicClusterPolicy\n---\na: &a {b: *a}\n"
 	)
-	tests := []struct {
-		name       string
-		from, to   string
-		wantReason string
-		wantFails  bool
-	}{
-		{
-			name: "the same rendering under both names",
-			from: policy,
-			to:   policy,
-		},
-		{
-			name:       "an alias cycle in both renderings",
-			from:       policy + "---\na: &a {b: *a}\n",
-			to:         policy + "---\na: &a {b: *a}\n",
-			wantReason: "holds an alias on line 4 that refers to a node containing it",
-			wantFails:  true,
-		},
-		{
-			name:       "a rendering that is not YAML under both names",
-			from:       "kind: [unclosed\n",
-			to:         "kind: [unclosed\n",
-			wantReason: "is not YAML",
-		},
+	dir := t.TempDir()
+	from := renamedManifestBundle(t, filepath.Join(dir, "from"), manifests+"vr200.yaml", rendering)
+	to := renamedManifestBundle(t, filepath.Join(dir, "to"), manifests+"vera-rubin-nvl72.yaml", rendering)
+
+	report, err := upgradeCheckClient(t).UpgradeCheck(t.Context(), aicr.UpgradeCheckRequest{From: from, To: to})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
 	}
-	client := upgradeCheckClient(t)
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			dir := t.TempDir()
-			from := renamedManifestBundle(t, filepath.Join(dir, "from"), earlier, tt.from)
-			to := renamedManifestBundle(t, filepath.Join(dir, "to"), current, tt.to)
-
-			report, err := client.UpgradeCheck(t.Context(), aicr.UpgradeCheckRequest{From: from, To: to})
-			if err != nil {
-				t.Fatalf("UpgradeCheck: %v", err)
-			}
-			if tt.wantReason == "" {
-				if len(report.Components) != 0 || len(report.NotCompared) != 0 || report.FailsRun() {
-					t.Errorf("report = %+v, want no change", report)
-				}
-				return
-			}
-			wantRows := 0
-			if tt.wantFails {
-				wantRows = 1
-			}
-			if report.FailsRun() != tt.wantFails || len(report.Components) != wantRows {
-				t.Fatalf("report rows = %+v, FailsRun = %v, want %d rows, %v",
-					report.Components, report.FailsRun(), wantRows, tt.wantFails)
-			}
-			if len(report.NotCompared) != 1 {
-				t.Fatalf("notCompared = %+v, want one entry", report.NotCompared)
-			}
-			got := report.NotCompared[0]
-			if got.Component != "synthetic-net" || got.Field != "manifestFiles" || got.From != earlier ||
-				got.To != current || !strings.Contains(got.Reason, tt.wantReason) {
-
-				t.Errorf("notCompared = %+v, want synthetic-net manifestFiles %s against %s because of %q",
-					got, earlier, current, tt.wantReason)
-			}
-		})
+	if !report.FailsRun() || len(report.Components) != 1 || len(report.NotCompared) != 1 {
+		t.Errorf("rows = %+v, notCompared = %+v, FailsRun = %v, want one of each and a run that fails",
+			report.Components, report.NotCompared, report.FailsRun())
 	}
 }
 

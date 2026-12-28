@@ -1441,17 +1441,14 @@ func manifestList(ref *recipe.ComponentRef, pre bool) []string {
 // listedPath returns the path, earlier or current, that files list the
 // manifest renamed from earlier to current by, or "" when they do not list it.
 func listedPath(files []string, earlier, current string) string {
-	kept := recipe.CurrentManifestPaths(files, map[string]bool{earlier: true})
-	for i, p := range recipe.CurrentManifestPaths(files, nil) {
-		if p != current {
-			continue
-		}
-		if kept[i] == current {
-			return current
-		}
-		return earlier
+	i := slices.Index(recipe.CurrentManifestPaths(files, nil), current)
+	if i < 0 {
+		return ""
 	}
-	return ""
+	if recipe.CurrentManifestPaths(files, map[string]bool{earlier: true})[i] == current {
+		return current
+	}
+	return earlier
 }
 
 // renderedManifest returns the YAML documents the bundle at ref rendered for
@@ -1522,35 +1519,33 @@ func renderedManifest(ctx context.Context, ref string, declared []string, compon
 	// One decoder resolves an alias to an anchor in an earlier document,
 	// so one guard checks the whole stream.
 	guard := manifestGuard()
-	var documents []*yaml.Node
-	var refused string
+	result := rendering{held: true}
 	for {
 		var document yaml.Node
 		err := decoder.Decode(&document)
 		if stderrors.Is(err, io.EOF) {
-			if refused != "" {
-				return rendering{held: true, unread: refused, refused: true}, nil
-			}
-			return rendering{held: true, documents: documents}, nil
+			return result, nil
 		}
 		if err != nil {
 			return uncomparable("the rendering at %s in the bundle at %s is not YAML (%v)", files[0], ref, err), nil
 		}
 		// A stream that is not YAML throughout is reported as that,
 		// whether or not the guard refused an earlier document.
-		if refused != "" {
+		if result.refused {
 			continue
 		}
-		switch found, at := guard.Check(&document); found {
+		found, at := guard.Check(&document)
+		result.refused = found != yamlalias.Clean
+		switch found {
 		case yamlalias.Clean:
-			documents = append(documents, &document)
+			result.documents = append(result.documents, &document)
 		case yamlalias.Cycle:
-			refused = fmt.Sprintf("the rendering at %s in the bundle at %s holds an alias on line %d that refers to "+
+			result.unread = fmt.Sprintf("the rendering at %s in the bundle at %s holds an alias on line %d that refers to "+
 				"a node containing it", files[0], ref, at.Line)
 		case yamlalias.PastMaxDepth, yamlalias.PastMaxNodes:
 			// manifestGuard sets no depth bound, so only the node bound is
 			// passed.
-			refused = fmt.Sprintf("the rendering at %s in the bundle at %s reaches more than %d nodes through the "+
+			result.unread = fmt.Sprintf("the rendering at %s in the bundle at %s reaches more than %d nodes through the "+
 				"alias on line %d", files[0], ref, defaults.MaxBundleManifestAliasedNodes, at.Line)
 		}
 	}
@@ -1561,7 +1556,7 @@ type rendering struct {
 	// held reports that the artifact holds a rendering of the manifest.
 	held bool
 
-	// documents is the rendering's YAML, when it could be compared.
+	// documents is the rendering's YAML, whole only when unread is empty.
 	documents []*yaml.Node
 
 	// unread says why a held rendering cannot be compared, as a clause

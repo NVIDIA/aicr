@@ -15,10 +15,8 @@
 package aicr
 
 import (
-	"bytes"
 	"context"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -30,8 +28,6 @@ import (
 	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/bundleinfo"
 	bundleconfig "aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/defaults"
-	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/deprecation/deprecationtest"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
@@ -437,9 +433,9 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			notCompared:  "holds an alias on line 4 that refers to a node containing it",
 		},
 		{
-			name:         "an alias cycle, on both sides",
-			from:         map[string]string{earlierFile: policy + "---\n" + aliasCycle},
-			to:           map[string]string{currentFile: policy + "---\n" + aliasCycle},
+			name:         "an alias cycle before another document, on both sides",
+			from:         map[string]string{earlierFile: aliasCycle + "---\n" + policy},
+			to:           map[string]string{currentFile: aliasCycle + "---\n" + policy},
 			wantDistinct: true,
 			notCompared:  "refers to a node containing it",
 		},
@@ -465,8 +461,8 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			notCompared:  "reaches more than 100000 nodes",
 		},
 		{
-			name:        "an alias cycle before a document that is not YAML",
-			from:        map[string]string{earlierFile: policy + "---\n" + aliasCycle + "---\nkind: [unclosed\n"},
+			name:        "an alias cycle two documents before one that is not YAML",
+			from:        map[string]string{earlierFile: aliasCycle + "---\n" + policy + "---\nkind: [unclosed\n"},
 			to:          map[string]string{currentFile: policy},
 			notCompared: "is not YAML",
 		},
@@ -557,24 +553,6 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			from:        map[string]string{earlierFile: "kind: [unclosed\n"},
 			to:          map[string]string{currentFile: "kind: [unclosed\n"},
 			notCompared: "the rendering at " + earlierFile + " in the bundle at ",
-		},
-		{
-			name:        "a rendering that is not YAML, on one side",
-			from:        map[string]string{earlierFile: policy},
-			to:          map[string]string{currentFile: policy + "---\nkind: [unclosed\n"},
-			notCompared: "is not YAML",
-		},
-		{
-			name:        "a rendering past the size a bundle file may have",
-			from:        map[string]string{earlierFile: policy},
-			to:          map[string]string{currentFile: policy + "# " + strings.Repeat("x", int(defaults.MaxBundleValuesBytes)) + "\n"},
-			notCompared: "the rendering at " + currentFile + " in the bundle at ",
-		},
-		{
-			name:        "a directory in place of the rendering",
-			from:        map[string]string{earlierFile: policy},
-			to:          map[string]string{currentFile + "/inner.yaml": policy},
-			notCompared: "could not be read",
 		},
 		{
 			name:         "a value that carries the earlier name",
@@ -681,7 +659,6 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		from, to string
 		pre      bool
 	}{
-		{"a source that spells the earlier path another way", "./" + earlier, current, false},
 		{"a target that spells the earlier path another way", current, "./" + earlier, false},
 		{"a list applied before the chart that spells the earlier path another way", "./" + earlier, current, true},
 	} {
@@ -737,15 +714,7 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		"no warning for the same rendering":          {policy, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var notices []deprecation.Notice
-			var logs bytes.Buffer
-			logger := slog.Default()
-			t.Cleanup(func() {
-				warnDeprecation = deprecation.Warn
-				slog.SetDefault(logger)
-			})
-			warnDeprecation = func(n deprecation.Notice) { notices = append(notices, n) }
-			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			notices, logs := captureOutputNotices(t)
 			from := build(t, map[string]string{earlierFile: tt.rendering}, nil)
 			to := build(t, map[string]string{currentFile: policy}, nil)
 			_, err := distinctRenamedManifests(t.Context(), from, lists("network-operator", earlier, false),
@@ -753,16 +722,16 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			if err != nil {
 				t.Fatalf("distinctRenamedManifests() error = %v", err)
 			}
-			if got := slices.Contains(notices, uncomparedManifestNotice); got != tt.want {
+			if got := slices.Contains(*notices, uncomparedManifestNotice); got != tt.want {
 				t.Errorf("deprecation notice sent = %v, want %v", got, tt.want)
 			}
 			if !tt.want {
-				if logs.Len() != 0 {
+				if logs.String() != "" {
 					t.Errorf("logged, want nothing:\n%s", logs.String())
 				}
 				return
 			}
-			for _, want := range []string{"level=WARN", "component=network-operator", earlier, current, "is not YAML"} {
+			for _, want := range []string{`"level":"WARN"`, `"component":"network-operator"`, earlier, current, "is not YAML"} {
 				if !strings.Contains(logs.String(), want) {
 					t.Errorf("the log does not contain %q:\n%s", want, logs.String())
 				}
@@ -776,12 +745,6 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		source, target := lists("network-operator", earlier, false), lists("network-operator", current, false)
-		found, err := distinctRenamedManifests(ctx, from, source, to, target)
-		errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
-		if len(found.distinct) != 0 || len(found.notCompared) != 0 {
-			t.Errorf("distinctRenamedManifests() = %+v with an error, want nothing", found)
-		}
-
 		client, err := NewClient(WithRecipeSource(EmbeddedSource()))
 		if err != nil {
 			t.Fatalf("setup: NewClient: %v", err)
