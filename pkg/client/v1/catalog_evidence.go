@@ -35,6 +35,7 @@ import (
 	evattest "aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/evidence/catalogevidence"
 	"aicr.run/pkg/evidence/catalogindex"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe"
 	recipecat "aicr.run/pkg/recipe/catalog"
@@ -382,7 +383,8 @@ func parseEvidenceBundle(ref string) (catalogindex.BundleRef, error) {
 	named, err := reference.ParseNormalizedNamed(oci.TrimScheme(ref))
 	if err != nil {
 		return catalogindex.BundleRef{}, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"Bundle %q is not an OCI reference: registry/repository[:tag]@sha256:<hex>", ref), err)
+			"Bundle %q is not an OCI reference, want registry/repository[:tag]@sha256:<hex> with a lowercase repository",
+			netutil.UnlessCredential(ref)), netutil.CauseUnlessCredential(ref, err))
 	}
 	pinned, ok := named.(reference.Digested)
 	if !ok || pinned.Digest().Algorithm() != digest.SHA256 {

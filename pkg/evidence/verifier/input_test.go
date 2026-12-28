@@ -15,9 +15,13 @@
 package verifier
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 func TestDetectInputForm(t *testing.T) {
@@ -61,4 +65,22 @@ func TestDetectInputForm(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDetectInputFormWithholdsCredential(t *testing.T) {
+	const withheld = "(not shown because it can carry a credential)"
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := DetectInputFormContext(canceled, "evidence?token=ZFAKESECRET")
+	errorstest.WantError(t, err, errors.ErrCodeCanceled, "input path "+withheld)
+
+	_, err = DetectInputFormContext(t.Context(), "evidence?token=ZFAKESECRET")
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "input "+withheld+" is not a recognizable")
+
+	file := filepath.Join(t.TempDir(), "evidence?token=ZFAKESECRET")
+	if writeErr := os.WriteFile(file, nil, 0o600); writeErr != nil {
+		t.Fatalf("write: %v", writeErr)
+	}
+	_, err = DetectInputFormContext(t.Context(), file)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "input "+withheld+" is a file with an unrecognized extension")
 }

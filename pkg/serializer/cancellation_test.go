@@ -22,11 +22,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 // wantCanceledAndNotTransient asserts the abort contract every read path in
@@ -96,8 +96,9 @@ func TestCancellation_HTTP(t *testing.T) {
 	}()
 	t.Cleanup(cancel)
 
-	_, err := NewHTTPReader().ReadWithContext(ctx, srv.URL)
+	_, err := NewHTTPReader().ReadWithContext(ctx, srv.URL+"/?token=ZFAKESECRET")
 	wantCanceledAndNotTransient(t, err, "http")
+	errorstest.WantError(t, err, errors.ErrCodeCanceled, "http request for url (not shown because it can carry a credential) canceled")
 }
 
 // TestCancellation_ConfigMap covers the cm:// read path's classifier.
@@ -246,9 +247,7 @@ func TestCancellation_HTTPDuringBodyRead(t *testing.T) {
 	}()
 	t.Cleanup(cancel)
 
-	_, err := reader.ReadWithContext(ctx, "http://body-read.test/snapshot.yaml")
+	_, err := reader.ReadWithContext(ctx, "http://body-read.test/snapshot.yaml?token=ZFAKESECRET")
 	wantCanceledAndNotTransient(t, err, "http body read")
-	if err != nil && !strings.Contains(err.Error(), "body read") {
-		t.Errorf("error = %v, want it to come from the body-read branch", err)
-	}
+	errorstest.WantError(t, err, errors.ErrCodeCanceled, "http body read for url (not shown because it can carry a credential) canceled")
 }

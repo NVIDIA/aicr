@@ -18,9 +18,11 @@ import (
 	"context"
 	stderrors "errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	apperrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 func TestParseOutputTarget(t *testing.T) {
@@ -573,4 +575,27 @@ func TestHelmChartOptionsSourceFilesThreeStateHandoff(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestParseOutputTargetWithholdsCredential covers a user name with a password,
+// and a query whose uppercase letters make the reference parser repeat it.
+func TestParseOutputTargetWithholdsCredential(t *testing.T) {
+	for _, target := range []string{
+		"oci://host.example/org/repo?token=ZFAKESECRET",
+		"oci://zuser:ZFAKESECRET@host.example/org/repo",
+	} {
+		_, err := ParseOutputTarget(target)
+		errorstest.WantError(t, err, apperrors.ErrCodeInvalidRequest,
+			`invalid OCI reference "(not shown because it can carry a credential)", want oci://`)
+		if err != nil && strings.Contains(err.Error(), "ZFAKESECRET") {
+			t.Errorf("error %q holds the credential", err)
+		}
+	}
+	_, err := ParseOutputTarget("oci-layout:https://ZFAKESECRET@host.example")
+	errorstest.WantError(t, err, apperrors.ErrCodeInvalidRequest,
+		`OCI layout directory name "(not shown because it can carry a credential)" must not contain`)
+	_, err = ParseOutputTarget("oci-layout:out@sha256:" + strings.Repeat("a", 64))
+	errorstest.WantError(t, err, apperrors.ErrCodeInvalidRequest, `OCI layout directory name "out@sha256" must not contain`)
+	_, err = ParseOutputTarget("oci://host.example/ORG/repo")
+	errorstest.WantError(t, err, apperrors.ErrCodeInvalidRequest, `invalid OCI reference "oci://host.example/ORG/repo", want oci://`)
 }

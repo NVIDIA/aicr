@@ -23,6 +23,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/internal/boundedio"
+	"aicr.run/pkg/netutil"
 )
 
 // DetectInputForm classifies a user-supplied input string into one of
@@ -56,9 +57,10 @@ func DetectInputFormContext(ctx context.Context, input string) (InputForm, error
 		return "", errors.New(errors.ErrCodeInvalidRequest,
 			"http(s):// inputs are not supported — use oci://, a pointer file, or a local directory")
 	}
+	shown := netutil.UnlessCredential(input)
 	var info os.FileInfo
 	var statErr error
-	if bErr := boundedio.Do(ctx, "input path "+input, func() error {
+	if bErr := boundedio.Do(ctx, "input path "+shown, func() error {
 		info, statErr = os.Stat(input)
 		return nil
 	}); bErr != nil {
@@ -72,13 +74,13 @@ func DetectInputFormContext(ctx context.Context, input string) (InputForm, error
 			return InputFormPointer, nil
 		}
 		return "", errors.New(errors.ErrCodeInvalidRequest,
-			"input "+input+" is a file with an unrecognized extension (expected .yaml/.yml pointer)")
+			"input "+shown+" is a file with an unrecognized extension (expected .yaml/.yml pointer)")
 	}
 	if looksLikeOCIRef(input) {
 		return InputFormOCI, nil
 	}
 	return "", errors.New(errors.ErrCodeInvalidRequest,
-		"input "+input+" is not a recognizable pointer / OCI ref / directory")
+		"input "+shown+" is not a recognizable pointer / OCI ref / directory")
 }
 
 // looksLikeOCIRef is a cheap shape check for a bare reference. The

@@ -23,6 +23,7 @@ import (
 	"unicode"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -89,11 +90,11 @@ func ValidateDestinationServer(raw string) error {
 	// because the schema regex cannot distinguish authority from path.
 	if raw != "" && !strings.HasPrefix(raw, "https://") {
 		return errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("invalid Argo CD destination server %q: scheme must be lowercase https://", raw))
+			fmt.Sprintf("invalid Argo CD destination server %q: scheme must be lowercase https://", netutil.UnlessCredential(raw)))
 	}
 	if strings.ContainsAny(raw, `'" @`) || strings.ContainsFunc(raw, unicode.IsControl) {
 		return errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("invalid Argo CD destination server %q: must not contain quotes, spaces, control characters, or '@'", raw))
+			fmt.Sprintf("invalid Argo CD destination server %q: must not contain quotes, spaces, control characters, or '@'", netutil.UnlessCredential(raw)))
 	}
 	return nil
 }

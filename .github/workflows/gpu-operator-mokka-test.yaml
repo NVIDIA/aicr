@@ -78,6 +78,7 @@ on:
       - 'recipes/registry.yaml'
       - 'recipes/data.go'
       - 'pkg/recipe/**'
+      - 'pkg/netutil/**'
       - 'pkg/valuepath/**'
       - 'pkg/digestform/**'
       - 'pkg/bundler/**'

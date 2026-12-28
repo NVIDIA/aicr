@@ -38,7 +38,7 @@ in the [Go library integration guide](./go-library.md).
 | `pkg/helm` | Internal | Helm chart rendering helpers and Helm's template truth rule. |
 | `pkg/mirror` | Internal | Chart/image mirroring to air-gapped registries. |
 | `pkg/assess` | Internal | Image assessment of a resolved recipe: its images, their digests and platforms, and the scan results matched to them. The assessment and scan types reach the facade as the transparent aliases `aicr.ImageAssessment` and `aicr.ImageScan`; use `Client.Assess`, `aicr.ReadGrypeScan` and `aicr.ReadImageAssessment`. |
-| `pkg/netutil` | Internal | Networking utilities. |
+| `pkg/netutil` | Internal | Networking utilities, and keeping values that may carry a credential out of errors and logs. |
 | `pkg/valuepath` | Internal, with Public (evolving) exceptions | Lookup of a value at a dotted path in a Helm values map. `State` and its constants, `Lookup` and `Get` are Public (evolving), since `pkg/recipe.PathObservation` exposes `State`. Anything else the package exports is Internal. |
 | `pkg/digestform` | Internal | Form check of a content digest string, against one table of the digest algorithms AICR accepts. |
 | `pkg/yamlalias` | Internal | Guard for a recursive walk of a YAML node tree that follows aliases, which refuses an alias cycle and bounds the walk, and a reader of a scalar node that treats a null as not set. |

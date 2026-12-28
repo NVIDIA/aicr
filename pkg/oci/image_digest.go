@@ -55,6 +55,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	apperrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 )
 
 // ImageResolver looks up the digest an image tag points at in its registry.
@@ -712,7 +713,7 @@ func parseImageReference(ref string) (reference.Named, error) {
 	named, err := reference.ParseDockerRef(ref)
 	if err != nil {
 		return nil, apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
-			fmt.Sprintf("invalid image reference %q", ref), err)
+			fmt.Sprintf("invalid image reference %q", netutil.UnlessCredential(ref)), netutil.CauseUnlessCredential(ref, err))
 	}
 	if digested, ok := named.(reference.Digested); ok && digested.Digest().Algorithm() != digest.SHA256 {
 		return nil, apperrors.New(apperrors.ErrCodeInvalidRequest,

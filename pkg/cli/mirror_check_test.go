@@ -68,6 +68,8 @@ func TestMirrorCheckCmd(t *testing.T) {
 		"all.json":      podsExport(covered, missing, locked),
 		"empty.json":    podsExport(),
 		"a,b.json":      podsExport(missing),
+
+		"empty.json?token=ZFAKESECRET": podsExport(),
 	})
 	file := func(name string) string { return filepath.Join(dir, name) }
 	check := func(pods string, more ...string) []string {
@@ -120,6 +122,10 @@ func TestMirrorCheckCmd(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `unexpected argument "false"`,
 		},
 		{
+			name: "argument with a credential", args: check("missing.json", "https://zuser:ZFAKESECRET@host.example/pods.json"),
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `unexpected argument "(not shown because it can carry a credential)"`,
+		},
+		{
 			name: "repeated mirror list", args: check("missing.json", "--mirror-list", file("mirror.yaml")),
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "--mirror-list can only be specified once",
 		},
@@ -163,6 +169,16 @@ func TestMirrorCheckCmd(t *testing.T) {
 		empty := loggingtest.FindRecord(t, logs.Bytes(), "input holds no container, so it adds nothing to the comparison")
 		if empty["pods"] != file("empty.json") {
 			t.Errorf("empty input record = %v, want pods %q", empty, file("empty.json"))
+		}
+	})
+	t.Run("notice leaves out a credential", func(t *testing.T) {
+		logs := loggingtest.CaptureJSON(t, slog.LevelWarn)
+		if err := runMirrorCheck(t, io.Discard, check("covered.json", "--pods", file("empty.json?token=ZFAKESECRET"))...); err != nil {
+			t.Fatalf("error = %v", err)
+		}
+		empty := loggingtest.FindRecord(t, logs.Bytes(), "input holds no container, so it adds nothing to the comparison")
+		if want := "(not shown because it can carry a credential)"; empty["pods"] != want {
+			t.Errorf("logged pods = %v, want %q", empty["pods"], want)
 		}
 	})
 	t.Run("failed write", func(t *testing.T) {

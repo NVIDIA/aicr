@@ -332,6 +332,17 @@ constrained:
       MirrorListMetadata: type
       Render: behavioral
       SupportedFormats: behavioral
+  pkg/netutil:
+    reason: >-
+      The CLI puts flag and config values in its log lines and errors, and a
+      user may have given one with a credential. UnlessCredential withholds
+      such a value from the text, CauseUnlessCredential does the same for the
+      error of reading it, and neither makes a recipe, bundle or validation
+      decision.
+    permanent: true
+    symbols:
+      CauseUnlessCredential: behavioral
+      UnlessCredential: behavioral
   pkg/oci:
     reason: >-
       The CLI's own OCI push/publish pipeline for `--output oci://...` and

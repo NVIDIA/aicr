@@ -31,6 +31,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 )
 
 // RespondJSON writes a JSON response with the given status code and data.
@@ -318,9 +319,11 @@ func (r *HTTPReader) ReadWithContext(ctx context.Context, url string) ([]byte, e
 		return nil, errors.New(errors.ErrCodeInternal, "http client is nil")
 	}
 
+	shown := netutil.UnlessCredential(url)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to create request for url %s", url), err)
+		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to create request for url %s", shown),
+			netutil.CauseUnlessCredential(url, err))
 	}
 	if r.UserAgent != "" {
 		req.Header.Set("User-Agent", r.UserAgent)
@@ -328,6 +331,7 @@ func (r *HTTPReader) ReadWithContext(ctx context.Context, url string) ([]byte, e
 
 	resp, err := r.Client.Do(req) //nolint:gosec // G704 -- URL is validated by http.NewRequestWithContext
 	if err != nil {
+		err = netutil.CauseWithoutURL(err)
 		// A deliberate abort must not look like a retryable transport fault.
 		// Client.Do wraps the context error in a *url.Error, so the coded
 		// error would otherwise be ErrCodeUnavailable over a still-visible
@@ -339,9 +343,9 @@ func (r *HTTPReader) ReadWithContext(ctx context.Context, url string) ([]byte, e
 		// behavior for a genuine timeout is unchanged; what changes is that
 		// the code now says which of the two happened.
 		if stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded) {
-			return nil, abortError(err, fmt.Sprintf("http request for url %s", url))
+			return nil, abortError(err, fmt.Sprintf("http request for url %s", shown))
 		}
-		return nil, errors.Wrap(errors.ErrCodeUnavailable, fmt.Sprintf("http request failed for url %s", url), err)
+		return nil, errors.Wrap(errors.ErrCodeUnavailable, fmt.Sprintf("http request failed for url %s", shown), err)
 	}
 	defer resp.Body.Close()
 
@@ -356,7 +360,7 @@ func (r *HTTPReader) ReadWithContext(ctx context.Context, url string) ([]byte, e
 		// A context error mid-body is an abort or a deadline, not an
 		// internal fault.
 		if stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded) {
-			return nil, abortError(err, fmt.Sprintf("http body read for url %s", url))
+			return nil, abortError(err, fmt.Sprintf("http body read for url %s", shown))
 		}
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to read response body", err)
 	}
@@ -376,7 +380,7 @@ func (r *HTTPReader) DownloadWithContext(ctx context.Context, url, filePath stri
 		// ReadWithContext already returns properly-coded errors:
 		// ErrCodeInvalidRequest for oversized bodies, ErrCodeUnavailable
 		// for transport. Preserve the inner code rather than overwriting.
-		return errors.PropagateOrWrap(err, errors.ErrCodeUnavailable, fmt.Sprintf("failed to read from url %s", url))
+		return errors.PropagateOrWrap(err, errors.ErrCodeUnavailable, fmt.Sprintf("failed to read from url %s", netutil.UnlessCredential(url)))
 	}
 
 	if err := os.WriteFile(filepath.Clean(filePath), data, 0600); err != nil { //nolint:gosec // G703 -- path from caller-provided download target

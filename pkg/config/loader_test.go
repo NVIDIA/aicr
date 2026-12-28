@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"aicr.run/pkg/config"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 )
@@ -331,6 +332,67 @@ func TestLoadArtifactChoices(t *testing.T) {
 			}
 			if cfg.Spec.Recipe.Artifacts.Inventory != "release.yaml" || len(cfg.Spec.Recipe.Artifacts.AllowCatalogPins) != 1 {
 				t.Fatal(cfg.Spec.Recipe.Artifacts)
+			}
+		})
+	}
+}
+
+// TestLoadWithholdsURLCredential checks that no error for a config source
+// holds its credential, and that the error keeps its code, and its cause when
+// that does not repeat the source.
+func TestLoadWithholdsURLCredential(t *testing.T) {
+	const (
+		user     = "http://zuser:ZFAKESECRET@"
+		query    = "?token=ZFAKESECRET"
+		withheld = `"(not shown because it can carry a credential)"`
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/syntax.yaml":
+			_, _ = w.Write([]byte("kind: ["))
+		case "/invalid.yaml":
+			_, _ = w.Write([]byte("kind: Other"))
+		case "/redirect.yaml":
+			http.Redirect(w, r, "http://127.0.0.1:1/config.yaml"+query, http.StatusFound)
+		case "/cut.yaml":
+			w.Header().Set("Content-Length", "9")
+		case "/large.yaml":
+			_, _ = w.Write(make([]byte, defaults.HTTPResponseBodyLimit+1))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	dir := filepath.Join(t.TempDir(), query)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, source string
+		code         errors.ErrorCode
+		want         string
+	}{
+		{"no connection", user + "127.0.0.1:1/config.yaml", errors.ErrCodeUnavailable, "fetch config from " + withheld + ": dial tcp"},
+		{"redirect to a query", srv.URL + "/redirect.yaml", errors.ErrCodeUnavailable, `/redirect.yaml": dial tcp`},
+		{"URL that does not parse", user + "host:bad", errors.ErrCodeInvalidRequest, "invalid config URL " + withheld},
+		{"status 404", srv.URL + "/missing.yaml" + query, errors.ErrCodeUnavailable, withheld + " returned HTTP 404"},
+		{"content that does not parse", srv.URL + "/syntax.yaml" + query, errors.ErrCodeInvalidRequest, "parse config from " + withheld},
+		{"content that is not valid", srv.URL + "/invalid.yaml" + query, errors.ErrCodeInvalidRequest, "validate config " + withheld},
+		{"scheme in upper case", "HTTPS://zuser:ZFAKESECRET@host/config.yaml", errors.ErrCodeNotFound,
+			"config file not found: " + withheld + ": no such file"},
+		{"body cut short", srv.URL + "/cut.yaml" + query, errors.ErrCodeInternal, "read config body from " + withheld},
+		{"body over the limit", srv.URL + "/large.yaml" + query, errors.ErrCodeInvalidRequest, "config body from " + withheld + " exceeds"},
+		{"path that is not valid", "config\x00" + query, errors.ErrCodeInvalidRequest, "open config file " + withheld + ": invalid argument"},
+		{"directory", dir, errors.ErrCodeInvalidRequest, "read config file " + withheld + ": is a directory"},
+		{"file over the limit", writeTempFile(t, query, strings.Repeat(" ", int(defaults.MaxConfigBytes)+1)), errors.ErrCodeInvalidRequest,
+			"config file " + withheld + " exceeds"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := config.Load(t.Context(), tt.source)
+			errorstest.WantError(t, err, tt.code, tt.want)
+			if err != nil && strings.Contains(err.Error(), "ZFAKESECRET") {
+				t.Errorf("error %q holds the credential", err)
 			}
 		})
 	}

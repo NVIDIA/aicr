@@ -29,6 +29,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/fileformat"
+	"aicr.run/pkg/netutil"
 )
 
 // configMapURIScheme matches the prefix used by the snapshot/recipe loaders
@@ -71,6 +72,8 @@ func Load(ctx context.Context, source string) (*AICRConfig, error) {
 		return nil, err
 	}
 
+	// Every later use of source is in a message.
+	source = netutil.UnlessCredential(source)
 	cfg := &AICRConfig{}
 	if err := decodeStrict(data, format, cfg); err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
@@ -147,60 +150,65 @@ func readFile(ctx context.Context, path string) ([]byte, error) {
 		return r.data, r.err
 	case <-ctx.Done():
 		return nil, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout,
-			fmt.Sprintf("stopped reading config file %q", path))
+			fmt.Sprintf("stopped reading config file %q", netutil.UnlessCredential(path)))
 	}
 }
 
 func readFileBounded(path string) ([]byte, error) {
+	shown := netutil.UnlessCredential(path)
 	// Stream the read through io.LimitReader rather than os.ReadFile so a
 	// hostile path (/proc symlink, FUSE mount, NFS) cannot force the
 	// process to allocate an unbounded buffer before we react to the size.
 	f, err := os.Open(path) //nolint:gosec // path is user-supplied --config target
 	if err != nil {
+		err = netutil.CauseUnlessCredential(path, err)
 		if os.IsNotExist(err) {
-			return nil, errors.Wrap(errors.ErrCodeNotFound, fmt.Sprintf("config file not found: %q", path), err)
+			return nil, errors.Wrap(errors.ErrCodeNotFound, fmt.Sprintf("config file not found: %q", shown), err)
 		}
-		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf("failed to open config file %q", path), err)
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf("failed to open config file %q", shown), err)
 	}
 	defer func() { _ = f.Close() }()
 
 	data, err := io.ReadAll(io.LimitReader(f, defaults.MaxConfigBytes+1))
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf("failed to read config file %q", path), err)
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf("failed to read config file %q", shown),
+			netutil.CauseUnlessCredential(path, err))
 	}
 	if int64(len(data)) > defaults.MaxConfigBytes {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("config file %q exceeds %d-byte limit", path, defaults.MaxConfigBytes))
+			fmt.Sprintf("config file %q exceeds %d-byte limit", shown, defaults.MaxConfigBytes))
 	}
 	return data, nil
 }
 
 func readHTTP(ctx context.Context, url string) ([]byte, error) {
+	shown := netutil.UnlessCredential(url)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf("invalid config URL %q", url), err)
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf("invalid config URL %q", shown),
+			netutil.CauseUnlessCredential(url, err))
 	}
 	client := &http.Client{Timeout: defaults.HTTPClientTimeout}
 	resp, err := client.Do(req) //nolint:gosec // G107: --config URL is the user's explicit choice; scheme is gated to http(s) by readSource and body is bounded by HTTPResponseBodyLimit
 
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeUnavailable, fmt.Sprintf("failed to fetch config from %q", url), err)
+		return nil, errors.Wrap(errors.ErrCodeUnavailable, fmt.Sprintf("failed to fetch config from %q", shown), netutil.CauseWithoutURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, errors.New(errors.ErrCodeUnavailable,
-			fmt.Sprintf("config fetch %q returned HTTP %d", url, resp.StatusCode))
+			fmt.Sprintf("config fetch %q returned HTTP %d", shown, resp.StatusCode))
 	}
 
 	limited := io.LimitReader(resp.Body, defaults.HTTPResponseBodyLimit+1)
 	data, err := io.ReadAll(limited)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to read config body from %q", url), err)
+		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to read config body from %q", shown), err)
 	}
 	if int64(len(data)) > defaults.HTTPResponseBodyLimit {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("config body from %q exceeds %d-byte limit", url, defaults.HTTPResponseBodyLimit))
+			fmt.Sprintf("config body from %q exceeds %d-byte limit", shown, defaults.HTTPResponseBodyLimit))
 	}
 	return data, nil
 }

@@ -21,6 +21,7 @@ import (
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 )
@@ -92,7 +93,7 @@ func (s Spec) validateRecipeBundleHandoff() error {
 	if filepath.Clean(s.Recipe.Output.Path) != filepath.Clean(s.Bundle.Input.Recipe) {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("spec.recipe.output.path (%q) and spec.bundle.input.recipe (%q) must reference the same file when both are set",
-				s.Recipe.Output.Path, s.Bundle.Input.Recipe))
+				netutil.UnlessCredential(s.Recipe.Output.Path), netutil.UnlessCredential(s.Bundle.Input.Recipe)))
 	}
 	return nil
 }

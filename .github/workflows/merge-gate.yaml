@@ -246,6 +246,7 @@ jobs:
               - 'pkg/k8s/labels/*.go'
               - 'pkg/k8s/pod/*.go'
               - 'pkg/measurement/*.go'
+              - 'pkg/netutil/*.go'
               - 'pkg/recipe/*.go'
               - 'pkg/recipe/oskind/*.go'
               - 'pkg/serializer/*.go'

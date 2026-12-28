@@ -757,7 +757,10 @@ func TestRecipeCmd_UnusableSnapshotRejected(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			snapFile := filepath.Join(dir, "snapshot.yaml")
+			snapFile := filepath.Join(dir, "org@ZFAKESECRET", "snapshot.yaml")
+			if err := os.Mkdir(filepath.Dir(snapFile), 0o700); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.WriteFile(snapFile, []byte(tt.yamlContent), 0o600); err != nil {
 				t.Fatalf("failed to write test snapshot file: %v", err)
 			}
@@ -765,6 +768,9 @@ func TestRecipeCmd_UnusableSnapshotRejected(t *testing.T) {
 			err := recipeCmd().Run(context.Background(), []string{"recipe", "--snapshot", snapFile})
 			if err == nil {
 				t.Fatal("expected error for unusable snapshot, got nil")
+			}
+			if strings.Contains(err.Error(), "ZFAKESECRET") {
+				t.Errorf("error %q holds a value that can carry a credential", err)
 			}
 			if !strings.Contains(err.Error(), "no recognizable criteria") {
 				t.Errorf("error = %v, want error containing %q", err, "no recognizable criteria")

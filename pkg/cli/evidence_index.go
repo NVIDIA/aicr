@@ -24,6 +24,7 @@ import (
 
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 )
 
 const (
@@ -110,7 +111,7 @@ func runEvidenceIndexAddCmd(ctx context.Context, cmd *cli.Command) error {
 	}
 	if cmd.Args().Present() {
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"unexpected argument %q: aicr evidence index add takes flags only", cmd.Args().First()))
+			"unexpected argument %q: aicr evidence index add takes flags only", netutil.UnlessCredential(cmd.Args().First())))
 	}
 	for _, name := range required {
 		if strings.TrimSpace(cmd.String(name)) == "" {

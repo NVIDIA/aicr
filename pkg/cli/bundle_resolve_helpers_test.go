@@ -15,6 +15,7 @@
 package cli
 
 import (
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -24,6 +25,7 @@ import (
 
 	bundlercfg "aicr.run/pkg/bundler/config"
 	aicr "aicr.run/pkg/client/v1"
+	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/oci"
 )
 
@@ -437,7 +439,8 @@ func TestResolveOutputTarget_FlagSetEmptyDefaultsToCurrentDir(t *testing.T) {
 func TestResolveOutputTarget_FlagOverridesNonEmptyConfigLogs(t *testing.T) {
 	flags := []cli.Flag{&cli.StringFlag{Name: "output"}}
 	input := mustBundleInputWithTarget(t, "./old")
-	runWith(t, flags, []string{"--output", "./new"}, func(c *cli.Command) {
+	logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
+	runWith(t, flags, []string{"--output", "./ZFAKESECRET@new"}, func(c *cli.Command) {
 		ref, err := resolveOutputTarget(c, input)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -446,7 +449,11 @@ func TestResolveOutputTarget_FlagOverridesNonEmptyConfigLogs(t *testing.T) {
 			t.Fatal("expected ref")
 		}
 		if !strings.HasSuffix(ref.LocalPath, "new") {
-			t.Errorf("expected ./new override, got %+v", ref)
+			t.Errorf("expected ./ZFAKESECRET@new override, got %+v", ref)
+		}
+		rec := loggingtest.FindRecord(t, logs.Bytes(), "CLI flag overriding config value")
+		if want := "(not shown because it can carry a credential)"; rec["override"] != want || rec["config"] != "./old" {
+			t.Errorf("logged override %v and config %v, want %q and ./old", rec["override"], rec["config"], want)
 		}
 	})
 }

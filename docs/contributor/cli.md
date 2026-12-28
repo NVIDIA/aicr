@@ -266,6 +266,11 @@ by three helpers in `root.go`:
 Use these helpers everywhere; do not call `cmd.IsSet` + manual
 ternaries inline.
 
+Pass a flag, argument or config value that can hold a URL through
+`netutil.UnlessCredential` before you put it in a log line or an error,
+so a token in it is not printed. `stringFlagOrConfig` does that for the
+line it logs.
+
 ## `validateSingleValueFlags`
 
 `urfave/cli/v3` silently accepts repeated single-value flags

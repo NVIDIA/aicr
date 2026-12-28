@@ -93,3 +93,35 @@ func TestParsePinnedReference(t *testing.T) {
 		})
 	}
 }
+
+// TestReferenceErrorsWithholdCredentials checks that no refusal of a catalog
+// reference or repository repeats a credential, and that a valid reference
+// refused for its tag is still named.
+func TestReferenceErrorsWithholdCredentials(t *testing.T) {
+	const withheld = `"(not shown because it can carry a credential)"`
+	pin := "@sha256:" + strings.Repeat("0123456789abcdef", 4)
+	canonical := func(ref string) error { _, err := catalog.CanonicalRepository(ref); return err }
+	pinned := func(ref string) error { _, _, err := catalog.ParsePinnedReference(ref); return err }
+	tests := []struct {
+		name  string
+		parse func(string) error
+		ref   string
+		want  string
+	}{
+		{"repository", canonical, "host.example/ORG/catalog?token=ZFAKESECRET", "invalid OCI catalog repository " + withheld},
+		{"no digest", pinned, "host.example/org/catalog?token=ZFAKESECRET", withheld + " must pin a digest: "},
+		{"user name and password", pinned, "https://zuser:ZFAKESECRET@host.example/org/catalog", withheld + " must pin a sha256 digest"},
+		{"short digest", pinned, "host.example/org/catalog@sha256:abc", `"host.example/org/catalog@sha256:abc" must pin a sha256 digest`},
+		{"digest after a query", pinned, "host.example/ORG/catalog?token=ZFAKESECRET" + pin, withheld + " is not an OCI reference"},
+		{"valid with a tag", pinned, "host.example/org/catalog:v1" + pin, `"host.example/org/catalog:v1` + pin + `" must pin a digest without a tag`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.parse(tt.ref)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+			if err != nil && strings.Contains(err.Error(), "ZFAKESECRET") {
+				t.Errorf("error %q holds the credential", err)
+			}
+		})
+	}
+}

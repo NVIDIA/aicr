@@ -33,6 +33,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/logging"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/serializer"
 )
 
@@ -668,10 +669,18 @@ func stringFlagOrConfig(cmd *cli.Command, flagName, fallback string) string {
 		return cmd.String(flagName)
 	}
 	v := cmd.String(flagName)
-	if fallback != "" && fallback != v {
-		slog.Info("CLI flag overriding config value", "flag", flagName, "config", fallback, "override", v)
-	}
+	logFlagOverride(flagName, fallback, v)
 	return v
+}
+
+// logFlagOverride logs that the flag named flagName overrides a different,
+// non-empty config value. A value that can carry a credential is not logged.
+func logFlagOverride(flagName, fallback, v string) {
+	if fallback == "" || fallback == v {
+		return
+	}
+	slog.Info("CLI flag overriding config value", "flag", flagName,
+		"config", netutil.UnlessCredential(fallback), "override", netutil.UnlessCredential(v))
 }
 
 // explicitStringFlagOrConfig is stringFlagOrConfig for a flag whose declared
@@ -699,9 +708,7 @@ func explicitStringFlagOrConfig(cmd *cli.Command, flagName, fallback string) str
 		return fallback
 	}
 	v := cmd.String(flagName)
-	if fallback != "" && fallback != v {
-		slog.Info("CLI flag overriding config value", "flag", flagName, "config", fallback, "override", v)
-	}
+	logFlagOverride(flagName, fallback, v)
 	return v
 }
 

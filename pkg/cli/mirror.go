@@ -29,6 +29,7 @@ import (
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/mirror"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/recipe"
 )
 
@@ -296,7 +297,7 @@ func resolveRecipeForMirror(ctx context.Context, cmd *cli.Command, cfg *aicr.Con
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
 				"spec.recipe.configuration.gke.tcpxoInterfaces applies during criteria resolution and cannot be combined with --recipe; the recipe file already records the mapping")
 		}
-		slog.Info("loading recipe from file", "path", recipePath)
+		slog.Info("loading recipe from file", "path", netutil.UnlessCredential(recipePath))
 
 		loaded, err := client.LoadRecipe(ctx, recipePath, cmd.String("kubeconfig"))
 		if err != nil {

@@ -150,6 +150,26 @@ func TestReadIndex(t *testing.T) {
 	}
 }
 
+// TestParseBundleOCIWithholdsCredential checks that a refused bundle.oci that
+// can carry a credential is not repeated, and that a valid one with a digest is.
+func TestParseBundleOCIWithholdsCredential(t *testing.T) {
+	const withheld = `"(not shown because it can carry a credential)" is not an OCI reference`
+	for ref, want := range map[string]string{
+		"https://zuser:ZFAKESECRET@host.example/evidence":      withheld,
+		"oci://host.example/ORG/evidence:v1?token=ZFAKESECRET": withheld,
+		"host.example/evidence@" + digestB:                     `"host.example/evidence@` + digestB + `" must not carry a digest`,
+	} {
+		named, err := ParseBundleOCI(ref)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, want)
+		if named != nil {
+			t.Errorf("ParseBundleOCI(%q) = %v, want no reference", ref, named)
+		}
+		if err != nil && strings.Contains(err.Error(), "ZFAKESECRET") {
+			t.Errorf("ParseBundleOCI(%q) error %q holds the credential", ref, err)
+		}
+	}
+}
+
 func TestLoad(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "index.yaml")

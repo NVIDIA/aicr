@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,6 +30,8 @@ import (
 
 	"aicr.run/pkg/defaults"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/logging/loggingtest"
 )
 
 type testData struct {
@@ -714,5 +717,80 @@ func TestHTTPReader_Download_BodyExceedsLimit_PreservesCode(t *testing.T) {
 	// Destination file must NOT be written when the read errors out.
 	if _, err := os.Stat(dest); !os.IsNotExist(err) {
 		t.Errorf("destination file should not exist on read failure, got err=%v", err)
+	}
+}
+
+// TestReadersWithholdURLCredential checks that no error or log line of a
+// failed read holds a credential of the URL it was given, or of one a server
+// redirects to, and that the error keeps its code, and its cause when that does
+// not repeat the URL.
+func TestReadersWithholdURLCredential(t *testing.T) {
+	const (
+		user     = "http://zuser:ZFAKESECRET@"
+		query    = "?token=ZFAKESECRET"
+		closed   = "127.0.0.1:1/file.json"
+		withheld = "(not shown because it can carry a credential)"
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect.json" {
+			http.Redirect(w, r, "http://"+closed+query, http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte("{"))
+	}))
+	defer srv.Close()
+	base := t.TempDir()
+	dir, large := filepath.Join(base, "dir"+query), filepath.Join(base, "large"+query)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(large, make([]byte, defaults.MaxSpecFileBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fromFile := func(path string) error {
+		_, err := FromFileContext[map[string]any](t.Context(), path)
+		return err
+	}
+	readBytes := func(path string) error {
+		_, _, err := ReadFileBytesWithKubeconfigContext(t.Context(), path, "")
+		return err
+	}
+	template := func(path string) error {
+		_, err := ExecuteTemplateToBytes(t.Context(), path, nil)
+		return err
+	}
+	tests := []struct {
+		name string
+		read func(string) error
+		path string
+		code aicrerrors.ErrorCode
+		want string
+	}{
+		{"user, no connection", fromFile, user + closed, aicrerrors.ErrCodeUnavailable, "for url " + withheld + ": dial tcp"},
+		{"query, no connection", readBytes, "http://" + closed + query, aicrerrors.ErrCodeUnavailable, "for url " + withheld + ": dial tcp"},
+		{"redirect to a query", readBytes, srv.URL + "/redirect.json", aicrerrors.ErrCodeUnavailable, "/redirect.json: dial tcp"},
+		{"URL that does not parse", readBytes, user + "host:bad", aicrerrors.ErrCodeInternal, "request for url " + withheld},
+		{"content that does not decode", fromFile, srv.URL + "/file.json" + query, aicrerrors.ErrCodeInvalidRequest, ""},
+		{"scheme in upper case", fromFile, "HTTPS://zuser:ZFAKESECRET@host/file.json", aicrerrors.ErrCodeNotFound, "file not found: open " + withheld + ": no such file"},
+		{"template, no connection", template, "http://" + closed + query, aicrerrors.ErrCodeUnavailable, "for url " + withheld},
+		{"template, scheme in upper case", template, "HTTPS://host/file" + query, aicrerrors.ErrCodeNotFound, "template file not found: " + withheld},
+		{"template check", ValidateTemplateFile, "HTTPS://host/file" + query, aicrerrors.ErrCodeNotFound, "template file not found: " + withheld},
+		{"directory", fromFile, dir, aicrerrors.ErrCodeInternal, "failed to read file: is a directory"},
+		{"template, path that is not valid", template, "file\x00" + query, aicrerrors.ErrCodeInternal, "open template file \"" + withheld + "\": invalid"},
+		{"template, directory", template, dir, aicrerrors.ErrCodeInternal, "read template file \"" + withheld + "\": is a directory"},
+		{"template, over the limit", template, large, aicrerrors.ErrCodeInvalidRequest, "template file \"" + withheld + "\" exceeds"},
+		{"template check, path that is not valid", ValidateTemplateFile, "file\x00" + query, aicrerrors.ErrCodeInternal,
+			"access template file \"" + withheld + "\": invalid"},
+		{"template check, directory", ValidateTemplateFile, dir, aicrerrors.ErrCodeInvalidRequest, "not a file: " + withheld},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := loggingtest.CaptureText(t, slog.LevelDebug)
+			err := tt.read(tt.path)
+			errorstest.WantError(t, err, tt.code, tt.want)
+			if text := fmt.Sprint(err, logs); strings.Contains(text, "ZFAKESECRET") {
+				t.Errorf("the error or a log line holds the credential:\n%s", text)
+			}
+		})
 	}
 }

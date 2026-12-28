@@ -22,6 +22,7 @@ import (
 	"github.com/opencontainers/go-digest"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/oci"
 )
 
@@ -32,7 +33,8 @@ func CanonicalRepository(repository string) (string, error) {
 	named, err := reference.ParseNormalizedNamed(oci.TrimScheme(repository))
 	if err != nil {
 		return "", errors.Wrap(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("invalid OCI catalog repository %q", repository), err)
+			fmt.Sprintf("invalid OCI catalog repository %q, want registry/repository with a lowercase repository",
+				netutil.UnlessCredential(repository)), netutil.CauseUnlessCredential(repository, err))
 	}
 	return named.Name(), nil
 }
@@ -45,17 +47,19 @@ func ParsePinnedReference(ref string) (repository, selector string, err error) {
 	_, pinned, ok := strings.Cut(target, "@")
 	if !ok {
 		return "", "", errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"catalog reference %q must pin a digest: registry/repository@sha256:<hex>", ref))
+			"catalog reference %q must pin a digest: registry/repository@sha256:<hex>", netutil.UnlessCredential(ref)))
 	}
 	manifest, err := digest.Parse(pinned)
 	if err != nil || manifest.Algorithm() != digest.SHA256 {
 		return "", "", errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"catalog reference %q must pin a sha256 digest: registry/repository@sha256:<64 lowercase hex>", ref))
+			"catalog reference %q must pin a sha256 digest: registry/repository@sha256:<64 lowercase hex>",
+			netutil.UnlessCredential(ref)))
 	}
 	named, err := reference.ParseNormalizedNamed(target)
 	if err != nil {
 		return "", "", errors.Wrap(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("catalog reference %q is not an OCI reference", ref), err)
+			fmt.Sprintf("catalog reference %q is not an OCI reference, want registry/repository@sha256:<hex> with a lowercase repository",
+				netutil.UnlessCredential(ref)), netutil.CauseUnlessCredential(ref, err))
 	}
 	if _, tagged := named.(reference.Tagged); tagged {
 		return "", "", errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(

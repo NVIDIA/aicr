@@ -22,6 +22,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	aicr "aicr.run/pkg/client/v1"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/logging/loggingtest"
 
@@ -111,6 +112,43 @@ func TestStringFlagOrConfig(t *testing.T) {
 					t.Errorf("got %q, want %q", got, tt.want)
 				}
 			})
+		})
+	}
+}
+
+// TestFlagOverrideLogWithholdsCredentials checks that the override log leaves
+// out a value that can carry a credential and keeps the other one.
+func TestFlagOverrideLogWithholdsCredentials(t *testing.T) {
+	const (
+		plain      = "https://git.example.com/org/repo"
+		credential = "https://zuser:ZFAKESECRET@git.example.com/org/repo"
+		withheld   = "(not shown because it can carry a credential)"
+	)
+	tests := []struct {
+		name, flag, fallback     string
+		wantOverride, wantConfig string
+	}{
+		{"config value with a credential", plain, credential, plain, withheld},
+		{"flag value with a credential", credential, plain, withheld, plain},
+		{"no credential", "from-flag", "from-config", "from-flag", "from-config"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for name, get := range map[string]func(*cli.Command, string, string) string{
+				"stringFlagOrConfig": stringFlagOrConfig, "explicitStringFlagOrConfig": explicitStringFlagOrConfig,
+			} {
+				logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
+				runWith(t, []cli.Flag{&cli.StringFlag{Name: "x"}}, []string{"--x", tt.flag}, func(c *cli.Command) {
+					if got := get(c, "x", tt.fallback); got != tt.flag {
+						t.Errorf("%s = %q, want %q", name, got, tt.flag)
+					}
+				})
+				rec := loggingtest.FindRecord(t, logs.Bytes(), "CLI flag overriding config value")
+				if rec["override"] != tt.wantOverride || rec["config"] != tt.wantConfig {
+					t.Errorf("%s logged override %v and config %v, want %q and %q",
+						name, rec["override"], rec["config"], tt.wantOverride, tt.wantConfig)
+				}
+			}
 		})
 	}
 }
@@ -291,5 +329,54 @@ func TestResolveDRAEvictionNodeLabelRejectsMalformedCLIValue(t *testing.T) {
 
 	if errorstest.ReportedCode(gotErr) != aicrerrors.ErrCodeInvalidRequest {
 		t.Fatalf("resolveDRAEvictionNodeLabel() error = %v, want ErrCodeInvalidRequest", gotErr)
+	}
+}
+
+// TestInputLogsWithholdCredentials checks that a command that reads a recipe
+// or snapshot URL logs neither the URL nor its credential.
+func TestInputLogsWithholdCredentials(t *testing.T) {
+	const withheld = "(not shown because it can carry a credential)"
+	const input = "http://zuser:ZFAKESECRET@127.0.0.1:1/input.json?token=ZFAKESECRET"
+	run := func(cmd *cli.Command, args ...string) func() error {
+		return func() error { return cmd.Run(t.Context(), append([]string{cmd.Name}, args...)) }
+	}
+	tests := []struct {
+		msg   string
+		attrs []string
+		run   func() error
+	}{
+		{"loading recipe", []string{"uri"}, run(queryCmd(), "--recipe", input, "--selector", "components")},
+		{"loading snapshot from", []string{"uri"}, run(recipeCmd(), "--snapshot", input)},
+		{"loading recipe from file", []string{"path"}, run(mirrorCmd(), "list", "--recipe", input)},
+		{"loading recipe", []string{"uri"}, run(validateCmd(), "--recipe", input, "--snapshot", input, "--no-cluster")},
+		{"loading snapshot", []string{"uri"}, func() error {
+			client, err := embeddedClient(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			_, err = loadValidateSnapshot(t.Context(), nil, client, aicr.ValidateSettings{}, validateSharedResolved{}, input, "", "", true)
+			return err
+		}},
+		{"snapshot diff", []string{"baseline", "target"}, run(diffCmd(), "--baseline", input, "--target", input)},
+		{"upgrade check", []string{"from", "to"}, run(upgradeCheckCmd(), "--from", input, "--to", input)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.msg, func(t *testing.T) {
+			logs := loggingtest.CaptureJSON(t, slog.LevelDebug)
+			err := tt.run()
+			if err == nil {
+				t.Fatal("the read of an unreachable URL succeeded")
+			}
+			rec := loggingtest.FindRecord(t, logs.Bytes(), tt.msg)
+			for _, attr := range tt.attrs {
+				if rec[attr] != withheld {
+					t.Errorf("logged %s = %v, want %q", attr, rec[attr], withheld)
+				}
+			}
+			if text := err.Error() + logs.String(); strings.Contains(text, "ZFAKESECRET") {
+				t.Errorf("the error or a log line holds the credential:\n%s", text)
+			}
+		})
 	}
 }

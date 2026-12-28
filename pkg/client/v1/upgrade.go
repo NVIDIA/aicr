@@ -38,6 +38,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/inventory"
 	k8sclient "aicr.run/pkg/k8s/client"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/upgrade"
@@ -1143,7 +1144,7 @@ func (c *Client) upgradeCheckTarget(
 	if internal == nil || internal.Criteria == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"%s carries no criteria, so there is nothing to re-resolve against this binary's registry; "+
-				"name a target with --to (SDK: UpgradeCheckRequest.To)", req.From))
+				"name a target with --to (SDK: UpgradeCheckRequest.To)", netutil.UnlessCredential(req.From)))
 	}
 	if p := from.SelectedProfile; p != nil && p.Name != "" && p.Value != "" {
 		return c.ResolveRecipeFromCriteriaWithProfile(ctx, WrapCriteria(internal.Criteria), p.Name+"="+p.Value)

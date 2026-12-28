@@ -73,6 +73,8 @@ func TestEvidenceIndexAdd(t *testing.T) {
 		{name: "empty trust root", args: with("--trust-root", ""), wantCode: errors.ErrCodeInvalidRequest, wantMsg: "--trust-root"},
 		{name: "repeated bundle", args: with("--bundle", bundle), wantCode: errors.ErrCodeInvalidRequest, wantMsg: "once"},
 		{name: "positional argument", args: with("extra"), wantCode: errors.ErrCodeInvalidRequest, wantMsg: "extra"},
+		{name: "positional argument with a credential", args: with("https://zuser:ZFAKESECRET@host.example/evidence"),
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `unexpected argument "(not shown because it can carry a credential)"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

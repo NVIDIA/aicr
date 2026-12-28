@@ -27,6 +27,7 @@ import (
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/serializer"
 )
 
@@ -104,7 +105,8 @@ func runDiffCmd(ctx context.Context, cmd *cli.Command) error {
 
 	kubeconfig := cmd.String("kubeconfig")
 
-	slog.Debug("snapshot diff", slog.String("baseline", baselinePath), slog.String("target", targetPath))
+	slog.Debug("snapshot diff", slog.String("baseline", netutil.UnlessCredential(baselinePath)),
+		slog.String("target", netutil.UnlessCredential(targetPath)))
 
 	client, err := embeddedClient(ctx)
 	if err != nil {

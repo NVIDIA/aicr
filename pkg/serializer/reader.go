@@ -32,6 +32,7 @@ import (
 	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/k8s/client"
 	"aicr.run/pkg/k8s/pod"
+	"aicr.run/pkg/netutil"
 	"gopkg.in/yaml.v3"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -55,7 +56,7 @@ func FormatFromPath(filePath string) Format {
 	case strings.HasSuffix(lowerPath, ".table"), strings.HasSuffix(lowerPath, ".txt"):
 		return FormatTable
 	default:
-		slog.Warn("unknown file extension, defaulting to JSON", "filePath", filePath)
+		slog.Warn("unknown file extension, defaulting to JSON", "filePath", netutil.UnlessCredential(filePath))
 		return FormatJSON
 	}
 }
@@ -226,6 +227,11 @@ func NewFileReaderWithContext(ctx context.Context, format Format, filePath strin
 	// failures so callers can map "file missing" to a 4xx and other failures
 	// to a 5xx.
 	if err != nil {
+		if pathErr, ok := stderrors.AsType[*os.PathError](err); ok {
+			if shown := netutil.UnlessCredential(filePath); shown != filePath {
+				pathErr.Path = shown
+			}
+		}
 		if os.IsNotExist(err) {
 			return nil, errors.Wrap(errors.ErrCodeNotFound, "file not found", err)
 		}
@@ -254,7 +260,7 @@ func NewFileReaderWithContext(ctx context.Context, format Format, filePath strin
 		if errors.IsTransient(readErr) {
 			return nil, abortError(readErr, "file read")
 		}
-		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to read file", readErr)
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to read file", netutil.CauseUnlessCredential(filePath, readErr))
 	}
 	if int64(len(data)) > defaults.MaxSpecFileBytes {
 		_ = file.Close()
@@ -541,6 +547,8 @@ func ReadFileBytesWithKubeconfigContext(
 
 	format := FormatFromPath(path)
 	reader, err := NewFileReaderWithContext(ctx, format, path)
+	// Every later use of path is in a message.
+	path = netutil.UnlessCredential(path)
 	if err != nil {
 		return nil, Format(""), errors.PropagateOrWrap(
 			err, errors.ErrCodeInternal, fmt.Sprintf("failed to create serializer for %q", path))
@@ -605,11 +613,13 @@ func fromFileWithKubeconfigContext[T any](ctx context.Context, path, kubeconfig 
 
 	fileFormat := FormatFromPath(path)
 	slog.Debug("determined file format",
-		slog.String("path", path),
+		slog.String("path", netutil.UnlessCredential(path)),
 		slog.String("format", string(fileFormat)),
 	)
 
 	ser, err := NewFileReaderWithContext(ctx, fileFormat, path, opts...)
+	// Every later use of path is in a message.
+	path = netutil.UnlessCredential(path)
 	if err != nil {
 		slog.Error("failed to create file reader", "error", err, "path", path, "format", fileFormat)
 		// Preserve the reader's structured code (NotFound / InvalidRequest /

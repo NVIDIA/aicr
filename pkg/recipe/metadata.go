@@ -35,6 +35,7 @@ import (
 	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/serializer"
 	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -667,7 +668,7 @@ func walkStrings(node any, maxDepth int, visit func(path []string, s string) (st
 //   - an archiveDigest is a well-formed sha256 digest on a Helm ref with a
 //     chart source, the only ref that names a chart archive; and
 //   - neither source nor chart carries a credential (see
-//     URLCarriesCredential), since the deployers write both into the bundle.
+//     netutil.URLCarriesCredential), since the deployers write both into the bundle.
 //
 // Keep these in lockstep with the localformat rules, except the last, which
 // localformat does not check.
@@ -708,7 +709,7 @@ func (ref *ComponentRef) coherenceProblem() string {
 				"the field-classifying deployers would treat it as Kustomize while the Type-switching Flux "+
 				"deployer would treat it as Helm, so the same ref deploys differently — remove the tag/path, "+
 				"or convert it into a coherent Kustomize ref (which needs a path, and a source if it sets a tag)",
-				ref.Name, ref.Tag, ref.Path)
+				ref.Name, netutil.UnlessCredential(ref.Tag), netutil.UnlessCredential(ref.Path))
 		}
 		// Chart/source values carrying ANY surrounding whitespace (including
 		// whitespace-only values) are rejected outright rather than trimmed:
@@ -796,7 +797,7 @@ func (ref *ComponentRef) coherenceProblem() string {
 		}
 		if hasTag && ref.Source == "" {
 			return fmt.Sprintf("component %q is Kustomize with tag %q but no source; a tag is only "+
-				"meaningful with a git source", ref.Name, ref.Tag)
+				"meaningful with a git source", ref.Name, netutil.UnlessCredential(ref.Tag))
 		}
 		if p := KustomizeFieldProblem(ref.Source, ref.Path, ref.Tag); p != "" {
 			return fmt.Sprintf("Kustomize component %q has %s", ref.Name, p)
@@ -839,6 +840,9 @@ func (ref *ComponentRef) coherenceProblem() string {
 //     not begin with "-" or "+", which git fetch reads as an option and as a
 //     forced update.
 //
+// A path or tag that can carry a credential is left out of the problem text
+// too (see netutil.URLCarriesCredential).
+//
 // Empty values are not judged here; which of the three a component must set
 // is a ComponentRef coherence rule.
 func KustomizeFieldProblem(source, path, tag string) string {
@@ -847,22 +851,22 @@ func KustomizeFieldProblem(source, path, tag string) string {
 		return problem
 	}
 	if strings.ContainsFunc(path, unicode.IsControl) {
-		return fmt.Sprintf("path %q, which contains a control character", path)
+		return fmt.Sprintf("path %q, which contains a control character", netutil.UnlessCredential(path))
 	}
 	if source != "" && path != "" {
 		if strings.Contains(path, "?") {
-			return fmt.Sprintf("path %q, which contains \"?\"; set the git ref in tag", path)
+			return fmt.Sprintf("path %q, which contains \"?\"; set the git ref in tag", netutil.UnlessCredential(path))
 		}
 		if rel := strings.TrimLeft(path, "/"); rel != "" && !filepath.IsLocal(filepath.FromSlash(rel)) {
-			return fmt.Sprintf("path %q, which does not stay inside the repository", path)
+			return fmt.Sprintf("path %q, which does not stay inside the repository", netutil.UnlessCredential(path))
 		}
 		if strings.Contains(path, kustomizeGitRootMarker) && !strings.Contains(repoPath, kustomizeGitRootMarker) {
 			return fmt.Sprintf("path %q, which contains %q; kustomize ends the repository there",
-				path, kustomizeGitRootMarker)
+				netutil.UnlessCredential(path), kustomizeGitRootMarker)
 		}
 	}
 	if !isKustomizeTag(tag) {
-		return fmt.Sprintf("tag %q, which is not a git ref name or commit ID", tag)
+		return fmt.Sprintf("tag %q, which is not a git ref name or commit ID", netutil.UnlessCredential(tag))
 	}
 	return ""
 }
@@ -873,12 +877,12 @@ func KustomizeFieldProblem(source, path, tag string) string {
 func credentialProblem(ref *ComponentRef) string {
 	kustomize := strings.EqualFold(string(ref.Type), string(ComponentTypeKustomize)) || ref.Tag != "" || ref.Path != ""
 	switch {
-	case kustomize && URLCarriesCredential(ref.Source):
+	case kustomize && netutil.URLCarriesCredential(ref.Source):
 		return fmt.Sprintf("Kustomize component %q has a source with a \"?\", or an \"@\" that is not a plain ssh login "+
 			"such as git@host:org/repo, so the source is refused and not shown, since it can carry a credential. "+
 			"Remove the user name, password and query from the URL, set the git ref in tag, and clone over ssh "+
 			"with a key or give git the credential through a credential helper", ref.Name)
-	case URLCarriesCredential(ref.Source) || URLCarriesCredential(ref.Chart):
+	case netutil.URLCarriesCredential(ref.Source) || netutil.URLCarriesCredential(ref.Chart):
 		return fmt.Sprintf("component %q has a chart repository URL (source) or a chart with a \"?\", or an \"@\" that "+
 			"can carry a credential, so it is refused and not shown. Remove the user name, password and query from it. "+
 			"To vendor the chart from a private https repository, set %s, %s and %s where the bundle is made. "+
@@ -888,25 +892,6 @@ func credentialProblem(ref *ComponentRef) string {
 	default:
 		return ""
 	}
-}
-
-// URLCarriesCredential reports whether raw, a git or chart repository URL, can
-// carry a credential. A "?" counts, since a query can hold a token. Any "@" counts
-// except a single one that ends a plain ssh login name, as in
-// ssh://git@host/org/repo or git@host:org/repo, since ssh never sends that
-// name as a secret. The name may not be empty or hold ":" or "/". A leading
-// "git::" is ignored.
-func URLCarriesCredential(raw string) bool {
-	if strings.Contains(raw, "?") {
-		return true
-	}
-	login, rest, found := strings.Cut(raw, "@")
-	if !found {
-		return false
-	}
-	login, _ = cutPrefixFold(login, "git::")
-	login, _ = cutPrefixFold(login, "ssh://")
-	return login == "" || strings.ContainsAny(login, ":/") || strings.Contains(rest, "@")
 }
 
 // kustomizeGitRootMarker is the path element kustomize reads as the parent of

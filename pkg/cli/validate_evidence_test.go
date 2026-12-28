@@ -16,6 +16,7 @@ package cli
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 
 	"github.com/urfave/cli/v3"
@@ -24,6 +25,7 @@ import (
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/logging/loggingtest"
 )
 
 // runEvidenceCmd builds a minimal cli.Command that exposes the
@@ -289,5 +291,14 @@ func TestEvidenceConfigForRunMode(t *testing.T) {
 				t.Errorf("live-cluster run mutated the evidence config: got %+v, want %+v", got, tt.cfg)
 			}
 		})
+	}
+}
+
+func TestEvidenceConfigForRunModeWithholdsCredential(t *testing.T) {
+	logs := loggingtest.CaptureJSON(t, slog.LevelWarn)
+	evidenceConfigForRunMode(true, &recipeEvidenceConfig{OutDir: "/tmp/out", Push: "zuser:ZFAKESECRET@host.example/org/repo"})
+	rec := loggingtest.FindRecord(t, logs.Bytes(), "skipping evidence emission: --no-cluster is an offline dry-run and must not sign or push an attestation")
+	if want := "(not shown because it can carry a credential)"; rec["push"] != want {
+		t.Errorf("logged push = %v, want %q", rec["push"], want)
 	}
 }

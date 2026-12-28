@@ -25,6 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/valuepath"
 )
@@ -46,7 +47,7 @@ func ApplyMapOverrides(target map[string]any, overrides map[string]string) error
 	for _, path := range sortedOverridePaths(overrides) {
 		value := overrides[path]
 		if err := setMapValueByPath(target, path, value); err != nil {
-			errs = append(errs, fmt.Sprintf("%s=%s: %v", path, value, err))
+			errs = append(errs, fmt.Sprintf("%s=%s: %v", path, netutil.UnlessCredential(value), err))
 		}
 	}
 

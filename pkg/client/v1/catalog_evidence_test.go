@@ -853,6 +853,9 @@ func TestAddCatalogEvidenceRefusals(t *testing.T) {
 			wantMsg: []string{"sha256"}},
 		{name: "a bundle that is not a reference", opts: CatalogEvidenceAddOptions{Catalog: teamOverlay, Bundle: "Not A Ref@" +
 			testDigest('1')}, wantCode: errors.ErrCodeInvalidRequest, wantMsg: []string{"OCI reference"}},
+		{name: "a bundle with a credential", opts: CatalogEvidenceAddOptions{Catalog: teamOverlay,
+			Bundle: "host.example/ORG/evidence?token=ZFAKESECRET@" + testDigest('1')}, wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg: []string{`Bundle "(not shown because it can carry a credential)" is not an OCI reference`}},
 		{name: "an oci rule when no dir rule has the name", opts: CatalogEvidenceAddOptions{Catalog: "partner-x"},
 			result: verifiedBundle("recipe-a", hexA, ""), wantVerify: true, wantRule: 0, wantOCI: evidenceRepo + ":run-1",
 			wantName: evidenceIndexName},
@@ -891,6 +894,9 @@ func TestAddCatalogEvidenceRefusals(t *testing.T) {
 			if tt.wantCode != "" {
 				errorstest.WantReportedCode(t, err, tt.wantCode)
 				wantMessages(t, err, tt.wantMsg...)
+				if err != nil && strings.Contains(err.Error(), "ZFAKESECRET") {
+					t.Errorf("error %q holds the credential", err)
+				}
 				if got != nil {
 					t.Errorf("entry = %+v alongside an error", got)
 				}

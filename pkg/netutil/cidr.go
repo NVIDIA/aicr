@@ -14,7 +14,8 @@
 
 // Package netutil holds small, dependency-free networking helpers shared across
 // packages that have no other reason to depend on one another (e.g. the bundler
-// and the conformance validators).
+// and the conformance validators). It checks CIDRs, and keeps a value that may
+// carry a credential out of errors and logs.
 package netutil
 
 import (

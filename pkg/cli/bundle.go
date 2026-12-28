@@ -34,6 +34,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/internal/termtext"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/serializer"
 	"github.com/urfave/cli/v3"
@@ -41,7 +42,9 @@ import (
 
 // bundleCmdOptions holds parsed options for the bundle command.
 type bundleCmdOptions struct {
+	recipeArg                  string // recipeFilePath as the user gave it
 	recipeFilePath             string
+	outputArg                  string // local outputDir as the user gave it
 	outputDir                  string
 	kubeconfig                 string
 	deployer                   config.DeployerType
@@ -271,6 +274,7 @@ func parseBundleCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*bundleCmdOption
 			"--recipe is required (or set spec.bundle.input.recipe in --config)")
 	}
 
+	opts.recipeArg = opts.recipeFilePath
 	// Resolve recipe path to absolute and validate it exists early.
 	// This prevents confusing "file not found" errors when the working
 	// directory context differs from where the recipe was created.
@@ -284,9 +288,10 @@ func parseBundleCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*bundleCmdOption
 		}
 		if _, statErr := os.Stat(absPath); statErr != nil {
 			if os.IsNotExist(statErr) {
-				return nil, errors.New(errors.ErrCodeNotFound, "recipe file not found: "+absPath)
+				return nil, errors.New(errors.ErrCodeNotFound, "recipe file not found: "+shownPath(opts.recipeArg, absPath))
 			}
-			return nil, errors.Wrap(errors.ErrCodeInternal, "cannot access recipe file: "+absPath, statErr)
+			return nil, errors.Wrap(errors.ErrCodeInternal, "cannot access recipe file: "+shownPath(opts.recipeArg, absPath),
+				netutil.CauseUnlessCredential("/"+opts.recipeArg, statErr))
 		}
 		opts.recipeFilePath = absPath
 	}
@@ -344,9 +349,9 @@ func parseBundleCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*bundleCmdOption
 		// regardless of how the binary is invoked.
 		absOut, absErr := filepath.Abs(ref.LocalPath)
 		if absErr != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to resolve output path: "+ref.LocalPath, absErr)
+			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to resolve output path: "+shownPath(ref.LocalPath, ref.LocalPath), absErr)
 		}
-		opts.outputDir = absOut
+		opts.outputArg, opts.outputDir = ref.LocalPath, absOut
 	}
 
 	// When using --deployer argocd with OCI output and no explicit --repo,
@@ -422,8 +427,7 @@ func parseBundleCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*bundleCmdOption
 		// A HelmOp references charts, not a Git repository, so --repo has no
 		// effect there. Warn as --deployer argocd-helm does.
 		if mode == config.FleetModeHelmOp && opts.repoURL != "" {
-			slog.Warn("--repo is ignored with --fleet-mode helmop; HelmOps reference charts, not a Git repository",
-				"repo", opts.repoURL)
+			slog.Warn("--repo is ignored with --fleet-mode helmop; HelmOps reference charts, not a Git repository")
 		}
 	} else {
 		for _, name := range []string{"fleet-namespace", "fleet-mode"} {
@@ -840,6 +844,18 @@ func resolveArgoCDHelmLayoutOptions(cmd *cli.Command, opts *bundleCmdOptions) er
 	return nil
 }
 
+// shownPath returns path as an error or a log line shows it, where arg is the
+// value the user gave for it. Only arg decides whether path is left out, since
+// the working directory in an absolute path can hold an "@" of its own.
+func shownPath(arg, path string) string {
+	// After a "/", a lone token before an "@" does not pass as an ssh login.
+	arg = "/" + arg
+	if shown := netutil.UnlessCredential(arg); shown != arg {
+		return shown
+	}
+	return path
+}
+
 // resolveOutputTarget returns the parsed *oci.Reference for --output,
 // preferring CLI input over the typed fallback in input. When the
 // CLI flag is set to an empty string OR neither source supplies a
@@ -853,10 +869,7 @@ func resolveOutputTarget(cmd *cli.Command, input aicr.BundleInputOptions) (*oci.
 		if target == "" {
 			target = "."
 		}
-		if input.OutputTargetRaw != "" && input.OutputTargetRaw != target {
-			slog.Info("CLI flag overriding config value", "flag", flagName,
-				"config", input.OutputTargetRaw, "override", target)
-		}
+		logFlagOverride(flagName, input.OutputTargetRaw, target)
 		ref, err := oci.ParseOutputTarget(target)
 		if err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "invalid --"+flagName+" value", err)
@@ -1699,8 +1712,8 @@ func runBundleCmdWithDependencies(
 	slog.Info("generating bundle",
 		slog.String("deployer", opts.deployer.String()),
 		slog.String("type", outputType),
-		slog.String("recipe", opts.recipeFilePath),
-		slog.String("output", opts.outputDir),
+		slog.String("recipe", shownPath(opts.recipeArg, opts.recipeFilePath)),
+		slog.String("output", shownPath(opts.outputArg, opts.outputDir)),
 		slog.Bool("oci", opts.ociRef != nil),
 	)
 
@@ -1877,7 +1890,7 @@ func runBundleCmdWithDependencies(
 		"files", out.TotalFiles,
 		"size_bytes", out.TotalSize,
 		"duration_sec", out.TotalDuration.Seconds(),
-		"output_dir", out.OutputDir,
+		"output_dir", shownPath(opts.outputArg, out.OutputDir),
 	)
 
 	// Print deployment instructions (only for dir output)

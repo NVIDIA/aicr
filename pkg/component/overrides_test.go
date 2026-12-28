@@ -666,6 +666,13 @@ func TestApplyMapOverrides(t *testing.T) {
 			wantErrMsg: "exists but is not a map",
 		},
 		{
+			name:       "error withholds a value that can carry a credential",
+			target:     map[string]any{"driver": "not-a-map"},
+			overrides:  map[string]string{"driver.repository": "https://zuser:ZFAKESECRET@host.example/org"},
+			wantErr:    true,
+			wantErrMsg: "driver.repository=(not shown because it can carry a credential): ",
+		},
+		{
 			name: "error accumulates across overrides",
 			target: map[string]any{
 				"driver": "not-a-map",
