@@ -24,7 +24,10 @@ import (
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/validators"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -617,9 +620,7 @@ func TestPlatformWorkerScheduling(t *testing.T) {
 			{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gkeAcceleratorLabel: "nvidia-h100-80gb"}}},
 		}
 		_, _, err := platformWorkerScheduling(recipe.CriteriaServiceGKE, "", nodes)
-		if err == nil {
-			t.Errorf("GKE with mixed labels should return error, got nil")
-		}
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "pass --node-selector")
 		if !strings.Contains(err.Error(), gkeAcceleratorLabel) {
 			t.Errorf("Error should mention %s, got: %v", gkeAcceleratorLabel, err)
 		}
@@ -718,6 +719,30 @@ func TestPlatformWorkerScheduling(t *testing.T) {
 			t.Errorf("Mistral tolerations = %v, want tolerate-all", tols)
 		}
 	})
+	for _, service := range []recipe.CriteriaServiceType{
+		recipe.CriteriaServiceOKE, recipe.CriteriaServiceAKS, recipe.CriteriaServiceGeneric,
+		recipe.CriteriaServiceNVKE, recipe.CriteriaServiceMistral,
+	} {
+		t.Run(string(service)+" on mixed gpu.product labels returns error naming the products", func(t *testing.T) {
+			nodes := []corev1.Node{
+				{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-H100-80GB-HBM3"}}},
+				{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-H100-NVL"}}},
+			}
+			ns, tols, err := platformWorkerScheduling(service, "", nodes)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "NVIDIA-H100-NVL")
+			if ns != nil || tols != nil {
+				t.Errorf("%s mixed products returned ns=%v tols=%v alongside the error", service, ns, tols)
+			}
+		})
+		t.Run(string(service)+" on partially labeled nodes returns error", func(t *testing.T) {
+			nodes := []corev1.Node{
+				{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-GB200"}}},
+				{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{}}},
+			}
+			_, _, err := platformWorkerScheduling(service, "", nodes)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "1 of 2")
+		})
+	}
 	t.Run("unknown service returns nil", func(t *testing.T) {
 		ns, tols, err := platformWorkerScheduling("unknown", "", nil)
 		if err != nil {
@@ -740,41 +765,82 @@ func TestPlatformWorkerScheduling(t *testing.T) {
 	}
 }
 
-func TestCommonGPUProduct(t *testing.T) {
+func TestEffectiveWorkerSchedulingOverrideSkipsDerivedSelector(t *testing.T) {
+	mixed := []corev1.Node{
+		{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-H100-80GB-HBM3", gkeAcceleratorLabel: "nvidia-h100-80gb"}}},
+		{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-H100-NVL"}}},
+	}
+	override := map[string]string{"pool": "gpu"}
 	tests := []struct {
-		name  string
-		nodes []corev1.Node
-		want  string
+		service  recipe.CriteriaServiceType
+		wantTols []corev1.Toleration
 	}{
-		{"empty", nil, ""},
-		{
-			"all share product",
-			[]corev1.Node{
-				{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-GB200"}}},
-				{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-GB200"}}},
-			},
-			"NVIDIA-GB200",
-		},
-		{
-			"mixed products",
-			[]corev1.Node{
-				{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-GB200"}}},
-				{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-B200"}}},
-			},
-			"",
-		},
-		{
-			"one node missing label (non-GFD)",
-			[]corev1.Node{
-				{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-GB200"}}},
-				{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{}}},
-			},
-			"",
-		},
+		{recipe.CriteriaServiceOKE, []corev1.Toleration{{Operator: corev1.TolerationOpExists}}},
+		{recipe.CriteriaServiceAKS, []corev1.Toleration{{Operator: corev1.TolerationOpExists}}},
+		{recipe.CriteriaServiceNVKE, []corev1.Toleration{{Operator: corev1.TolerationOpExists}}},
+		{recipe.CriteriaServiceGeneric, []corev1.Toleration{{Operator: corev1.TolerationOpExists}}},
+		{recipe.CriteriaServiceMistral, []corev1.Toleration{{Operator: corev1.TolerationOpExists}}},
+		{recipe.CriteriaServiceEKS, []corev1.Toleration{{Operator: corev1.TolerationOpExists}}},
+		{recipe.CriteriaServiceRKE2, nil},
+		{recipe.CriteriaServiceGKE, []corev1.Toleration{
+			{Operator: corev1.TolerationOpExists},
+			{Key: "nvidia.com/gpu", Operator: corev1.TolerationOpEqual, Value: "present", Effect: corev1.TaintEffectNoSchedule},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.service), func(t *testing.T) {
+			ctx := &validators.Context{NodeSelector: override}
+			ns, tols, err := effectiveWorkerScheduling(ctx, tt.service, "", &gpuConfiguration{Nodes: mixed}, "")
+			if err != nil {
+				t.Fatalf("effectiveWorkerScheduling() error = %v", err)
+			}
+			if !reflect.DeepEqual(ns, override) {
+				t.Errorf("nodeSelector = %v, want the override %v", ns, override)
+			}
+			if !reflect.DeepEqual(tols, tt.wantTols) {
+				t.Errorf("tolerations = %v, want %v", tols, tt.wantTols)
+			}
+		})
+	}
+}
+
+func TestEffectiveWorkerSchedulingWithoutOverrideRejectsMixedProducts(t *testing.T) {
+	mixed := []corev1.Node{
+		{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-H100-80GB-HBM3"}}},
+		{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-H100-NVL"}}},
+	}
+	_, _, err := effectiveWorkerScheduling(&validators.Context{}, recipe.CriteriaServiceAKS, "", &gpuConfiguration{Nodes: mixed}, "")
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "pass --node-selector")
+}
+
+func TestCommonGPUProduct(t *testing.T) {
+	labeled := func(product string) corev1.Node {
+		return corev1.Node{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: product}}}
+	}
+	unlabeled := corev1.Node{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{}}}
+	tests := []struct {
+		name    string
+		nodes   []corev1.Node
+		want    string
+		wantErr bool
+	}{
+		{"empty", nil, "", false},
+		{"no node labeled (non-GFD)", []corev1.Node{unlabeled, unlabeled}, "", false},
+		{"all share product", []corev1.Node{labeled("NVIDIA-GB200"), labeled("NVIDIA-GB200")}, "NVIDIA-GB200", false},
+		{"mixed products", []corev1.Node{labeled("NVIDIA-H100-80GB-HBM3"), labeled("NVIDIA-H100-NVL")}, "", true},
+		{"one node missing label", []corev1.Node{labeled("NVIDIA-GB200"), unlabeled}, "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := commonGPUProduct(tt.nodes); got != tt.want {
+			got, err := commonGPUProduct(tt.nodes)
+			if tt.wantErr {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, gpuProductLabel)
+				return
+			}
+			if err != nil {
+				t.Fatalf("commonGPUProduct() error = %v", err)
+			}
+			if got != tt.want {
 				t.Errorf("commonGPUProduct() = %q, want %q", got, tt.want)
 			}
 		})

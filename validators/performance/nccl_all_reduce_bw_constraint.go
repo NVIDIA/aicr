@@ -546,6 +546,13 @@ func validateNcclAllReduceBw(ctx *validators.Context, constraint recipe.Constrai
 		return skipMsgNCCLFewNodes, true, nil
 	}
 
+	// Reject a cohort the platform default selector cannot pin before the run
+	// creates its namespace or installs Trainer. instanceType is discovered
+	// later and only feeds the EKS selector, which never fails.
+	if _, _, schedErr := effectiveWorkerScheduling(ctx, target.service, "", gpuConfig, customRuntime); schedErr != nil {
+		return "", false, schedErr
+	}
+
 	// Preflight cluster-side prerequisites before spending TrainJob time.
 	if pfErr := runNCCLPreflights(ctx, gpuConfig, target, variant, customRuntime, plan); pfErr != nil {
 		return "", false, pfErr
@@ -1223,8 +1230,7 @@ func narrowByInstanceType(nodes []v1.Node, service recipe.CriteriaServiceType) (
 }
 
 // uniqueGPUProducts returns the sorted set of non-empty gpu.product label
-// values observed across nodes. Used only for the zero-match diagnostic in
-// narrowByAccelerator; happy paths skip the sort.
+// values observed across nodes.
 func uniqueGPUProducts(nodes []v1.Node) []string {
 	seen := map[string]struct{}{}
 	for _, n := range nodes {
@@ -1751,15 +1757,23 @@ func waitForIMEXClaimTemplate(ctx context.Context, dynamicClient dynamic.Interfa
 // scheduling. Applying the platform default to a custom runtime would clobber
 // it: the EKS default stamps {instance-type: ""} (instanceType is never
 // discovered on the custom path — a selector matching zero nodes), and
-// GKE/OKE/AKS overwrite with a cloud-specific selector (GKE even hard-errors on
-// missing accelerator labels). The service=any explicit-selector requirement
-// likewise applies only to the baked-in path.
+// GKE/OKE/AKS overwrite with a cloud-specific selector (and hard-error on
+// missing or mixed accelerator labels). The service=any explicit-selector
+// requirement likewise applies only to the baked-in path.
 func effectiveWorkerScheduling(ctx *validators.Context, service recipe.CriteriaServiceType,
 	instanceType string, config *gpuConfiguration, customRuntime string) (map[string]string, []v1.Toleration, error) {
 
 	var defaultNodeSelector map[string]string
 	var defaultTolerations []v1.Toleration
-	if customRuntime == "" {
+	switch {
+	case customRuntime != "":
+	case len(ctx.NodeSelector) > 0:
+		// The override replaces the derived selector, and resolveTargetGPUNodes
+		// sized the run on the override's own nodes, so placement already
+		// matches the count. Deriving the selector anyway would reject a
+		// cohort with missing or mixed accelerator labels for nothing.
+		defaultTolerations = platformWorkerTolerations(service)
+	default:
 		ns, tol, err := platformWorkerScheduling(service, instanceType, config.Nodes)
 		if err != nil {
 			return nil, nil, err
@@ -1996,14 +2010,14 @@ func waitForResourceGone(ctx context.Context, client dynamic.ResourceInterface, 
 // platformWorkerScheduling returns the default nodeSelector and tolerations
 // for NCCL worker pods on the given service. instanceType is only used for EKS;
 // nodes (the accelerator-narrowed target set from resolveTargetGPUNodes) is
-// used for GKE (the gke-accelerator label) and OKE/AKS/generic (the shared
-// nvidia.com/gpu.product label).
+// used for GKE (the gke-accelerator label) and OKE/AKS/generic/NVKE/Mistral
+// (the shared nvidia.com/gpu.product label).
 func platformWorkerScheduling(service recipe.CriteriaServiceType, instanceType string, nodes []v1.Node) (map[string]string, []v1.Toleration, error) {
 	switch service {
 	case recipe.CriteriaServiceEKS:
 		return map[string]string{
 			"node.kubernetes.io/instance-type": instanceType,
-		}, []v1.Toleration{{Operator: v1.TolerationOpExists}}, nil
+		}, platformWorkerTolerations(service), nil
 	case recipe.CriteriaServiceGKE:
 		// GKE accelerator node pools carry cloud.google.com/gke-accelerator
 		// (set by the node pool spec). Pin workers to the SKU shared by every
@@ -2016,12 +2030,10 @@ func platformWorkerScheduling(service recipe.CriteriaServiceType, instanceType s
 		acc := commonGKEAccelerator(nodes)
 		if acc == "" {
 			return nil, nil, aicrErrors.New(aicrErrors.ErrCodeInvalidRequest,
-				fmt.Sprintf("GKE nodes have missing or mixed %s labels — cannot derive a nodeSelector that matches the full WorkerCount cohort", gkeAcceleratorLabel))
+				fmt.Sprintf("GKE nodes have missing or mixed %s labels — cannot derive a nodeSelector that matches the full WorkerCount cohort; "+
+					"pass --node-selector (e.g. %s=<accelerator>) to choose the nodes", gkeAcceleratorLabel, gkeAcceleratorLabel))
 		}
-		return map[string]string{gkeAcceleratorLabel: acc}, []v1.Toleration{
-			{Operator: v1.TolerationOpExists},
-			{Key: "nvidia.com/gpu", Operator: v1.TolerationOpEqual, Value: "present", Effect: v1.TaintEffectNoSchedule},
-		}, nil
+		return map[string]string{gkeAcceleratorLabel: acc}, platformWorkerTolerations(service), nil
 	case recipe.CriteriaServiceOKE, recipe.CriteriaServiceAKS, recipe.CriteriaServiceGeneric, recipe.CriteriaServiceNVKE, recipe.CriteriaServiceMistral:
 		// These services share one shape: tainted GPU pools whose nodes carry
 		// GFD labels. Tolerate the pool taint and pin workers to the
@@ -2029,14 +2041,22 @@ func platformWorkerScheduling(service recipe.CriteriaServiceType, instanceType s
 		// already filtered on, so placement matches the cohort WorkerCount
 		// was sized against. On non-GFD installs no shared product label
 		// exists; emit no selector, matching the counting path's unfiltered
-		// fallback so the two stay aligned. (AKS's native
+		// fallback so the two stay aligned. Mixed labels, or labels on only
+		// some nodes, fail as on GKE: no single value then selects every
+		// counted node, so the run cannot show it measures one product, and
+		// with mixed products an unpinned worker could land on a GPU node the
+		// accelerator narrow excluded. (AKS's native
 		// kubernetes.azure.com/accelerator label is just "nvidia" — it
 		// cannot pin a cohort.)
+		product, err := commonGPUProduct(nodes)
+		if err != nil {
+			return nil, nil, err
+		}
 		var nodeSelector map[string]string
-		if product := commonGPUProduct(nodes); product != "" {
+		if product != "" {
 			nodeSelector = map[string]string{gpuProductLabel: product}
 		}
-		return nodeSelector, []v1.Toleration{{Operator: v1.TolerationOpExists}}, nil
+		return nodeSelector, platformWorkerTolerations(service), nil
 	case recipe.CriteriaServiceAny, recipe.CriteriaServiceCKS, recipe.CriteriaServiceOCP, recipe.CriteriaServiceKind, recipe.CriteriaServiceLKE, recipe.CriteriaServiceBCM, recipe.CriteriaServiceMetal3, recipe.CriteriaServiceRKE2, recipe.CriteriaServiceK0s, recipe.CriteriaServiceMK8s, recipe.CriteriaServiceNKP:
 		return nil, nil, nil
 	default:
@@ -2044,34 +2064,57 @@ func platformWorkerScheduling(service recipe.CriteriaServiceType, instanceType s
 	}
 }
 
-// commonGPUProduct returns the nvidia.com/gpu.product label shared by every
-// node, or "" when the nodes disagree or any node lacks the label (e.g. a
-// non-GFD install). Used to stamp an OKE worker nodeSelector that matches
-// exactly the accelerator-narrowed target set resolveTargetGPUNodes counted,
-// so worker placement cannot diverge from the sizing. Returning "" on non-GFD
-// clusters keeps scheduling aligned with the counting fallback, which also
-// returns the unfiltered set when GFD labels are absent.
-func commonGPUProduct(nodes []v1.Node) string {
-	product := ""
-	for _, n := range nodes {
-		p := n.Labels[gpuProductLabel]
-		if p == "" {
-			return ""
+// platformWorkerTolerations returns the default tolerations for NCCL worker
+// pods on the given service, which platformWorkerScheduling pairs with its
+// derived nodeSelector.
+func platformWorkerTolerations(service recipe.CriteriaServiceType) []v1.Toleration {
+	switch service {
+	case recipe.CriteriaServiceEKS, recipe.CriteriaServiceOKE, recipe.CriteriaServiceAKS, recipe.CriteriaServiceGeneric, recipe.CriteriaServiceNVKE, recipe.CriteriaServiceMistral:
+		return []v1.Toleration{{Operator: v1.TolerationOpExists}}
+	case recipe.CriteriaServiceGKE:
+		return []v1.Toleration{
+			{Operator: v1.TolerationOpExists},
+			{Key: "nvidia.com/gpu", Operator: v1.TolerationOpEqual, Value: "present", Effect: v1.TaintEffectNoSchedule},
 		}
-		if product == "" {
-			product = p
-		} else if p != product {
-			return ""
+	case recipe.CriteriaServiceAny, recipe.CriteriaServiceCKS, recipe.CriteriaServiceOCP, recipe.CriteriaServiceKind, recipe.CriteriaServiceLKE, recipe.CriteriaServiceBCM, recipe.CriteriaServiceMetal3, recipe.CriteriaServiceRKE2, recipe.CriteriaServiceK0s, recipe.CriteriaServiceMK8s, recipe.CriteriaServiceNKP:
+		return nil
+	default:
+		return nil
+	}
+}
+
+// commonGPUProduct returns the nvidia.com/gpu.product label shared by every
+// node, so an OKE/AKS/generic/NVKE/Mistral worker nodeSelector matches exactly the
+// accelerator-narrowed target set resolveTargetGPUNodes counted. It returns ""
+// when no node carries the label (a non-GFD install), which keeps scheduling
+// aligned with the counting fallback that also returns the unfiltered set
+// there. Nodes that disagree, or that carry the label only in part, have no
+// single product to pin to, so it returns ErrCodeInvalidRequest naming them.
+func commonGPUProduct(nodes []v1.Node) (string, error) {
+	if !anyNodeHasLabel(nodes, gpuProductLabel) {
+		return "", nil
+	}
+	unlabeled := 0
+	for _, n := range nodes {
+		if n.Labels[gpuProductLabel] == "" {
+			unlabeled++
 		}
 	}
-	return product
+	products := uniqueGPUProducts(nodes)
+	if unlabeled == 0 && len(products) == 1 {
+		return products[0], nil
+	}
+	return "", aicrErrors.New(aicrErrors.ErrCodeInvalidRequest,
+		fmt.Sprintf("target GPU nodes have missing or mixed %s labels (products %v; %d of %d nodes unlabeled) — "+
+			"cannot derive a nodeSelector that matches the full WorkerCount cohort; pass --node-selector (e.g. %s=<product>) to choose the nodes",
+			gpuProductLabel, products, unlabeled, len(nodes), gpuProductLabel))
 }
 
 // commonGKEAccelerator returns the cloud.google.com/gke-accelerator label
 // shared by every node, or "" when the nodes disagree or any node lacks the
-// label. Mirrors commonGPUProduct, applied to the GKE-specific label NCCL
-// workers must pin to so the nodeSelector matches the same cohort
-// WorkerCount was sized against.
+// label. It is the GKE counterpart of commonGPUProduct, stricter in that a
+// cluster with no node labeled also returns "": GKE accelerator pools always
+// carry the label, so its absence is a fault rather than a non-GFD install.
 func commonGKEAccelerator(nodes []v1.Node) string {
 	accelerator := ""
 	for _, n := range nodes {

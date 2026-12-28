@@ -43,7 +43,7 @@ func TestVendoredValidatorMatchesPin(t *testing.T) {
 	}
 	sum := sha256.Sum256(data)
 	if got := hex.EncodeToString(sum[:]); got != vendoredDigest {
-		t.Errorf("validate.go digest = %s, pinned %s (run tools/vendor-cncf-validator and update the pin together)", got, vendoredDigest)
+		t.Errorf("validate.go digest = %s, pinned %s (run make vendor-cncf-validator and update the pin together)", got, vendoredDigest)
 	}
 	if len(upstreamCommit) != 40 || len(upstreamDigest) != 64 {
 		t.Errorf("upstreamCommit %q / upstreamDigest %q are not a full SHA and a sha256", upstreamCommit, upstreamDigest)

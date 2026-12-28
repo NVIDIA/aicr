@@ -647,6 +647,38 @@ on an `images.yaml` with `manifests` entries, which it reads from v1.6.
 and `--system-node-toleration`. See
 [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
 
+### NCCL checks on GPU nodes with mixed or partial `nvidia.com/gpu.product` labels
+
+**Surface:** CLI, config file, Go SDK ·
+**Deprecated in:** v1.6 ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+From v1.6.0, the NCCL all-reduce checks of `aicr validate --phase performance`
+on OKE, AKS, NVKE, Mistral and generic clusters fail with `INVALID_REQUEST`
+when no node selector is set and the target GPU nodes carry different
+`nvidia.com/gpu.product` values, or only some of them carry one. The error
+names the products. The same applies to a config file with no
+`spec.validate.agent.nodeSelector`, and to a Go SDK run with no
+`WithValidationNodeSelector`. A benchmark runtime the recipe supplies or ships
+keeps its own worker placement, so the check does not apply to it.
+
+These runs used to give their workers no node selector. When the accelerator
+filter had set GPU nodes of another product aside, the workers could schedule
+on them, so the result measured nodes the check had not counted, or the run
+stalled. Otherwise the result mixed products, or nodes whose product the check
+could not see, into one number. This ships without a notice window because
+neither result showed the bandwidth of one known product. GKE already failed
+the same way on `cloud.google.com/gke-accelerator`.
+
+A run with a node selector no longer checks either label on any service: the
+selector already decides both the count and the placement. On GKE this
+accepts runs that used to fail.
+
+**What to do.** Set a node selector to choose the nodes: `--node-selector`,
+for example `--node-selector nvidia.com/gpu.product=NVIDIA-H100-80GB-HBM3`,
+`spec.validate.agent.nodeSelector`, or `WithValidationNodeSelector`. See
+[Where the NCCL workers run](validation.md#where-the-nccl-workers-run).
+
 ### `aicr validate` passing runs that strict results would fail
 
 **Surface:** `aicr validate` exit code ·
