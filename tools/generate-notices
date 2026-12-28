@@ -9,6 +9,9 @@
 #   - Python packages installed into the released aiperf-bench image
 #     (collected by tools/generate-aiperf-licenses into a committed tree; read
 #     back here offline — see the "Python packages" section below).
+#   - Third-party BINARIES unpacked into a released image, which neither of
+#     the above sees: they are not linked into a Go binary and not installed
+#     by pip (currently kube-burner, in the scale validator image).
 #
 # Output: THIRD_PARTY_NOTICES.md (single self-contained file with an
 # index of every dependency and the verbatim text of each license).
@@ -58,6 +61,14 @@ PYTHON_NOTICES="${PYTHON_NOTICES:-validators/performance/licenses/python-notices
 PYTHON_REQUIREMENTS="${PYTHON_REQUIREMENTS:-validators/performance/requirements.txt}"
 PYTHON_OVERRIDES="${PYTHON_OVERRIDES:-validators/performance/requirements-overrides.txt}"
 
+# Redistributed binaries: fetched and checksum-verified by
+# tools/build-validator-binaries and copied into a released image, so neither
+# go-licenses nor the Python collector sees them. The fragment is COMMITTED and
+# appended verbatim, for the same reason as the Python one: this script runs in
+# the merge gate and at release time, where the network is not available.
+BINARY_NOTICES="${BINARY_NOTICES:-validators/scale/licenses/binary-notices.md}"
+SETTINGS_FILE="${SETTINGS_FILE:-.settings.yaml}"
+
 if ! command -v go-licenses >/dev/null 2>&1; then
     echo "ERROR: go-licenses is not installed." >&2
     echo "Install it with 'make tools-setup', or build it from this module" >&2
@@ -81,6 +92,40 @@ fi
 # a Go-only notices file: quietly dropping the attributions for everything
 # redistributed inside the aiperf-bench image is the failure mode this gate
 # exists to prevent.
+# Fail closed on a missing binary fragment, and on one that attributes a
+# version the build no longer ships: a notices file naming the wrong version of
+# a redistributed binary is worse than one that names none, because it reads as
+# a verified claim.
+if [[ ! -s "${BINARY_NOTICES}" ]]; then
+    echo "ERROR: ${BINARY_NOTICES} is missing or empty." >&2
+    echo "The scale validator image redistributes a third-party binary whose" >&2
+    echo "license must be attributed. Restore the committed fragment." >&2
+    exit 1
+fi
+kube_burner_pin=$(grep -E "^[[:space:]]+kube_burner:[[:space:]]*'[^']+'" "${SETTINGS_FILE}" \
+    | sed -E "s/^[[:space:]]+kube_burner:[[:space:]]*'([^']+)'.*$/\1/")
+if [[ -z "${kube_burner_pin}" ]]; then
+    echo "ERROR: no kube_burner pin in ${SETTINGS_FILE}." >&2
+    exit 1
+fi
+if ! grep -qF "| \`kube-burner\` | v${kube_burner_pin} |" "${BINARY_NOTICES}"; then
+    echo "ERROR: ${BINARY_NOTICES} is stale." >&2
+    echo "It does not attribute kube-burner v${kube_burner_pin}, the version" >&2
+    echo "${SETTINGS_FILE} pins and the scale image therefore ships." >&2
+    exit 1
+fi
+# The version row alone is not an attribution: Apache-2.0 section 4(a) is met
+# by shipping the license text, so a fragment that names the right version over
+# an empty or truncated body would satisfy the check above while failing the
+# obligation it exists to enforce.
+if ! grep -qF '#### LICENSE' "${BINARY_NOTICES}" \
+    || ! grep -qF 'END OF TERMS AND CONDITIONS' "${BINARY_NOTICES}"; then
+    echo "ERROR: ${BINARY_NOTICES} carries no complete license text." >&2
+    echo "A redistributed binary's attribution must reproduce its license," >&2
+    echo "not merely name it. Restore the committed fragment." >&2
+    exit 1
+fi
+
 if [[ ! -s "${PYTHON_NOTICES}" ]]; then
     echo "ERROR: ${PYTHON_NOTICES} is missing or empty." >&2
     echo "The aiperf-bench image redistributes third-party Python packages whose" >&2
@@ -562,6 +607,9 @@ surfaces are covered:
 * **Python packages** installed into the released \`aicr-validators/aiperf-bench\`
   container image, which ships the AIPerf benchmark runner and its full
   transitive dependency closure.
+* **Redistributed binaries** unpacked into a released container image without
+  being built from this module, such as the load generator the scale validator
+  image ships.
 
 ## Go Module Index
 
@@ -639,6 +687,12 @@ EOF
     # what lands here, which is what makes the fragment reviewable on its own.
     echo
     cat "${PYTHON_NOTICES}"
+
+    # Third-party binaries redistributed inside a released image. Appended
+    # verbatim from the committed fragment, on the same reasoning as the
+    # Python one above.
+    echo
+    cat "${BINARY_NOTICES}"
 } > "${OUTPUT_TMP}"
 
 # Fence-balance gate: embedded license text must not escape the code block that

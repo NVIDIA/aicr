@@ -26,6 +26,35 @@ build_tools:
   crane: 'v0.22.1'
   # renovate: datasource=github-releases depName=orhun/git-cliff depType=build_tools
   git_cliff: '2.14.2'
+  # The load generator the scale validator image ships (ADR-033). Unlike every
+  # other pin here it is REDISTRIBUTED: the binary is unpacked into
+  # ghcr.io/nvidia/aicr-validators/scale, so the version decides what a
+  # published image contains, and the scale result's runner identity names
+  # this value. Apache-2.0; see THIRD_PARTY_NOTICES.md.
+  #
+  # Stored WITHOUT the leading 'v', like the oras pin: the release tag carries
+  # one and the asset names embed an upper-case 'V' ("kube-burner-V2.9.0-...").
+  # tools/build-validator-binaries re-adds both spellings.
+  # renovate: datasource=github-releases depName=kube-burner/kube-burner depType=build_tools
+  kube_burner: '2.9.0'
+  # Refreshed by tools/update-kube-burner-checksums via Renovate
+  # postUpgradeTasks. These are the TARBALL digests from the release's own
+  # kube-burner-checksums.txt, so the build verifies the archive and only then
+  # extracts it: a digest taken after extraction would leave the bytes that
+  # were actually downloaded unchecked.
+  #
+  # Both architectures are pinned here, unlike the amd64-only linting and
+  # security pins: this one is consumed by the per-arch validator image builds,
+  # which run on both ubuntu-24.04 and ubuntu-24.04-arm.
+  #
+  # Flat, uniquely-named keys rather than a nested `<tool>_checksums:` mapping,
+  # for the reason spelled out on oras_sha256_linux_amd64: the nested blocks
+  # all share sub-key names and the refresh scripts rewrite by sub-key.
+  #
+  # The amd64 key is named for GOARCH, matching every sibling key; the upstream
+  # asset for it is named x86_64.
+  kube_burner_sha256_linux_amd64: '55064eedf80acaf4a39c4e46eadde5307fdf5dbf85242aefe4ea1e7a3bc68176'
+  kube_burner_sha256_linux_arm64: '7d4292e78cfb970901256aa8ba27b5ff0878ef888cf380186eda36b7f3147d5c'
 
 # Linting
 linting:

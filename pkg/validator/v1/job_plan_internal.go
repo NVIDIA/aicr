@@ -199,6 +199,17 @@ func RetainsWorkloadNamespace(entry ValidatorEntry) bool {
 // Hugging Face API token to the inference performance validator.
 const hfTokenEnvVar = "HF_TOKEN" //nolint:gosec // G101: env var name, not a hardcoded credential
 
+// SnapshotPathEnv names the file a validator container reads the cluster
+// snapshot from. Set to the empty string it declares that the run has none,
+// which is how the scale phase runs snapshot-free; validators.LoadContext
+// reads it. Shared so the producer and the consumer cannot drift.
+const SnapshotPathEnv = "AICR_SNAPSHOT_PATH"
+
+// validationVolumeName is the Job volume carrying the validation input, named
+// once so the scale plan and the ordinary plan cannot drift apart: the
+// container reads one mount path whichever built its Job.
+const validationVolumeName = "validation"
+
 // buildEnv creates environment variables for the validator container.
 func buildEnv(
 	entry ValidatorEntry,
@@ -214,7 +225,7 @@ func buildEnv(
 ) []corev1.EnvVar {
 
 	env := []corev1.EnvVar{
-		{Name: "AICR_SNAPSHOT_PATH", Value: "/data/snapshot/snapshot.yaml"},
+		{Name: SnapshotPathEnv, Value: "/data/snapshot/snapshot.yaml"},
 		{Name: "AICR_VALIDATION_PATH", Value: "/data/validation/validation.yaml"},
 		{Name: "AICR_VALIDATOR_NAME", Value: entry.Name},
 		{Name: "AICR_VALIDATOR_PHASE", Value: entry.Phase},
@@ -399,7 +410,7 @@ func buildVolumes(runID string) []corev1.Volume {
 			},
 		},
 		{
-			Name: "validation",
+			Name: validationVolumeName,
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
 					LocalObjectReference: corev1.LocalObjectReference{
@@ -415,7 +426,7 @@ func buildVolumes(runID string) []corev1.Volume {
 func buildVolumeMounts() []corev1.VolumeMount {
 	return []corev1.VolumeMount{
 		{Name: "snapshot", MountPath: "/data/snapshot", ReadOnly: true},
-		{Name: "validation", MountPath: "/data/validation", ReadOnly: true},
+		{Name: validationVolumeName, MountPath: "/data/validation", ReadOnly: true},
 	}
 }
 

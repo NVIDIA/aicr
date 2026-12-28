@@ -264,11 +264,11 @@ func resolveValidateShared(
 	}, nil
 }
 
-// scalePreflight resolves a scale-only run's contract against the recipe
-// before the snapshot/agent branch can touch the cluster. This release has no
-// scale runner, so a live run stops here, after the contract is judged;
-// --no-cluster continues and reports the selected scenarios as skipped. Any
-// other selection is left alone.
+// scalePreflight resolves a scale-only live run's contract against the recipe
+// before the snapshot/agent branch can touch the cluster, so a run that cannot
+// resolve is rejected before anything is captured or created. --no-cluster is
+// left to the run itself, which resolves the same contract and reports the
+// selected scenarios as skipped. Any other selection is left alone.
 func scalePreflight(
 	ctx context.Context,
 	client *aicr.Client,
@@ -280,14 +280,22 @@ func scalePreflight(
 	if !isScaleOnly(phases) {
 		return nil
 	}
-	if err := client.PreflightScale(ctx, rec,
-		aicr.WithValidationPhases(aicr.PhaseScale), aicr.WithValidationCommit(commit)); err != nil {
-		return err
+	if noCluster {
+		// Nothing to get in front of: the run that follows resolves the same
+		// contract, rejects it the same way and reports every scenario
+		// skipped. Resolving here as well would print each scenario's
+		// disruptive-action block twice.
+		return nil
 	}
-	if !noCluster {
-		return validator.ScaleRunnerAbsent()
-	}
-	return nil
+	// The preflight is told which run it is checking. It announces nothing
+	// itself — that belongs to the run, which prints each scenario before it
+	// acts on it — but a live run is held to requirements a --no-cluster one
+	// is not, the recorded environment among them, and this rejects before
+	// the run reaches a cluster rather than after.
+	return client.PreflightScale(ctx, rec,
+		aicr.WithValidationPhases(aicr.PhaseScale),
+		aicr.WithValidationNoCluster(false),
+		aicr.WithValidationCommit(commit))
 }
 
 // validateScaleFlags rejects, before any cluster contact, the options a

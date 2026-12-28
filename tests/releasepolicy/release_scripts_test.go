@@ -766,10 +766,23 @@ func TestReleasePreflightFailureModesHaveNoMutations(t *testing.T) {
 		setup func(*testing.T, releaseFixture, map[string]string) []string
 	}{
 		{
-			name: "missing seventh candidate",
+			name: "missing performance candidate",
 			setup: func(t *testing.T, fixture releaseFixture, _ map[string]string) []string {
 				rewriteWithout(t, fixture.digestState, releaseImages["performance"]+":"+fixture.candidateTag+"\t")
 				return nil
+			},
+		},
+		{
+			name: "missing scale candidate",
+			setup: func(t *testing.T, fixture releaseFixture, _ map[string]string) []string {
+				rewriteWithout(t, fixture.digestState, releaseImages["scale"]+":"+fixture.candidateTag+"\t")
+				return nil
+			},
+		},
+		{
+			name: "attestation verification fails on the scale image",
+			setup: func(_ *testing.T, _ releaseFixture, _ map[string]string) []string {
+				return []string{"FAKE_ATTEST_FAIL=" + releaseImages["scale"]}
 			},
 		},
 		{
@@ -814,19 +827,19 @@ func TestReleasePreflightFailureModesHaveNoMutations(t *testing.T) {
 			},
 		},
 		{
-			name: "attestation verification fails on seventh image",
+			name: "attestation verification fails on the performance image",
 			setup: func(_ *testing.T, _ releaseFixture, _ map[string]string) []string {
 				return []string{"FAKE_ATTEST_FAIL=" + releaseImages["performance"]}
 			},
 		},
 		{
-			name: "check results missing on seventh image",
+			name: "check results missing on the performance image",
 			setup: func(_ *testing.T, _ releaseFixture, _ map[string]string) []string {
 				return []string{"FAKE_CHECK_RESULTS_FAIL=" + releaseImages["performance"]}
 			},
 		},
 		{
-			name: "check results failed on seventh image",
+			name: "check results failed on the performance image",
 			setup: func(_ *testing.T, _ releaseFixture, _ map[string]string) []string {
 				return checkResultsOverride(releaseImages["performance"], "FAILED", allChecks[:4], allChecks[4:])
 			},
@@ -1318,7 +1331,11 @@ func TestReleaseStablePromotionConvergesMixedAliasStates(t *testing.T) {
 		t.Fatalf("mixed-state promotion failed: %v\n%s", result.err, result.output)
 	}
 	mutations := strings.TrimSpace(readOptional(t, fixture.mutations))
-	if got, want := len(strings.Split(mutations, "\n")), 8; got != want {
+	// Two images start fully converged and write nothing, two are half
+	// converged and write one alias each, and every remaining image writes
+	// both its version and its latest alias.
+	want := 2 + 2*(len(releaseImages)-4)
+	if got := len(strings.Split(mutations, "\n")); got != want {
 		t.Fatalf("mixed-state promotion mutations = %d, want %d\n%s", got, want, mutations)
 	}
 	assertVersionAliasesBeforeLatest(t, mutations, fixture.releaseTag)
