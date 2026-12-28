@@ -837,7 +837,7 @@ func TestMergedRecipesHaveNoCycles(t *testing.T) {
 // ============================================================================
 
 // TestAllValuesFilesParseAsValidYAML ensures all component values files
-// are valid YAML.
+// are one valid YAML document.
 func TestAllValuesFilesParseAsValidYAML(t *testing.T) {
 	valuesFiles := collectValuesFiles(t)
 
@@ -848,10 +848,12 @@ func TestAllValuesFilesParseAsValidYAML(t *testing.T) {
 				t.Fatalf("failed to read %s: %v", path, err)
 			}
 
-			// Parse as generic YAML to verify syntax
-			var parsed any
-			if err := yaml.Unmarshal(content, &parsed); err != nil {
+			seen := observeDeprecations(t)
+			if _, err := ParseValuesFile(path, content); err != nil {
 				t.Errorf("failed to parse values file as YAML: %v", err)
+			}
+			if len(*seen) != 0 {
+				t.Errorf("warned %v, want one YAML document", *seen)
 			}
 		})
 	}

@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +28,7 @@ import (
 
 	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"gopkg.in/yaml.v3"
@@ -217,6 +219,34 @@ func TestArtifactActiveTargets(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestArtifactActiveTargetValuesFileDocuments(t *testing.T) {
+	const valuesFile = "components/runner/values.yaml"
+	t.Run("second document", func(t *testing.T) {
+		files, inventory := artifactCatalogFixture()
+		files[valuesFile] = append(files[valuesFile], "---\nextra: true\n"...)
+		seen := observeDeprecations(t)
+		if _, err := composeCapturedArtifacts(t.Context(), map[string][]byte{}, files, inventory, artifact.Options{}); err != nil {
+			t.Fatalf("composeCapturedArtifacts() error = %v", err)
+		}
+		want := []deprecation.Notice{multiDocumentValuesNotice(valuesFile)}
+		if !slices.Equal(*seen, want) {
+			t.Fatalf("warned %v, want %v", *seen, want)
+		}
+	})
+	t.Run("first document does not parse", func(t *testing.T) {
+		files, inventory := artifactCatalogFixture()
+		files[valuesFile] = []byte("image: [a\n")
+		_, err := composeCapturedArtifacts(t.Context(), map[string][]byte{}, files, inventory, artifact.Options{})
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "failed to parse values file "+valuesFile)
+		if structured, ok := stderrors.AsType[*errors.StructuredError](err); !ok || structured.Context[errorReasonKey] != "artifact-target-invalid" {
+			t.Fatalf("reason = %v, want artifact-target-invalid", err)
+		}
+		if stderrors.Is(err, errors.New(errors.ErrCodeInternal, "")) {
+			t.Fatalf("error chain of %v holds an internal error", err)
+		}
+	})
 }
 
 func writeArtifactCatalog(t *testing.T, files map[string][]byte) string {
