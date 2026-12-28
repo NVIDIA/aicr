@@ -648,12 +648,15 @@ cmd_case5() {
     local pid=$!
     BACKGROUND_RUN_PID="${pid}"
 
-    if ! wait_for "the generated load namespace" 300 load_namespace_exists; then
+    # The load pods, not only their namespace: the runner creates the
+    # namespace first, and a kill in the gap before it applies the load
+    # leaves a namespace the sweep assertions below would read as empty.
+    if ! wait_for "the generated load, scheduled" 300 run_alive_and_load_scheduled "${pid}"; then
         kill -KILL "${pid}" 2>/dev/null || true
         wait "${pid}" 2>/dev/null || true
         BACKGROUND_RUN_PID=""
         cat "${log}"
-        fail "the run created no load namespace, so there is no residue to recover"
+        fail "the run created no scheduled load, so there is no residue to recover"
     fi
     # As above: an exit in the race window is not this case's failure, and a
     # bare kill would abort it under set -e with nothing printed.
