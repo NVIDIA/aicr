@@ -550,15 +550,22 @@ cmd_case2() {
 
     local report="${WORK}/case2.json" test_path
     test_path="$(scale_test fixture-scale-probe)"
-    local status execution message
+    local status fail_reason execution message
+    # The Job controller enforces the Job's deadline before the orchestrator's
+    # wait envelope runs out, so a runner that never schedules is a failed
+    # check whose failReason says it reached no verdict of its own. The
+    # result classifier reads that as indeterminate, not as a cluster verdict.
     status="$(ctrf "${report}" "${test_path} | .status")"
-    [[ "${status}" == "other" ]] || fail "status is ${status}, want other"
+    [[ "${status}" == "failed" ]] || fail "status is ${status}, want failed"
+    fail_reason="$(ctrf "${report}" "${test_path} | .extra.failReason")"
+    [[ "${fail_reason}" == "deadline-exceeded" ]] ||
+        fail "failReason is ${fail_reason}, want deadline-exceeded"
     execution="$(ctrf "${report}" "${test_path} | .scale.execution")"
     [[ "${execution}" == "never-started" ]] || fail "execution is ${execution}, want never-started"
     message="$(ctrf "${report}" "${test_path} | .message")"
     grep -qF 'Unschedulable' <<<"${message}" ||
         fail "the message does not carry the Unschedulable pending reason: ${message}"
-    note "case 2 passed (exit ${RC}, status other, execution never-started)"
+    note "case 2 passed (exit ${RC}, status failed, failReason deadline-exceeded, execution never-started)"
 }
 
 # Case 4 — SIGINT mid-scenario.
