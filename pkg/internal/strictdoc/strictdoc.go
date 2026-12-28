@@ -14,7 +14,7 @@
 
 // Package strictdoc decodes a single JSON or YAML document strictly, so that a
 // document cannot set a value other than the one a reader sees. Its errors are
-// uncoded; callers wrap them. It imports no other aicr.run package.
+// uncoded; callers wrap them. The one aicr.run package it imports is fileformat.
 package strictdoc
 
 import (
@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
-	"io"
 	"maps"
 	"reflect"
 	"slices"
@@ -30,6 +29,8 @@ import (
 	"unicode"
 
 	"gopkg.in/yaml.v3"
+
+	"aicr.run/pkg/fileformat"
 )
 
 // ErrNotOneDocument refuses input that carries more than one document. A caller
@@ -61,29 +62,29 @@ func DecodeLenient(data []byte, v any) error {
 }
 
 func decode(data []byte, strict bool, v any) error {
-	if isJSONDocument(data) {
+	var found fileformat.Documents
+	var err error
+	isJSON := isJSONDocument(data)
+	if isJSON {
 		dec := json.NewDecoder(bytes.NewReader(data))
 		if strict {
 			dec.DisallowUnknownFields()
 		}
-		if err := dec.Decode(v); err != nil {
-			return err
-		}
-		if err := dec.Decode(&json.RawMessage{}); !stderrors.Is(err, io.EOF) {
-			return ErrNotOneDocument
-		}
-		if strict {
-			return checkJSONKeys(data, reflect.TypeOf(v))
-		}
-		return nil
+		found, err = fileformat.DecodeOne(dec, v, &json.RawMessage{})
+	} else {
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(strict)
+		found, err = fileformat.DecodeOne(dec, v, &yaml.Node{})
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(strict)
-	if err := dec.Decode(v); err != nil {
+	switch found {
+	case fileformat.NoDocument, fileformat.BadDocument:
 		return err
-	}
-	if err := dec.Decode(&yaml.Node{}); !stderrors.Is(err, io.EOF) {
+	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
 		return ErrNotOneDocument
+	case fileformat.OneDocument:
+	}
+	if isJSON && strict {
+		return checkJSONKeys(data, reflect.TypeOf(v))
 	}
 	return nil
 }
