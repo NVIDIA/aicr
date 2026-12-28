@@ -1307,10 +1307,12 @@ In a custom catalog, use the entry name for selection, skipping and reports.
 The command in its first argument determines which workload namespace it
 uses. For example, `site-net` with `args: [nccl-all-reduce-bw-net]` uses the
 NET namespace. If two selected entries run the same NCCL variant or both run
-`inference-perf`, validation rejects the plan before cluster preparation,
-including across requested phases and in `--no-cluster` mode. Select just one
-of those entries or run them separately with distinct run IDs. Skipped and
-unselected entries do not count.
+`inference-perf`, validation rejects the plan before starting any validator
+Jobs. This check spans all requested phases and runs in `--no-cluster` mode
+too. If you omit `--snapshot` during live validation, the CLI deploys the
+agent and captures a snapshot before checking for conflicts. Select one entry
+per workload namespace or use separate runs with distinct run IDs. Skipped
+and unselected entries do not count.
 
 Skipping a CRE NCCL check (`nccl-cre-all-reduce-bw` or
 `nccl-cre-all-reduce-bw-net`) also ends its supersession: the validators no

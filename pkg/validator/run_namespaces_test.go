@@ -835,6 +835,32 @@ func TestRunPhaseKilledCheckCleansRunNamespaces(t *testing.T) {
 	}
 }
 
+func replaceAppliedJob(t *testing.T, cs *fake.Clientset) {
+	t.Helper()
+	cs.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		var applied batchv1.Job
+		if err := json.Unmarshal(a.(clienttesting.PatchAction).GetPatch(), &applied); err != nil {
+			return true, nil, err
+		}
+		applied.UID = "applied"
+		current := applied.DeepCopy()
+		current.UID = "replacement"
+		current.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+		return true, &applied, cs.Tracker().Add(current)
+	})
+}
+
+func TestCleanupAbandonedCheckWithoutTarget(t *testing.T) {
+	cs := fake.NewSimpleClientset()
+	builder := ctrf.NewBuilder("aicr", "test", string(PhasePerformance))
+	result := &ctrf.ValidatorResult{Name: "deployment", Phase: string(PhasePerformance), ExitCode: -1}
+	builder.AddResult(result)
+	New(WithRunID(testRunID)).cleanupAbandonedCheck(t.Context(), cs, builder, result, "")
+	if actions := cs.Actions(); len(actions) != 0 {
+		t.Errorf("empty target made %d API calls, first was %s", len(actions), actions[0].GetVerb())
+	}
+}
+
 // TestRunPhaseAbandonCleansRunNamespaces covers issue #3709: a check the
 // orchestrator abandons after a wait failure has its pod killed with its Job,
 // so the workload namespace it created for the run is deleted by the
@@ -860,6 +886,8 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 		{name: "abandoned NVLS namespace is deleted", check: v1.NCCLAllReduceBWNvlsCheckName, waitFails: true, wantGone: true},
 		{name: "abandoned inference namespace is deleted", check: v1.InferencePerfCheckName, waitFails: true, wantGone: true},
 		{name: "unrelated check cannot delete an NCCL namespace", check: "other-check", waitFails: true},
+		{name: "no workload namespace on refused delete", check: "deployment", waitFails: true, jobDeleteFails: true},
+		{name: "no workload namespace on identity change", check: "conformance", uidConflict: true},
 		{name: "delete failure is recorded on the result", check: ncclCheck, waitFails: true, deleteFails: true, wantCleanupMsg: true},
 		{name: "a failed Job deletion leaves the workload namespace", check: ncclCheck, waitFails: true, jobDeleteFails: true, wantSkipped: "validator Job deletion was not confirmed"},
 		{name: "unknown Pod termination leaves the workload namespace", check: ncclCheck, waitFails: true, terminationFails: true, wantSkipped: "validator Pod termination was not confirmed"},
@@ -884,17 +912,7 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 			unlabeled := testNamespace("unlabeled", nil, false)
 			cs := abandonClient(t, tt.waitFails, ours, otherRun, unlabeled)
 			if tt.uidConflict {
-				cs.PrependReactor("patch", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
-					var applied batchv1.Job
-					if err := json.Unmarshal(a.(clienttesting.PatchAction).GetPatch(), &applied); err != nil {
-						return true, nil, err
-					}
-					applied.UID = "applied"
-					current := applied.DeepCopy()
-					current.UID = "replacement"
-					current.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
-					return true, &applied, cs.Tracker().Add(current)
-				})
+				replaceAppliedJob(t, cs)
 				cs.PrependReactor("delete", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
 					del := a.(clienttesting.DeleteAction)
 					if tt.deleteConflict {
@@ -966,6 +984,12 @@ func TestRunPhaseAbandonCleansRunNamespaces(t *testing.T) {
 			}
 			if has := strings.Contains(result.Message, "workload namespace cleanup failed: "); has != tt.wantCleanupMsg {
 				t.Errorf("message=%q, cleanup failure recorded = %v, want %v", result.Message, has, tt.wantCleanupMsg)
+			}
+			if checkWorkloadNamespace(cat.Validators[0], testRunID) == "" && slices.ContainsFunc(cs.Actions(), func(a clienttesting.Action) bool {
+				return a.Matches("list", "namespaces")
+			}) {
+
+				t.Error("listed namespaces for a check without a workload namespace")
 			}
 			const skipPrefix = "workload namespace cleanup skipped: "
 			if tt.wantSkipped != "" {
@@ -1286,6 +1310,77 @@ func TestRunPhaseConfirmsJobDeletion(t *testing.T) {
 			if namespaceDeleted(cs) != wantGone || namespaceExists(t, cs, ns.Name) == wantGone {
 				t.Errorf("namespace deletion, want %v", wantGone)
 			}
+		})
+	}
+}
+
+// A transient API error only warrants extra work if cleanup can still proceed.
+func TestRunPhaseSkipsIneligibleCleanupRetries(t *testing.T) {
+	for _, tt := range []struct {
+		name                                                 string
+		completed, noNamespace, conflict, refused, permanent bool
+	}{
+		{name: "completed", completed: true},
+		{name: "no workload namespace", noNamespace: true},
+		{name: "identity conflict", conflict: true},
+		{name: "delete refused", refused: true},
+		{name: "permanent Pod list error", permanent: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				check := v1.NCCLAllReduceBWCheckName
+				if tt.noNamespace {
+					check = "deployment"
+				}
+				cs := abandonClient(t, !tt.completed, ncclNS(testRunID))
+				if tt.conflict {
+					replaceAppliedJob(t, cs)
+				}
+				var deleted atomic.Bool
+				var lists, reads atomic.Int32
+				cs.PrependReactor("delete", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+					deleted.Store(true)
+					if tt.permanent {
+						return false, nil, nil
+					}
+					if tt.refused {
+						return true, nil, apierrors.NewForbidden(batchv1.Resource("jobs"), a.(clienttesting.DeleteAction).GetName(), nil)
+					}
+					// A successful DELETE would never exercise the confirmation GET gate.
+					return true, nil, apierrors.NewServiceUnavailable("lost delete response")
+				})
+				cs.PrependReactor("get", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) {
+					if deleted.Load() {
+						reads.Add(1)
+					}
+					return false, nil, nil
+				})
+				cs.PrependReactor("list", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+					if deleted.Load() && lists.Add(1) == 1 {
+						if tt.permanent {
+							return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), "", nil)
+						}
+						return true, nil, apierrors.NewServiceUnavailable("transient list failure")
+					}
+					return false, nil, nil
+				})
+				cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{{Name: check, Phase: "performance", Image: "example.com/check:v1"}}}
+				got, err := New(WithRunID(testRunID), WithCleanup(true)).runPhase(t.Context(), cs, nil, cat, catalogSelection{}, PhasePerformance,
+					validationWithChecks(map[Phase][]string{PhasePerformance: {check}}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if lists.Load() != 1 || reads.Load() != 0 {
+					t.Errorf("after Job DELETE got %d Pod lists and %d Job reads, want one list and no reads", lists.Load(), reads.Load())
+				}
+				if namespaceDeleted(cs) {
+					t.Error("unexpected namespace deletion")
+				}
+				result := got.Report.Results.Tests[0]
+				if tt.noNamespace && strings.Contains(result.Message, "workload namespace cleanup") {
+					t.Errorf("unexpected cleanup message: %q", result.Message)
+				}
+			})
 		})
 	}
 }

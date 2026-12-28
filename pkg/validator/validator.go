@@ -764,10 +764,9 @@ func (v *Validator) preflightDeclaredChecks(
 			strings.Join(problems, "\n  - "))
 }
 
-// preflightSelectedEntries checks only Jobs this run will deploy. A
-// workload namespace is shared across phases for a given check and run ID.
-// Reject aliases that would reuse it before either Job starts, even when
-// the caller requests multiple phases or validates offline.
+// preflightSelectedEntries validates forwarded environment variables and
+// rejects workload namespace collisions across the selected, unskipped
+// entries. Both checks also run during offline validation.
 func (v *Validator) preflightSelectedEntries(
 	cat *catalog.ValidatorCatalog,
 	phases []Phase,
@@ -1043,7 +1042,7 @@ func (v *Validator) runPhase(
 		// Reap after the Job delete was accepted (or the Job was absent) and
 		// no active pods remained. An identity conflict does not establish
 		// abandonment of the workload.
-		if abandoned && ctx.Err() == nil {
+		if abandoned && target != "" && ctx.Err() == nil {
 			switch {
 			case identityChanged:
 				builder.AppendMessage(result.Name, result.Phase, "workload namespace cleanup skipped: validator Job identity changed")
