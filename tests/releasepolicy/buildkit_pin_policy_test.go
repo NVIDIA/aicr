@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -33,10 +34,6 @@ const (
 var buildKitPin = regexp.MustCompile(
 	`(?m)^  # renovate-image: datasource=docker depName=moby/buildkit depType=build_tools\n` +
 		`  buildkit_image: 'moby/buildkit:v\d+\.\d+\.\d+@sha256:[a-f0-9]{64}'$`)
-
-// buildKitImageOutput matches each line of the setup-buildx script that sets
-// the daemon image; group 1 is the reference.
-var buildKitImageOutput = regexp.MustCompile(`(?m)^\s*echo "image=([^"]*)"`)
 
 // TestBuildxSetupsPinBuildKit keeps every buildx setup on the BuildKit daemon
 // image pinned by digest in .settings.yaml (#4295). Used directly,
@@ -80,10 +77,6 @@ func TestBuildxSetupsPinBuildKit(t *testing.T) {
 					continue
 				}
 				upstream++
-				with, _ := step["with"].(map[string]any)
-				if got, want := with["driver-opts"], "image=${{ steps.buildkit.outputs.image }}"; got != want {
-					t.Errorf("%s driver-opts = %v, want %q", rel, got, want)
-				}
 			}
 			return nil
 		})
@@ -99,39 +92,149 @@ func TestBuildxSetupsPinBuildKit(t *testing.T) {
 	}
 }
 
-// TestSetupBuildxResolvesPinnedImage checks that the image setup-buildx hands
-// to the daemon comes from the .settings.yaml pin on every branch of its
-// script, so an edit to the action cannot bring back a mutable tag.
-func TestSetupBuildxResolvesPinnedImage(t *testing.T) {
+// TestBuildKitPinIsRenovateTracked runs the `# renovate-image:` matchString from
+// .github/renovate.json5 over .settings.yaml. A pin Renovate cannot see is never
+// moved, and the daemon then misses security fixes with nothing reporting it.
+func TestBuildKitPinIsRenovateTracked(t *testing.T) {
 	t.Parallel()
 
-	runs := mapValue(t, loadYAML(t, setupBuildxFile), "runs")
-	steps, _ := runs["steps"].([]any)
-	found := false
-	for _, raw := range steps {
-		step, _ := raw.(map[string]any)
-		if step["id"] != "buildkit" {
+	var matchers []*regexp.Regexp
+	files := ""
+	for _, line := range strings.Split(string(readFile(t, ".github/renovate.json5")), "\n") {
+		if strings.Contains(line, "managerFilePatterns:") {
+			files = strings.TrimSpace(line)
+		}
+		literal := strings.TrimSuffix(strings.TrimSpace(line), ",")
+		if !strings.HasPrefix(literal, `"# renovate-image: `) {
 			continue
 		}
-		found = true
-		env, _ := step["env"].(map[string]any)
-		if got, want := env["BUILDKIT_IMAGE"], "${{ steps.versions.outputs.buildkit_image }}"; got != want {
-			t.Errorf("%s BUILDKIT_IMAGE = %v, want %q", setupBuildxFile, got, want)
+		pattern, err := strconv.Unquote(literal)
+		if err != nil {
+			t.Fatalf("unquote matchString %s: %v", literal, err)
 		}
-		script, _ := step["run"].(string)
-		images := buildKitImageOutput.FindAllStringSubmatch(script, -1)
-		if len(images) == 0 || len(images) != strings.Count(script, "image=") {
-			t.Errorf("%s: read %d of %d image= outputs; teach this guard the new form",
-				setupBuildxFile, len(images), strings.Count(script, "image="))
+		matcher, err := regexp.Compile(pattern)
+		if err != nil {
+			t.Fatalf("compile matchString %q: %v", pattern, err)
 		}
-		for _, image := range images {
-			if !strings.HasSuffix(image[1], "/${BUILDKIT_IMAGE}") {
-				t.Errorf("%s sets the daemon image to %q, want <registry>/${BUILDKIT_IMAGE}", setupBuildxFile, image[1])
+		matchers = append(matchers, matcher)
+		if want := `managerFilePatterns: ["/^\\.settings\\.yaml$/"],`; files != want {
+			t.Errorf("the renovate-image manager reads %s, want %s", files, want)
+		}
+	}
+	if len(matchers) != 1 {
+		t.Fatalf("renovate.json5 has %d renovate-image matchStrings, want 1", len(matchers))
+	}
+
+	matcher := matchers[0]
+	matches := matcher.FindAllStringSubmatch(string(readFile(t, ".settings.yaml")), -1)
+	if len(matches) != 1 {
+		t.Fatalf("the renovate-image matchString matches .settings.yaml %d times, want 1", len(matches))
+	}
+	group := func(name string) string {
+		index := matcher.SubexpIndex(name)
+		if index < 0 {
+			t.Fatalf("the renovate-image matchString has no %s group", name)
+		}
+		return matches[0][index]
+	}
+	for name, want := range map[string]string{"datasource": "docker", "depName": "moby/buildkit", "depType": "build_tools"} {
+		if got := group(name); got != want {
+			t.Errorf("Renovate reads %s %q, want %q", name, got, want)
+		}
+	}
+	pin := stringValue(t, mapValue(t, loadYAML(t, ".settings.yaml"), "build_tools"), "buildkit_image")
+	if got := "moby/buildkit:" + group("currentValue") + "@" + group("currentDigest"); got != pin {
+		t.Errorf("Renovate reads the pin as %s, want %s", got, pin)
+	}
+}
+
+// TestSetupBuildxWiring checks that the script reads the .settings.yaml pin and
+// the caller's input, and that buildx gets what the script resolved.
+func TestSetupBuildxWiring(t *testing.T) {
+	t.Parallel()
+
+	steps := sliceValue(t, mapValue(t, loadYAML(t, setupBuildxFile), "runs"), "steps")
+	for _, tt := range []struct {
+		step, section string
+		want          map[string]string
+	}{
+		{"Resolve BuildKit configuration", "env", map[string]string{
+			"BUILDKIT_IMAGE": "${{ steps.versions.outputs.buildkit_image }}",
+			"MIRROR_HOST":    "${{ steps.versions.outputs.dockerhub_mirror_host }}",
+			"USE_MIRROR":     "${{ inputs.dockerhub_mirror }}",
+		}},
+		{"Setup Docker Buildx", "with", map[string]string{
+			"driver-opts":             "image=${{ steps.buildkit.outputs.image }}",
+			"buildkitd-config-inline": "${{ steps.buildkit.outputs.config }}",
+		}},
+	} {
+		index := stepIndex(steps, tt.step)
+		if index < 0 {
+			t.Fatalf("%s has no step %q", setupBuildxFile, tt.step)
+		}
+		section := mapValue(t, steps[index].(map[string]any), tt.section)
+		for key, want := range tt.want {
+			if section[key] != want {
+				t.Errorf("%s step %q %s = %v, want %q", setupBuildxFile, tt.step, key, section[key], want)
 			}
 		}
 	}
-	if !found {
-		t.Errorf("%s has no step with id buildkit", setupBuildxFile)
+}
+
+// TestSetupBuildxResolvesPinnedImage runs the setup-buildx script: the daemon
+// image is the pin, from Docker Hub or the mirror as asked, and anything but a
+// version tag with a digest is refused.
+func TestSetupBuildxResolvesPinnedImage(t *testing.T) {
+	t.Parallel()
+
+	const (
+		mirror = "mirror.example"
+		digest = "@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		pin    = "moby/buildkit:v1.2.3" + digest
+	)
+	script := compositeStep(t, setupBuildxFile, "Resolve BuildKit configuration")
+	tests := []struct {
+		name, image, useMirror string
+		wantImage, wantConfig  string
+		wantError              string
+	}{
+		{name: "docker hub", image: pin, useMirror: "false", wantImage: "docker.io/" + pin},
+		{name: "mirror", image: pin, useMirror: "true", wantImage: mirror + "/" + pin,
+			wantConfig: "[registry.\"docker.io\"]\n  mirrors = [\"" + mirror + "\"]"},
+		{name: "missing pin", image: "null", useMirror: "false", wantError: "build_tools.buildkit_image must be"},
+		{name: "empty pin", image: "", useMirror: "false", wantError: "build_tools.buildkit_image must be"},
+		{name: "no digest", image: "moby/buildkit:v1.2.3", useMirror: "true", wantError: "build_tools.buildkit_image must be"},
+		{name: "short digest", image: "moby/buildkit:v1.2.3@sha256:0123", useMirror: "false", wantError: "build_tools.buildkit_image must be"},
+		{name: "moving tag", image: "moby/buildkit:buildx-stable-1" + digest, useMirror: "false", wantError: "build_tools.buildkit_image must be"},
+		{name: "registry host", image: "docker.io/" + pin, useMirror: "false", wantError: "build_tools.buildkit_image must be"},
+		{name: "another repository", image: "example/buildkit:v1.2.3" + digest, useMirror: "false", wantError: "build_tools.buildkit_image must be"},
+		{name: "unknown mirror value", image: pin, useMirror: "yes", wantError: "dockerhub_mirror must be true or false"},
+		{name: "empty mirror value", image: pin, useMirror: "", wantError: "dockerhub_mirror must be true or false"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			outputs, log, err := runStep(t, script, t.TempDir(),
+				"BUILDKIT_IMAGE="+tt.image, "MIRROR_HOST="+mirror, "USE_MIRROR="+tt.useMirror)
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(log, tt.wantError) {
+					t.Errorf("error = %v, log %q, want a failure naming %q", err, log, tt.wantError)
+				}
+				if len(outputs) != 0 {
+					t.Errorf("outputs = %v, want none", outputs)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("script failed: %v\n%s", err, log)
+			}
+			if outputs["image"] != tt.wantImage {
+				t.Errorf("image = %q, want %q", outputs["image"], tt.wantImage)
+			}
+			if config, ok := outputs["config"]; !ok || config != tt.wantConfig {
+				t.Errorf("config = %q (set %v), want %q", config, ok, tt.wantConfig)
+			}
+		})
 	}
 }
 

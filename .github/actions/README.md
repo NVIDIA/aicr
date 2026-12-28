@@ -242,7 +242,9 @@ in `build_tools.buildkit_image`
 **Input**: `dockerhub_mirror: 'true'` pulls the daemon image and `docker.io` base
 images through `build.dockerhub_mirror` (default `'false'`)
 **Requires**: a prior checkout
-**Failure**: fails when the pin is not a version tag with a digest
+**Failure**: fails unless `build_tools.buildkit_image` is
+`moby/buildkit:vX.Y.Z@sha256:<digest>` with no registry host, or when
+`dockerhub_mirror` is not `true` or `false`
 
 **Example**:
 ```yaml
