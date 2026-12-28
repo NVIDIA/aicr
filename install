@@ -322,6 +322,14 @@ main() {
   [[ $os == "linux" || $os == "darwin" ]] || err "Unsupported OS: $os"
   [[ $arch == "amd64" || $arch == "arm64" ]] || err "Unsupported architecture: $arch"
   has_tools "${REQUIRED_TOOLS[@]}"
+
+  # sha256sum is the standard tool on Linux; macOS may have only perl's shasum.
+  # Busybox sha256sum accepts only the short -c flag.
+  local sha256_check=(sha256sum -c)
+  if ! command -v sha256sum &>/dev/null; then
+    command -v shasum &>/dev/null || err "Required tools not installed: sha256sum or shasum"
+    sha256_check=(shasum -a 256 --check --strict)
+  fi
   
   # Fetch latest version (uses redirect, no API rate limit)
   local archive_name
@@ -351,7 +359,7 @@ main() {
   # Verify archive checksum
   step "Verifying checksum (SHA-256)..."
   info "Ensures archive integrity — detects tampering or corruption in transit"
-  (cd "$temp_dir" && grep "$archive_name" checksums.txt | shasum -a 256 --check --strict) \
+  (cd "$temp_dir" && grep "$archive_name" checksums.txt | "${sha256_check[@]}") \
     || err "Checksum verification failed — archive may have been tampered with"
   ok "Checksum verified — archive integrity confirmed"
 

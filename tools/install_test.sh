@@ -15,7 +15,8 @@
 
 # Hermetic tests for the release installer (./install): provenance verification
 # fails closed, is skipped with a warning for a missing or old cosign, pins the
-# identity to the installed tag, and a malformed latest tag is rejected.
+# identity to the installed tag, a malformed latest tag is rejected, and the
+# archive checksum is verified with whichever SHA-256 tool the host has.
 
 set -euo pipefail
 
@@ -41,10 +42,22 @@ IDENTITY_RE='^https://github\.com/NVIDIA/aicr/\.github/workflows/on-tag\.yaml@re
 
 # An explicit tool PATH keeps an installed cosign, sudo, or aicr from affecting
 # the fixtures, and prevents downloads from reaching the network.
-mkdir -p "${SCRATCH}/bin"
-for tool in bash uname tar gzip shasum grep tr awk sed sort tail head mktemp chmod mkdir mv rm; do
+mkdir -p "${SCRATCH}/bin" "${SCRATCH}/shasum" "${SCRATCH}/sha256sum" "${SCRATCH}/both" "${SCRATCH}/no-sha256"
+for tool in bash uname tar gzip grep tr awk sed sort tail head mktemp chmod mkdir mv rm; do
   ln -s "$(command -v "${tool}")" "${SCRATCH}/bin/${tool}"
 done
+# Each SHA-256 tool has its own directory, so a case picks the one the installer
+# finds. The sha256sum stand-in takes only -c, as busybox does.
+ln -s "$(command -v shasum)" "${SCRATCH}/shasum/shasum"
+cat > "${SCRATCH}/sha256sum/sha256sum" <<STUB
+#!/usr/bin/env bash
+[[ "\$#" -eq 1 && "\$1" == -c ]] || { echo "sha256sum: unexpected arguments: \$*" >&2; exit 1; }
+exec "${SCRATCH}/shasum/shasum" -a 256 -c
+STUB
+chmod +x "${SCRATCH}/sha256sum/sha256sum"
+ln -s "${SCRATCH}/sha256sum/sha256sum" "${SCRATCH}/both/sha256sum"
+printf '#!/usr/bin/env bash\nexit 1\n' > "${SCRATCH}/both/shasum"
+chmod +x "${SCRATCH}/both/shasum"
 cat > "${SCRATCH}/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -134,7 +147,7 @@ STUB
 # `aicr trust update` run the fixture binary.
 run_installer() {
   local root="$1"
-  PATH="${root}/bin:${SCRATCH}/bin:${root}/install dir" HOME="${root}/home" \
+  PATH="${root}/bin:${SCRATCH}/bin:${SCRATCH}/${INSTALL_TEST_SHA256:-shasum}:${root}/install dir" HOME="${root}/home" \
     AICR_NO_COMPLETIONS=1 \
     INSTALL_TEST_TAG="${INSTALL_TEST_TAG:-${TAG}}" \
     INSTALL_TEST_FIXTURES="${root}/assets" \
@@ -228,8 +241,64 @@ assert_untouched "${root}"
 [[ ! -e "${root}/downloads" ]] || fail "malformed-tag: assets were downloaded"
 [[ ! -e "${root}/cosign-calls" ]] || fail "malformed-tag: cosign was called"
 
+root="${SCRATCH}/sha256sum-only"
+make_release "${root}"
+if INSTALL_TEST_SHA256=sha256sum run_installer "${root}"; then
+  assert_installed "${root}"
+  grep -q 'Checksum verified' "${root}/install.log" || fail "sha256sum-only: success was not reported"
+else
+  fail "installation with sha256sum and no shasum failed"
+  cat "${root}/install.log" >&2
+fi
+
+for sha256_tool in shasum sha256sum; do
+  root="${SCRATCH}/corrupt-${sha256_tool}"
+  make_release "${root}"
+  make_existing_install "${root}"
+  printf 'corrupt' >> "${root}/assets/${ASSET}"
+  if INSTALL_TEST_SHA256="${sha256_tool}" run_installer "${root}"; then
+    fail "corrupt-${sha256_tool}: a corrupt archive was installed"
+  elif ! grep -q 'Checksum verification failed' "${root}/install.log"; then
+    fail "corrupt-${sha256_tool}: failed for the wrong reason"
+    cat "${root}/install.log" >&2
+  fi
+  assert_untouched "${root}"
+done
+
+# sha256sum is preferred: here shasum is present but always fails.
+root="${SCRATCH}/both-tools"
+make_release "${root}"
+if INSTALL_TEST_SHA256=both run_installer "${root}"; then
+  assert_installed "${root}"
+else
+  fail "both-tools: sha256sum was not preferred over shasum"
+  cat "${root}/install.log" >&2
+fi
+
+# The shasum fallback stays strict about malformed lines.
+root="${SCRATCH}/shasum-strict"
+make_release "${root}"
+printf 'malformed %s\n' "${ASSET}" >> "${root}/assets/aicr_checksums.txt"
+if INSTALL_TEST_SHA256=shasum run_installer "${root}"; then
+  fail "shasum-strict: a malformed checksum line was accepted"
+elif ! grep -q 'Checksum verification failed' "${root}/install.log"; then
+  fail "shasum-strict: failed for the wrong reason"
+  cat "${root}/install.log" >&2
+fi
+
+# A missing tool is named before anything is downloaded, not reported as tampering.
+root="${SCRATCH}/no-sha256-tool"
+make_release "${root}"
+if INSTALL_TEST_SHA256=no-sha256 run_installer "${root}"; then
+  fail "installation without a SHA-256 tool succeeded"
+elif ! grep -q 'Required tools not installed: sha256sum or shasum' "${root}/install.log"; then
+  fail "no-sha256-tool: failed for the wrong reason"
+  cat "${root}/install.log" >&2
+fi
+[[ ! -e "${root}/downloads" ]] || fail "no-sha256-tool: assets were downloaded"
+
 if [[ "${failures}" -ne 0 ]]; then
   echo "${failures} installer assertion(s) failed" >&2
   exit 1
 fi
-echo "Installer fails closed on provenance, skips for missing or old cosign, and rejects malformed tags"
+echo "Installer fails closed on provenance, skips for missing or old cosign, rejects malformed tags, and checks SHA-256 with sha256sum or shasum"
