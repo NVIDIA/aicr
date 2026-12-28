@@ -697,8 +697,9 @@ and in errors and logs that quoted the URL.
   `tag` or `path` counts as Kustomize whatever its `type`.
 - **The GitOps repository URL.** `aicr bundle --repo`,
   `spec.bundle.deployment.repo`, the `repo` query on `POST /v1/bundle` and
-  `BundleOptions.Repo` are rejected when the bundle is made. So is the OCI
-  parent namespace of an SDK `BundleConfig`, which takes no ssh login.
+  `BundleOptions.Repo` are rejected when the bundle is made. A `?` is rejected
+  there too, since a query can carry a token. So is an `@` in the OCI parent
+  namespace of an SDK `BundleConfig`, which takes no ssh login.
 
 Both accept one `@` that ends a plain ssh login, as in `git@host:org/repo` or
 `ssh://git@host/org/repo`. Any other `@` is rejected, including one that holds

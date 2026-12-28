@@ -204,8 +204,9 @@ func TestRepoURLCredentialRefused(t *testing.T) {
 		{"https://zuser:ZFAKESECRET@git.example.com/org/gitops.git", true},
 		{"https://zfaketoken@github.com/org/gitops.git", true},
 		{"ssh://zuser:ZFAKESECRET@git.example.com/org/gitops.git", true},
+		{"https://git.example.com/org/gitops.git?token=ZFAKESECRET", true},
 	}
-	const want = "the GitOps repository URL (repo) has an"
+	const want = "the GitOps repository URL (repo) has a "
 	wantRefused := func(t *testing.T, err error) {
 		t.Helper()
 		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, want)

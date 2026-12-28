@@ -1443,10 +1443,9 @@ components:
       in: query
       required: false
       description: >-
-        Git repository URL for supported GitOps deployers. An "@" is refused,
-        except to end a plain ssh login such as ssh://git@host/org/repo,
-        since it can carry a credential. A credential elsewhere in the URL,
-        such as a token in the query, is not detected.
+        Git repository URL for supported GitOps deployers. A "?" is refused,
+        and so is an "@", except to end a plain ssh login such as
+        ssh://git@host/org/repo, since either can carry a credential.
       schema:
         type: string
         format: uri
