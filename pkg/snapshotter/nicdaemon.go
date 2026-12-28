@@ -484,9 +484,8 @@ func (a nicDaemonAccess) String() string {
 // get-then-create nicconfigdaemon.Ensure makes per object, the namespace
 // patch and the ResourceQuota that admit the pods, the reads and watches the
 // waits make, a delete for everything teardown removes (the namespace delete
-// cascades the namespaced objects), the node patch that removes
-// nicDaemonWaitLabel, and
-// the list of each kind in crdNames that decides whether teardown may delete
+// cascades the namespaced objects), the node patch that restores
+// nicDaemonWaitLabel, and the list of each kind in crdNames that decides whether teardown may delete
 // its CRD. Delete and the node patch are required even without cleanup,
 // because a failed install is always rolled back.
 //

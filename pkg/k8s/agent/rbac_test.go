@@ -80,17 +80,17 @@ func TestResolveServiceAccount(t *testing.T) {
 			configured:    "irsa-snapshotter",
 			seeded:        "irsa-snapshotter",
 			wantExisting:  "irsa-snapshotter",
-			wantLogSubstr: "aicr manages no RBAC for this run",
+			wantLogSubstr: "aicr manages no RBAC for the agent",
 		},
 		{
 			name:       "no match keeps prefix mode",
 			configured: "irsa-snapshotter",
-			notWantLog: "aicr manages no RBAC for this run",
+			notWantLog: "aicr manages no RBAC for the agent",
 		},
 		{
 			name:       "unset name is never probed, even when the base name exists",
 			seeded:     testName,
-			notWantLog: "aicr manages no RBAC for this run",
+			notWantLog: "aicr manages no RBAC for the agent",
 		},
 		{
 			name:        "forbidden Get fails closed instead of downgrading to a prefix",
@@ -99,7 +99,7 @@ func TestResolveServiceAccount(t *testing.T) {
 			getErr:      apierrors.NewForbidden(saGR, "irsa-snapshotter", stderrors.New("no get permission")),
 			wantErr:     true,
 			wantErrCode: aicrerrors.ErrCodeUnauthorized,
-			notWantLog:  "aicr manages no RBAC for this run",
+			notWantLog:  "aicr manages no RBAC for the agent",
 		},
 		{
 			name:        "unexpected Get error fails closed",

@@ -537,7 +537,9 @@ the images AICR itself runs in the cluster, so mirror these separately:
   `nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon:network-operator-v26.10.0@sha256:77437fd7b9b6737b811d639266d77e46b50527fda192c6dd0d639fe0cb0468a4`,
   run by `aicr snapshot --bootstrap-nic-daemon`. Its reference is fixed, so
   the cluster must resolve `nvcr.io` to your mirror, for example with a
-  containerd registry mirror.
+  containerd registry mirror. That is not enough under the
+  [mirror policies](../integrator/supply-chain-verification.md#the-mirror-policies),
+  which deny the daemon's Pods.
 
 A CNCF submission run (`aicr validate --cncf-submission`) cannot complete
 offline: its last step runs the upstream submission validator on the machine

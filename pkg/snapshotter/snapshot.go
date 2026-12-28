@@ -180,7 +180,7 @@ func parseRequireNetworkTopologyEnv() bool {
 var networkTopologySkipNotice = deprecation.Notice{
 	Subject:     "writing a snapshot without NetworkTopology when --discover-network or --cluster-config fails",
 	RemovedIn:   "v2.0.0",
-	Replacement: "a Ready nic-configuration-daemon (--bootstrap-nic-daemon installs one) or a readable --cluster-config file",
+	Replacement: "a Ready nic-configuration-daemon (--bootstrap-nic-daemon installs one) or a readable --cluster-config file, or neither flag when the nodes have no east-west NIC group",
 	Anchor:      "snapshots-written-without-networktopology-when-network-discovery-fails",
 }
 

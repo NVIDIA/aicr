@@ -146,7 +146,7 @@ aicr snapshot \
 - `--image`: Container image (default: `ghcr.io/nvidia/aicr` tagged with the CLI's own version; dev and snapshot builds use `:latest`)
 - `--image-pull-secret`: Secret name for pulling the agent image from a private registry (repeatable)
 - `--job-name`: Job name prefix (default: `aicr`); the run ID is always appended (`<prefix>-<run-id>`)
-- `--service-account-name`: ServiceAccount the agent pod runs as. **Exact-if-exists** — an existing ServiceAccount of exactly this name in `--namespace` is used verbatim and the run creates no RBAC; otherwise it is a name prefix (default: `aicr`) and the run ID is appended (`<prefix>-<run-id>`). See [Using an existing ServiceAccount](#using-an-existing-serviceaccount-irsa-and-workload-identity)
+- `--service-account-name`: ServiceAccount the agent pod runs as. **Exact-if-exists** — an existing ServiceAccount of exactly this name in `--namespace` is used verbatim and the run creates no RBAC for the agent (`--bootstrap-nic-daemon` still creates and removes the daemon's own; see [Bootstrapping the NIC configuration daemon](#bootstrapping-the-nic-configuration-daemon)); otherwise it is a name prefix (default: `aicr`) and the run ID is appended (`<prefix>-<run-id>`). See [Using an existing ServiceAccount](#using-an-existing-serviceaccount-irsa-and-workload-identity)
 - `--add-roles-to-service-account`: **Writes manifests and applies nothing.** Renders the RBAC that grants the agent's permissions to the named ServiceAccount into `./snapshot-rbac-<run-id>/` and exits **without taking a snapshot**. No cluster is contacted. You review the files, then apply and later delete them yourself. See [Using an existing ServiceAccount](#using-an-existing-serviceaccount-irsa-and-workload-identity)
 - `--node-selector`: Node selector (format: `key=value`, repeatable)
 - `--toleration`: Toleration (format: `key=value:effect`, repeatable). **Default: all taints are tolerated** (uses `operator: Exists` without key). Only specify this flag if you want to restrict which taints the Job can tolerate.
@@ -280,7 +280,7 @@ run-scoped ServiceAccount does not help.
 
 | Does a ServiceAccount of exactly that name exist in `--namespace`? | Behavior |
 |---|---|
-| Yes | Used verbatim. aicr creates **no** ServiceAccount, Role, RoleBinding, ClusterRole, or ClusterRoleBinding for the run, binds nothing to it, and deletes nothing at cleanup. The namespace is left untouched: it is not created, and its labels are not changed. |
+| Yes | Used verbatim. aicr creates **no** ServiceAccount, Role, RoleBinding, ClusterRole, or ClusterRoleBinding for the agent, binds nothing to it, and deletes none at cleanup. `--bootstrap-nic-daemon` still creates and removes the daemon's own; see [Bootstrapping the NIC configuration daemon](#bootstrapping-the-nic-configuration-daemon). The namespace is left untouched: it is not created, and its labels are not changed. |
 | No | The value is a name prefix. The run creates `<prefix>-<run-id>` plus the full run-scoped RBAC set, and deletes them at cleanup — the pre-existing behavior. It also creates the namespace if absent and labels it `app.kubernetes.io/managed-by=aicr`, replacing any other value of that label. |
 
 An unset `--service-account-name` is never probed for existence, so a stray
@@ -647,8 +647,12 @@ Cleanup removes only the objects the run itself created, and pins every delete
 to the UID the apiserver returned when it created them. If a create's response
 is lost in flight, the run knows the name it used but never learned the
 object's identity — so cleanup re-reads the object and deletes it only when it
-still carries that invocation's own labels. When something else has taken the
-name over, cleanup keeps the object and says so:
+still carries that invocation's own labels. The daemon `--bootstrap-nic-daemon`
+installs is the exception: its namespace, ClusterRole, and ClusterRoleBinding
+have fixed names and are deleted by name (see
+[Bootstrapping the NIC configuration daemon](#bootstrapping-the-nic-configuration-daemon)).
+When something else has taken an agent object's name over, cleanup keeps the
+object and says so:
 
 ```text
 WARN cleanup left behind an object it cannot prove this run created; if it is a
@@ -976,8 +980,10 @@ every single run.
 
 **Exact-ServiceAccount mode requires fewer caller permissions.** When
 `--service-account-name` names a ServiceAccount that already exists, the run
-creates and deletes no RBAC at all, so none of the five kinds above is
-demanded of you. What it requires instead is that the ServiceAccount was
+creates and deletes no RBAC for the agent, so this gate demands none of the
+five kinds above of you. `--bootstrap-nic-daemon` has its own requirements,
+listed under
+[Bootstrapping the NIC configuration daemon](#bootstrapping-the-nic-configuration-daemon). What it requires instead is that the ServiceAccount was
 actually provisioned — see below.
 
 **Namespace permissions are not part of the gate.** In exact-ServiceAccount

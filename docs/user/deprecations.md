@@ -241,8 +241,12 @@ has no `NetworkTopology`. The flag is new, so no earlier result changes.
 **What to do.** Treat the warning as a failed run. For `--discover-network`,
 check that the Network Operator's `nic-configuration-daemon` is Ready on the
 GPU nodes, or add `--bootstrap-nic-daemon` on a cluster without the Network
-Operator. For `--cluster-config`, correct the path or the file so that it is a
-readable k8s-launch-kit `cluster-config.yaml`.
+Operator. If the selected nodes should have an east-west NIC group, check that
+`--node-selector` matches the nodes that carry it. If they have none, drop
+`--discover-network`: the snapshot is then written without `NetworkTopology`
+and without the warning. For `--cluster-config`, correct the path or the file
+so that it is a readable k8s-launch-kit `cluster-config.yaml` that holds a
+group, or drop the flag when the nodes have none.
 
 ### Recipes loaded against a different catalog
 

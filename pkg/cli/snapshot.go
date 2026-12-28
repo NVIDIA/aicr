@@ -538,7 +538,7 @@ func snapshotCmdFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name:     "service-account-name",
-			Usage:    "ServiceAccount to run the agent as. Exact-if-exists: when a ServiceAccount of exactly this name already exists in --namespace it is used verbatim, the namespace is left untouched, and aicr creates and deletes no RBAC for the run (generate its RBAC manifests with --add-roles-to-service-account, then apply them yourself). Otherwise it is a name prefix and the run ID is appended. Leaving the flag unset is not the same as passing the default shown: an unset value is never probed for existence, so a stray ServiceAccount cannot capture the run.",
+			Usage:    "ServiceAccount to run the agent as. Exact-if-exists: when a ServiceAccount of exactly this name already exists in --namespace it is used verbatim, the namespace is left untouched, and aicr creates and deletes no RBAC for the agent, though --bootstrap-nic-daemon still creates and deletes the daemon's own (generate its RBAC manifests with --add-roles-to-service-account, then apply them yourself). Otherwise it is a name prefix and the run ID is appended. Leaving the flag unset is not the same as passing the default shown: an unset value is never probed for existence, so a stray ServiceAccount cannot capture the run.",
 			Value:    name,
 			Category: catAgentDeployment,
 		},
@@ -565,7 +565,7 @@ func snapshotCmdFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:     "no-cleanup",
-			Usage:    "Skip removal of Job and RBAC resources on completion (leaves the run-scoped aicr-node-reader-<run-id> ClusterRole and ClusterRoleBinding active)",
+			Usage:    "Skip removal of Job and RBAC resources on completion (leaves the run-scoped aicr-node-reader-<run-id> ClusterRole and ClusterRoleBinding active, and with --bootstrap-nic-daemon the privileged daemon with its own)",
 			Category: catAgentDeployment,
 		},
 		&cli.BoolFlag{
@@ -648,7 +648,7 @@ func snapshotCmdFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:     "bootstrap-nic-daemon",
-			Usage:    "WRITES TO THE CLUSTER. With --discover-network on a cluster that has no nic-configuration-daemon, install k8s-launch-kit's discovery daemon before the agent Job and remove it afterwards, so the NetworkTopology Measurement is populated. Meant for an empty cluster with no Network Operator. Runs with your credentials, not the agent's: creates the nvidia-k8s-launch-kit namespace, labeled for privileged Pod Security, a ResourceQuota for critical-priority pods, a privileged DaemonSet (hostPID, host /sys) on the Ready schedulable nodes --node-selector matches (the nvidia.com/gpu.present=true nodes when it is unset; with no such node --node-selector is required), a ClusterRole and binding, and the NIC configuration CRDs, then deletes what it created and removes the node label the daemon sets. A failed discovery fails the snapshot. Installs and removes nothing when a daemon already exists, and fails with CONFLICT when NicDevice objects, or objects of another configuration.net.nvidia.com kind the daemon uses, already exist: the daemon applies the spec of NicDevices and deletes the ones it does not observe, and a nic-configuration-operator applies its templates to the bootstrap's. --no-cleanup leaves the daemon in place; remove it before installing the Network Operator. Requires --discover-network.",
+			Usage:    "WRITES TO THE CLUSTER. With --discover-network on a cluster that has no nic-configuration-daemon, install k8s-launch-kit's discovery daemon before the agent Job and remove it afterwards, so the NetworkTopology Measurement is populated. Meant for an empty cluster with no Network Operator. Runs with your credentials, not the agent's: creates the nvidia-k8s-launch-kit namespace, labeled for privileged Pod Security, a ResourceQuota for critical-priority pods, a privileged DaemonSet (hostPID, host /sys) on the Ready schedulable nodes --node-selector matches (the nvidia.com/gpu.present=true nodes when it is unset; with no such node --node-selector is required), a ClusterRole and binding, and the NIC configuration CRDs, then deletes what it created and restores the node label the daemon sets to its prior value. A failed discovery fails the snapshot. Installs and removes nothing when a daemon already exists, and fails with CONFLICT when NicDevice objects, or objects of another configuration.net.nvidia.com kind the daemon uses, already exist: the daemon applies the spec of NicDevices and deletes the ones it does not observe, and a nic-configuration-operator applies its templates to the bootstrap's. --no-cleanup leaves the daemon in place; remove it before installing the Network Operator. Requires --discover-network.",
 			Sources:  cli.EnvVars("AICR_BOOTSTRAP_NIC_DAEMON"),
 			Category: catAgentDeployment,
 		},

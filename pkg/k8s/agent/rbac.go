@@ -175,11 +175,11 @@ func (d *Deployer) resolveServiceAccount(ctx context.Context) error {
 	switch _, err := d.clientset.CoreV1().ServiceAccounts(d.config.Namespace).Get(ctx, name, metav1.GetOptions{}); {
 	case err == nil:
 		d.setExistingServiceAccount(name)
-		slog.Info("using the existing ServiceAccount named by --service-account-name; aicr manages no RBAC for this run",
+		slog.Info("using the existing ServiceAccount named by --service-account-name; aicr manages no RBAC for the agent",
 			attrServiceAccount, name,
 			attrNamespace, d.config.Namespace,
 			attrRunID, d.config.RunID,
-			"note", "no ServiceAccount, Role, RoleBinding, ClusterRole or ClusterRoleBinding is created or deleted; generate this ServiceAccount's RBAC manifests with 'aicr snapshot --add-roles-to-service-account "+name+"' and apply them yourself")
+			"note", "no ServiceAccount, Role, RoleBinding, ClusterRole or ClusterRoleBinding is created or deleted for the agent; generate this ServiceAccount's RBAC manifests with 'aicr snapshot --add-roles-to-service-account "+name+"' and apply them yourself")
 	case apierrors.IsNotFound(err):
 		// Normal path: the value is a prefix and this run creates its own
 		// run-scoped ServiceAccount below. Not so once an earlier

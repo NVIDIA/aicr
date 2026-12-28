@@ -85,7 +85,7 @@ const (
 // bootstrap list or watch, or closes the watch early. NICDaemonDiagnosisTimeout bounds the reads that
 // explain a rollout that timed out, and NICDaemonFailureEventLimit caps the
 // warning events quoted there. NICDaemonNodePatchConcurrency caps the
-// parallel node patches that remove the daemon's node label, and
+// parallel node patches that restore the daemon's node label, and
 // NICDaemonNodePatchInterval is what each of those patches adds to that
 // step's deadline: client-go's default limit of 5 requests a second, which
 // the run's clientset keeps, sets the pace whatever the concurrency.
