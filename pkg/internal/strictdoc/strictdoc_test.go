@@ -48,6 +48,7 @@ func TestStrictDecode(t *testing.T) {
 		{"block YAML key repeated", "rule:\n  identity: a\n  identity: b\n", `mapping key "identity" already defined`},
 		{"YAML key in another case", "Kind: a\n", "Kind"},
 		{"two YAML documents", "kind: a\n---\nkind: b\n", "one document"},
+		{"malformed second YAML document", "kind: a\n---\nkind: [\n", "one document"},
 		{"JSON then a second value", `{"kind": "a"}{}`, "one document"},
 		{"empty input", "", "EOF"},
 	}

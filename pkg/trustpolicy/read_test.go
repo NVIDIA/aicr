@@ -268,8 +268,6 @@ func TestReadRejects(t *testing.T) {
 	type rejection struct{ name, input, want string }
 	tests := []rejection{
 		{"over the cap", valid + "#" + strings.Repeat("x", int(defaults.MaxTrustPolicyBytes)), "exceeds"},
-		{"two YAML documents", valid + "---\n" + valid, "one document"},
-		{"JSON then a second value", exampleJSON + "{}", "one document"},
 		{"wrong kind", strings.Replace(valid, "kind: EvidenceTrustPolicy", "kind: RecipeResult", 1), `kind "RecipeResult"`},
 		{"apiVersion v1", strings.Replace(valid, "aicr.run/v1beta1", "aicr.run/v1", 1), `apiVersion "aicr.run/v1"`},
 		{"apiVersion empty", strings.Replace(valid, "aicr.run/v1beta1", `""`, 1), `apiVersion ""`},
