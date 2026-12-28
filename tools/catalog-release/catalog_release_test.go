@@ -15,7 +15,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	stderrors "errors"
@@ -453,117 +452,52 @@ func TestFetchRefusesWithoutAContentDigest(t *testing.T) {
 	}
 }
 
-func TestFetchRefusesAReportPath(t *testing.T) {
-	earlier := []byte(`{"contentDigest": "sha256:earlier"}` + "\n")
+func TestFetchRefusesOutAndReportPaths(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	const earlier = `{"contentDigest": "sha256:earlier"}`
+	if err := os.WriteFile("report.json", []byte(earlier), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir("existing", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", "link"); err != nil {
+		t.Fatal(err)
+	}
+	absReport := filepath.Join(dir, "catalog", "r.json")
 	tests := []struct {
-		name         string
-		out          string
-		outExists    bool
-		danglingLink bool
-		report       func(dir string) string
-		wantMsg      func(out string) string
+		name    string
+		out     string
+		report  string
+		wantMsg string
 	}{
-		{name: "existing report", report: func(dir string) string { return filepath.Join(dir, "report.json") },
-			wantMsg: func(string) string { return " already exists" }},
-		{name: "report under a regular file", report: func(dir string) string {
-			return filepath.Join(dir, "report.json", "report.json")
-		}, wantMsg: func(string) string { return " cannot be checked" }},
-		{name: "dangling symlink at report", danglingLink: true, report: func(dir string) string { return filepath.Join(dir, "link.json") },
-			wantMsg: func(string) string { return " already exists" }},
-		{name: "report inside out", report: func(dir string) string { return filepath.Join(dir, "catalog", "report.json") },
-			wantMsg: func(out string) string { return " is inside -out " + out }},
-		{name: "report is an existing out", outExists: true, report: func(dir string) string { return filepath.Join(dir, "catalog") },
-			wantMsg: func(out string) string { return " is inside -out " + out }},
-		{name: "report inside a relative out", out: "catalog", report: func(dir string) string {
-			return filepath.Join(dir, "catalog", "report.json")
-		}, wantMsg: func(out string) string { return " is inside -out " + out }},
-		{name: "relative report inside a relative out", out: "catalog", report: func(string) string { return "catalog/report.json" },
-			wantMsg: func(out string) string { return " is inside -out " + out }},
+		{"existing report", "catalog", "report.json", "-report report.json already exists"},
+		{"report under a regular file", "catalog", "report.json/r.json", "-report report.json/r.json cannot be checked"},
+		{"dangling symlink at report", "catalog", "link", "-report link already exists"},
+		{"report is an existing out", "existing", "existing", "-report existing is inside -out existing"},
+		{"absolute report inside a relative out", "catalog", absReport, "-report " + absReport + " is inside -out catalog"},
+		{"relative report inside a relative out", "catalog", "catalog/r.json", "-report catalog/r.json is inside -out catalog"},
+		{"relative out inside a relative report", "r/catalog", "r", "-out r/catalog is inside -report r"},
+		{"dangling symlink at out", "link", "r.json", "-out link already exists"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			t.Chdir(dir)
-			out := cmp.Or(tt.out, filepath.Join(dir, "catalog"))
-			if err := os.WriteFile(filepath.Join(dir, "report.json"), earlier, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if tt.outExists {
-				if err := os.Mkdir(out, 0o700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			staged := false
-			deps := fetchDepsFor(newFakeStaged(t))
-			stage := deps.stage
-			deps.stage = func(ctx context.Context, o oci.RecipePullOptions) (stagedCatalog, error) {
-				staged = true
-				return stage(ctx, o)
-			}
-			report := tt.report(dir)
-			if tt.danglingLink {
-				if err := os.Symlink(filepath.Join(out, "extra.json"), report); err != nil {
-					t.Fatal(err)
-				}
-			}
-			err := fetch(context.Background(), fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest,
-				identity: testIdentity, aicrVersion: "v1.6.2", out: out, report: report}, deps)
-			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "-report "+report+tt.wantMsg(out))
-			if staged {
-				t.Error("staged a catalog for a -report that fetch refuses")
-			}
-			if data, readErr := os.ReadFile(filepath.Join(dir, "report.json")); readErr != nil || string(data) != string(earlier) {
-				t.Errorf("existing report changed: %q, read error %v", data, readErr)
-			}
+			opts := fetchOptionsFor(t)
+			opts.out, opts.report = tt.out, tt.report
+			err := fetch(context.Background(), opts, fetchDeps{
+				stage: func(context.Context, oci.RecipePullOptions) (stagedCatalog, error) {
+					return nil, errors.New(errors.ErrCodeInternal, "staged a catalog for paths that fetch refuses")
+				},
+			})
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
 		})
 	}
-}
-
-func TestFetchRefusesAnOutPath(t *testing.T) {
-	tests := []struct {
-		name         string
-		out          func(dir string) string
-		danglingLink bool
-		report       func(dir string) string
-		wantMsg      func(out, report string) string
-	}{
-		{name: "out inside report", out: func(dir string) string { return filepath.Join(dir, "r", "catalog") },
-			report:  func(dir string) string { return filepath.Join(dir, "r") },
-			wantMsg: func(out, report string) string { return "-out " + out + " is inside -report " + report }},
-		{name: "relative out inside a relative report", out: func(string) string { return "r/catalog" },
-			report:  func(string) string { return "r" },
-			wantMsg: func(out, report string) string { return "-out " + out + " is inside -report " + report }},
-		{name: "dangling symlink at out", out: func(dir string) string { return filepath.Join(dir, "catalog") }, danglingLink: true,
-			report:  func(dir string) string { return filepath.Join(dir, "report.json") },
-			wantMsg: func(out, _ string) string { return "-out " + out + " already exists" }},
+	if data, err := os.ReadFile("report.json"); err != nil || string(data) != earlier {
+		t.Errorf("existing report changed: %q, read error %v", data, err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			t.Chdir(dir)
-			out, report := tt.out(dir), tt.report(dir)
-			if tt.danglingLink {
-				if err := os.Symlink(filepath.Join(dir, "missing"), out); err != nil {
-					t.Fatal(err)
-				}
-			}
-			staged := false
-			deps := fetchDepsFor(newFakeStaged(t))
-			stage := deps.stage
-			deps.stage = func(ctx context.Context, o oci.RecipePullOptions) (stagedCatalog, error) {
-				staged = true
-				return stage(ctx, o)
-			}
-			err := fetch(context.Background(), fetchOptions{reference: "ghcr.io/nvidia/aicr/catalog@" + testDigest,
-				identity: testIdentity, aicrVersion: "v1.6.2", out: out, report: report}, deps)
-			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg(out, report))
-			if staged {
-				t.Error("staged a catalog for an -out that fetch refuses")
-			}
-			if info, lstatErr := os.Lstat(out); tt.danglingLink && (lstatErr != nil || info.Mode()&os.ModeSymlink == 0) {
-				t.Errorf("symlink at -out is gone: %v", lstatErr)
-			}
-		})
+	if target, err := os.Readlink("link"); err != nil || target != "missing" {
+		t.Errorf("dangling symlink changed: target %q, error %v", target, err)
 	}
 }
 

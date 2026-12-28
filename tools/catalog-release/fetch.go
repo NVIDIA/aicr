@@ -19,7 +19,6 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -107,7 +106,7 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	switch _, statErr := os.Lstat(o.report); {
 	case statErr == nil:
 		return errors.New(errors.ErrCodeInvalidRequest, "-report "+o.report+" already exists")
-	case !stderrors.Is(statErr, fs.ErrNotExist):
+	case !stderrors.Is(statErr, os.ErrNotExist):
 		return errors.Wrap(errors.ErrCodeInvalidRequest, "-report "+o.report+" cannot be checked", statErr)
 	}
 
