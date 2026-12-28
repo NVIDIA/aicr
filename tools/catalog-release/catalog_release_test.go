@@ -426,13 +426,20 @@ func TestFetchSchemePrefixedReference(t *testing.T) {
 	}
 }
 
-func TestFetchRemovesOutOnFailureAfterExtraction(t *testing.T) {
-	deps := fetchDepsFor(newFakeStaged(t))
+func TestFetchRemovesOutAndReportOnFailureAfterExtraction(t *testing.T) {
+	staged := newFakeStaged(t)
+	deps := fetchDepsFor(staged)
 	opts := fetchOptionsFor(t)
-	opts.report = filepath.Join(t.TempDir(), "missing", "r.json")
+	// A directory at -report makes the write fail and leaves something there,
+	// as a write cut short by a full disk does.
+	deps.stage = func(context.Context, oci.RecipePullOptions) (stagedCatalog, error) {
+		return staged, os.Mkdir(opts.report, 0o700)
+	}
 	errorstest.WantError(t, fetch(context.Background(), opts, deps), errors.ErrCodeInternal, "write ")
-	if _, statErr := os.Stat(opts.out); !os.IsNotExist(statErr) {
-		t.Errorf("-out %s survived a failed fetch (stat error %v), so the next fetch refuses it", opts.out, statErr)
+	for _, path := range []string{opts.out, opts.report} {
+		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+			t.Errorf("%s survived a failed fetch (stat error %v), so the next fetch refuses it", path, statErr)
+		}
 	}
 }
 
@@ -481,7 +488,9 @@ func TestFetchRefusesOutAndReportPaths(t *testing.T) {
 		{"dangling symlink at out", "link/", "r.json", "-out link/ already exists"},
 		{"regular file at out", "file/", "r.json", "-out file/ already exists"},
 		{"out under a regular file", "file/catalog", "r.json", "-out file/catalog cannot be checked"},
-		{"empty out", "", filepath.Join(other, "r.json"), "-out  already exists"},
+		{"root at report", "catalog", "/", "-report / already exists"},
+		{"empty out", "", "r.json", "-out must not be empty"},
+		{"empty report", "catalog", "", "-report must not be empty"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
