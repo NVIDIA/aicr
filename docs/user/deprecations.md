@@ -644,9 +644,9 @@ that `notCompared` is absent from the JSON report. An earlier release never
 writes `notCompared`, so its absence there shows nothing.
 
 `notCompared` also leaves out a manifest that one side holds no rendering of, so
-its absence does not show that such a manifest was compared. A side holds none
-when it is a `flux` bundle that keeps the manifest as a template, as the stock
-ones do, a recipe file, an omitted `--to`, or a bundle with no
+its absence does not show that such a manifest was compared. Examples of such a
+side are a `flux` bundle that keeps the manifest as a template, as the stock
+ones do, a recipe file, an omitted `--to`, and a bundle with no
 `bundle-info.yaml`. Such a manifest counts as unchanged with no warning, and
 still does from v2.0.0. Compare the two manifests yourself.
 
