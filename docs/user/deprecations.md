@@ -639,8 +639,9 @@ re-run the check. Rebuild a deployed bundle only with the release that built
 it. A later release writes the manifest under its current path, so the check
 passes without comparing what you deployed. Or compare the two renderings
 yourself. If they hold the same objects, the rename changes nothing that runs.
-To fail a pipeline on one now, check that `notCompared` is absent from the JSON
-report.
+To fail a pipeline on one now, run the check with v1.6.0 or later and check
+that `notCompared` is absent from the JSON report. An earlier release never
+writes `notCompared`, so its absence there shows nothing.
 
 ### Flux `--dynamic` on a manifest-only component with `manifests` entries
 
