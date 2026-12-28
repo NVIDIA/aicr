@@ -870,6 +870,9 @@ bytes, so edits after construction are not seen. The capture takes at most
 is permitted to read. Without an artifact inventory, a directory it refuses still loads
 until v2.0.0: the Client reads its files as they are needed, so later edits
 can reach it, recipes carry no `metadata.catalog`, and a warning is logged.
+An unreadable base values file under an overlay values file is the exception
+and fails from v1.6.0. See
+[A base values file that cannot be read under an overlay values file](../user/deprecations.md#a-base-values-file-that-cannot-be-read-under-an-overlay-values-file).
 `ExternalFilesystemSource` behaves the same way, except on a
 case-insensitive filesystem such as the macOS default, where, without an
 active artifact inventory, it is read as files are needed and records no
