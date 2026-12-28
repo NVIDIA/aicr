@@ -323,12 +323,12 @@ main() {
   [[ $arch == "amd64" || $arch == "arm64" ]] || err "Unsupported architecture: $arch"
   has_tools "${REQUIRED_TOOLS[@]}"
 
-  # sha256sum is the standard tool on Linux; macOS may have only perl's shasum.
-  # Busybox sha256sum accepts only the short -c flag.
-  local sha256_check=(sha256sum -c)
-  if ! command -v sha256sum &>/dev/null; then
-    command -v shasum &>/dev/null || err "Required tools not installed: sha256sum or shasum"
-    sha256_check=(shasum -a 256 --check --strict)
+  # Prefer shasum: the macOS sha256sum cannot check a list from stdin. Minimal
+  # Linux images have only sha256sum, and busybox accepts only the short -c flag.
+  local sha256_check=(shasum -a 256 --check --strict)
+  if ! command -v shasum &>/dev/null; then
+    command -v sha256sum &>/dev/null || err "Required tools not installed: sha256sum or shasum"
+    sha256_check=(sha256sum -c)
   fi
   
   # Fetch latest version (uses redirect, no API rate limit)

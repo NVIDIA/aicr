@@ -55,9 +55,14 @@ cat > "${SCRATCH}/sha256sum/sha256sum" <<STUB
 exec "${SCRATCH}/shasum/shasum" -a 256 -c
 STUB
 chmod +x "${SCRATCH}/sha256sum/sha256sum"
-ln -s "${SCRATCH}/sha256sum/sha256sum" "${SCRATCH}/both/sha256sum"
-printf '#!/usr/bin/env bash\nexit 1\n' > "${SCRATCH}/both/shasum"
-chmod +x "${SCRATCH}/both/shasum"
+# macOS ships both tools, and its sha256sum prints usage for -c with no file.
+ln -s "${SCRATCH}/shasum/shasum" "${SCRATCH}/both/shasum"
+cat > "${SCRATCH}/both/sha256sum" <<'STUB'
+#!/usr/bin/env bash
+echo "usage: sha256sum [-bctwz] [files ...]" >&2
+exit 1
+STUB
+chmod +x "${SCRATCH}/both/sha256sum"
 cat > "${SCRATCH}/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -265,17 +270,16 @@ for sha256_tool in shasum sha256sum; do
   assert_untouched "${root}"
 done
 
-# sha256sum is preferred: here shasum is present but always fails.
 root="${SCRATCH}/both-tools"
 make_release "${root}"
 if INSTALL_TEST_SHA256=both run_installer "${root}"; then
   assert_installed "${root}"
 else
-  fail "both-tools: sha256sum was not preferred over shasum"
+  fail "both-tools: installation with the macOS sha256sum failed"
   cat "${root}/install.log" >&2
 fi
 
-# The shasum fallback stays strict about malformed lines.
+# shasum stays strict about malformed lines.
 root="${SCRATCH}/shasum-strict"
 make_release "${root}"
 printf 'malformed %s\n' "${ASSET}" >> "${root}/assets/aicr_checksums.txt"
