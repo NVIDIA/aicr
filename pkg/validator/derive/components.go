@@ -107,12 +107,12 @@ func catalogReadError(ctx context.Context, err error, message string) error {
 	return errors.Wrap(errors.ErrCodeInternal, message, err)
 }
 
-// componentRenderInput is the context the bundler renders ref's manifests in
-// (renderInputFor in pkg/bundler/deployer/localformat): the chart the ref
-// resolves to, and its version as deployed, with the default the bundler
-// uses when the ref pins none. A manifest that names an object after
+// ComponentRenderInput returns the context the local-format deployers render
+// ref's manifests in, with values. It names the chart the ref resolves to, and
+// its version as deployed, with the default the bundler uses when the ref pins
+// none. A manifest that names an object after
 // .Chart.Version then derives the name the deployed object carries.
-func componentRenderInput(ref recipe.ComponentRef, values map[string]any) manifest.RenderInput {
+func ComponentRenderInput(ref recipe.ComponentRef, values map[string]any) manifest.RenderInput {
 	return manifest.RenderInput{
 		ComponentName: ref.Name,
 		Namespace:     ref.Namespace,
