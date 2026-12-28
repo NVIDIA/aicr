@@ -33,6 +33,7 @@ import (
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/serializer"
 )
@@ -211,18 +212,17 @@ func Read(ctx context.Context, dir string) (*BundleInfo, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	var info BundleInfo
-	if err := dec.Decode(&info); err != nil {
+	switch found, err := fileformat.DecodeOne(dec, &info, new(any)); found {
+	case fileformat.NoDocument, fileformat.BadDocument:
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse bundle info", err)
-	}
 
-	// A second Decode must hit EOF: anything else, including a second
-	// document that decodes cleanly, means content rides after the record
-	// that every check below validates, so that content itself is never
+	// A second document, even one that decodes cleanly, rides after the
+	// record that every check below validates, so its content would never be
 	// checked at all.
-	var trailing any
-	if err := dec.Decode(&trailing); !stderrors.Is(err, io.EOF) {
+	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("%s contains a trailing YAML document after the bundle info record", FileName))
+	case fileformat.OneDocument:
 	}
 
 	if info.Kind != string(header.KindBundleInfo) {

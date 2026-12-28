@@ -55,6 +55,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/mirror"
 )
 
@@ -275,13 +276,13 @@ func mirrorImages(data []byte) ([]string, []mirror.ComponentImages, error) {
 		APIVersion        string `yaml:"apiVersion"`
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
-	if err := dec.Decode(&list); err != nil {
+	switch found, err := fileformat.DecodeOne(dec, &list, new(yaml.Node)); found {
+	case fileformat.NoDocument, fileformat.BadDocument:
 		return nil, nil, errors.Wrap(errors.ErrCodeInvalidRequest, "parse mirror list", err)
-	}
-	var extra yaml.Node
-	if err := dec.Decode(&extra); !stderrors.Is(err, io.EOF) {
+	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
 		return nil, nil, errors.New(errors.ErrCodeInvalidRequest,
 			"mirror list holds more than one document. Export it with --format yaml or json")
+	case fileformat.OneDocument:
 	}
 	var warned []mirror.ComponentImages
 	var warnings []string

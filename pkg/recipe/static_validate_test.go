@@ -85,12 +85,14 @@ func TestValidateStaticStopsWaitingOnInputAtDeadline(t *testing.T) {
 }
 
 func TestValidateStaticFile(t *testing.T) {
-	tests := []struct{ name, input, field string }{
-		{"unknown component", "apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: test\nspec:\n  componentRefs:\n    - name: no-such-component\n", "spec.componentRefs"},
-		{"invalid measurement", "apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: test\nspec:\n  constraints:\n    - name: K8s.server.versionn\n      value: '1'\n", "spec.constraints"},
-		{"missing base", "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: test\nspec:\n  base: missing-parent\n", "spec.base"},
-		{"missing mixin", "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: test\nspec:\n  mixins: [missing-mixin]\n", "spec.mixins"},
-		{"unpinned", "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n  - name: example\n    displayName: Example\n    helm:\n      defaultChart: example/chart\n", "components.helm.defaultVersion"},
+	tests := []struct{ name, input, field, message string }{
+		{"unknown component", "apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: test\nspec:\n  componentRefs:\n    - name: no-such-component\n", "spec.componentRefs", ""},
+		{"invalid measurement", "apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: test\nspec:\n  constraints:\n    - name: K8s.server.versionn\n      value: '1'\n", "spec.constraints", ""},
+		{"missing base", "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: test\nspec:\n  base: missing-parent\n", "spec.base", ""},
+		{"missing mixin", "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: test\nspec:\n  mixins: [missing-mixin]\n", "spec.mixins", ""},
+		{"unpinned", "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n  - name: example\n    displayName: Example\n    helm:\n      defaultChart: example/chart\n", "components.helm.defaultVersion", ""},
+		{"second document", "apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: test\nspec: {}\n---\nkind: RecipeMixin\n", "spec", "multiple YAML documents are not supported"},
+		{"malformed second document", "apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: test\nspec: {}\n---\nkind: [\n", "spec", "invalid trailing YAML"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -103,11 +105,11 @@ func TestValidateStaticFile(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, d := range diagnostics {
-				if d.Field == tt.field && d.File == path && d.Severity == "error" {
+				if d.Field == tt.field && d.File == path && d.Severity == "error" && strings.Contains(d.Message, tt.message) {
 					return
 				}
 			}
-			t.Fatalf("missing %s diagnostic: %+v", tt.field, diagnostics)
+			t.Fatalf("missing %s diagnostic containing %q: %+v", tt.field, tt.message, diagnostics)
 		})
 	}
 }
