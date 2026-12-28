@@ -29,6 +29,20 @@ if [[ "$1 $2" == "get crd" ]]; then
   [[ " ${STUB_CRDS} " == *" $3 "* ]]
   exit
 fi
+if [[ "$*" == "get jobsets.jobset.x-k8s.io -A -o json" ]]; then
+  cat <<'JSON'
+{"items": [{
+  "metadata": {
+    "name": "stuck", "namespace": "team-a", "finalizers": ["foregroundDeletion"],
+    "deletionTimestamp": "2026-12-18T00:00:00Z", "ownerReferences": [{"kind": "TrainJob", "name": "stuck"}],
+    "annotations": {"kubectl.kubernetes.io/last-applied-configuration": "env-must-not-appear"}
+  },
+  "spec": {"replicatedJobs": [{"template": {"env": [{"name": "TOKEN", "value": "env-must-not-appear"}]}}]},
+  "status": {"terminalState": "Completed"}
+}]}
+JSON
+  exit
+fi
 echo "stub: $*"
 STUB
 chmod +x "${WORK}/bin/kubectl"
@@ -54,12 +68,16 @@ collected() { [[ -s "${CLUSTER_DEBUG_DIR}/$1" ]] && echo yes || echo no; }
 CLUSTER_DEBUG_DIR="${WORK}/training"
 STUB_CRDS="trainjobs.trainer.kubeflow.org jobsets.jobset.x-k8s.io" collect_cluster_debug >/dev/null 2>&1
 check "TrainJobs are collected" yes "$(collected cr-trainjobs.yaml)"
-check "JobSets are collected in every namespace" 1 \
-  "$(grep -c '^stub: get jobsets.jobset.x-k8s.io -A -o yaml$' "${CLUSTER_DEBUG_DIR}/cr-jobsets.yaml" 2>/dev/null)"
+jobsets="$(cat "${CLUSTER_DEBUG_DIR}/cr-jobsets.json" 2>/dev/null)"
+for want in '"namespace": "team-a"' '"deletionTimestamp": "2026-12-18T00:00:00Z"' foregroundDeletion \
+  '"kind": "TrainJob"' '"terminalState": "Completed"'; do
+  check "JobSet state is collected: ${want}" yes "$([[ "${jobsets}" == *"${want}"* ]] && echo yes || echo no)"
+done
+check "JobSet pod templates are not collected" no "$([[ "${jobsets}" == *env-must-not-appear* ]] && echo yes || echo no)"
 
 CLUSTER_DEBUG_DIR="${WORK}/inference"
 STUB_CRDS="dynamographdeployments.nvidia.com" collect_cluster_debug >/dev/null 2>&1
 check "the sweep ran without the JobSet CRD" yes "$(collected cr-dynamographdeployments.yaml)"
-check "JobSets are skipped when the CRD is absent" no "$(collected cr-jobsets.yaml)"
+check "JobSets are skipped when the CRD is absent" no "$(collected cr-jobsets.json)"
 
 exit "${fail}"

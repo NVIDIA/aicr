@@ -42,6 +42,7 @@ import (
 const (
 	evidenceTruncated = "[evidence truncated]"
 	evidenceClipped   = "..."
+	evidenceLogCut    = "[read limit reached: the end of this log is missing]"
 	evidenceNone      = "none"
 )
 
@@ -146,10 +147,11 @@ func evidenceContext(ctx context.Context) (context.Context, context.CancelFunc) 
 // reportInferenceReadyTimeout writes what kept the benchmark's
 // DynamoGraphDeployment from becoming ready: its status, the pods in its
 // namespace, and the end of each not-ready pod's logs. It does nothing unless
-// waitErr is a timeout, and a read that fails is reported in place of its
-// result.
+// waitErr is a timeout or an expired deadline, and a read that fails is reported
+// in place of its result.
 func reportInferenceReadyTimeout(ctx *validators.Context, w io.Writer, namespace string, waitErr error) {
-	if !stderrors.Is(waitErr, errors.New(errors.ErrCodeTimeout, "")) {
+	// A read or watch cut off by the deadline is wrapped with another code.
+	if !stderrors.Is(waitErr, errors.New(errors.ErrCodeTimeout, "")) && !stderrors.Is(waitErr, context.DeadlineExceeded) {
 		return
 	}
 	evidenceCtx, cancel := evidenceContext(ctx.Ctx)
@@ -360,7 +362,8 @@ func addLogTail(ctx context.Context, out *evidenceBuffer, client kubernetes.Inte
 
 // readLogTail returns the end of one container log, within the per-log caps. Of
 // a line redrawn with carriage returns, such as a progress bar, it keeps the
-// last state.
+// last state. The server applies the byte limit from the start of the tail, so a
+// log that reaches it has lost its end, which the last line then says.
 func readLogTail(ctx context.Context, client kubernetes.Interface, p *v1.Pod, container string, previous bool) ([]string, error) {
 	readCtx, cancel := context.WithTimeout(ctx, defaults.WaitEvidenceRequestTimeout)
 	defer cancel()
@@ -379,7 +382,12 @@ func readLogTail(ctx context.Context, client kubernetes.Interface, p *v1.Pod, co
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to read pod logs", err)
 	}
 
-	logs := strings.TrimSpace(string(raw))
+	logs := string(raw)
+	if len(raw) >= defaults.WaitEvidenceLogReadLimit {
+		// Drop the line the limit cut, which could end in part of a token.
+		logs = logs[:strings.LastIndexByte(logs, '\n')+1] + evidenceLogCut
+	}
+	logs = strings.TrimSpace(logs)
 	if logs == "" {
 		return nil, nil
 	}

@@ -141,7 +141,7 @@ func listCREObjects(
 	for i := range list.Items {
 		out = append(out, creEvidenceObject{&list.Items[i], conditionsEvidence(&list.Items[i])})
 	}
-	return out, nil
+	return out, partialListError(list.GetContinue())
 }
 
 func listCREPods(ctx context.Context, clientset kubernetes.Interface, namespace string, opts metav1.ListOptions) ([]creEvidenceObject, error) {
@@ -157,7 +157,7 @@ func listCREPods(ctx context.Context, clientset kubernetes.Interface, namespace 
 		out = append(out, creEvidenceObject{pod,
 			fmt.Sprintf("phase=%s node=%s", pod.Status.Phase, cmp.Or(pod.Spec.NodeName, evidenceNone))})
 	}
-	return out, nil
+	return out, partialListError(list.GetContinue())
 }
 
 // jobSetListOptions selects what the named JobSets created.
@@ -184,14 +184,24 @@ func listJobSetJobs(ctx context.Context, clientset kubernetes.Interface, namespa
 		out = append(out, creEvidenceObject{job, fmt.Sprintf("active=%d succeeded=%d failed=%d terminating=%d",
 			job.Status.Active, job.Status.Succeeded, job.Status.Failed, ptr.Deref(job.Status.Terminating, 0))})
 	}
-	return out, nil
+	return out, partialListError(list.GetContinue())
+}
+
+// partialListError reports that a List had more results than its first page,
+// the only one read.
+func partialListError(continueToken string) error {
+	if continueToken == "" {
+		return nil
+	}
+	return aicrErrors.New(aicrErrors.ErrCodeUnavailable,
+		fmt.Sprintf("only the first %d objects were read", defaults.WaitEvidenceListLimit))
 }
 
 // addCREObjects records one line per object, those being deleted first. A
-// failed read is reported ahead of what the other reads of that kind found.
+// failed or partial read is reported ahead of the objects that were read.
 func addCREObjects(out *evidenceBuffer, kind string, objects []creEvidenceObject, err error) {
 	if err != nil {
-		out.addf("%s: read failed: %v", kind, err)
+		out.addf("%s: not fully read: %v", kind, err)
 	} else if len(objects) == 0 {
 		out.addf("%s: %s", kind, evidenceNone)
 		return

@@ -168,6 +168,13 @@ func TestReportInferenceReadyTimeout(t *testing.T) {
 	})
 }
 
+// The first read or watch of the wait can be what the deadline cuts off.
+func TestReportInferenceReadyTimeoutUncodedDeadline(t *testing.T) {
+	check := &validators.Context{Ctx: t.Context(), Clientset: fake.NewClientset(), DynamicClient: evidenceDynamoClient(map[string]any{"state": "pending"})}
+	waitErr := errors.Wrap(errors.ErrCodeInternal, "failed to watch DynamoGraphDeployment", context.DeadlineExceeded)
+	wantEvidence(t, inferenceEvidence(check, waitErr), []string{"state: pending"}, nil)
+}
+
 func TestReportInferenceReadyTimeoutSkips(t *testing.T) {
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -177,6 +184,7 @@ func TestReportInferenceReadyTimeoutSkips(t *testing.T) {
 		waitErr error
 	}{
 		{"wait did not time out", t.Context(), errors.New(errors.ErrCodeUnavailable, "watch closed")},
+		{"wait canceled", t.Context(), errors.Wrap(errors.ErrCodeInternal, "read failed", context.Canceled)},
 		{"check interrupted by SIGTERM", canceled, errReadyTimeout},
 	}
 	for _, tt := range tests {
@@ -296,6 +304,20 @@ func TestReadLogTailKeepsLineCap(t *testing.T) {
 	}
 }
 
+func TestReadLogTailReportsMissingEnd(t *testing.T) {
+	client := fake.NewClientset()
+	serveLogs(client, func(bool) (string, error) {
+		return strings.Repeat(strings.Repeat("x", 8<<10)+"\n", 31) + "whole line\n" + strings.Repeat("y", defaults.WaitEvidenceLogReadLimit), nil
+	})
+	lines, err := readLogTail(t.Context(), client, evidencePod("p", false, 0), "main", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(lines); n < 2 || lines[n-1] != evidenceLogCut || lines[n-2] != "whole line" {
+		t.Errorf("tail = %q, want the last whole line and then the notice", lines[max(0, n-2):])
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -395,6 +417,35 @@ func TestDeployInferenceWorkloadReportsReadyTimeout(t *testing.T) {
 	}
 }
 
+// The evidence can outlast the check's deadline, which the image-pull diagnosis
+// depends on, so the diagnosis must read its pods first.
+func TestDeployInferenceWorkloadDiagnosesImagePullFirst(t *testing.T) {
+	t.Setenv(envWorkloadReadyTimeout, "50ms")
+	pod := evidencePod("worker", false, 0)
+	pod.Status.ContainerStatuses[0].State = v1.ContainerState{Waiting: &v1.ContainerStateWaiting{Reason: "ImagePullBackOff"}}
+	client := fake.NewClientset(pod)
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{dynamoDeploymentGVR: "DynamoGraphDeploymentList"})
+	lists := 0
+	client.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if lists++; lists == 1 {
+			return false, nil, nil
+		}
+		return true, nil, stderrors.New("deadline used up")
+	})
+	var err error
+	out := captureStdout(t, func() {
+		err = deployInferenceWorkload(&validators.Context{Ctx: t.Context(), Clientset: client, DynamicClient: dyn}, &inferenceWorkloadConfig{
+			namespace: evidenceNamespace, gpuCount: 1, model: "m", routerMode: "kv",
+			routingMode: inferenceRoutingModeDynamoRouter, dynamoRuntimeTag: "1.0.0",
+		})
+	})
+	if err == nil || !strings.Contains(err.Error(), "worker") {
+		t.Errorf("error = %v, want it to name the pod that cannot pull", err)
+	}
+	wantEvidence(t, out, []string{"no status reported", "pods: read failed:"}, nil)
+}
+
 func creOwned(obj *unstructured.Unstructured, ownerKind, ownerName string) *unstructured.Unstructured {
 	now := metav1.Now()
 	obj.SetDeletionTimestamp(&now)
@@ -487,16 +538,16 @@ func TestCRETeardownEvidenceForbidden(t *testing.T) {
 	}{
 		{"trainjobs", func(d *dynamicfake.FakeDynamicClient, _ *fake.Clientset) {
 			d.PrependReactor(forbid("list", trainJobGVR.Resource))
-		}, []string{"TrainJob: read failed:", "Pod/node-0-0"}},
+		}, []string{"TrainJob: not fully read:", "Pod/node-0-0"}},
 		{"jobsets", func(d *dynamicfake.FakeDynamicClient, _ *fake.Clientset) {
 			d.PrependReactor(forbid("list", jobSetGVR.Resource))
-		}, []string{"TrainJob/job-ours", "JobSet: read failed:", "Job/node-0", "Pod/node-0-0"}},
+		}, []string{"TrainJob/job-ours", "JobSet: not fully read:", "Job/node-0", "Pod/node-0-0"}},
 		{"jobs", func(_ *dynamicfake.FakeDynamicClient, c *fake.Clientset) {
 			c.PrependReactor(forbid("list", "jobs"))
-		}, []string{"JobSet/job-ours", "Job: read failed:", "Pod/node-0-0"}},
+		}, []string{"JobSet/job-ours", "Job: not fully read:", "Pod/node-0-0"}},
 		{"pods", func(_ *dynamicfake.FakeDynamicClient, c *fake.Clientset) {
 			c.PrependReactor(forbid("list", "pods"))
-		}, []string{"JobSet/job-ours", "Job/node-0", "Pod: read failed:"}},
+		}, []string{"JobSet/job-ours", "Job/node-0", "Pod: not fully read:"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -506,6 +557,27 @@ func TestCRETeardownEvidenceForbidden(t *testing.T) {
 			wantEvidence(t, strings.Join(evidence.lines, "\n"), append(tt.want, "forbidden"), nil)
 		})
 	}
+}
+
+// A page that is not the whole list must not read as "none".
+func TestCRETeardownEvidencePartialList(t *testing.T) {
+	labels := map[string]string{jobSetNameKey: "job-ours-job-workload"}
+	dyn, client := creStrandedWorkload()
+	dyn.PrependReactor("list", jobSetGVR.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+		list := &unstructured.UnstructuredList{}
+		list.SetContinue("more")
+		return true, list, nil
+	})
+	client.PrependReactor("list", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &batchv1.JobList{ListMeta: metav1.ListMeta{Continue: "more"}, Items: []batchv1.Job{{ObjectMeta: metav1.ObjectMeta{Name: "node-0", Labels: labels}}}}, nil
+	})
+	client.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &v1.PodList{ListMeta: metav1.ListMeta{Continue: "more"}, Items: []v1.Pod{{ObjectMeta: metav1.ObjectMeta{Name: "node-0-0", Labels: labels}}}}, nil
+	})
+	evidence := creTeardownEvidence(t.Context(), dyn, client, creTestNamespace, []string{"job-ours"})
+	wantEvidence(t, strings.Join(evidence.lines, "\n"), []string{
+		"JobSet: not fully read:", "Job: not fully read:", "Pod: not fully read:", "only the first 200 objects", "Job/node-0 ", "Pod/node-0-0 ",
+	}, []string{"JobSet: none"})
 }
 
 // With the TrainJob and its JobSet already gone, a worker pod's label is what

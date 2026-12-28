@@ -1756,10 +1756,13 @@ func deployInferenceWorkload(ctx *validators.Context, config *inferenceWorkloadC
 	// Wait for the deployment to become ready.
 	if err := waitForDynamoDeploymentReady(ctx, config); err != nil {
 		// The caller's deferred cleanup deletes the namespace once this returns.
-		reportInferenceReadyTimeout(ctx, os.Stdout, config.namespace, err)
-		if pullErr := imagePullTimeoutError(ctx.Ctx, ctx.Clientset, config.namespace, "", err); pullErr != nil {
+		// The image-pull diagnosis goes first: it runs on the check's own
+		// deadline, which the evidence could use up.
+		waitErr := err
+		if pullErr := imagePullTimeoutError(ctx.Ctx, ctx.Clientset, config.namespace, "", waitErr); pullErr != nil {
 			err = pullErr
 		}
+		reportInferenceReadyTimeout(ctx, os.Stdout, config.namespace, waitErr)
 		return errors.Wrap(errors.ErrCodeInternal, "DynamoGraphDeployment not ready", err)
 	}
 

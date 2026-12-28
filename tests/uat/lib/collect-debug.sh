@@ -454,11 +454,12 @@ collect_cluster_debug() {
   # JobSets sit between a TrainJob and its Jobs, so a TrainJob stuck in
   # foreground deletion is only explainable with them. Not in the platform map:
   # no platform is identified by this CRD, and the conformance gate reads that
-  # map.
+  # map. The spec is left out: its pod templates carry literal env values from
+  # every namespace, and it does not explain a stuck deletion.
   res="jobsets.jobset.x-k8s.io"
   if _cd_bounded kubectl get crd "${res}" >/dev/null 2>&1; then
-    _cd_section "CR ${res} (yaml)" "cr-${res%%.*}.yaml" \
-      kubectl get "${res}" -A -o yaml
+    _cd_section "CR ${res} (metadata and status)" "cr-${res%%.*}.json" \
+      bash -c "kubectl get ${res} -A -o json | jq '.items[] | {metadata: (.metadata | del(.managedFields, .annotations)), status}'"
   fi
 
   # --- Tier 2: per-namespace describe/events + operator/check-Job logs -------
