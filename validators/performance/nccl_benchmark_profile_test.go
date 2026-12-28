@@ -390,6 +390,39 @@ func TestValidateNcclAllReduceBwProfileClusterPath(t *testing.T) {
 	}
 }
 
+// TestValidateNcclAllReduceBwRejectsMixedProductsBeforeApplying proves the
+// mixed gpu.product rejection fires before the run creates its namespace or
+// installs Trainer: the fake context has no dynamic client, so reaching the
+// Trainer install fails the test.
+func TestValidateNcclAllReduceBwRejectsMixedProductsBeforeApplying(t *testing.T) {
+	node := func(name, product string) *corev1.Node {
+		return &corev1.Node{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{gpuProductLabel: product}},
+			Status: corev1.NodeStatus{
+				Allocatable: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("8")},
+			},
+		}
+	}
+
+	threshold := recipe.Constraint{Name: checkNameNCCLAllReduceBW, Value: ">= 100"}
+	ctx := ctxWithCriteriaAndPerfConstraints(recipe.CriteriaServiceAKS, recipe.CriteriaAcceleratorH100, threshold)
+	ctx.Ctx = context.Background()
+	ctx.Clientset = fake.NewClientset(
+		node("gpu-node-a", "NVIDIA-H100-80GB-HBM3"),
+		node("gpu-node-b", "NVIDIA-H100-NVL"),
+	)
+
+	_, _, err := validateNcclAllReduceBw(ctx, threshold, variantDefault)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "NVIDIA-H100-NVL")
+	nss, listErr := ctx.Clientset.CoreV1().Namespaces().List(context.Background(), metav1.ListOptions{})
+	if listErr != nil {
+		t.Fatalf("list namespaces: %v", listErr)
+	}
+	if len(nss.Items) != 0 {
+		t.Errorf("run created %d namespace(s) before rejecting the cohort", len(nss.Items))
+	}
+}
+
 func TestSkipMsgNCCLFewNodesHasContractualPrefix(t *testing.T) {
 	if !strings.HasPrefix(skipMsgNCCLFewNodes, "skipped") {
 		t.Fatal("skip status prefix is contractual — nccl_all_reduce_bw.go dispatches on it")

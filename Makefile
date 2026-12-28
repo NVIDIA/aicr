@@ -1124,6 +1124,10 @@ validate-performance: ## Recipe performance phase on the current kubecontext (RE
 python-licenses: ## Refreshes the committed Python license section for the aiperf-bench image (needs network)
 	@python3 tools/generate-python-licenses
 
+.PHONY: vendor-cncf-validator
+vendor-cncf-validator: ## Re-vendors the CNCF AI Conformance validator at the revision pinned in pkg/evidence/cncf/upstreamvalidator/provenance.go (needs network)
+	@./tools/vendor-cncf-validator
+
 .PHONY: notices
 notices: ## Generates THIRD_PARTY_NOTICES.md aggregating every dependency's license
 	@bash tools/generate-notices
