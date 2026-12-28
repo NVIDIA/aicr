@@ -2032,10 +2032,9 @@ func existingRawOverrideLayers(ctx context.Context, provider DataProvider, ref C
 			baseData, err := provider.ReadFile(ctx, baseValuesFile)
 			switch {
 			case err == nil:
-				var baseValues map[string]any
-				if unmarshalErr := yaml.Unmarshal(baseData, &baseValues); unmarshalErr != nil {
-					return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInternal,
-						fmt.Sprintf("parse base values file %q for component %q mixin collision check", baseValuesFile, ref.Name), unmarshalErr)
+				baseValues, parseErr := ParseValuesFile(baseValuesFile, baseData)
+				if parseErr != nil {
+					return nil, parseErr
 				}
 				layers = append(layers, baseValues)
 			case isNotFoundReadError(err):
@@ -2055,10 +2054,9 @@ func existingRawOverrideLayers(ctx context.Context, provider DataProvider, ref C
 			return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal,
 				fmt.Sprintf("read values file %q for component %q mixin collision check", ref.ValuesFile, ref.Name))
 		}
-		var vfValues map[string]any
-		if err := yaml.Unmarshal(data, &vfValues); err != nil {
-			return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInternal,
-				fmt.Sprintf("parse values file %q for component %q mixin collision check", ref.ValuesFile, ref.Name), err)
+		vfValues, err := ParseValuesFile(ref.ValuesFile, data)
+		if err != nil {
+			return nil, err
 		}
 		layers = append(layers, vfValues)
 	}
