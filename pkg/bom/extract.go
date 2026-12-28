@@ -472,11 +472,11 @@ func objectIdentity(doc *yaml.Node) string {
 		root = doc.Content[0]
 	}
 	metadata := mappingValue(root, "metadata")
-	name := mappingScalar(metadata, "name")
-	if namespace := mappingScalar(metadata, "namespace"); namespace != "" {
+	name := siteScalar(metadata, "name")
+	if namespace := siteScalar(metadata, "namespace"); namespace != "" {
 		name = namespace + "/" + name
 	}
-	fields := slices.DeleteFunc([]string{mappingScalar(root, "apiVersion"), mappingScalar(root, "kind"), name},
+	fields := slices.DeleteFunc([]string{siteScalar(root, "apiVersion"), siteScalar(root, "kind"), name},
 		func(s string) bool { return s == "" })
 	if len(fields) == 0 {
 		return "document"
@@ -723,6 +723,15 @@ func mappingScalar(n *yaml.Node, key string) string {
 	return ""
 }
 
+// siteScalar returns the trimmed scalar value of key in mapping n for use in a
+// site, or "" when it is null or not set.
+func siteScalar(n *yaml.Node, key string) string {
+	if v := mappingValue(n, key); v == nil || v.ShortTag() == yamlNullTag {
+		return ""
+	}
+	return mappingScalar(n, key)
+}
+
 // clusterPolicyDriverOff reports whether the ClusterPolicy document doc sets
 // spec.driver.enabled to false.
 func clusterPolicyDriverOff(doc *yaml.Node) bool {
@@ -885,12 +894,17 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 	return nil
 }
 
+// holdsAlias reports whether mapping key n is or holds an alias or a merge key.
+func holdsAlias(n *yaml.Node) bool {
+	return n.Kind == yaml.AliasNode || n.ShortTag() == yamlMergeTag || slices.ContainsFunc(n.Content, holdsAlias)
+}
+
 // walkMappingValues walks the value of each key of mapping n.
 func walkMappingValues(n *yaml.Node, x *extraction) error {
 	depth := len(x.path)
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k := n.Content[i]
-		if k.Kind == yaml.AliasNode || k.ShortTag() == yamlMergeTag {
+		if holdsAlias(k) {
 			x.dropSites(k)
 		}
 		if x.withSites {
@@ -916,7 +930,7 @@ func walkSequence(n *yaml.Node, parentKey string, x *extraction) error {
 		if x.withSites {
 			name := ""
 			if c.Kind == yaml.MappingNode {
-				name = mappingScalar(c, "name")
+				name = siteScalar(c, "name")
 			}
 			seg := pathSegment{key: elementKey(name, i)}
 			if name == "" {

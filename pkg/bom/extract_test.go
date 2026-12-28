@@ -2497,6 +2497,10 @@ func TestExtractImageSitesFromYAML_SharedNodes(t *testing.T) {
 		{"alias value", "base: &b {image: example.com/a:1}\nother: *b\n", "line 2" + refused, []string{a}},
 		{"alias image value", "x: &i example.com/a:1\nimage: *i\n", "line 2" + refused, []string{a}},
 		{"alias key", "x: &k image\n*k : example.com/a:1\n", "line 2" + refused, []string{a}},
+		{"alias in a sequence key", "x: &k v\n? [*k]\n: {image: example.com/a:1}\n", "line 2" + refused, []string{a}},
+		{"alias deep in a mapping key", "x: &k v\n? {a: [*k]}\n: {image: example.com/a:1}\n", "line 2" + refused,
+			[]string{a}},
+		{"merge key in a mapping key", "? {<<: {a: b}}\n: {image: example.com/a:1}\n", "line 1" + refused, []string{a}},
 		{"merge key of an alias", "base: &b {image: example.com/a:1}\nc:\n  <<: *b\n", "line 3" + refused,
 			[]string{a}},
 		{"inline merge key", "c:\n  <<: {image: example.com/a:1}\n", "line 2" + refused, []string{a}},
@@ -2518,6 +2522,8 @@ func TestExtractImageSitesFromYAML_SharedNodes(t *testing.T) {
 		{"alias in embedded YAML without an image", "image: example.com/a:1\ndata:\n  v: |\n    a: &b x\n    c: *b\n",
 			"", []string{a}},
 		{"anchor without an alias", "c: &b {image: example.com/a:1}\n", "", []string{a}},
+		{"alias in a key of embedded YAML without an image",
+			"image: example.com/a:1\ndata:\n  v: |\n    a: &b x\n    ? [*b]\n    : c\n", "", []string{a}},
 		{"quoted merge key", "c:\n  \"<<\": {image: example.com/a:1}\n", "", []string{a}},
 	}
 	for _, tt := range tests {
@@ -2641,6 +2647,36 @@ func TestExtractImageSitesFromYAML_Cases(t *testing.T) {
 			want: map[string]ImageSite{
 				c + "[0].image":   {Images: []string{"example.com/a:1"}, Lists: []string{c}},
 				c + `["0"].image`: at("example.com/b:1"),
+			},
+		},
+		{
+			name: "null names",
+			doc: pod(`    - {name: null, image: example.com/a:1}
+    - {name: ~, image: example.com/b:1}
+    - {name: , image: example.com/c:1}
+    - {name: "null", image: example.com/d:1}
+`),
+			want: map[string]ImageSite{
+				c + "[0].image":    {Images: []string{"example.com/a:1"}, Lists: []string{c}},
+				c + "[1].image":    {Images: []string{"example.com/b:1"}, Lists: []string{c}},
+				c + "[2].image":    {Images: []string{"example.com/c:1"}, Lists: []string{c}},
+				c + "[null].image": at("example.com/d:1"),
+			},
+		},
+		{
+			name: "null identity fields",
+			doc: `apiVersion: ~
+kind: null
+metadata: {name: null, namespace: ~}
+image: example.com/a:1
+---
+kind: Custom
+metadata: {name: "null", namespace: null}
+image: example.com/b:1
+`,
+			want: map[string]ImageSite{
+				"document:image":    at("example.com/a:1"),
+				"Custom null:image": at("example.com/b:1"),
 			},
 		},
 		{
