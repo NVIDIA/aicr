@@ -451,6 +451,15 @@ collect_cluster_debug() {
     _cd_section "CR ${res} (yaml)" "cr-${res%%.*}.yaml" \
       kubectl get "${res}" -A -o yaml
   done
+  # JobSets sit between a TrainJob and its Jobs, so a TrainJob stuck in
+  # foreground deletion is only explainable with them. Not in the platform map:
+  # no platform is identified by this CRD, and the conformance gate reads that
+  # map.
+  res="jobsets.jobset.x-k8s.io"
+  if _cd_bounded kubectl get crd "${res}" >/dev/null 2>&1; then
+    _cd_section "CR ${res} (yaml)" "cr-${res%%.*}.yaml" \
+      kubectl get "${res}" -A -o yaml
+  fi
 
   # --- Tier 2: per-namespace describe/events + operator/check-Job logs -------
   local ns

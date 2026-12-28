@@ -1755,6 +1755,8 @@ func deployInferenceWorkload(ctx *validators.Context, config *inferenceWorkloadC
 
 	// Wait for the deployment to become ready.
 	if err := waitForDynamoDeploymentReady(ctx, config); err != nil {
+		// The caller's deferred cleanup deletes the namespace once this returns.
+		reportInferenceReadyTimeout(ctx, os.Stdout, config.namespace, err)
 		if pullErr := imagePullTimeoutError(ctx.Ctx, ctx.Clientset, config.namespace, "", err); pullErr != nil {
 			err = pullErr
 		}
