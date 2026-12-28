@@ -109,7 +109,7 @@ func parseFetchFlags(args []string) (fetchOptions, error) {
 	fs.StringVar(&o.identity, "identity", "", "certificate identity regexp the signature must match; begins https://github.com/NVIDIA/aicr/")
 	fs.StringVar(&o.aicrVersion, "aicr-version", "", "AICR version that will use the catalog")
 	fs.StringVar(&o.out, "out", "catalog", "directory to extract the verified catalog to; must not exist")
-	fs.StringVar(&o.report, "report", "report.json", "where to write the verification report, outside -out; must not exist")
+	fs.StringVar(&o.report, "report", "report.json", "where to write the verification report; must not exist, lie inside -out or contain it")
 	if err := parseFlags(fs, args); err != nil {
 		return fetchOptions{}, err
 	}
