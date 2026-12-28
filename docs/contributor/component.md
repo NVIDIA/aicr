@@ -1206,8 +1206,10 @@ is not an error here, unlike in `make bom-docs` and
 `TestDeclaredImagesAnchored`. Those two hold the embedded manifests to the
 embedded `images.yaml`, so in `mirror list` such an image is one the user put
 in place of a declared one, through `--set`, `--data` or an edited recipe. It
-is listed with no warning, and without the `launched` images of the entry for
-the image it replaces, which were recorded for that image. An entry whose
+is listed without the `launched` images of the entry for the image it
+replaces, which were recorded for that image. The images it launches itself
+are unknown, so the component gets a warning, and `aicr assess` counts it as
+incomplete. An entry whose
 operator the manifests still run adds its images as usual. The command fails,
 naming the component, when a container image of a component with
 `manifests` entries is not a valid reference, when a manifest cannot be

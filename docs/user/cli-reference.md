@@ -4184,7 +4184,7 @@ recipe's values and any `--set` override, and the `launched` images of each entr
 operator image is one of them. Manifests that run no container add no `launched` image.
 An operator image you put in place of a declared one, through `--set`, `--data` or an
 edited recipe, is listed without the `launched` images of the entry for the image it
-replaces, and with no warning. An entry applies only when its `operatorImage` is written
+replaces, and with a warning that the images it launches may be missing. An entry applies only when its `operatorImage` is written
 exactly as the container's image, tag and digest included (see
 [Air-Gapped Mirroring](air-gap-mirror.md)). For such a component, manifests that cannot
 be read, do not render or run a container image that is not a valid reference fail the
@@ -4332,7 +4332,8 @@ separate.
 - an image without a digest, unless it is node-provided
 - an image missing a required platform, or whose platforms were not checked
 - a component whose images could not all be discovered, such as a chart that
-  failed to render
+  failed to render, or an operator image you replaced whose launched images no
+  `images.yaml` declares (see [Air-Gapped Mirroring](air-gap-mirror.md))
 - with `--scan-results`, a required image platform that no scan covers
 
 A scan that matches no recipe image is listed under `unmatchedScans` and does

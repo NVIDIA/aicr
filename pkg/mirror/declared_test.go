@@ -800,6 +800,7 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 		// wantRenderOnly holds the images with a manifest use that names no
 		// document, which only the render found.
 		wantRenderOnly []string
+		wantWarn       bool             // the images its operator launches may be missing
 		wantMsg        string           // substring of the error, none when empty
 		wantCode       errors.ErrorCode // of that error, ErrCodeInvalidRequest when empty
 	}{
@@ -809,23 +810,23 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 			manifest: deployment("'{{ .Values.op.image }}'"), override: "op:image=example.com/op/operator:2.0.0",
 			want:           []string{"example.com/op/initc:2.0.0", "example.com/op/operator:2.0.0"},
 			wantRenderOnly: []string{"example.com/op/operator:2.0.0"}},
-		{name: "operator image at another tag", manifest: deployment(operator1),
+		{name: "operator image at another tag", wantWarn: true, manifest: deployment(operator1),
 			data: deployment("example.com/op/operator:9.0.0"),
 			want: []string{"example.com/op/operator:9.0.0"}},
-		{name: "operator image at another digest", manifest: deployment(operator1),
+		{name: "operator image at another digest", wantWarn: true, manifest: deployment(operator1),
 			data: deployment(operator1 + "@sha256:" + strings.Repeat("0", 64)),
 			want: []string{operator1 + "@sha256:" + strings.Repeat("0", 64)}},
-		{name: "operator image at another registry", manifest: deployment(operator1),
+		{name: "operator image at another registry", wantWarn: true, manifest: deployment(operator1),
 			data: deployment("registry.internal/op/operator:1.0.0"),
 			want: []string{"registry.internal/op/operator:1.0.0"}},
-		{name: "operator image from another repository", manifest: deployment(operator1),
+		{name: "operator image from another repository", wantWarn: true, manifest: deployment(operator1),
 			data: deployment("example.com/other/controller:1.0.0"),
 			want: []string{"example.com/other/controller:1.0.0"}},
-		{name: "values that set an operator image no entry names", manifest: deployment("'{{ .Values.op.image }}'"),
+		{name: "values that set an operator image no entry names", wantWarn: true, manifest: deployment("'{{ .Values.op.image }}'"),
 			override:       "op:image=registry.internal/op/operator:1.0.0",
 			want:           []string{"registry.internal/op/operator:1.0.0"},
 			wantRenderOnly: []string{"registry.internal/op/operator:1.0.0"}},
-		{name: "recipe that sets an operator image no entry names", manifest: deployment("'{{ .Values.op.image }}'"),
+		{name: "recipe that sets an operator image no entry names", wantWarn: true, manifest: deployment("'{{ .Values.op.image }}'"),
 			image:          "example.com/op/operator:9.0.0",
 			want:           []string{"example.com/op/operator:9.0.0"},
 			wantRenderOnly: []string{"example.com/op/operator:9.0.0"}},
@@ -835,7 +836,7 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 		{name: "invalid image beside a declared operator", manifest: deployment(operator1) + "---\n" +
 			strings.Replace(deployment("example.com/op/sidecar:1.0.0@sha256:bad"), "name: op", "name: sidecar", 1),
 			wantMsg: `runs container image "example.com/op/sidecar:1.0.0@sha256:bad": `},
-		{name: "one of two declared operators replaced", file: manifestsFixture + helperEntry,
+		{name: "one of two declared operators replaced", wantWarn: true, file: manifestsFixture + helperEntry,
 			manifest: deployment("example.com/op/operator:9.0.0") + "---\n" +
 				strings.Replace(deployment("example.com/op/helper:1.0.0"), "name: op", "name: helper", 1),
 			want: []string{"example.com/op/helper-init:1.0.0", "example.com/op/helper:1.0.0",
@@ -914,7 +915,11 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 			}
 			var renderOnly []string
 			for _, c := range got.Components {
-				if len(c.Warnings) > 0 {
+				if tt.wantWarn {
+					if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "images its operator launches may be missing") {
+						t.Errorf("warnings = %v, want one that launched images may be missing", c.Warnings)
+					}
+				} else if len(c.Warnings) > 0 {
 					t.Errorf("warnings = %v, want none", c.Warnings)
 				}
 				for _, img := range slices.Sorted(maps.Keys(c.Uses)) {

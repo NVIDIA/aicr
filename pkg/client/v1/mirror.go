@@ -82,8 +82,8 @@ type MirrorComponent struct {
 
 	// Warnings records non-fatal problems found while discovering this
 	// component, such as a chart that rendered with warnings, an
-	// images.yaml with no entry for the deployed chart version, or a
-	// declared image template that does not resolve. Discovery
+	// images.yaml with no entry for the deployed chart version or operator
+	// image, or a declared image template that does not resolve. Discovery
 	// succeeded; these are reported rather than raised so one noisy chart
 	// does not fail an otherwise usable inventory.
 	Warnings []string
@@ -151,8 +151,9 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 // chart version it deploys, or, for a component with no chart or Kustomize
 // source, for the container images its rendered manifests run, which it lists
 // too. Manifests that run no container add no declared image. An operator
-// image that replaces a declared one is listed with no warning, without the
-// images declared for the one it replaces. An image with a template is listed
+// image that replaces a declared one is listed without the images declared for
+// the one it replaces, with a warning that the images it launches may be
+// missing. An image with a template is listed
 // at the reference the template resolves to in the chart render, and one with
 // no template, or whose template does not resolve, at the reference the file
 // names, the latter with a warning. It fails on a malformed images.yaml, on

@@ -105,12 +105,17 @@ that run no container add no `launched` image, with no warning.
 You can replace a declared operator image, through `--set`, your `--data`
 directory or an edited recipe, with another version, a copy in a private
 registry or another operator. `mirror list` then lists your operator image. It
-leaves out the `launched` images of the entry for the image you replaced, with
-no warning, because they were recorded for that image and not for yours. Check
-which images your operator launches at run time. A copy of the same operator in
-another registry usually launches the same images. Add them to the list
-yourself, or declare them in a `manifests` entry for your operator image, in an
-`images.yaml` of your own under `components/<name>/` in the `--data` directory.
+leaves out the `launched` images of the entry for the image you replaced,
+because they were recorded for that image and not for yours. It does not know
+which images your operator launches, so it puts a warning on the component.
+[`aicr assess`](cli-reference.md#aicr-assess) counts the component as
+incomplete for the same reason. Check which images your operator launches at run
+time. A copy of the same operator in another registry usually launches the same
+images. Add them to the list yourself, or declare them in a `manifests` entry
+for your operator image, in an `images.yaml` of your own under
+`components/<name>/` in the `--data` directory. Only declaring them clears the
+warning. If your operator launches no other image, list its own image under
+`launched`.
 
 An entry applies only when its `operatorImage` is written exactly as the
 container's image in the rendered manifest, tag and digest included. The same
@@ -397,7 +402,7 @@ generate the deployment-specific manifest for a specific deployment.
 > per-component failure to load values, render the chart (`helm template`), or
 > extract images from a manifest, a driver tag the recipe does not determine
 > (see above), or an `images.yaml` that cannot be read or has no entry for the
-> deployed chart version, is **non-fatal**. Only the images that step would
+> deployed chart version or operator image, is **non-fatal**. Only the images that step would
 > have found are omitted (for an undetermined driver tag, that driver image),
 > the failure is recorded as a warning, and the command still exits 0. An
 > `images.yaml` that lists no `launched` images omits no declared image when it
@@ -412,8 +417,9 @@ generate the deployment-specific manifest for a specific deployment.
 > can still miss declared images. A component with no `images.yaml` in the data
 > source, such as an `--external-only` directory that does not provide one,
 > declares nothing and gives no warning. The images an operator launches are also
-> missing with no warning when you replaced the operator image an entry names, or
-> when the manifests run no container. Invalid members in a recognized
+> missing with no warning when the operator you put in place of a declared one
+> comes from another repository path and another operator the file declares still
+> runs. Invalid members in a recognized
 > mapping-valued `image` or `scalingPodImage` descriptor, a YAML alias inside
 > the node it refers to in a manifest file or in YAML embedded in a string
 > value, a malformed `images.yaml`, an `images.yaml` with an `enabledBy` that

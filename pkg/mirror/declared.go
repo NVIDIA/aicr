@@ -84,8 +84,8 @@ func readDeclaredImages(ctx context.Context, dp recipe.DataProvider, name string
 // entries they are those of each entry whose operator image is in
 // manifestImages, the container images ref's rendered manifests run. An
 // operator image no entry names is the user's own, which replaces a declared
-// one, so it is no error and adds no warning and no launched image. A nil d
-// declares nothing.
+// one. The images it launches are unknown, so it adds no launched image and a
+// warning to ci, not an error. A nil d declares nothing.
 //
 // The following declare nothing and add a warning to ci:
 //   - readErr, the error of a read of the file that failed
@@ -131,9 +131,12 @@ func declaredImages(ref recipe.ComponentRef, d *bom.DeclaredImages, readErr erro
 			return nil, err
 		}
 		for _, image := range manifestImages {
-			if _, err := parseImage(fmt.Sprintf("component %q runs container image", ref.Name), image); err != nil {
-				return nil, err
+			if _, parseErr := parseImage(fmt.Sprintf("component %q runs container image", ref.Name), image); parseErr != nil {
+				return nil, parseErr
 			}
+		}
+		if err != nil {
+			warn(ci, ref.Name, "images its operator launches may be missing", err)
 		}
 		return resolveLaunched(ci, ref.Name, launched, nil), nil
 	}
