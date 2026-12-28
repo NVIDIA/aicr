@@ -246,8 +246,49 @@ func TestRenderSprigDefaultArguments(t *testing.T) {
 	}
 }
 
+// TestRenderHelmFunctions checks that SprigNindent and HelmToYaml each make a
+// function render as Helm's does.
+func TestRenderHelmFunctions(t *testing.T) {
+	const nindent, toYaml = `{{ nindent 2 (index .Values "app").value }}`, `{{ toYaml (index .Values "app").value }}`
+	long := strings.Repeat("a", 44) + " " + strings.Repeat("b", 70) + " c"
+	tests := []struct {
+		name     string
+		content  string
+		helm     RenderInput
+		value    any
+		want     string
+		wantHelm string
+	}{
+		{"nindent of an empty line and trailing newline", nindent, RenderInput{SprigNindent: true},
+			"a\n\nb\n", "\n  a\n\n  b\n", "\n  a\n  \n  b\n  "},
+		{"toYaml of a list under a key", toYaml, RenderInput{HelmToYaml: true},
+			map[string]any{"a": []any{"x"}}, "a:\n  - x", "a:\n- x"},
+		{"toYaml of a long string", toYaml, RenderInput{HelmToYaml: true},
+			long, long, strings.Repeat("a", 44) + " " + strings.Repeat("b", 70) + "\n  c"},
+		{"toYaml of a float that is a whole number of a million or more", toYaml, RenderInput{HelmToYaml: true},
+			1e6, "1e+06", "1000000"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, mode := range []struct {
+				input RenderInput
+				want  string
+			}{{RenderInput{}, tt.want}, {tt.helm, tt.wantHelm}} {
+				mode.input.ComponentName, mode.input.Values = "app", map[string]any{"value": tt.value}
+				got, err := Render([]byte(tt.content), mode.input)
+				if err != nil {
+					t.Fatalf("Render(%+v) error = %v", mode.input, err)
+				}
+				if string(got) != mode.want {
+					t.Errorf("Render(%+v) = %q, want %q", mode.input, got, mode.want)
+				}
+			}
+		})
+	}
+}
+
 func TestHelmFuncMapFunctions(t *testing.T) {
-	funcs := helmFuncMap()
+	funcs := helmFuncMap(RenderInput{})
 
 	t.Run("toYaml", func(t *testing.T) {
 		fn := funcs["toYaml"].(func(any) string)

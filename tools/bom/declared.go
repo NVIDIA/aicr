@@ -439,21 +439,17 @@ func manifestContainerImages(repoRoot string, c component, files map[string][]by
 
 // manifestTemplate returns an ErrCodeInvalidRequest error naming the first
 // launched image of a manifests entry in d, the images.yaml of the named
-// component, that has a template. Templates resolve only against a chart
-// render, so one on a manifests entry would never be checked.
+// component, that bom.DeclaredImages.TemplatedManifestImage finds.
 func manifestTemplate(name string, d *bom.DeclaredImages) error {
-	for _, m := range d.Manifests {
-		for _, i := range m.Launched {
-			if i.Template != "" {
-				return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-					"component %q: launched image %s of the recipes/components/%s/%s entry for operator image %s "+
-						"has a template, which nothing resolves for a manifests entry. Remove it",
-					name, i.Image, name, bom.DeclaredImagesFile, m.OperatorImage),
-					map[string]any{componentContextKey: name})
-			}
-		}
+	image, operatorImage, ok := d.TemplatedManifestImage()
+	if !ok {
+		return nil
 	}
-	return nil
+	return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+		"component %q: launched image %s of the recipes/components/%s/%s entry for operator image %s "+
+			"has a template, which nothing resolves for a manifests entry. Remove it",
+		name, image, name, bom.DeclaredImagesFile, operatorImage),
+		map[string]any{componentContextKey: name})
 }
 
 // missingDeclaredImages returns the ErrCodeNotFound error for a component in

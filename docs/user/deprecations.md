@@ -683,7 +683,7 @@ this aligns the permissive path with the strict ones, so it has no notice
 window. In v1.5 the `helm`, `helmfile`, `terraform`, `fleet` and
 `argocd-helm` deployers reject `--dynamic` on every manifest-only component,
 `argocd` rejects every `--dynamic` declaration, and `aicr mirror list` fails
-on an `images.yaml` with `manifests` entries.
+on an `images.yaml` with `manifests` entries, which it reads from v1.6.
 
 **What to do.** Set the value at bundle time instead, with `--set`,
 `--set-json`, or the node scheduling flags such as `--system-node-selector`
