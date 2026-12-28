@@ -233,6 +233,7 @@ func TestRepoURLCredentialRefused(t *testing.T) {
 	for _, ns := range []string{
 		"oci://zuser:ZFAKESECRET@registry.example.com/org",
 		"oci://registry.example.com/org?token=ZFAKESECRET",
+		"zuser@registry.example.com/org",
 	} {
 		t.Run("OCI parent namespace "+ns, func(t *testing.T) {
 			_, err := New(WithConfig(config.NewConfig(config.WithOCIParentNamespace(ns))))

@@ -491,7 +491,10 @@ an overlay's `componentRef` names it via a
 values → `valuesFile` → inline `overrides`. For a Kustomize component, the
 deployable source is built from the registry entry's `defaultSource` /
 `defaultPath` / `defaultTag` (overridable per `componentRef`) — there is no
-implicit `kustomization.yaml` pickup.
+implicit `kustomization.yaml` pickup. A `defaultSource`, or a `source` that
+overrides it, is rejected if it holds a `?` or an `@`, since either can carry a
+credential. One `@` that ends a plain ssh login, such as `git@host:org/repo`,
+is accepted.
 
 Reference the component from an overlay's `componentRefs:` to include it in
 recipes that match the overlay's criteria.
@@ -536,14 +539,11 @@ strip a leading `v` for non-OCI outputs (Helm resolves the empty remainder as
 vendored wrappers substitute a fabricated default; a bare `v` is rejected
 uniformly to avoid output-dependent chart identities. Also,
 `chart`, `source`, and `version` values carrying surrounding whitespace are
-rejected outright, since deployers consume those fields verbatim. A Kustomize
-`source` that holds an `@`, which can carry a credential, is rejected too,
-except one that ends a plain ssh login with it, such as `git@host:org/repo`.
-Manifest-only Helm components are exempt: a ref whose chart and source are
-both empty and that ships at least one primary `manifestFiles` entry has no
-chart version to pin. `preManifestFiles` alone do not qualify — pre-manifests
-are auxiliary to a primary release, so a ref with only pre-manifests is
-rejected as having no deployable primary.
+rejected outright, since deployers consume those fields verbatim. Manifest-only Helm components are exempt: a ref
+whose chart and source are both empty and that ships at least one primary
+`manifestFiles` entry has no chart version to pin. `preManifestFiles` alone
+do not qualify — pre-manifests are auxiliary to a primary release, so a ref
+with only pre-manifests is rejected as having no deployable primary.
 
 ## Declaring the inference gateway
 

@@ -1111,9 +1111,10 @@ func canonicalizeComponentTypes(refs []ComponentRef) {
 // fields — is not rejected by ValidateCoherence. It is the first step of
 // PrepareAndValidate (the load and adopt boundaries do not run
 // ApplyRegistryDefaults). Disabled refs are ignored (they are excluded from the
-// bundle and skipped by ValidateCoherence, so a disabled type-less stub must
-// not trigger a registry load), and the registry is not consulted at all when
-// no enabled ref needs a type. Non-registry components are left untouched
+// bundle, and ValidateCoherence checks them only for a Kustomize source that
+// carries a credential, so a disabled type-less stub must not trigger a
+// registry load), and the registry is not consulted at all when no enabled ref
+// needs a type. Non-registry components are left untouched
 // (their empty type still fails closed).
 func (r *RecipeResult) backfillComponentTypes() error {
 	if r == nil {
@@ -1122,9 +1123,10 @@ func (r *RecipeResult) backfillComponentTypes() error {
 	// Only touch the registry if an ENABLED ref actually needs a type. This
 	// avoids a spurious registry load (and its potential error) for the common
 	// case where every ref already declares a type — and, critically, for a
-	// disabled legacy stub with an empty type: ValidateCoherence skips disabled
-	// refs, so back-filling one must not be able to fail the whole recipe on a
-	// registry error when no enabled ref needs it.
+	// disabled legacy stub with an empty type: ValidateCoherence checks a
+	// disabled ref only for a Kustomize source that carries a credential, so
+	// back-filling one must not be able to fail the whole recipe on a registry
+	// error when no enabled ref needs it.
 	needsBackfill := false
 	for i := range r.ComponentRefs {
 		if r.ComponentRefs[i].Type == "" && r.ComponentRefs[i].IsEnabled() {
@@ -1200,8 +1202,9 @@ func (r *RecipeResult) NormalizeKind() error {
 // reject refs named with the reserved deployer override key (all refs, enabled
 // or disabled); reject duplicate non-empty ref names; back-fill missing types
 // on enabled refs from the registry; canonicalize the type casing; validate
-// coherence (which itself only inspects enabled refs); then reject an enabled
-// ref's archiveDigest that contradicts its registry entry's. Boundaries
+// coherence (which checks disabled refs only for a Kustomize source that
+// carries a credential); then reject an enabled ref's archiveDigest that
+// contradicts its registry entry's. Boundaries
 // that produce a RecipeResult WITHOUT running ApplyRegistryDefaults — file load
 // (LoadFromFileWithProvider) and external adoption (client adoptRecipe) — call
 // this single method so these gates cannot drift or be partially applied

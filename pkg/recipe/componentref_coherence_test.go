@@ -390,8 +390,6 @@ func TestComponentRefCoherenceProblemRefusesSourceCredentials(t *testing.T) {
 	}{
 		{"password", kustomize("https://zuser:ZFAKESECRET@git.example.com/org/repo"), refusal},
 		{"ssh password", kustomize("ssh://zuser:ZFAKESECRET@git.example.com/org/repo"), refusal},
-		{"lowercase type", ComponentRef{Name: "a", Type: "kustomize",
-			Source: "https://zuser:ZFAKESECRET@git.example.com/org/repo", Path: "deploy"}, refusal},
 		{"query", kustomize("https://git.example.com/org/repo?token=ZFAKESECRET"), refusal},
 		{"ssh login", kustomize("git@github.com:org/repo"), ""},
 		{"ssh URL login", kustomize("ssh://git@github.com/org/repo"), ""},
@@ -427,8 +425,14 @@ func TestValidateCoherenceRefusesDisabledSourceCredential(t *testing.T) {
 	}{
 		{"Kustomize with a password", ComponentRef{Name: "a", Type: ComponentTypeKustomize, Overrides: disabled,
 			Source: "https://zuser:ZFAKESECRET@git.example.com/org/repo"}, true},
+		{"lowercase type", ComponentRef{Name: "a", Type: "kustomize", Overrides: disabled,
+			Source: "https://zuser:ZFAKESECRET@git.example.com/org/repo"}, true},
 		{"no type, with a path", ComponentRef{Name: "a", Overrides: disabled, Path: "deploy",
 			Source: "https://zuser:ZFAKESECRET@git.example.com/org/repo"}, true},
+		{"no type, with a tag", ComponentRef{Name: "a", Overrides: disabled, Tag: "v1",
+			Source: "https://zuser:ZFAKESECRET@git.example.com/org/repo"}, true},
+		{"Helm with a password", ComponentRef{Name: "a", Type: ComponentTypeHelm, Overrides: disabled,
+			Source: "https://zuser:ZFAKESECRET@charts.example.com"}, false},
 		{"incoherent without a credential", ComponentRef{Name: "a", Type: ComponentTypeKustomize, Overrides: disabled,
 			Source: "https://git.example.com/org/repo"}, false},
 	}
@@ -548,9 +552,10 @@ func TestPrepareAndValidate_PropagatesRegistryError(t *testing.T) {
 	}
 	errorstest.WantReportedCode(t, digested.PrepareAndValidate(), errors.ErrCodeInternal)
 
-	// A type-less DISABLED stub must not force a registry load: ValidateCoherence
-	// skips disabled refs, so a registry failure caused solely by an irrelevant
-	// disabled ref must not fail an otherwise-usable recipe.
+	// A type-less DISABLED stub must not force a registry load. ValidateCoherence
+	// checks a disabled ref only for a Kustomize source that carries a
+	// credential, so a registry failure caused solely by an irrelevant disabled
+	// ref must not fail an otherwise-usable recipe.
 	disabledStub := &RecipeResult{
 		APIVersion: RecipeResultAPIVersion,
 		provider:   failingRegistryProvider{},
@@ -690,9 +695,9 @@ func TestPrepareAndValidate_RejectsDuplicateNames(t *testing.T) {
 			// Both refs are enabled and nameless — the actual shape that
 			// reaches the deployers if the name=="" exemption were ever
 			// removed. Disabled nameless refs would pass trivially for an
-			// unrelated reason (backfillComponentTypes/ValidateCoherence
-			// skip disabled refs entirely), so this must use enabled ones
-			// to pin the exemption it's named for.
+			// unrelated reason (backfillComponentTypes skips disabled refs and
+			// ValidateCoherence does not check their shape), so this must use
+			// enabled ones to pin the exemption it's named for.
 			name: "empty names not flagged",
 			refs: []ComponentRef{
 				{Name: "", Type: ComponentTypeHelm, Source: "https://charts.example.com", Version: "1.0.0"},
