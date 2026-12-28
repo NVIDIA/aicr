@@ -1140,7 +1140,7 @@ spec:
 			}
 			sites, err := ExtractImageSitesFromYAML([]byte(in))
 			if tt.shared {
-				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "an alias or a merge key")
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "an alias, a merge key or a non-scalar key")
 				return
 			}
 			if err != nil {
@@ -2416,11 +2416,12 @@ spec:
 	}
 }
 
-// TestExtractImageSitesFromYAML_SharedNodes checks that YAML with an alias or
-// a merge key is refused, while the image set still reads it.
+// TestExtractImageSitesFromYAML_SharedNodes checks that YAML with an alias, a
+// merge key or a mapping key that is not a scalar is refused, while the image
+// set still reads it.
 func TestExtractImageSitesFromYAML_SharedNodes(t *testing.T) {
 	const a, w = "example.com/a:1", "example.com/w:1"
-	const refused = ": image sites are not read from YAML with an alias or a merge key"
+	const refused = ": image sites are not read from YAML with an alias, a merge key or a non-scalar key"
 	tests := []struct {
 		name string
 		doc  string
@@ -2428,8 +2429,8 @@ func TestExtractImageSitesFromYAML_SharedNodes(t *testing.T) {
 		err string
 		set []string
 	}{
-		{"alias deep in a mapping key", "x: &k v\n? {a: [*k]}\n: {image: example.com/a:1}\n", "line 2" + refused,
-			[]string{a}},
+		{"two mapping keys that are not scalars",
+			"? [a]\n: {image: example.com/a:1}\n? {x: y}\n: {image: example.com/w:1}\n", "line 1" + refused, []string{a, w}},
 		{"inline merge key", "c:\n  <<: {image: example.com/a:1}\n", "line 2" + refused, []string{a}},
 		{"first of two aliases", "a: &x v\nb: *x\nimage: example.com/a:1\nc: *x\n", "line 2" + refused, []string{a}},
 		{"alias as args", "image: example.com/a:1\nflags: &f [--w=example.com/w:1]\nargs: *f\n",
