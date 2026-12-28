@@ -77,9 +77,10 @@ type AgentConfig struct {
 	//   - A ServiceAccount of exactly this name already exists in
 	//     Namespace: it is used verbatim, and the run creates NO
 	//     ServiceAccount, Role, RoleBinding, ClusterRole or
-	//     ClusterRoleBinding — and deletes none at cleanup. aicr adds and
-	//     removes no permissions on an identity it did not create, and does
-	//     not create, read or relabel the Namespace. This
+	//     ClusterRoleBinding for the agent — and deletes none at cleanup
+	//     (BootstrapNICDaemon still creates and deletes the daemon's own).
+	//     aicr adds and removes no permissions on an identity it did not
+	//     create, and does not create, read or relabel the Namespace. This
 	//     is how a ServiceAccount carrying IRSA
 	//     (eks.amazonaws.com/role-arn) or GKE Workload Identity
 	//     (iam.gke.io/gcp-service-account) annotations stays usable: both
@@ -384,11 +385,12 @@ func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, 
 	// output after the snapshot has been returned.
 	logCtx, cancelLogs := context.WithCancel(ctx)
 	var logWG sync.WaitGroup
-	var logsStreamed atomic.Bool
-	defer func() {
+	agentLogs := &recordingWriter{Writer: logWriter()}
+	endLogs := func() {
 		cancelLogs()
 		logWG.Wait()
-	}()
+	}
+	defer endLogs()
 
 	logWG.Go(func() {
 		if podErr := deployer.WaitForPodReady(logCtx, defaults.K8sPodReadyTimeout); podErr != nil {
@@ -404,8 +406,7 @@ func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, 
 			}
 			return
 		}
-		logsStreamed.Store(true)
-		if streamErr := deployer.StreamLogs(logCtx, logWriter(), ""); streamErr != nil {
+		if streamErr := deployer.StreamLogs(logCtx, agentLogs, ""); streamErr != nil {
 			if logCtx.Err() == nil {
 				slog.Warn("agent log streaming ended early",
 					"error", streamErr)
@@ -415,24 +416,19 @@ func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, 
 
 	snapshotData, recovered, waitErr := awaitAgentResult(ctx, deployer, timeout, defaults.AgentExitGracePeriod)
 	if waitErr != nil {
-		dumpAgentLogs(ctx, deployer)
-		isTransient := errors.IsTransient(waitErr)
-		msg := jobFailureMessage(autoInjectedGPUSelector, config.Privileged, isTransient,
-			stderrors.Is(waitErr, pod.ErrJobFailed))
-		// A wait that exceeded the deadline (pending pod, image pull, no schedulable
-		// node) is transient and retryable — classify it as ErrCodeTimeout rather
-		// than masking it as a deterministic ErrCodeInternal failure.
-		if isTransient {
-			return nil, errors.Wrap(errors.ErrCodeTimeout, msg, waitErr)
+		if stderrors.Is(waitErr, pod.ErrJobFailed) {
+			ensureFailedAgentLogs(ctx, agentLogs, deployer, endLogs)
+		} else {
+			dumpAgentLogs(ctx, deployer)
 		}
-		return nil, errors.Wrap(errors.ErrCodeInternal, msg, waitErr)
+		return nil, wrapWaitError(waitErr, autoInjectedGPUSelector, config.Privileged, agentLogs.wrote.Load())
 	}
 
 	var err error
 	if recovered {
 		// Without a stream, the stalled path the agent logged is only
 		// reachable by reading its logs.
-		if !logsStreamed.Load() {
+		if !agentLogs.wrote.Load() {
 			dumpAgentLogs(ctx, deployer)
 		}
 		warnJobCompletionUnobserved(ctx, deployer, agentConfig.Namespace)
@@ -478,12 +474,26 @@ func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, 
 	return snapshotData, nil
 }
 
+// wrapWaitError wraps the error the wait for the agent Job ended in. A wait
+// that exceeded the deadline (pending pod, image pull, no schedulable node) is
+// transient and retryable, so it is ErrCodeTimeout rather than a deterministic
+// ErrCodeInternal failure.
+func wrapWaitError(waitErr error, autoInjected, privileged, logsPrinted bool) error {
+	transient := errors.IsTransient(waitErr)
+	msg := jobFailureMessage(autoInjected, privileged, transient, stderrors.Is(waitErr, pod.ErrJobFailed), logsPrinted)
+	if transient {
+		return errors.Wrap(errors.ErrCodeTimeout, msg, waitErr)
+	}
+	return errors.Wrap(errors.ErrCodeInternal, msg, waitErr)
+}
+
 // jobFailureMessage returns the error message for a failed agent Job.
 // Placement hints go only on a transient failure, the wait that timed out: a
 // Job that ran and failed was placed. It suggests --require-gpu only when
 // privileged, the only mode in which that flag requests a GPU, and points at
-// the agent logs only when the Job itself reported failure.
-func jobFailureMessage(autoInjected, privileged, transient, jobFailed bool) string {
+// the agent logs only when the Job itself reported failure and they were
+// printed.
+func jobFailureMessage(autoInjected, privileged, transient, jobFailed, logsPrinted bool) string {
 	switch {
 	case autoInjected && transient:
 		msg := "job failed (auto-injected node selector nvidia.com/gpu.present=true — " +
@@ -499,8 +509,10 @@ func jobFailureMessage(autoInjected, privileged, transient, jobFailed bool) stri
 		return "job failed (verify target nodes are Ready and schedulable; if " +
 			"tolerations were explicitly cleared or replaced, pass a matching " +
 			"--toleration key=value:effect)"
-	case jobFailed:
+	case jobFailed && logsPrinted:
 		return "job failed (the agent exited with an error; its logs above show the cause)"
+	case jobFailed:
+		return "job failed (the agent exited with an error, and it left no logs that could be read)"
 	default:
 		return "job did not complete"
 	}
@@ -602,6 +614,45 @@ func dumpAgentLogs(ctx context.Context, deployer *agent.Deployer) {
 		fmt.Fprintln(logWriter(), logs)
 		fmt.Fprintln(logWriter(), "--- end logs ---")
 	}
+}
+
+// ensureFailedAgentLogs prints a failed agent's logs, best effort, unless the
+// stream already printed some: cleanup deletes the pod next. It ends a stream
+// that has printed nothing first, so the logs cannot appear twice.
+func ensureFailedAgentLogs(ctx context.Context, w *recordingWriter, deployer *agent.Deployer, endStream func()) {
+	if w.wrote.Load() {
+		return
+	}
+	endStream()
+	if w.wrote.Load() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
+	defer cancel()
+	logs, ended, err := deployer.GetTerminatedPodLogs(ctx)
+	if ended != "" {
+		slog.Error("the agent " + ended)
+	}
+	if err != nil {
+		slog.Warn("cannot read the failed agent's logs", slog.String("error", err.Error()))
+		return
+	}
+	if logs != "" {
+		fmt.Fprintf(w, "--- agent logs ---\n%s\n--- end logs ---\n", logs)
+	}
+}
+
+// recordingWriter records whether anything was written through it.
+type recordingWriter struct {
+	io.Writer
+	wrote atomic.Bool
+}
+
+func (r *recordingWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		r.wrote.Store(true)
+	}
+	return r.Writer.Write(p)
 }
 
 // warnJobCompletionUnobserved logs that the snapshot is returned without its

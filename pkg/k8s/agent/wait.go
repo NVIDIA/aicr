@@ -325,6 +325,27 @@ func (d *Deployer) GetPodLogs(ctx context.Context) (string, error) {
 	return pod.GetPodLogs(ctx, d.clientset, d.config.Namespace, podName, "")
 }
 
+// GetTerminatedPodLogs returns the logs of the Job's pod whose agent container
+// has terminated, with a description of how it ended. GetPodLogs finds no such
+// pod once it has Failed. ended is set even when the logs cannot be read.
+func (d *Deployer) GetTerminatedPodLogs(ctx context.Context) (logs, ended string, err error) {
+	p, err := pod.GetTerminatedPodForJob(ctx, d.clientset, d.config.Namespace, d.jobName(), agentContainerName)
+	if err != nil {
+		return "", "", err
+	}
+	if !ownedByJob(p, d.jobUID()) {
+		return "", "", errors.New(errors.ErrCodeNotFound, fmt.Sprintf("Pod %s is not owned by Job %s", p.Name, d.jobName()))
+	}
+	if cs, ok := pod.ContainerStatus(p, agentContainerName); ok && cs.State.Terminated != nil {
+		ended = fmt.Sprintf("pod %s exited with code %d", p.Name, cs.State.Terminated.ExitCode)
+		if reason := cs.State.Terminated.Reason; reason != "" {
+			ended += " (" + reason + ")"
+		}
+	}
+	logs, err = pod.GetPodLogs(ctx, d.clientset, d.config.Namespace, p.Name, agentContainerName)
+	return logs, ended, err
+}
+
 // WaitForPodReady waits for the Job's Pod to be in Running state.
 // This is useful for streaming logs before Job completes.
 func (d *Deployer) WaitForPodReady(ctx context.Context, timeout time.Duration) error {

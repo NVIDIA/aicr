@@ -100,7 +100,7 @@ func (d *Deployer) buildPodSpec(args []string) corev1.PodSpec {
 		ImagePullSecrets:   toLocalObjectReferences(d.config.ImagePullSecrets),
 		Containers: []corev1.Container{
 			{
-				Name:    "aicr",
+				Name:    agentContainerName,
 				Image:   d.config.Image,
 				Command: []string{"aicr"},
 				Args:    args,

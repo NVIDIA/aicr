@@ -16,6 +16,9 @@ package snapshotter
 
 import (
 	"context"
+	"log/slog"
+	"maps"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -26,6 +29,7 @@ import (
 	"aicr.run/pkg/k8s/agent"
 	"aicr.run/pkg/k8s/labels"
 	"aicr.run/pkg/k8s/pod"
+	"aicr.run/pkg/logging/loggingtest"
 	authv1 "k8s.io/api/authorization/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -378,5 +382,87 @@ func TestDeployAndWaitForResult_AutoInjectedSelectorTimeout(t *testing.T) {
 				t.Errorf("caller's NodeSelector = %v after the run, want it left nil", cfg.NodeSelector)
 			}
 		})
+	}
+}
+
+// An agent that exits before its logs stream leaves a Failed pod, which
+// cleanup then deletes. Its logs are printed first, and the error points at
+// them only when they were.
+func TestDeployAndWaitForResult_FailedAgentLogs(t *testing.T) {
+	const runID = "20260821-142233-9f3a1c0b7e2d4a55"
+	exited := []corev1.ContainerStatus{{
+		Name:  "aicr",
+		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "OOMKilled"}},
+	}}
+	tests := []struct {
+		name     string
+		statuses []corev1.ContainerStatus
+		wantMsg  string
+		wantLogs bool
+	}{
+		{"the agent container terminated", exited, "its logs above show the cause", true},
+		{"no container terminated, as when the pod is evicted", nil, "no logs that could be read", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stderr := captureStderr(t)
+			logs := loggingtest.CaptureText(t, slog.LevelInfo)
+			clientset := fake.NewClientset()
+			clientset.PrependReactor("create", "selfsubjectaccessreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, &authv1.SelfSubjectAccessReview{
+					Status: authv1.SubjectAccessReviewStatus{Allowed: true},
+				}, nil
+			})
+			clientset.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				job := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)
+				job.UID = "job-uid"
+				job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}
+				labelSet := map[string]string{"batch.kubernetes.io/job-name": job.Name}
+				maps.Copy(labelSet, job.Spec.Template.Labels)
+				return false, nil, clientset.Tracker().Add(&corev1.Pod{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: "agent-pod", Namespace: job.Namespace, Labels: labelSet,
+						OwnerReferences: []metav1.OwnerReference{{Kind: "Job", UID: job.UID, Controller: new(true)}},
+					},
+					Status: corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: tt.statuses},
+				})
+			})
+			cfg := &AgentConfig{Namespace: "aicr", Image: "ghcr.io/nvidia/aicr:test", Cleanup: true, Timeout: 5 * time.Second}
+			agentOutput, ownsOutput, err := agentConfigMapTarget(cfg, runID)
+			if err != nil {
+				t.Fatalf("agentConfigMapTarget() error = %v", err)
+			}
+
+			_, err = deployAndWaitForResult(t.Context(), clientset, nil, cfg, runID, agentOutput, ownsOutput)
+
+			errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantMsg)
+			// The fake clientset serves this text as every pod's logs.
+			if got := strings.Contains(stderr(), "fake logs"); got != tt.wantLogs {
+				t.Errorf("agent logs printed = %v, want %v", got, tt.wantLogs)
+			}
+			if got := strings.Contains(logs.String(), "agent-pod exited with code 137 (OOMKilled)"); got != tt.wantLogs {
+				t.Errorf("termination reported = %v, want %v: %s", got, tt.wantLogs, logs.String())
+			}
+		})
+	}
+}
+
+// captureStderr redirects os.Stderr, which logWriter returns, until the
+// returned function reads back what was written.
+func captureStderr(t *testing.T) func() string {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatalf("CreateTemp: %v", err)
+	}
+	orig := os.Stderr
+	os.Stderr = f
+	t.Cleanup(func() { os.Stderr = orig; _ = f.Close() })
+	return func() string {
+		data, readErr := os.ReadFile(f.Name())
+		if readErr != nil {
+			t.Fatalf("ReadFile: %v", readErr)
+		}
+		return string(data)
 	}
 }

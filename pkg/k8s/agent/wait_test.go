@@ -19,6 +19,7 @@ import (
 	"context"
 	stderrors "errors"
 	"io"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -231,6 +232,61 @@ func TestDeployer_GetPodLogs(t *testing.T) {
 			t.Fatal("expected error when no pods found")
 		}
 	})
+}
+
+func TestDeployer_GetTerminatedPodLogs(t *testing.T) {
+	const ns = "test-ns"
+	const jobUID = types.UID("job-uid")
+	terminated := corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error"}}
+	tests := []struct {
+		name     string
+		owner    types.UID
+		state    corev1.ContainerState
+		wantCode aicrerrors.ErrorCode
+	}{
+		{name: "the Job's failed pod", owner: jobUID, state: terminated},
+		{name: "a pod another Job owns", owner: "other-uid", state: terminated, wantCode: aicrerrors.ErrCodeNotFound},
+		{name: "a container that has not terminated", owner: jobUID, wantCode: aicrerrors.ErrCodeNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clientset := fake.NewClientset()
+			d := NewDeployer(clientset, Config{Namespace: ns, JobName: "test-job"})
+			d.created = append(d.created, createdObject{kind: kindJob, uid: jobUID})
+			if err := clientset.Tracker().Add(&corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "agent-pod", Namespace: ns,
+					Labels:          map[string]string{"batch.kubernetes.io/job-name": d.JobName()},
+					OwnerReferences: []metav1.OwnerReference{{Kind: kindJob, UID: tt.owner, Controller: new(true)}},
+				},
+				Status: corev1.PodStatus{
+					Phase:             corev1.PodFailed,
+					ContainerStatuses: []corev1.ContainerStatus{{Name: agentContainerName, State: tt.state}},
+				},
+			}); err != nil {
+				t.Fatalf("add pod: %v", err)
+			}
+
+			logs, ended, err := d.GetTerminatedPodLogs(t.Context())
+
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				if logs != "" || ended != "" {
+					t.Errorf("logs = %q, ended = %q, want neither", logs, ended)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("GetTerminatedPodLogs() error = %v", err)
+			}
+			if !strings.Contains(logs, "fake logs") {
+				t.Errorf("logs = %q, want the pod's", logs)
+			}
+			if want := "pod agent-pod exited with code 1 (Error)"; ended != want {
+				t.Errorf("ended = %q, want %q", ended, want)
+			}
+		})
+	}
 }
 
 func TestDeployer_StreamLogs(t *testing.T) {

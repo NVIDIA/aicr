@@ -149,8 +149,10 @@ type nicDaemonHarness struct {
 	unpublished bool
 	// notReady leaves the bootstrapped daemon without a Ready pod.
 	notReady bool
-	// crdGetErr, when set, fails every CRD read.
-	crdGetErr error
+	// crdGetErr, when set, fails every CRD read after the first
+	// crdGetsBeforeErr.
+	crdGetErr        error
+	crdGetsBeforeErr int
 }
 
 func newNICDaemonHarness(t *testing.T, existingCRDs []string, clusterObjects ...runtime.Object) *nicDaemonHarness {
@@ -167,7 +169,10 @@ func newNICDaemonHarness(t *testing.T, existingCRDs []string, clusterObjects ...
 	builder := ctrlfake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
 		Get: func(ctx context.Context, c ctrlclient.WithWatch, key ctrlclient.ObjectKey, obj ctrlclient.Object, opts ...ctrlclient.GetOption) error {
 			if h.crdGetErr != nil {
-				return h.crdGetErr
+				if h.crdGetsBeforeErr == 0 {
+					return h.crdGetErr
+				}
+				h.crdGetsBeforeErr--
 			}
 			return c.Get(ctx, key, obj, opts...)
 		},
@@ -592,6 +597,21 @@ func TestBootstrapNICDaemon_Failures(t *testing.T) {
 			wantCode: errors.ErrCodeUnauthorized,
 		},
 		{
+			// The existing-objects check reads each CRD once and passes.
+			name:  "a CRD that becomes unreadable is not recorded as missing",
+			nodes: []runtime.Object{nicTestNode("n1", true, false)},
+			arrange: func(h *nicDaemonHarness) {
+				names, err := nicDaemonCRDNames()
+				if err != nil {
+					panic(err)
+				}
+				h.crdGetErr = apierrors.NewForbidden(schema.GroupResource{Group: "apiextensions.k8s.io", Resource: "customresourcedefinitions"},
+					"", stderrors.New("denied"))
+				h.crdGetsBeforeErr = len(names)
+			},
+			wantCode: errors.ErrCodeUnauthorized,
+		},
+		{
 			name:  "created CRDs that cannot be read back roll the install back",
 			nodes: []runtime.Object{nicTestNode("n1", true, false)},
 			arrange: func(h *nicDaemonHarness) {
@@ -861,6 +881,7 @@ func TestDeleteNICDaemonCRD(t *testing.T) {
 		versions   []apiextv1.CustomResourceDefinitionVersion
 		devices    []runtime.Object
 		listErr    error
+		getErr     error
 		wantKept   bool
 		wantErr    bool
 	}{
@@ -897,6 +918,14 @@ func TestDeleteNICDaemonCRD(t *testing.T) {
 			wantKept:   true,
 			wantErr:    true,
 		},
+		{
+			name:       "an unreadable CRD is reported and kept",
+			createdUID: "uid-1",
+			versions:   served,
+			getErr:     stderrors.New("apiserver unavailable"),
+			wantKept:   true,
+			wantErr:    true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -914,7 +943,14 @@ func TestDeleteNICDaemonCRD(t *testing.T) {
 				},
 			}
 			var deletedWith *types.UID
+			getErr := tt.getErr
 			c := ctrlfake.NewClientBuilder().WithScheme(scheme).WithObjects(crd).WithInterceptorFuncs(interceptor.Funcs{
+				Get: func(ctx context.Context, c ctrlclient.WithWatch, key ctrlclient.ObjectKey, obj ctrlclient.Object, opts ...ctrlclient.GetOption) error {
+					if getErr != nil {
+						return getErr
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
 				Delete: func(ctx context.Context, c ctrlclient.WithWatch, obj ctrlclient.Object, opts ...ctrlclient.DeleteOption) error {
 					applied := (&ctrlclient.DeleteOptions{}).ApplyOptions(opts)
 					if applied.Preconditions != nil {
@@ -935,6 +971,7 @@ func TestDeleteNICDaemonCRD(t *testing.T) {
 				t.Fatalf("deleteNICDaemonCRD() error = %v, wantErr %v", err, tt.wantErr)
 			}
 
+			getErr = nil
 			err = c.Get(context.Background(), ctrlclient.ObjectKey{Name: name}, &apiextv1.CustomResourceDefinition{})
 			if kept := err == nil; kept != tt.wantKept {
 				t.Errorf("CRD kept = %v (get error %v), want %v", kept, err, tt.wantKept)

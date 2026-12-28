@@ -1374,6 +1374,7 @@ func TestJobFailureMessage(t *testing.T) {
 			"kubernetes.io/hostname=<gpu-node>; --require-gpu selects a node " +
 			"advertising the nvidia.com/gpu resource)"
 		agentExited          = "job failed (the agent exited with an error; its logs above show the cause)"
+		agentExitedNoLogs    = "job failed (the agent exited with an error, and it left no logs that could be read)"
 		transientNoInjection = "job failed (verify target nodes are Ready and schedulable; if " +
 			"tolerations were explicitly cleared or replaced, pass a matching " +
 			"--toleration key=value:effect)"
@@ -1384,18 +1385,20 @@ func TestJobFailureMessage(t *testing.T) {
 		privileged   bool
 		transient    bool
 		jobFailed    bool
+		logsPrinted  bool
 		want         string
 	}{
-		{"auto-injected privileged transient", true, true, true, false, autoInjectedPrivileged},
-		{"auto-injected restricted transient", true, false, true, false, autoInjectedRestricted},
-		{"transient without injection", false, true, true, false, transientNoInjection},
-		{"auto-injected failed Job has no placement hint", true, true, false, true, agentExited},
-		{"failed Job without injection", false, true, false, true, agentExited},
-		{"canceled or API error is not blamed on the agent", true, true, false, false, "job did not complete"},
+		{"auto-injected privileged transient", true, true, true, false, false, autoInjectedPrivileged},
+		{"auto-injected restricted transient", true, false, true, false, false, autoInjectedRestricted},
+		{"transient without injection", false, true, true, false, false, transientNoInjection},
+		{"auto-injected failed Job has no placement hint", true, true, false, true, true, agentExited},
+		{"failed Job without injection", false, true, false, true, true, agentExited},
+		{"failed Job whose logs were not printed", false, true, false, true, false, agentExitedNoLogs},
+		{"canceled or API error is not blamed on the agent", true, true, false, false, true, "job did not complete"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := jobFailureMessage(tt.autoInjected, tt.privileged, tt.transient, tt.jobFailed)
+			got := jobFailureMessage(tt.autoInjected, tt.privileged, tt.transient, tt.jobFailed, tt.logsPrinted)
 			if got != tt.want {
 				t.Errorf("jobFailureMessage() = %q, want %q", got, tt.want)
 			}
