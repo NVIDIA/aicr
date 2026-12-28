@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -968,6 +969,15 @@ func fanOut(depth int, leaf string) string {
 	return yamlaliastest.FanOut{Width: 10, Levels: depth, Name: "l", Scalar: leaf}.String()
 }
 
+// flatMapping returns a mapping of n string keys with no values.
+func flatMapping(n int) string {
+	var b strings.Builder
+	for i := range n {
+		b.WriteString("k" + strconv.Itoa(i) + ":\n")
+	}
+	return b.String()
+}
+
 func TestSameYAML(t *testing.T) {
 	t.Parallel()
 
@@ -980,6 +990,16 @@ func TestSameYAML(t *testing.T) {
 		{name: "a difference under a shared anchor", a: sharedAnchor, b: strings.Replace(sharedAnchor, "x: 1", "x: 2", 1)},
 		{name: "fan-out within the bound", a: fanOut(3, "x"), b: fanOut(3, "x"), want: true},
 		{name: "a difference under fan-out within the bound", a: fanOut(3, "x"), b: fanOut(3, "y")},
+		{name: "a key that the other side does not have", a: "{a: 1, b: 2}", b: "{a: 1, c: 2}"},
+		{
+			name: "two alias keys with one name and different targets",
+			a:    "{k: &m x, *m : 1, l: &m y, *m : 2}",
+			b:    "{k: &m x, *m : 1, l: &m y, *m : 2}",
+			want: true,
+		},
+		// Matching every key of one side with every key of the other would take
+		// minutes at this size.
+		{name: "many keys", a: flatMapping(100_000), b: flatMapping(100_000), want: true},
 		// A node that holds an alias cycle, or fan-out past the bound, is the
 		// same as no other.
 		{name: "an alias cycle", a: aliasCycle, b: aliasCycle},

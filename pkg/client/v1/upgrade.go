@@ -1636,10 +1636,15 @@ func sameYAMLMapping(a, b *yaml.Node) bool {
 	if len(a.Content) != len(b.Content) || len(a.Content)%2 != 0 {
 		return false
 	}
+	// Keys that are the same have the same text.
+	byText := make(map[string][]int, len(b.Content)/2)
+	for j := 0; j < len(b.Content); j += 2 {
+		byText[b.Content[j].Value] = append(byText[b.Content[j].Value], j)
+	}
 	matched := make([]bool, len(b.Content)/2)
 	for i := 0; i < len(a.Content); i += 2 {
 		found := false
-		for j := 0; j < len(b.Content); j += 2 {
+		for _, j := range byText[a.Content[i].Value] {
 			if !sameYAMLNode(a.Content[i], b.Content[j]) {
 				continue
 			}
