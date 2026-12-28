@@ -26,6 +26,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"aicr.run/pkg/artifact"
@@ -1410,8 +1411,10 @@ func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeR
 					})
 				}
 				if tolerated {
+					// Quoted, since text from an artifact can carry control
+					// bytes to the operator's terminal.
 					slog.Warn("a renamed manifest could not be compared and counts as unchanged",
-						"component", ref.Name, "from", fromPath, "to", toPath, "reason", reason)
+						"component", strconv.Quote(ref.Name), "from", fromPath, "to", toPath, "reason", strconv.Quote(reason))
 					warnDeprecation(uncomparedManifestNotice)
 					continue
 				}

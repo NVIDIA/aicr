@@ -643,6 +643,13 @@ To fail a pipeline on one now, run the check with v1.6.0 or later and check
 that `notCompared` is absent from the JSON report. An earlier release never
 writes `notCompared`, so its absence there shows nothing.
 
+`notCompared` also leaves out a manifest that one side holds no rendering of, so
+its absence does not show that such a manifest was compared. A side holds none
+when it is a `flux` bundle that keeps the manifest as a template, as the stock
+ones do, a recipe file, an omitted `--to`, or a bundle with no
+`bundle-info.yaml`. Such a manifest counts as unchanged with no warning, and
+still does from v2.0.0. Compare the two manifests yourself.
+
 ### Flux `--dynamic` on a manifest-only component with `manifests` entries
 
 **Surface:** CLI, Go SDK, aicrd serving an `AICR_DATA_DIR` catalog ·

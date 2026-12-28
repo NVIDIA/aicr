@@ -262,7 +262,9 @@ spec:
                 echo "FAIL: expected exit 0 for a rendering that is not YAML, got ${rc}" >&2
                 exit 1
               fi
-              grep -q "v2.0.0" "${WORK}/not-compared.log" \
+              grep -q "could not be compared and counts as unchanged" "${WORK}/not-compared.log" \
+                || { echo "FAIL: no warning says the manifest counts as unchanged" >&2; exit 1; }
+              grep -q "could not compare is deprecated and will be removed in v2.0.0" "${WORK}/not-compared.log" \
                 || { echo "FAIL: no warning names the release that fails the check" >&2; exit 1; }
               jq -e --arg from "/${earlier}" --arg to "/${current}" \
                 '.notCompared | length == 1 and (.[0] | .field == "manifestFiles"

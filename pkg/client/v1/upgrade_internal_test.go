@@ -17,6 +17,7 @@ package aicr
 import (
 	"context"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -187,7 +188,7 @@ func TestDistinctRenamedManifests(t *testing.T) {
 				continue
 			}
 			recorded[releasePath] = true
-			releaseName := strings.TrimLeft(releasePath, "0123456789-")
+			releaseName := strings.TrimLeft(path.Base(releasePath), "0123456789-")
 			component, owned := owners[releaseName]
 			if !owned {
 				component = strings.TrimSuffix(strings.TrimSuffix(releaseName, "-post"), "-pre")
@@ -677,6 +678,49 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		})
 	}
 
+	for _, listed := range []string{earlier, current} {
+		t.Run("both recipes list "+path.Base(listed), func(t *testing.T) {
+			files := map[string]string{"010-network-operator-post/templates/" + path.Base(listed): "kind: [unclosed\n"}
+			both := lists("network-operator", listed, false)
+			checkRenamed(t, build(t, files, nil), both, build(t, files, nil), both, "network-operator", listed, listed, false, "")
+		})
+	}
+
+	t.Run("two manifests that cannot be compared are listed in order", func(t *testing.T) {
+		renamed := recipe.RenamedManifests()
+		want := slices.Sorted(maps.Keys(renamed))
+		if len(want) < 2 {
+			t.Fatalf("setup: %d renamed manifests, want at least two", len(want))
+		}
+		fromFiles, toFiles := map[string]string{}, map[string]string{}
+		var source, target recipe.ComponentRef
+		source.Name, target.Name = "network-operator", "network-operator"
+		for _, name := range want {
+			fromFiles["010-network-operator-post/templates/"+path.Base(name)] = "kind: [unclosed\n"
+			toFiles["010-network-operator-post/templates/"+path.Base(renamed[name])] = policy
+			source.ManifestFiles = append(source.ManifestFiles, name)
+			target.ManifestFiles = append(target.ManifestFiles, renamed[name])
+		}
+		from, to := build(t, fromFiles, nil), build(t, toFiles, nil)
+		// Map iteration can come out sorted by chance, so one call would
+		// not show that the order holds.
+		for range 20 {
+			found, err := distinctRenamedManifests(t.Context(),
+				from, &RecipeResult{internal: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{source}}},
+				to, &RecipeResult{internal: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{target}}})
+			if err != nil {
+				t.Fatalf("distinctRenamedManifests() error = %v", err)
+			}
+			got := make([]string, 0, len(want))
+			for _, n := range found.notCompared {
+				got = append(got, n.From)
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("not compared = %v, want %v", got, want)
+			}
+		}
+	})
+
 	t.Run("a bundle that has no record of its releases", func(t *testing.T) {
 		from := build(t, map[string]string{earlierFile: policy}, nil)
 		to := build(t, map[string]string{currentFile: sitePolicy}, nil)
@@ -702,6 +746,7 @@ func TestDistinctRenamedManifests(t *testing.T) {
 
 	// A pair that counts as one manifest is warned about, beside a
 	// deprecation notice. One the alias guard refused is reported as changed.
+	// The source's release path holds control bytes, which the warning escapes.
 	if got := deprecationtest.Entries(t)[uncomparedManifestNotice.Anchor]; got != uncomparedManifestNotice.RemovedIn {
 		t.Errorf("the entry at %q is removed in %q, want %q", uncomparedManifestNotice.Anchor, got, uncomparedManifestNotice.RemovedIn)
 	}
@@ -715,7 +760,7 @@ func TestDistinctRenamedManifests(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			notices, logs := captureOutputNotices(t)
-			from := build(t, map[string]string{earlierFile: tt.rendering}, nil)
+			from := build(t, map[string]string{"\x1b[2K\n/" + earlierFile: tt.rendering}, nil)
 			to := build(t, map[string]string{currentFile: policy}, nil)
 			_, err := distinctRenamedManifests(t.Context(), from, lists("network-operator", earlier, false),
 				to, lists("network-operator", current, false))
@@ -731,7 +776,8 @@ func TestDistinctRenamedManifests(t *testing.T) {
 				}
 				return
 			}
-			for _, want := range []string{`"level":"WARN"`, `"component":"network-operator"`, earlier, current, "is not YAML"} {
+			for _, want := range []string{`"level":"WARN"`, `"component":"\"network-operator\""`, earlier, current,
+				`\\x1b[2K\\n/` + earlierFile, "is not YAML"} {
 				if !strings.Contains(logs.String(), want) {
 					t.Errorf("the log does not contain %q:\n%s", want, logs.String())
 				}

@@ -115,7 +115,8 @@ type Report struct {
 	// NotCompared names the renamed manifests whose two renderings could not
 	// be compared. One that its component's row does not report as a change
 	// counts as the same manifest, with a warning. From v2.0.0 every one is
-	// reported as a change and fails the run.
+	// reported as a change and fails the run. A manifest that one artifact
+	// holds no rendering of is not listed.
 	NotCompared []ReportNotCompared `json:"notCompared,omitempty" yaml:"notCompared,omitempty"`
 
 	Components []ReportComponent `json:"components" yaml:"components"`
