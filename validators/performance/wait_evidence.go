@@ -22,6 +22,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -44,6 +45,18 @@ const (
 	evidenceClipped   = "..."
 	evidenceLogCut    = "[read limit reached: the end of this log is missing]"
 	evidenceNone      = "none"
+	evidenceRedacted  = "[redacted]"
+)
+
+var (
+	// huggingFaceToken matches a token by its shape, for one the check did not
+	// forward itself.
+	huggingFaceToken = regexp.MustCompile(`hf_[A-Za-z0-9]{20,}`)
+
+	// urlQuery matches a query string after a URL or a bare path, the form
+	// Python HTTP errors print. A signed download URL carries its credential
+	// there, under a name that differs by provider, so the whole query goes.
+	urlQuery = regexp.MustCompile(`(/[^\s?"'<>]*)\?[^\s"'<>]+`)
 )
 
 // evidenceBuffer collects single-line evidence under a line cap and a byte
@@ -61,10 +74,10 @@ func newEvidenceBuffer(maxLines, maxBytes int) *evidenceBuffer {
 	return &evidenceBuffer{maxLines: maxLines, maxBytes: maxBytes}
 }
 
-// addf records one line. The Hugging Face token the check hands to the workers
-// is masked, because the report is published. Control characters become spaces,
-// so a value cannot start a line of its own, and the line is clipped to the
-// length the orchestrator keeps.
+// addf records one line. Hugging Face tokens and URL query strings are masked,
+// because the report is published. Control characters become spaces, so a value
+// cannot start a line of its own, and the line is clipped to the length the
+// orchestrator keeps.
 func (b *evidenceBuffer) addf(format string, args ...any) {
 	if b.truncated {
 		return
@@ -101,8 +114,10 @@ func (b *evidenceBuffer) summary(maxBytes int) string {
 
 func evidenceLine(s string) string {
 	if token := strings.TrimSpace(os.Getenv(envHFToken)); token != "" {
-		s = strings.ReplaceAll(s, token, "[redacted]")
+		s = strings.ReplaceAll(s, token, evidenceRedacted)
 	}
+	s = huggingFaceToken.ReplaceAllString(s, evidenceRedacted)
+	s = urlQuery.ReplaceAllString(s, "${1}?"+evidenceRedacted)
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '

@@ -2461,8 +2461,10 @@ that keep it from affecting the check, implemented in
   in `pkg/defaults/timeouts.go`.
 - It never prints Secrets, environment variables or pod specs. Container logs
   are printed as the workload wrote them, except that a line redrawn with
-  carriage returns keeps only its last state. The forwarded `HF_TOKEN` is masked
-  everywhere; nothing else is, so treat the report as sensitive.
+  carriage returns keeps only its last state. Hugging Face tokens and URL query
+  strings, which carry the credential of a signed URL, are masked everywhere.
+  Nothing else is, so treat the report as sensitive: node names, private IPs and
+  GPU UUIDs can appear.
 
 ### Code walkthrough
 

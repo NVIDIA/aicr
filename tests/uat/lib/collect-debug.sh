@@ -91,6 +91,9 @@ CLUSTER_DEBUG_LOG_TAIL="${CLUSTER_DEBUG_LOG_TAIL:-2000}"
 # NVIDIA/AICR workloads, not third-party tenants; heed the Privacy note above
 # before adding a namespace that runs token-bearing workloads (e.g. a served
 # model), whose logs can carry app-emitted credentials into the public artifact.
+# The one exception is not collected here: when inference-perf's own benchmark
+# never becomes ready, the check writes a short, masked tail of its not-ready
+# pods' logs to report.json, because it deletes that namespace before this runs.
 #
 # nodewright AND skyhook for the same reason the Skyhook-CR capture below scans
 # both: the registry default is nodewright, but a cluster deployed before that

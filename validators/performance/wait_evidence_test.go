@@ -168,6 +168,31 @@ func TestReportInferenceReadyTimeout(t *testing.T) {
 	})
 }
 
+func TestEvidenceLineMasksCredentials(t *testing.T) {
+	const fakeToken = "hf_" + "FAKEfakeFAKEfakeFAKEfake"
+	tests := []struct {
+		name, line, want string
+	}{
+		{"token the check did not forward", "auth " + fakeToken + " refused", "auth [redacted] refused"},
+		{"short hf_ name", "engine hf_config loaded", "engine hf_config loaded"},
+		{"AWS signed URL", "GET https://cdn.example/w.bin?X-Amz-Credential=a%2Fb&X-Amz-Signature=beef 403",
+			"GET https://cdn.example/w.bin?[redacted] 403"},
+		{"Azure signed URL", `url="https://a.example/w.bin?se=2026&sig=be%2Fef"`, `url="https://a.example/w.bin?[redacted]"`},
+		{"bare path", "Max retries exceeded with url: /w.bin?Policy=p&Signature=beef (Caused by timeout)",
+			"Max retries exceeded with url: /w.bin?[redacted] (Caused by timeout)"},
+		{"already masked", "GET /w.bin?[redacted]", "GET /w.bin?[redacted]"},
+		{"URL without a query", "GET https://hub.example/w.bin 404", "GET https://hub.example/w.bin 404"},
+		{"question", "is the port in use? retrying", "is the port in use? retrying"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := evidenceLine(tt.line); got != tt.want {
+				t.Errorf("evidenceLine(%q) = %q, want %q", tt.line, got, tt.want)
+			}
+		})
+	}
+}
+
 // The first read or watch of the wait can be what the deadline cuts off.
 func TestReportInferenceReadyTimeoutUncodedDeadline(t *testing.T) {
 	check := &validators.Context{Ctx: t.Context(), Clientset: fake.NewClientset(), DynamicClient: evidenceDynamoClient(map[string]any{"state": "pending"})}
