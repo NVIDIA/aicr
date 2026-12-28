@@ -364,6 +364,30 @@ driver, and Kubeflow Trainer are installed and healthy before the benchmark):
 aicr validate --recipe ./bundles/recipe.yaml --snapshot snapshot.yaml --phase deployment
 ```
 
+### Where the NCCL workers run
+
+Without `--node-selector`, the NCCL checks pin their workers to the GPU nodes
+they counted, by a label value every one of those nodes shares:
+
+- **EKS:** `node.kubernetes.io/instance-type`.
+- **GKE:** `cloud.google.com/gke-accelerator`. The check fails when any
+  target node lacks the label or the nodes disagree on it.
+- **OKE, AKS, NVKE, Mistral and generic:** `nvidia.com/gpu.product`. The check
+  fails when the nodes disagree on it or only some of them carry it. No single
+  value then selects every node the check counted, so it cannot show that it
+  measures one product. When no node carries the label, the workers run with
+  no selector and the count covers every GPU node.
+- **`service: any`** requires `--node-selector`. Other services, RKE2
+  included, set no worker selector.
+
+These failures come before the run creates anything on the cluster. A
+`--node-selector` replaces the pinning: the run is sized and placed on the
+nodes it matches, so pass one to choose the nodes yourself, for example
+`--node-selector nvidia.com/gpu.product=NVIDIA-H100-80GB-HBM3`. Without
+`--node-selector`, a runtime the recipe supplies or ships (`runtimeSource`
+`recipe-supplied-runtime` or `delivered-artifact`) keeps its own worker
+placement.
+
 ### Grace Blackwell NET preflight: GPUDirect RDMA prerequisites
 
 Before running `nccl-all-reduce-bw-net` on GB200 (EKS, OKE or NVKE) or GB300 (EKS), a
