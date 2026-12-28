@@ -248,11 +248,17 @@ func TestRenderedConfigurationPinsWhatTheRunnerDecides(t *testing.T) {
 
 	var rendered struct {
 		Global struct {
-			GC            bool `yaml:"gc"`
-			IndexerConfig struct {
-				Type string `yaml:"type"`
-			} `yaml:"indexerConfig"`
+			GC bool `yaml:"gc"`
 		} `yaml:"global"`
+		MetricsEndpoints []struct {
+			Indexer struct {
+				Type             string `yaml:"type"`
+				MetricsDirectory string `yaml:"metricsDirectory"`
+			} `yaml:"indexer"`
+			Endpoint string   `yaml:"endpoint"`
+			Metrics  []string `yaml:"metrics"`
+			Alerts   []string `yaml:"alerts"`
+		} `yaml:"metricsEndpoints"`
 		Jobs []struct {
 			JobType              string            `yaml:"jobType"`
 			Namespace            string            `yaml:"namespace"`
@@ -274,9 +280,22 @@ func TestRenderedConfigurationPinsWhatTheRunnerDecides(t *testing.T) {
 	if rendered.Global.GC {
 		t.Error("global.gc is true: the generator must not delete the load AICR reports an inventory of")
 	}
-	if rendered.Global.IndexerConfig.Type != "local" {
-		t.Errorf("indexer type = %q, want local: the run makes no network call of its own",
-			rendered.Global.IndexerConfig.Type)
+	if len(rendered.MetricsEndpoints) != 1 {
+		t.Fatalf("rendered %d metricsEndpoints, want the one local indexer", len(rendered.MetricsEndpoints))
+	}
+	endpoint := rendered.MetricsEndpoints[0]
+	if endpoint.Indexer.Type != "local" {
+		t.Errorf("indexer type = %q, want local: the run makes no network call of its own", endpoint.Indexer.Type)
+	}
+	if endpoint.Indexer.MetricsDirectory != plan.metricsDir {
+		t.Errorf("metricsDirectory = %q, want %q, the directory the measurements are read back from",
+			endpoint.Indexer.MetricsDirectory, plan.metricsDir)
+	}
+	// kube-burner scrapes Prometheus for an entry with an endpoint and a
+	// metrics or alerts profile; this entry must have none of them.
+	if endpoint.Endpoint != "" || len(endpoint.Metrics) > 0 || len(endpoint.Alerts) > 0 {
+		t.Errorf("metricsEndpoints[0] = endpoint %q, metrics %v, alerts %v; want none: the run makes no network call of its own",
+			endpoint.Endpoint, endpoint.Metrics, endpoint.Alerts)
 	}
 	if len(rendered.Jobs) != 1 {
 		t.Fatalf("rendered %d jobs, want 1", len(rendered.Jobs))
@@ -900,5 +919,165 @@ func TestRelayDrainsAfterALineItCannotRead(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the writer is still blocked: the reader was left undrained")
+	}
+}
+
+// kubeBurnerSchemaVersion is the kube-burner release the kubeBurnerSpec mirror
+// below was transcribed from. TestRenderedConfigurationDecodesAsKubeBurner
+// fails when .settings.yaml pins another, because a release may rename or
+// drop a field, and the generator rejects the whole configuration over one
+// field it does not know.
+const kubeBurnerSchemaVersion = "2.9.0"
+
+// kubeBurnerSpec mirrors the configuration kube-burner v2.9.0 decodes: Spec,
+// GlobalConfig, MetricsEndpoint (with go-commons v2.4.0's IndexerConfig),
+// Job and Object in its pkg/config/types.go, every field listed under its
+// yaml name. Values the renderer never writes are typed any, since only the
+// key set is in question for them.
+type kubeBurnerSpec struct {
+	MetricsEndpoints []struct {
+		Indexer struct {
+			Type               string `yaml:"type"`
+			Servers            any    `yaml:"esServers"`
+			Index              any    `yaml:"defaultIndex"`
+			InsecureSkipVerify any    `yaml:"insecureSkipVerify"`
+			MetricsDirectory   string `yaml:"metricsDirectory"`
+			CreateTarball      any    `yaml:"createTarball"`
+			TarballName        any    `yaml:"tarballName"`
+		} `yaml:"indexer"`
+		Metrics       any `yaml:"metrics"`
+		Alerts        any `yaml:"alerts"`
+		Endpoint      any `yaml:"endpoint"`
+		Step          any `yaml:"step"`
+		SkipTLSVerify any `yaml:"skipTLSVerify"`
+		Token         any `yaml:"token"`
+		TokenFile     any `yaml:"tokenFile"`
+		Username      any `yaml:"username"`
+		Password      any `yaml:"password"`
+		Alias         any `yaml:"alias"`
+	} `yaml:"metricsEndpoints"`
+	Global struct {
+		UUID              any              `yaml:"uuid"`
+		RUNID             any              `yaml:"runid"`
+		Measurements      []map[string]any `yaml:"measurements"`
+		RequestTimeout    any              `yaml:"requestTimeout"`
+		GC                bool             `yaml:"gc"`
+		WaitWhenFinished  any              `yaml:"waitWhenFinished"`
+		GCMetrics         bool             `yaml:"gcMetrics"`
+		ClusterHealth     any              `yaml:"clusterHealth"`
+		Timeout           any              `yaml:"timeout"`
+		FunctionTemplates any              `yaml:"functionTemplates"`
+		DeletionStrategy  any              `yaml:"deletionStrategy"`
+		Hooks             any              `yaml:"hooks"`
+	} `yaml:"global"`
+	Jobs []struct {
+		JobIterations              int               `yaml:"jobIterations"`
+		JobIterationDelay          any               `yaml:"jobIterationDelay"`
+		JobPause                   any               `yaml:"jobPause"`
+		Name                       string            `yaml:"name"`
+		Watchers                   any               `yaml:"watchers"`
+		JobType                    string            `yaml:"jobType"`
+		QPS                        float32           `yaml:"qps"`
+		Burst                      int               `yaml:"burst"`
+		Namespace                  string            `yaml:"namespace"`
+		MaxWaitTimeout             any               `yaml:"maxWaitTimeout"`
+		WaitForDeletion            any               `yaml:"waitForDeletion"`
+		PodWait                    any               `yaml:"podWait"`
+		WaitWhenFinished           bool              `yaml:"waitWhenFinished"`
+		Cleanup                    bool              `yaml:"cleanup"`
+		NamespacedIterations       bool              `yaml:"namespacedIterations"`
+		PreCreateNamespaces        any               `yaml:"preCreateNamespaces"`
+		IterationsPerNamespace     any               `yaml:"iterationsPerNamespace"`
+		VerifyObjects              any               `yaml:"verifyObjects"`
+		ErrorOnVerify              any               `yaml:"errorOnVerify"`
+		PreLoadImages              any               `yaml:"preLoadImages"`
+		PreLoadPeriod              any               `yaml:"preLoadPeriod"`
+		PreLoadNodeLabels          any               `yaml:"preLoadNodeLabels"`
+		NamespaceLabels            map[string]string `yaml:"namespaceLabels"`
+		NamespaceAnnotations       any               `yaml:"namespaceAnnotations"`
+		ChurnConfig                any               `yaml:"churnConfig"`
+		SkipIndexing               any               `yaml:"skipIndexing"`
+		DefaultMissingKeysWithZero any               `yaml:"defaultMissingKeysWithZero"`
+		ExecutionMode              any               `yaml:"executionMode"`
+		ObjectDelay                any               `yaml:"objectDelay"`
+		ObjectWait                 any               `yaml:"objectWait"`
+		MetricsAggregate           any               `yaml:"metricsAggregate"`
+		MetricsClosing             any               `yaml:"metricsClosing"`
+		GC                         any               `yaml:"gc"`
+		Measurements               any               `yaml:"measurements"`
+		IncrementalLoad            any               `yaml:"incrementalLoad"`
+		Hooks                      any               `yaml:"hooks"`
+		Objects                    []struct {
+			ObjectTemplate         string         `yaml:"objectTemplate"`
+			Replicas               int            `yaml:"replicas"`
+			InputVars              map[string]any `yaml:"inputVars"`
+			Kind                   any            `yaml:"kind"`
+			PatchType              any            `yaml:"patchType"`
+			APIVersion             any            `yaml:"apiVersion"`
+			LabelSelector          any            `yaml:"labelSelector"`
+			Wait                   any            `yaml:"wait"`
+			WaitOptions            any            `yaml:"waitOptions"`
+			RunOnce                any            `yaml:"runOnce"`
+			KubeVirtOp             any            `yaml:"kubeVirtOp"`
+			Churn                  any            `yaml:"churn"`
+			Group                  any            `yaml:"group"`
+			RepeatEveryNIterations any            `yaml:"repeatEveryNIterations"`
+		} `yaml:"objects"`
+	} `yaml:"jobs"`
+}
+
+// The generator decodes its configuration strictly and exits on a field it
+// does not know, so a rendered key outside its schema fails the whole run
+// before any load is applied. The decode here is the generator's, KnownFields
+// included, against kubeBurnerSpec.
+func TestRenderedConfigurationDecodesAsKubeBurner(t *testing.T) {
+	settingsRaw, err := os.ReadFile(filepath.Join("..", "..", ".settings.yaml"))
+	if err != nil {
+		t.Fatalf("read .settings.yaml: %v", err)
+	}
+	var settings struct {
+		BuildTools struct {
+			KubeBurner string `yaml:"kube_burner"`
+		} `yaml:"build_tools"`
+	}
+	if err := yaml.Unmarshal(settingsRaw, &settings); err != nil {
+		t.Fatalf("parse .settings.yaml: %v", err)
+	}
+	if settings.BuildTools.KubeBurner != kubeBurnerSchemaVersion {
+		t.Fatalf("build_tools.kube_burner = %q, but kubeBurnerSpec mirrors kube-burner %s: re-read pkg/config/types.go at the new "+
+			"release, update kubeBurnerSpec and kubeBurnerSchemaVersion, and check renderPlan against them",
+			settings.BuildTools.KubeBurner, kubeBurnerSchemaVersion)
+	}
+
+	tests := []struct {
+		name   string
+		config map[string]any
+	}{
+		{"base scenario", nil},
+		{"object input vars", objectConfig(map[string]any{"inputVars": map[string]any{"size": 3}})},
+		{"job rate overrides", jobConfig(map[string]any{"qps": 7, "burst": 9})},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entry := baseEntry()
+			if tt.config != nil {
+				entry.Runner.Config = tt.config
+			}
+			run := newTestRun(t, entry, nil)
+			plan, err := run.renderLoad()
+			if err != nil {
+				t.Fatalf("renderLoad: %v", err)
+			}
+			dec := yaml.NewDecoder(strings.NewReader(plan.config))
+			dec.KnownFields(true)
+			var spec kubeBurnerSpec
+			if err := dec.Decode(&spec); err != nil {
+				t.Fatalf("kube-burner %s would reject the rendered configuration: %v\n%s",
+					kubeBurnerSchemaVersion, err, plan.config)
+			}
+			if len(spec.Jobs) == 0 || len(spec.Jobs[0].Objects) == 0 {
+				t.Fatalf("decoded no job objects from\n%s", plan.config)
+			}
+		})
 	}
 }

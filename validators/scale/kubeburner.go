@@ -433,6 +433,12 @@ func (r *scaleRun) kindIsNamespaced(apiVersion, kind string) (bool, error) {
 // scenario: the namespace, the ownership labels, the create-only job type,
 // and a local indexer with no external endpoint, so the run makes no network
 // call of its own.
+//
+// The layout is kube-burner v2's, which reads its indexer from a top-level
+// metricsEndpoints entry and rejects any field it does not know, including
+// v1's global.indexerConfig. An entry with no endpoint, metrics or alerts
+// only creates the indexer: kube-burner contacts Prometheus for an entry
+// carrying an endpoint and a metrics or alerts profile, and never otherwise.
 func renderPlan(cfg *runnerConfig, load loadSettings, namespace string, nsLabels map[string]string) (*loadPlan, error) {
 	const metricsDir = "collected-metrics"
 	plan := &loadPlan{templates: map[string]string{}, metricsDir: metricsDir}
@@ -446,9 +452,13 @@ func renderPlan(cfg *runnerConfig, load loadSettings, namespace string, nsLabels
 			"measurements": []any{
 				map[string]any{"name": "podLatency"},
 			},
-			"indexerConfig": map[string]any{
-				"type":             "local",
-				"metricsDirectory": metricsDir,
+		},
+		"metricsEndpoints": []any{
+			map[string]any{
+				"indexer": map[string]any{
+					"type":             "local",
+					"metricsDirectory": metricsDir,
+				},
 			},
 		},
 	}
