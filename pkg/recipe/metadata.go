@@ -875,18 +875,22 @@ func sourceCredentialProblem(ref *ComponentRef) string {
 	if !kustomize || !URLCarriesCredential(ref.Source) {
 		return ""
 	}
-	return fmt.Sprintf("Kustomize component %q has a source with \"@\" that is not a plain ssh login "+
+	return fmt.Sprintf("Kustomize component %q has a source with a \"?\", or an \"@\" that is not a plain ssh login "+
 		"such as git@host:org/repo, so the source is refused and not shown, since it can carry a credential. "+
-		"Remove the user name and password from the URL, and clone over ssh with a key "+
-		"or give git the credential through a credential helper", ref.Name)
+		"Remove the user name, password and query from the URL, set the git ref in tag, and clone over ssh "+
+		"with a key or give git the credential through a credential helper", ref.Name)
 }
 
 // URLCarriesCredential reports whether raw, a git repository URL, can carry a
-// credential. Any "@" counts except a single one that ends a plain ssh login
-// name, as in ssh://git@host/org/repo or git@host:org/repo, since ssh never
-// sends that name as a secret. The name may not be empty or hold ":" or
-// "/". A leading "git::" is ignored.
+// credential. A "?" counts, since a query can hold a token. Any "@" counts
+// except a single one that ends a plain ssh login name, as in
+// ssh://git@host/org/repo or git@host:org/repo, since ssh never sends that
+// name as a secret. The name may not be empty or hold ":" or "/". A leading
+// "git::" is ignored.
 func URLCarriesCredential(raw string) bool {
+	if strings.Contains(raw, "?") {
+		return true
+	}
 	login, rest, found := strings.Cut(raw, "@")
 	if !found {
 		return false

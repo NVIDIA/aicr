@@ -688,18 +688,17 @@ for example `--node-selector nvidia.com/gpu.product=NVIDIA-H100-80GB-HBM3`,
 **Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
 
 From v1.6.0, AICR rejects two URLs with `INVALID_REQUEST` (HTTP 400) when they
-hold an `@` that can carry a credential. The deployers write both into the
-bundle, so a credential there ended up in files meant for a Git repository,
-and in errors and logs that quoted the URL.
+hold a `?`, or an `@` that can carry a credential. The deployers write both
+into the bundle, so a credential there ended up in files meant for a Git
+repository, and in errors and logs that quoted the URL.
 
 - **A Kustomize component's `source`.** Rejected when the recipe is loaded,
   on every Kustomize component in it, enabled or not. A component that sets
   `tag` or `path` counts as Kustomize whatever its `type`.
 - **The GitOps repository URL.** `aicr bundle --repo`,
   `spec.bundle.deployment.repo`, the `repo` query on `POST /v1/bundle` and
-  `BundleOptions.Repo` are rejected when the bundle is made. A `?` is rejected
-  there too, since a query can carry a token. So is an `@` in the OCI parent
-  namespace of an SDK `BundleConfig`, which takes no ssh login.
+  `BundleOptions.Repo` are rejected when the bundle is made. So is an `@` in
+  the OCI parent namespace of an SDK `BundleConfig`, which takes no ssh login.
 
 Both accept one `@` that ends a plain ssh login, as in `git@host:org/repo` or
 `ssh://git@host/org/repo`. Any other `@` is rejected, including one that holds
@@ -715,8 +714,9 @@ notice window.
 
 - For a Kustomize source, clone over ssh with a key, or give git the
   credential through a credential helper. Drop the user name from a copied
-  HTTPS clone URL such as `https://user@bitbucket.org/team/repo.git`. Do the
-  same in an older recipe that you pass to `--inherit-from`.
+  HTTPS clone URL such as `https://user@bitbucket.org/team/repo.git`, and set
+  the git ref in `tag` instead of a query. Do the same in an older recipe that
+  you pass to `--inherit-from`.
 - For the GitOps repository URL, give Argo CD, Flux or Fleet the repository
   credential in their own configuration, and write an ssh login as
   `ssh://git@host/org/repo`.
