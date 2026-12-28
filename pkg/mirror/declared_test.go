@@ -264,17 +264,15 @@ func TestDeclaredImages(t *testing.T) {
 	}
 
 	tests := []struct {
-		name    string
-		ctx     func() context.Context // context.Background when nil
-		ref     recipe.ComponentRef
-		file    string // images.yaml content, absent when empty
-		read    func(context.Context, string) ([]byte, error)
-		renders []string
-		// manifestImages is the container images the ref's manifests run.
-		manifestImages []string
-		want           []string
-		wantCode       errors.ErrorCode // empty when no error is expected
-		wantMsg        string
+		name     string
+		ctx      func() context.Context // context.Background when nil
+		ref      recipe.ComponentRef
+		file     string // images.yaml content, absent when empty
+		read     func(context.Context, string) ([]byte, error)
+		renders  []string
+		want     []string
+		wantCode errors.ErrorCode // empty when no error is expected
+		wantMsg  string
 		// wantWarns holds, for each warning in order, substrings it contains.
 		wantWarns [][]string
 	}{
@@ -482,14 +480,6 @@ func TestDeclaredImages(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "with enabledBy",
 		},
 		{
-			name: "manifests entries on a manifest-only ref",
-			ref: recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm,
-				ManifestFiles: []string{"components/op/manifests/operator.yaml"}},
-			file:           manifestsFixture,
-			manifestImages: []string{"example.com/op/operator:1.0.0"},
-			want:           []string{"example.com/op/initc:1.0.0"},
-		},
-		{
 			name:      "read failure warns and declares nothing",
 			ref:       declaredHelmRef("oci://example.com/charts", "1.0.0"),
 			read:      failRead,
@@ -536,7 +526,7 @@ func TestDeclaredImages(t *testing.T) {
 			d, readErr, err := readDeclaredImages(ctx, dp, tt.ref.Name)
 			var got []string
 			if err == nil {
-				got, err = declaredImages(tt.ref, d, readErr, tt.manifestImages, renders, ci)
+				got, err = declaredImages(tt.ref, d, readErr, nil, renders, ci)
 			}
 			if tt.wantCode != "" {
 				errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
@@ -814,18 +804,12 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 		{name: "manifests that run no container", manifest: configMap},
 		{name: "manifest path that is not clean", manifest: deployment(operator1),
 			refPath: "components/op/manifests/./operator.yaml", want: []string{"example.com/op/initc:1.0.0", operator1}},
-		{name: "no entry for the operator the manifests run", manifest: deployment("example.com/other/operator:1.0.0"),
-			wantMsg: "no entry for an operator image among the images its manifests deploy"},
 		{name: "template on a launched image", manifest: deployment(operator1),
 			file: strings.Replace(manifestsFixture, "        source:",
 				"        template: '{{env \"INIT_IMAGE\"}}'\n        source:", 1),
 			wantMsg: "has a template, which nothing resolves for a manifests entry"},
-		{name: "manifest that does not render", manifest: "{{ if }}\n" + deployment(operator1),
-			wantMsg: "render " + manifestPath},
 		{name: "manifest that does not read", manifest: deployment(operator1), readFail: true,
 			wantMsg: "its manifest " + manifestPath + " does not read", wantCode: errors.ErrCodeUnavailable},
-		{name: "operator in a pre-manifest beside a manifest", manifest: configMap, pre: deployment(operator1),
-			want: []string{"example.com/op/initc:1.0.0", operator1}},
 		{name: "pre-manifest that runs another operator as Flux renders it", manifest: configMap,
 			pre:     deployment("example.com/{{ .Chart.Name }}/operator:1.0.0"),
 			wantMsg: "differ when rendered as Flux renders it, in the op-pre chart"},

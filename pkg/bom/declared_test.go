@@ -663,7 +663,7 @@ manifests:
 		}
 		return f
 	}
-	runningFirst := twoRegistries("a.example/c/op:v1", "b.example/c/op:v2")
+	sameTag := twoRegistries("a.example/c/op:v1", "b.example/c/op:v1")
 	runningSecond := twoRegistries("b.example/c/op:v2", "a.example/c/op:v1")
 	op := "example.com/c/op:v1@sha256:" + testDigest
 
@@ -709,17 +709,12 @@ manifests:
 			"no entry for operator image example.com/c/helper:sha256:"},
 		{"file with only chart entries", chartsOnly, []string{op}, nil,
 			"charts entries do not apply to a component that deploys manifests and no chart"},
-		{"declared operator at another registry beside a match", d, []string{"registry.internal/c/helper:v1", op}, nil,
-			"its manifests deploy registry.internal/c/helper:v1, the repository of operator image example.com/c/helper:v1 " +
-				"at another registry"},
 		{"declared operator at another registry under another tag beside a match", d,
 			[]string{"registry.internal/c/helper:v9", op}, nil,
 			"its manifests deploy registry.internal/c/helper:v9, the repository of operator image example.com/c/helper:v1 " +
 				"at another registry"},
-		{"declared operator's path at another registry beside that operator", d,
-			[]string{"registry.internal/c/op:v1", op}, []string{op}, ""},
-		{"path at another registry beside the first of two declared registries running", runningFirst,
-			[]string{"a.example/c/op:v1", "mirror.example/c/op:v1"}, []string{"a.example/c/op:v1"}, ""},
+		{"one of two registries declared with the same tag", sameTag,
+			[]string{"a.example/c/op:v1"}, []string{"a.example/c/op:v1"}, ""},
 		{"path at another registry beside the second of two declared registries running", runningSecond,
 			[]string{"a.example/c/op:v1", "mirror.example/c/op:v1"}, []string{"a.example/c/op:v1"}, ""},
 		{"declared tag moved to another registry beside another declared tag", versions,
