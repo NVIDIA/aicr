@@ -306,7 +306,7 @@ paths are fully specified in `.goreleaser.yaml` under `kos.repositories`.
 resolve its per-platform manifest digests, and generate SBOM + VEX + provenance
 **When to use**: Attesting candidate images in the AICR release workflow
 **Inputs**:
-- `image_name` (required): One of the seven fixed AICR release image names (`release-input-validation.sh`)
+- `image_name` (required): One of the eight fixed AICR release image names (`release-input-validation.sh`)
 - `candidate_tag` (required): Validated `candidate-<run-id>-<run-attempt>` tag
 - `expected_digest` (required): Authoritative `sha256:<64 lowercase hex>` digest
 - `crane_version` (optional): crane version (default: "v0.20.6")
@@ -329,7 +329,7 @@ resolve its per-platform manifest digests, and generate SBOM + VEX + provenance
 attestations for an image whose digests are already known
 **When to use**: When you already have the digests (e.g., from build output)
 **Inputs**:
-- `image_name` (required): One of the seven fixed AICR release image names (`release-input-validation.sh`)
+- `image_name` (required): One of the eight fixed AICR release image names (`release-input-validation.sh`)
 - `image_digest` (required): Multi-platform index digest; subject for the index provenance attestation
 - `amd64_digest` (required): `linux/amd64` manifest digest; subject for the amd64 SBOM, VEX and provenance
 - `arm64_digest` (required): `linux/arm64` manifest digest; subject for the arm64 SBOM, VEX and provenance
@@ -414,9 +414,9 @@ Pull requests run the same `qualification.yaml` through `merge-gate.yaml`.
 **Purpose**: Build, release, attest
 **Jobs**:
 1. **Qualification**: Reusable test, lint, E2E, and source-security gates
-2. **Candidate Builds**: Draft release artifacts and all seven images under one
+2. **Candidate Builds**: Draft release artifacts and all eight images under one
    run-unique candidate tag
-3. **Digest Resolution**: One authoritative seven-image digest map
+3. **Digest Resolution**: One authoritative eight-image digest map
 4. **Release Checks**: Both platforms of every resolved digest are scanned, the
    tagged commit's licenses and CodeQL alerts are checked, and the five
    results are signed on each platform digest

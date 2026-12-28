@@ -1,0 +1,43 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# recipe.yaml with the probe scenario selected instead of the churn one.
+#
+# A separate file rather than a yq edit in the lane: which scenarios a run
+# executes is a property of the recipe, and the conflicting-selector case needs
+# a scenario with a short timeout and no disruptive action, because the whole
+# case is spent waiting for a Job that never schedules.
+apiVersion: aicr.run/v1
+kind: RecipeResult
+metadata: {}
+criteria:
+  service: eks
+  accelerator: h100
+  intent: training
+componentRefs:
+  - name: gpu-operator
+    namespace: scale-fixture
+    type: Helm
+    chart: nvidia/gpu-operator
+    source: https://helm.ngc.nvidia.com/nvidia
+    # Nothing on the validate path reads this pin -- the lane never renders
+    # the chart -- and nothing updates it either: Renovate does not see this
+    # file. Treat it as a placeholder, not as the registry's pin.
+    version: v25.10.1
+deploymentOrder:
+  - gpu-operator
+validation:
+  scale:
+    checks:
+      - fixture-scale-probe
