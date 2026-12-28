@@ -152,10 +152,11 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 // source, for the container images its rendered manifests run, which it lists
 // too. Manifests that run no container add no declared image. An operator
 // image that replaces a declared one is listed without the images declared for
-// the one it replaces, with a warning that the images it launches may be
-// missing. An image with a template is listed
-// at the reference the template resolves to in the chart render, and one with
-// no template, or whose template does not resolve, at the reference the file
+// the one it replaces, and with a warning because the images it launches are
+// unknown. There is no warning when it comes from another repository path and
+// another declared operator still runs. An image with a template is listed at
+// the reference the template resolves to in the chart render, and one with no
+// template, or whose template does not resolve, at the reference the file
 // names, the latter with a warning. It fails on a malformed images.yaml, on
 // manifests entries that have an image with a template or whose component
 // deploys a chart or Kustomize source, and on manifests of a component with

@@ -800,7 +800,7 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 		// wantRenderOnly holds the images with a manifest use that names no
 		// document, which only the render found.
 		wantRenderOnly []string
-		wantWarn       bool             // the images its operator launches may be missing
+		wantWarn       bool             // that its declared images are omitted
 		wantMsg        string           // substring of the error, none when empty
 		wantCode       errors.ErrorCode // of that error, ErrCodeInvalidRequest when empty
 	}{
@@ -841,6 +841,11 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 				strings.Replace(deployment("example.com/op/helper:1.0.0"), "name: op", "name: helper", 1),
 			want: []string{"example.com/op/helper-init:1.0.0", "example.com/op/helper:1.0.0",
 				"example.com/op/operator:9.0.0"}},
+		{name: "one of two declared operators replaced from another repository path", file: manifestsFixture + helperEntry,
+			manifest: deployment("example.com/other/controller:1.0.0") + "---\n" +
+				strings.Replace(deployment("example.com/op/helper:1.0.0"), "name: op", "name: helper", 1),
+			want: []string{"example.com/op/helper-init:1.0.0", "example.com/op/helper:1.0.0",
+				"example.com/other/controller:1.0.0"}},
 		{name: "manifests that run no container", manifest: configMap},
 		{name: "manifest path that is not clean", manifest: deployment(operator1),
 			refPath: "components/op/manifests/./operator.yaml", want: []string{"example.com/op/initc:1.0.0", operator1}},
@@ -916,8 +921,8 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 			var renderOnly []string
 			for _, c := range got.Components {
 				if tt.wantWarn {
-					if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "images its operator launches may be missing") {
-						t.Errorf("warnings = %v, want one that launched images may be missing", c.Warnings)
+					if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "declared images omitted") {
+						t.Errorf("warnings = %v, want one that declared images are omitted", c.Warnings)
 					}
 				} else if len(c.Warnings) > 0 {
 					t.Errorf("warnings = %v, want none", c.Warnings)

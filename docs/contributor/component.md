@@ -1209,9 +1209,10 @@ in place of a declared one, through `--set`, `--data` or an edited recipe. It
 is listed without the `launched` images of the entry for the image it
 replaces, which were recorded for that image. The images it launches itself
 are unknown, so the component gets a warning, and `aicr assess` counts it as
-incomplete. An entry whose
-operator the manifests still run adds its images as usual. The command fails,
-naming the component, when a container image of a component with
+incomplete. As a known limit, there is no warning when the replacement comes
+from another repository path and another declared operator still runs. An entry
+whose operator the manifests still run adds its images as usual. The command
+fails, naming the component, when a container image of a component with
 `manifests` entries is not a valid reference, when a manifest cannot be
 read, does not render or does not decode, when a manifest uses a form the
 template rule above refuses, renders a template directive or mentions

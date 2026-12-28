@@ -402,9 +402,10 @@ generate the deployment-specific manifest for a specific deployment.
 > per-component failure to load values, render the chart (`helm template`), or
 > extract images from a manifest, a driver tag the recipe does not determine
 > (see above), or an `images.yaml` that cannot be read or has no entry for the
-> deployed chart version or operator image, is **non-fatal**. Only the images that step would
-> have found are omitted (for an undetermined driver tag, that driver image),
-> the failure is recorded as a warning, and the command still exits 0. An
+> deployed chart version or operator image, is **non-fatal**. Only the images
+> that step would have found are omitted (for an undetermined driver tag, that
+> driver image), the failure is recorded as a warning, and the command still
+> exits 0. An
 > `images.yaml` that lists no `launched` images omits no declared image when it
 > has no entry, so it does not warn. A declared image whose `template` does not
 > resolve in the chart render, or whose chart does not render, is not omitted.
@@ -416,10 +417,10 @@ generate the deployment-specific manifest for a specific deployment.
 > otherwise the mirrored set may be silently incomplete. A run with no warnings
 > can still miss declared images. A component with no `images.yaml` in the data
 > source, such as an `--external-only` directory that does not provide one,
-> declares nothing and gives no warning. The images an operator launches are also
-> missing with no warning when the operator you put in place of a declared one
-> comes from another repository path and another operator the file declares still
-> runs. Invalid members in a recognized
+> declares nothing and gives no warning. As a known limit, the
+> images an operator launches are also missing with no warning when the operator
+> you put in place of a declared one comes from another repository path and
+> another declared operator still runs. Invalid members in a recognized
 > mapping-valued `image` or `scalingPodImage` descriptor, a YAML alias inside
 > the node it refers to in a manifest file or in YAML embedded in a string
 > value, a malformed `images.yaml`, an `images.yaml` with an `enabledBy` that
