@@ -1053,6 +1053,9 @@ throughout. So does an SDK `Client` built with `FilesystemSource` or
   other read error fails the command. This is deprecated, and v2.0.0 fails
   such a directory instead; see
   [Deprecations](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
+  An unreadable base values file under an overlay values file is the
+  exception and fails from v1.6.0. See
+  [A base values file that cannot be read under an overlay values file](../user/deprecations.md#a-base-values-file-that-cannot-be-read-under-an-overlay-values-file).
   With an inventory, the directory was already captured under these limits,
   and exceeding them fails the command. Its time limit is two minutes rather
   than 30 seconds, because the read shares the deadline for composing the

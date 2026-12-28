@@ -665,6 +665,8 @@ componentRefs:
         version: "580.82.07"  # Override just this field
 ```
 
+A values file is one YAML document whose top level is a mapping. An empty file sets no values, and neither does one that holds only comments, `null` or a lone `---`. Overrides, `--set` and node scheduling flags apply to such a component as to any other. Through v1.x a file with a second document after `---`, even an empty one after a final `---`, loads its first document only and logs a warning that names the file. From v2.0.0 such a file is refused, as [Values files with more than one YAML document](../user/deprecations.md#values-files-with-more-than-one-yaml-document) describes.
+
 ### Value Merge Precedence
 
 Values merge from lowest to highest precedence:
