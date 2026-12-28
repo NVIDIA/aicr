@@ -111,8 +111,9 @@ transitions:
               Skip this step where the policy has no secondaryNetwork.multus.
               Once kube-multus-ds has finished rolling out on every node, find
               the pods that request secondary networks (the
-              k8s.v1.cni.cncf.io/networks annotation), are still Pending or
-              Running, whatever their creation or start time, and whose
+              k8s.v1.cni.cncf.io/networks annotation), are scheduled
+              (spec.nodeName is set), do not set hostNetwork, are still Pending
+              or Running, whatever their creation or start time, and whose
               k8s.v1.cni.cncf.io/network-status annotation has no entry for a
               network they request. Leave Succeeded and Failed pods alone:
               re-creating one re-runs work that has already finished; review
@@ -126,7 +127,8 @@ transitions:
               replaced can start without its secondary networks and keeps
               running that way; nothing re-attaches it, and nothing recreates a
               deleted pod that no controller owns. status.startTime is no
-              filter: kubelet sets it before the sandbox exists.
+              filter: kubelet sets it before the sandbox exists. An unscheduled or
+              hostNetwork pod never went through multus.
           - id: verify
             description: >-
               kubectl get nicclusterpolicy nic-cluster-policy reports ready and
@@ -205,8 +207,9 @@ transitions:
               Skip this step where the policy has no secondaryNetwork.multus.
               Once kube-multus-ds has finished rolling out on every node, find
               the pods that request secondary networks (the
-              k8s.v1.cni.cncf.io/networks annotation), are still Pending or
-              Running, whatever their creation or start time, and whose
+              k8s.v1.cni.cncf.io/networks annotation), are scheduled
+              (spec.nodeName is set), do not set hostNetwork, are still Pending
+              or Running, whatever their creation or start time, and whose
               k8s.v1.cni.cncf.io/network-status annotation has no entry for a
               network they request. Leave Succeeded and Failed pods alone:
               re-creating one re-runs work that has already finished; review
@@ -220,7 +223,8 @@ transitions:
               replaced can start without its secondary networks and keeps
               running that way; nothing re-attaches it, and nothing recreates a
               deleted pod that no controller owns. status.startTime is no
-              filter: kubelet sets it before the sandbox exists.
+              filter: kubelet sets it before the sandbox exists. An unscheduled or
+              hostNetwork pod never went through multus.
           - id: verify
             description: >-
               kubectl get nicclusterpolicy nic-cluster-policy reports ready and
@@ -300,8 +304,9 @@ transitions:
               Skip this step where the policy has no secondaryNetwork.multus.
               Once kube-multus-ds has finished rolling out on every node, find
               the pods that request secondary networks (the
-              k8s.v1.cni.cncf.io/networks annotation), are still Pending or
-              Running, whatever their creation or start time, and whose
+              k8s.v1.cni.cncf.io/networks annotation), are scheduled
+              (spec.nodeName is set), do not set hostNetwork, are still Pending
+              or Running, whatever their creation or start time, and whose
               k8s.v1.cni.cncf.io/network-status annotation has no entry for a
               network they request. Leave Succeeded and Failed pods alone:
               re-creating one re-runs work that has already finished; review
@@ -315,7 +320,8 @@ transitions:
               replaced can start without its secondary networks and keeps
               running that way; nothing re-attaches it, and nothing recreates a
               deleted pod that no controller owns. status.startTime is no
-              filter: kubelet sets it before the sandbox exists.
+              filter: kubelet sets it before the sandbox exists. An unscheduled or
+              hostNetwork pod never went through multus.
           - id: verify
             description: >-
               kubectl get nicclusterpolicy nic-cluster-policy reports ready and
@@ -392,8 +398,9 @@ transitions:
               Skip this step where the policy has no secondaryNetwork.multus.
               Once kube-multus-ds has finished rolling out on every node, find
               the pods that request secondary networks (the
-              k8s.v1.cni.cncf.io/networks annotation), are still Pending or
-              Running, whatever their creation or start time, and whose
+              k8s.v1.cni.cncf.io/networks annotation), are scheduled
+              (spec.nodeName is set), do not set hostNetwork, are still Pending
+              or Running, whatever their creation or start time, and whose
               k8s.v1.cni.cncf.io/network-status annotation has no entry for a
               network they request. Leave Succeeded and Failed pods alone:
               re-creating one re-runs work that has already finished; review
@@ -407,7 +414,8 @@ transitions:
               replaced can start without its secondary networks and keeps
               running that way; nothing re-attaches it, and nothing recreates a
               deleted pod that no controller owns. status.startTime is no
-              filter: kubelet sets it before the sandbox exists.
+              filter: kubelet sets it before the sandbox exists. An unscheduled or
+              hostNetwork pod never went through multus.
           - id: verify
             description: >-
               kubectl get nicclusterpolicy nic-cluster-policy reports ready and
@@ -504,8 +512,9 @@ transitions:
               Skip this step where the policy has no secondaryNetwork.multus.
               Once kube-multus-ds has finished rolling out on every node, find
               the pods that request secondary networks (the
-              k8s.v1.cni.cncf.io/networks annotation), are still Pending or
-              Running, whatever their creation or start time, and whose
+              k8s.v1.cni.cncf.io/networks annotation), are scheduled
+              (spec.nodeName is set), do not set hostNetwork, are still Pending
+              or Running, whatever their creation or start time, and whose
               k8s.v1.cni.cncf.io/network-status annotation has no entry for a
               network they request. Leave Succeeded and Failed pods alone:
               re-creating one re-runs work that has already finished; review
@@ -519,7 +528,8 @@ transitions:
               replaced can start without its secondary networks and keeps
               running that way; nothing re-attaches it, and nothing recreates a
               deleted pod that no controller owns. status.startTime is no
-              filter: kubelet sets it before the sandbox exists.
+              filter: kubelet sets it before the sandbox exists. An unscheduled or
+              hostNetwork pod never went through multus.
           - id: verify
             description: >-
               kubectl get nicclusterpolicy nic-cluster-policy reports ready and

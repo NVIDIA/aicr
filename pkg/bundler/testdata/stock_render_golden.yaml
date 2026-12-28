@@ -85,9 +85,9 @@ a100-aks-ubuntu-training-kubeflow:
   017-prometheus-adapter/upstream.env: 32e34a5cc6f6116b59c0c1692c6ce8d91832ad21d3fb31f3b7c7437cdb24283b
   017-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: 5902ad130d6b8f12239bf3506e9f00b733545f23bf1370f7581ae588358ba1ea
-  UPGRADING.md: 993324756a542effef446c9ba5016b7d6af36af1f5bba253603ba1fac7d45692
+  UPGRADING.md: ad2e2193ac9dbf6e98bb3dc0d231c34a183048aa9c3092dc8213fb4d4b3c01c8
   bundle-info.yaml: cd3a9df6c59b2203c0821e1d7104e5ba974a6ea2c139c2faeb490e19b3117060
-  checksums.txt: 1ddffef7db4261dbb368b07b98bddf6465f72f41a10f49b344ef36bce2929ee7
+  checksums.txt: 70afc8cb8335378e2f69560ba7c169515e6afa760f4cef86a1d225819ed4b610
   deploy.sh: a7d4ffacaf0b3095d5ba3eb10d071252f09557f8ab8d14ac7d1d0a237b07273c
   recipe.yaml: 6a9bf90a544c3a4f080befdc8436d828c173f7cd260ff565eb400bcabd9a7b5a
 a100-any:
@@ -445,9 +445,9 @@ aks-ubuntu:
   015-prometheus-adapter/upstream.env: 32e34a5cc6f6116b59c0c1692c6ce8d91832ad21d3fb31f3b7c7437cdb24283b
   015-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: a599d6d0676cec14d22d9376443be9a6e27cccbccdda95fd7eb80b1caeb6dcd4
-  UPGRADING.md: 9635e72defacd311bde7f7671d09dde2b214cd531dab168e744615eb4ecfd9ae
+  UPGRADING.md: 75b714af8ca868fbd6cc9cbc4442921f11331b94b3e7413957d7e0193a16a933
   bundle-info.yaml: 9af6b517aecd1f522778037861ab4d802c10eb5232a9f9a1ac0737aad380e179
-  checksums.txt: b2ea6fd174181fffbb2c6684168a7a77eab3e61a31b7d481caa7aec3c7adeb9c
+  checksums.txt: d63bb5f79b86c69ea668cbcd73ea9e1209af39161e81f8d53a1cd50c32478c87
   deploy.sh: d2638b2f30b0656af3830a7c668b6752c33f5d32876912f527fe91594beaba63
   recipe.yaml: 0d1d13b04d2cace1fa03fc831bcb4e812730afb127d1b23341d06a48115f09f0
 b200-any:
@@ -1097,9 +1097,9 @@ gb10-nvke-ubuntu-training-kubeflow:
   016-prometheus-adapter/upstream.env: 32e34a5cc6f6116b59c0c1692c6ce8d91832ad21d3fb31f3b7c7437cdb24283b
   016-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: 91dfed1dcd4597c1378c2d882757fce8ab7336d9b6ed0d8596c1d565d0043608
-  UPGRADING.md: 31808520df9d057ac6508bf1d3ed673c888f1c42bdbbf4c87df814d8a8472f80
+  UPGRADING.md: 459c4e71e34f6e459cb78d8d92a4ef5662a066114622cca9ee32bb50fc23691c
   bundle-info.yaml: 87cb75c810a1dfaf00190d5d397581e87a3bb393173505dd68a175f49f58ef5f
-  checksums.txt: e146f79feff7e3877fe6830780f65ac20aa6dfefa56e154d31094755d379094c
+  checksums.txt: a120d20a2e9f594e2f313bed51afa4f3a37f11925e6f81c253bb11ac8d6f435e
   deploy.sh: 11631671e219c08eb26cbd8eb4c83bcf1f77ca15b722663d15f3d547a66280ed
   recipe.yaml: 9c60d34e364fe4cbbcc66f97785531119e91ac8328ed75292f3dfa28d3b65d39
 gb200-any:
@@ -2002,9 +2002,9 @@ gb200-nvke-ubuntu-training-kubeflow:
   019-sriov-ib-networks/templates/nvke-gb200.yaml: 1d78efb71cf8ecff1e40e37775d37270e9a3d9515fc23c5686ba590d611a454f
   019-sriov-ib-networks/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   README.md: d206d9059dd374d1994a4c6a66497dba4fe2d56040fee5a015af7511adec2691
-  UPGRADING.md: 31f39e2d62772cc9449daaf2fba9adb2765416b4311f07e85818c0ded1688db1
+  UPGRADING.md: d8125440d2e1cf543392575a1b7ce0fdb2cc667155224e093ac31a186cb96588
   bundle-info.yaml: ef224898a888e10ea0a59aa9e40368227b85faabf5c08f7a1f2a1c4834b6b344
-  checksums.txt: f139664184a1ac2430c4cedc55ed0206f45f17e4c57519c038fb73c214e39a9e
+  checksums.txt: 9484669c16836da0593954867df6c4a0514bd562bf6e04573585f0cefeee0ab9
   deploy.sh: e519612005b4e6a13a96c49522ce1d1a8f9777699511a68c42653ed4091ebb1b
   recipe.yaml: 248ad2eb35cf4f34d368aaa95377cd132738d17d188831d702291dd77c664517
 gb200-oke-ubuntu-inference-dynamo:
@@ -2181,9 +2181,9 @@ gb200-oke-ubuntu-training-kubeflow:
   018-prometheus-adapter/upstream.env: 32e34a5cc6f6116b59c0c1692c6ce8d91832ad21d3fb31f3b7c7437cdb24283b
   018-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: 7e09b291b231985bf9a716bbe564dde155767243375e992a0c38198ebbc0a483
-  UPGRADING.md: 31808520df9d057ac6508bf1d3ed673c888f1c42bdbbf4c87df814d8a8472f80
+  UPGRADING.md: 459c4e71e34f6e459cb78d8d92a4ef5662a066114622cca9ee32bb50fc23691c
   bundle-info.yaml: 29c36fd8179ff78dd715b5f56930e53fc222427fa08ce980afc543ea522b1d9d
-  checksums.txt: 50a507e3ee44a21db61ad9a2b8f6488ddac1b467f0f0f56d65178f03402680bd
+  checksums.txt: fecb8c457082de2eabb9098b27f92eb5d8e1ea97f9a6a5ea872d967def9fb648
   deploy.sh: 532817342760ea9544801af794d9176dbd749aaad3262f3fe25d4743bb83d41e
   recipe.yaml: 45573a45942ed72558178eda22eb0e7e30787113ec8a98eb6d8e4777244c69f1
 gb300-any:
@@ -3148,9 +3148,9 @@ gb300-oke-ubuntu-training:
   015-prometheus-adapter/upstream.env: 32e34a5cc6f6116b59c0c1692c6ce8d91832ad21d3fb31f3b7c7437cdb24283b
   015-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: 8d74f5c693d85b6e8a82e965cca9e0aa050444bc53f60f01dd7c44a0fb70352d
-  UPGRADING.md: bb716a187c91ef30b224ca16b1f7c31c111b1a3a054586560fb9495ada9647d0
+  UPGRADING.md: 8a06909cf64c1eb4ebff4ff7dbc77ca930a2070412b787f82a0f0f109278fa6f
   bundle-info.yaml: 7e235d01a546bc41646b0e5786c6b93413cec60efff03f5d04c53647ca52433a
-  checksums.txt: 6945c7f92554dbf9a2ef5304c79efae3ff469e6da4da6363f12ce09baea99405
+  checksums.txt: 15019f7da14cc165f80837518569ddca892ef4c4a70fae0f783f56d8dfa0c358
   deploy.sh: e0adb2eea85c770f559885f8dd1e7bdd46da25131b4cdee588cccb3ccea5e7d0
   recipe.yaml: ec591d34b6986b94fa03d6a8f40a4eb2a8a001d95b212578ec1b506ed311a758
 h100-aks-ubuntu-inference-dynamo:
@@ -3254,9 +3254,9 @@ h100-aks-ubuntu-inference-dynamo:
   022-prometheus-adapter/upstream.env: 32e34a5cc6f6116b59c0c1692c6ce8d91832ad21d3fb31f3b7c7437cdb24283b
   022-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: 7788e6260f4776f6097debecfeb5f60c4c05f4278d90ece8eb1cce6085667b95
-  UPGRADING.md: 938d89f1d3c351e12ed25af542bf39ee1d34f5fc435f5ad1eb4eec0146ad4a1d
+  UPGRADING.md: 10482e73225e727c082bfe57977f397f54cad4656eb422c8650ca3036ebe9fbb
   bundle-info.yaml: 6017da07b612cff7615429086b9bedb0b5410c5a8db5b1d19f6cb52f1dce9b70
-  checksums.txt: e901449129dd1908510658476168280187fe85bfbd301f297fb210038e2bf7cb
+  checksums.txt: 151abe15b60d07706dd436f7ad6a4a9082236a1f1f3da1127d8e946ea90b2de5
   deploy.sh: 0f630853d1964aab478296874fe0d31d749c19285bd32991b7eac2fce645db23
   recipe.yaml: 99aa0b10eb0fde2e8877e143e47ea4588e02c3dd1e7d0233cbbe7ae5042f164d
 h100-aks-ubuntu-training-kubeflow:
@@ -3342,9 +3342,9 @@ h100-aks-ubuntu-training-kubeflow:
   018-prometheus-adapter/upstream.env: 32e34a5cc6f6116b59c0c1692c6ce8d91832ad21d3fb31f3b7c7437cdb24283b
   018-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: bdf73f340c4b270cc8a3e0fdda02ecea03dbaac734abc2098f826dc0a85d1ad9
-  UPGRADING.md: 2bf227333438b758be44d1f212a795f1460da9500c759162ab5a3d3a4056b706
+  UPGRADING.md: 2216df4df4a34f96938036ee4ba6a0d0bd1ea92526454d9e350fbc78f6d7b686
   bundle-info.yaml: 146b6a26dc2ac52b12596735121f683609a52d6cebf6ea24a50e3db7b5a94161
-  checksums.txt: 338fb792e7d1b65f23e03cf0ca6b9a6c12e8df2933c112945a2e4c85e721ada6
+  checksums.txt: 6f712eb553d1eea51e0dfd604df445b716d1320bf6374b95eb302ae8a82dab7f
   deploy.sh: 56cf609c2b4c8fcd7cff29e2d5375bf28b11113eb109020c18c1fbecebc2366f
   recipe.yaml: 45f7bc59cc43589b91149c5b5d774a1ea180eae11e21512353240739d4357957
 h100-aks-ubuntu-training-slurm:
@@ -3433,9 +3433,9 @@ h100-aks-ubuntu-training-slurm:
   019-slinky-slurm/upstream.env: 6d9f2d5dd28cf62dd525d08ec28c53be3e1ccec3b3cff4af0cbc14ad6eb42818
   019-slinky-slurm/values.yaml: efd9525d04fb69ffea430a76aae43654b7ac9ab8970fcff9f32dbf9b01c06de5
   README.md: 5136456b3b56ac989368e5aa0f39645f4fa27e600661eedafc5310ebd4d78558
-  UPGRADING.md: d675bc973451ab06dca5de1ecfb556b5863bf8fe4b83862709b5005961709573
+  UPGRADING.md: 6f69d40864754a43bb74059b99a484b31c3111f2ea42084a8b021aa915db6c75
   bundle-info.yaml: 244a084affdeb9caa1972583382a09aa58e49466d4b9f19b3818d6e9a305d047
-  checksums.txt: 21d1bf6f7b325d6e941257ff5677746ee1a1fa1897e2d064e17860aad35137e6
+  checksums.txt: a5713abaf1ad8952e0fb8ed2821c1c38bb9557cd55a5918cd09715d90d6ab71c
   deploy.sh: 14997daa9fc3042c42d586c5afd581ff8301073c2c073eed53026d169550252e
   recipe.yaml: e15507950a62479034750d81cbbcfaa34975aacb94f532d6870b7e055088d1ec
 h100-any:
@@ -6096,9 +6096,9 @@ h100-kind-inference-dynamo:
   020-prometheus-adapter/upstream.env: 32e34a5cc6f6116b59c0c1692c6ce8d91832ad21d3fb31f3b7c7437cdb24283b
   020-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: 1490f95215e49a53e7c4b39cf800b2e27b044090fbb8893e8808a731274b5e29
-  UPGRADING.md: af8eb74b58e3fbcd2a9eac2c92e937e6b070f9c4dc26cdaf92cb22847a8313db
+  UPGRADING.md: 22b76cb93ec84dcc5c901549d2ab30ff57fb579820df98ad5b55a674da62cbed
   bundle-info.yaml: 9ba3e67446e452dbd728d54fd8f64b16cc1de54e495c2a7055bc6bd0c87fe7ec
-  checksums.txt: 3d8765539ff47a396187d30a9f1a8d78e1a6b2106ce3162c786414769978e130
+  checksums.txt: 81d70f1a993d6da90bec38d745e3ce4dfcedb35b9388297e08b6e4c4a5a38626
   deploy.sh: c8d2ca6b26dfb24566469d8f89ba24b0cd40f59da2f65cd0f0b0c4b8d03a7801
   recipe.yaml: d68beab01af0cce1a9b1efa981454070d715070ec0424b7bf96d6b62a09e36c6
 h100-kind-inference-dynamo+workload-map:
@@ -6193,9 +6193,9 @@ h100-kind-inference-dynamo+workload-map:
   021-workload-map/upstream.env: a0110d0e1e5271fcdf742ce06ae82f2a115f900b09c2ecaf572551cbe9182594
   021-workload-map/values.yaml: 72e057cab7ec9faf173859eb6ac601adb7d90dc57aa51cc86886f25cb83ead5d
   README.md: 7d2d3f5eca001ef66d552ed1f80d99c00a32a19409ad0c358ef95f43bc0525e9
-  UPGRADING.md: af8eb74b58e3fbcd2a9eac2c92e937e6b070f9c4dc26cdaf92cb22847a8313db
+  UPGRADING.md: 22b76cb93ec84dcc5c901549d2ab30ff57fb579820df98ad5b55a674da62cbed
   bundle-info.yaml: b2e2c4e8616e510981b04a6bc160ec5ca1c376a1aedcb154c10c22ae41b24c1b
-  checksums.txt: 8b154f87ce2938697ded7ae7ddc6856f9b2c966e7b41804ee1eb8f3fd5cd4b9b
+  checksums.txt: 9753ecf8673df62ce919d19ddc635aa7f26b102e60d2b6d23a98277643df37e5
   data/overlays/stock-render-opt-in.yaml: 59b766cb4eb99747d7396d8a8617739cd25f0c75f82b3f2ff95d8a9df6447062
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 6abc9189e2d7f6032d85a159d216acb0e2d3d638a78fccafdb448f0a86fe3f30
@@ -6265,9 +6265,9 @@ h100-kind-training-kubeflow:
   015-prometheus-adapter/upstream.env: 32e34a5cc6f6116b59c0c1692c6ce8d91832ad21d3fb31f3b7c7437cdb24283b
   015-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: 6daa1728c39befaed64a65a166827d5e1789130949bedcecc2437a68d6df31b2
-  UPGRADING.md: 31808520df9d057ac6508bf1d3ed673c888f1c42bdbbf4c87df814d8a8472f80
+  UPGRADING.md: 459c4e71e34f6e459cb78d8d92a4ef5662a066114622cca9ee32bb50fc23691c
   bundle-info.yaml: ff7aa3099d1ad3d40d4fb5fc1d00a4e6132ef4817b6c513feec5bd4a930471f4
-  checksums.txt: 643d97a9c972fe721725fab34bf8e2eb76fcea819e8332ae0c0b2b3cb77e6e8e
+  checksums.txt: d4074acf4553ff562f6dca8a23b26d913255ba24fd9d79e62a411ed2eef464e1
   deploy.sh: 11631671e219c08eb26cbd8eb4c83bcf1f77ca15b722663d15f3d547a66280ed
   recipe.yaml: 1ac4d33f13262ed4d07dfdc43b7df8d87ba8c978e16ddb872d548b51bd09ec34
 h100-kind-training-kueue:
@@ -6342,9 +6342,9 @@ h100-kind-training-kueue:
   016-kueue-post/templates/topology-accelerator.yaml: 1ca4ffa711704422d5ec1796cac645bfc0e10d0b1538e2d48c22013300609ea9
   016-kueue-post/values.yaml: d4158a3e32f8490a302dd57caa1ea08dc91b3e09db40f632b9cf6e8965252fc8
   README.md: f6edb54beee10eba7e1b50c4f783016214500cfbd7c1f050da4ce3be2c3425b7
-  UPGRADING.md: 7a0e2c8f201c8678de32fea3809386f8d253a313315a13e6eec9e0577f09eb53
+  UPGRADING.md: 5f53cfcf3135b7a70e44ed96dc3e8050c0c9c4ceed830a8aef6593c937e31927
   bundle-info.yaml: 8cd46f4c932a28780ab7ef8cbb1b5f854163e11325bc35aaa1874e14427ab864
-  checksums.txt: ffe2c77693cf93ad5e707ffc4c12c459d36050e99e12b27052b1b928bcdc742b
+  checksums.txt: c90e2f5015af93c832525330e4dd59ca2f7b39c4974676f5ba800f005b44daef
   deploy.sh: a24ef0d52a2697d48d5b553370a6a2952a1e2d6f1d05aec03b5da0818c51026f
   recipe.yaml: f45b854fdfb01d5ac4e6a5358fefee45fcbd8f6850146e723edbdca3fff1e6dd
 h100-kind-training-slurm:
@@ -6424,9 +6424,9 @@ h100-kind-training-slurm:
   018-slinky-topograph/upstream.env: 20b79540a1fb56ffde58463bbcffd5531fe8def49267b84e1cff597e72e3665a
   018-slinky-topograph/values.yaml: c9015074818102d8727cfd38e96941c5c285175852fa71f81182c4323f751e05
   README.md: d78b0f7c184e25dbee749b64659d04bd996bf0883a725eb028b3110ed70e2bc2
-  UPGRADING.md: fe89d05d25d668a193f761e4117f90bf82fe0e43a103dfd0a9477bc823472f7d
+  UPGRADING.md: e089144362cdd77d1bea2d8330cc8bdb1c76a823e6b0e207e37d2182b3bc73d0
   bundle-info.yaml: fbbe6c99fb6090f21eca50bae0f398893d99cd1135d3972b599b541b7e09f394
-  checksums.txt: 8ffdc7e814d76fc94c1268ea525a6c53d47afdd2562197cdce892d210a639d5b
+  checksums.txt: 4022cf22c04a8bf34c5acc5983dd8e8cf2c69a479a536ab0aa288fb382aa5197
   deploy.sh: 637170f6ad030a0c03c1b9827feb014b951c97a9ab5b24a04e1c3aaa65e6d6ac
   recipe.yaml: 077afe51f6821159f16542cdc632527ddb1ba0981642e815af1b41bf7c3061a0
 h200-any:
@@ -7122,9 +7122,9 @@ l40s-oke-training-kubeflow:
   017-prometheus-adapter/upstream.env: 32e34a5cc6f6116b59c0c1692c6ce8d91832ad21d3fb31f3b7c7437cdb24283b
   017-prometheus-adapter/values.yaml: fd8b009fae17c338f39ddd84d0ff46b095696714a6428efe6add663f31f9cb66
   README.md: 00bf51c0fe66cfa2e92cc91b6843dec801ab8f8c7e25afd9b0fcd5a26ab02ef4
-  UPGRADING.md: 31808520df9d057ac6508bf1d3ed673c888f1c42bdbbf4c87df814d8a8472f80
+  UPGRADING.md: 459c4e71e34f6e459cb78d8d92a4ef5662a066114622cca9ee32bb50fc23691c
   bundle-info.yaml: 05fa0e3bc9874d9350eecef94c0d2fe939784f7e050de3f139d676d1728e8257
-  checksums.txt: 9c32234bf945e18773605d9f8893adb08649f0cd3a0a5ed468cdf3758893a109
+  checksums.txt: 53e1dddb1572a0b5918a5d6461bc097bb0be5a2cbdbf5947ec39f96e44ad19ee
   deploy.sh: 532817342760ea9544801af794d9176dbd749aaad3262f3fe25d4743bb83d41e
   recipe.yaml: 95cf569ef05cd354e6a90d98c652e0cf683dba3f33a01527811052fa16b54e9a
 monitoring-hpa:
@@ -8168,9 +8168,9 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   018-sriov-ib-networks/templates/nvke-vera-rubin-nvl72.yaml: 11535c9d40ce1c34e749cadc2ec5a44970ff1b596202a34e643b0e14a3743cd5
   018-sriov-ib-networks/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   README.md: 7956e35e7e55ad064727d8be1c25e995e5268e2be8a49bc57b6f48ea8253a058
-  UPGRADING.md: 31f39e2d62772cc9449daaf2fba9adb2765416b4311f07e85818c0ded1688db1
+  UPGRADING.md: d8125440d2e1cf543392575a1b7ce0fdb2cc667155224e093ac31a186cb96588
   bundle-info.yaml: 9b140069e14291fda779dd89bafdcf37f9338464d10cd37a3a28ee231032eb5f
-  checksums.txt: d82f9d7cef9eda1626aac4280e273eeea5de819e131aee55297ea3c9a2c2e9d3
+  checksums.txt: 0f0d5c011305104061579e31c3748a2898dfe00c0e20e5aa069a04d0f63a7d61
   deploy.sh: e519612005b4e6a13a96c49522ce1d1a8f9777699511a68c42653ed4091ebb1b
   recipe.yaml: 5e6c2e2427b599890ad5159152d0ddd6701351d7daf3baafc55f7e315131f920
 vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
