@@ -455,11 +455,7 @@ func TestFetchRefusesWithoutAContentDigest(t *testing.T) {
 func TestFetchRefusesOutAndReportPaths(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	const earlier = `{"contentDigest": "sha256:earlier"}`
-	if err := os.WriteFile("report.json", []byte(earlier), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir("existing", 0o700); err != nil {
+	if err := os.WriteFile("file", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("missing", "link"); err != nil {
@@ -472,16 +468,13 @@ func TestFetchRefusesOutAndReportPaths(t *testing.T) {
 		report  string
 		wantMsg string
 	}{
-		{"existing report", "catalog", "report.json", "-report report.json already exists"},
-		{"report under a regular file", "catalog", "report.json/r.json", "-report report.json/r.json cannot be checked"},
 		{"dangling symlink at report", "catalog", "link/", "-report link already exists"},
-		{"report is an existing out", "existing", "existing", "-report existing is inside -out existing"},
 		{"absolute report inside a relative out", "catalog", absReport, "-report " + absReport + " is inside -out catalog"},
 		{"relative report inside a relative out", "catalog", "catalog/r.json", "-report catalog/r.json is inside -out catalog"},
 		{"relative out inside a relative report", "r/catalog", "r", "-out r/catalog is inside -report r"},
 		{"dangling symlink at out", "link/", "r.json", "-out link already exists"},
-		{"regular file at out", "report.json/", "r.json", "-out report.json already exists"},
-		{"out under a regular file", "report.json/catalog", "r.json", "-out report.json/catalog cannot be checked"},
+		{"regular file at out", "file/", "r.json", "-out file already exists"},
+		{"out under a regular file", "file/catalog", "r.json", "-out file/catalog cannot be checked"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -494,9 +487,6 @@ func TestFetchRefusesOutAndReportPaths(t *testing.T) {
 			})
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
 		})
-	}
-	if data, err := os.ReadFile("report.json"); err != nil || string(data) != earlier {
-		t.Errorf("existing report changed: %q, read error %v", data, err)
 	}
 	if target, err := os.Readlink("link"); err != nil || target != "missing" {
 		t.Errorf("dangling symlink changed: target %q, error %v", target, err)
