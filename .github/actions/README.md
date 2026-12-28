@@ -185,8 +185,7 @@ pull-through mirror from `build.dockerhub_mirror` as both `dockerhub_mirror`
 [`load-versions/action.yml`](load-versions/action.yml) for the authoritative set.
 **Failure**: fails the calling job when `build.dockerhub_mirror` is missing or is
 not an `https://` host URL without a path, rather than letting mirror consumers
-fall back to anonymous Docker Hub pulls. It also fails when
-`build_tools.buildkit_image` is not a version tag with a digest.
+fall back to anonymous Docker Hub pulls.
 
 **Example**:
 ```yaml
@@ -243,6 +242,7 @@ in `build_tools.buildkit_image`
 **Input**: `dockerhub_mirror: 'true'` pulls the daemon image and `docker.io` base
 images through `build.dockerhub_mirror` (default `'false'`)
 **Requires**: a prior checkout
+**Failure**: fails when the pin is not a version tag with a digest
 
 **Example**:
 ```yaml

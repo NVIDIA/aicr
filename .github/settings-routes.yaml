@@ -121,8 +121,6 @@ routes:
   # Read by none of the routed workflows: the merge gate, release, scans,
   # UAT and the GPU lanes use them.
   - keys:
-      # load-versions rejects an unpinned value in every workflow, but such a
-      # value already fails the merge gate (TestBuildxSetupsPinBuildKit).
       - build_tools.buildkit_image
       - build_tools.git_cliff
       - build_tools.ko
