@@ -49,7 +49,9 @@ func crdDigestMatchStrings(t *testing.T) map[string]*regexp.Regexp {
 	}
 	out := map[string]*regexp.Regexp{}
 	for _, line := range strings.Split(string(cfg), "\n") {
-		if !strings.Contains(line, `(?<currentDigest>sha256:`) || strings.Contains(line, "# renovate-image: ") {
+		if !strings.Contains(line, `(?<currentDigest>sha256:`) ||
+			strings.Contains(line, "# renovate-image: ") ||
+			strings.Contains(line, "removalTag") {
 			continue
 		}
 		first, last := strings.Index(line, `"`), strings.LastIndex(line, `"`)
@@ -287,5 +289,61 @@ func TestNetworkOperatorTagAnnotationsFollowChartPin(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no network-operator-v tag annotations were checked; embedded FS may be empty")
+	}
+}
+
+// TestNodeWrightWebhookKubectlPinIsRenovateTracked verifies that the
+// NodeWright webhook cleanup image tag and digest are both captured by the
+// dedicated Renovate custom manager.
+func TestNodeWrightWebhookKubectlPinIsRenovateTracked(t *testing.T) {
+	cfg, err := os.ReadFile("../.github/renovate.json5")
+	if err != nil {
+		t.Fatalf("read renovate.json5: %v", err)
+	}
+
+	const marker = `(?<currentDigest>sha256:`
+	var managerPattern *regexp.Regexp
+	for _, line := range strings.Split(string(cfg), "\n") {
+		if !strings.Contains(line, marker) || !strings.Contains(line, "removalTag") {
+			continue
+		}
+		first, last := strings.Index(line, `"`), strings.LastIndex(line, `"`)
+		if first < 0 || last <= first {
+			t.Fatalf("matchString is not a double-quoted literal: %s", line)
+		}
+		pattern, err := strconv.Unquote(line[first : last+1])
+		if err != nil {
+			t.Fatalf("unquote NodeWright matchString: %v", err)
+		}
+		managerPattern, err = regexp.Compile(pattern)
+		if err != nil {
+			t.Fatalf("compile NodeWright matchString: %v", err)
+		}
+		break
+	}
+	if managerPattern == nil {
+		t.Fatal("NodeWright webhook Renovate matchString not found")
+	}
+
+	data, err := os.ReadFile("../recipes/components/nodewright-operator/values.yaml")
+	if err != nil {
+		t.Fatalf("read NodeWright values.yaml: %v", err)
+	}
+	matches := managerPattern.FindAllSubmatch(data, -1)
+	if len(matches) != 1 {
+		t.Fatalf("NodeWright webhook pin matched %d times, want exactly 1", len(matches))
+	}
+
+	tagIndex := managerPattern.SubexpIndex("currentValue")
+	digestIndex := managerPattern.SubexpIndex("currentDigest")
+	if tagIndex < 0 || digestIndex < 0 {
+		t.Fatal("NodeWright matchString must capture currentValue and currentDigest")
+	}
+	if got, want := string(matches[0][tagIndex]), "1.37.4"; got != want {
+		t.Errorf("Renovate captured tag %q, want %q", got, want)
+	}
+	if got, want := string(matches[0][digestIndex]),
+		"sha256:136244cac5bf940974aaf48ff41e9a97337d1c48414609a0bdabad914f483fba"; got != want {
+		t.Errorf("Renovate captured digest %q, want %q", got, want)
 	}
 }

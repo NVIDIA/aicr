@@ -18,7 +18,7 @@
 #   AICR_UPDATE_GOLDEN=1 go test ./validators/deployment/ -run '^TestChartContractsMatchPinnedCharts$' -count=1
 
 nodewright-operator:
-  bundleValuesSHA256: sha256:8f3b8cac1cda62a24bccfc32419c39797f1f4406be45b0c71d0a16c0fdb54014
+  bundleValuesSHA256: sha256:35f9da18b2dd55eb8765fd50e4cb46eb57fe728706b624424b7eb1c228c22f70
   controllerLabels:
     app.kubernetes.io/component: manager
     control-plane: controller-manager

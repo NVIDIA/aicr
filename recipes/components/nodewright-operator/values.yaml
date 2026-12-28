@@ -38,3 +38,9 @@ controllerManager:
       requests:
         cpu: 1000m
         memory: 2000Mi
+# Temporary override until a NodeWright chart release includes the updated
+# webhook cleanup kubectl image default. Remove this block once that release
+# is adopted.
+webhook:
+  removalTag: "1.37.4"
+  removalDigest: "sha256:136244cac5bf940974aaf48ff41e9a97337d1c48414609a0bdabad914f483fba"

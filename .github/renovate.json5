@@ -202,6 +202,18 @@
       datasourceTemplate: "docker",
       depTypeTemplate: "crd-digest",
     },
+    {
+       // Track the temporary NodeWright webhook kubectl image override.
+      // The tag and digest must stay paired.
+      customType: "regex",
+      managerFilePatterns: ["/^recipes/components/nodewright-operator/values\\.yaml$/"],
+      matchStrings: [
+      "(?m)^webhook:[ \\t]*\\n[ \\t]+removalTag:[ \\t]*\"?(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\"?[ \\t]*\\n[ \\t]+removalDigest:[ \\t]*\"?(?<currentDigest>sha256:[a-f0-9]{64})\"?",
+      ],
+      datasourceTemplate: "docker",
+      depNameTemplate: "docker.io/alpine/kubectl",
+      depTypeTemplate: "nodewright-webhook-kubectl",
+    },
   ],
 
   // Kubernetes manager: scan AICR's component manifests for Pod-spec
