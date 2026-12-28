@@ -109,12 +109,20 @@ var (
 	token8  = regexp.MustCompile(`^[0-9a-f]{8}$`)
 )
 
-// acceptTestNamespace reports whether a namespace named name carrying the
-// labels.GPUTestRun value token is one the sweeper may delete: the name must
-// be a known test-namespace prefix followed by exactly that token, in the hex
-// shape the producing check generates. A bare label proves nothing — a user
-// can stamp it on anything — so the name must reconstruct from it.
-func acceptTestNamespace(name, token string) bool {
+// acceptTestNamespace reports whether a namespace named name carrying
+// nsLabels is one the sweeper may delete: the name must be a known
+// test-namespace prefix followed by exactly the labels.GPUTestRun token, in
+// the hex shape the producing check generates. A bare label proves nothing —
+// a user can stamp it on anything — so the name must reconstruct from it.
+//
+// Scale load namespaces are named from the run and the check rather than from
+// the token, so they have their own predicate; the prefix selects which one
+// applies, and a name under no known prefix is kept.
+func acceptTestNamespace(name string, nsLabels map[string]string) bool {
+	if strings.HasPrefix(name, v1.ScaleLoadNamespacePrefix+"-") {
+		return acceptScaleLoadNamespace(name, nsLabels)
+	}
+	token := nsLabels[labels.GPUTestRun]
 	for _, p := range []struct {
 		prefix string
 		shape  *regexp.Regexp
@@ -133,6 +141,28 @@ func acceptTestNamespace(name, token string) bool {
 	return false
 }
 
+// acceptScaleLoadNamespace reports whether a namespace under the scale load
+// prefix is one a scale run owns. Every requirement is conjunctive and each
+// one must hold exactly, because the only thing standing between this
+// predicate and a user's namespace is that it says no: the ownership labels a
+// scale run stamps must all be present with their exact values, the run token
+// must have the shape the run generates, and the name must reconstruct from
+// the run ID and the check hash the namespace itself carries. A namespace
+// missing any of them — including one that merely copied the labels onto a
+// name of another shape, or kept the name while dropping a label — is kept.
+func acceptScaleLoadNamespace(name string, nsLabels map[string]string) bool {
+	if nsLabels[labels.Component] != labels.ValueScaleLoad ||
+		nsLabels[labels.ManagedBy] != labels.ValueValidator ||
+		nsLabels[labels.Name] != labels.ValueAICR {
+
+		return false
+	}
+	if !token32.MatchString(nsLabels[labels.GPUTestRun]) {
+		return false
+	}
+	return v1.IsScaleLoadNamespaceForCheckHash(name, nsLabels[labels.RunID], nsLabels[labels.ScaleCheck])
+}
+
 // validatorRunName extracts the run ID from a validator ServiceAccount or
 // ClusterRoleBinding name. Both derive from the same prefix in
 // pkg/validator/job, so one check serves either kind; ok is false for any
@@ -149,12 +179,15 @@ func validatorRunName(name string) (runID string, ok bool) {
 // names a validation run writes for runID: the snapshot and validation data
 // ConfigMaps and the per-phase CTRF reports. The PhaseAll wildcard never
 // reaches the CTRF writer — the CLI parser collapses it to a nil selection
-// before any report is written — so only the three concrete phases appear.
+// before any report is written — so only concrete phases appear. PhaseScale is
+// one of them even though it is explicit-only and never part of a default run:
+// a run that requested it writes its report under the same name, and a phase
+// left out here is a ConfigMap no sweep recovers.
 func dataConfigMapOwnsName(name, runID string) bool {
 	if name == defaults.SnapshotConfigMapPrefix+runID || name == defaults.ValidationConfigMapPrefix+runID {
 		return true
 	}
-	for _, phase := range []v1.Phase{v1.PhaseDeployment, v1.PhaseConformance, v1.PhasePerformance} {
+	for _, phase := range v1.ReportingPhases {
 		if name == ctrf.ConfigMapName(runID, string(phase)) {
 			return true
 		}

@@ -1876,6 +1876,7 @@ func TestParseScale(t *testing.T) {
     measurements:
       - name: latency
         unit: ms
+        source: runner
 `
 	tests := []struct {
 		name  string
@@ -1883,11 +1884,17 @@ func TestParseScale(t *testing.T) {
 		want  string
 	}{
 		{"valid entry", "scale:\n" + validEntry, ""},
-		{"valid entry with actions", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: cordon\n        target: node", 1), ""},
+		{"valid entry with actions", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "observationWindow: 2m\n    disruptiveActions:\n      - operation: restart\n        target: component:node-feature-discovery/Deployment/nfd-master", 1), ""},
+		{"actions without an observation window", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: restart\n        target: component:node-feature-discovery/Deployment/nfd-master", 1), "observationWindow is required"},
+		{"an observation window with no action to observe", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "observationWindow: 2m\n    disruptiveActions: []", 1), "declares no disruptive action"},
 		{"missing disruption declaration", "scale:\n" + strings.Replace(validEntry, "    disruptiveActions: []\n", "", 1), "disruptiveActions is required"},
-		{"action without target", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: cordon", 1), "target is required"},
-		{"action without operation", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - target: node", 1), "operation is required"},
-		{"blank operation", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: ' '\n        target: node", 1), "operation is required"},
+		// Each of the three rows below supplies the half of the action it is
+		// not testing from the current vocabulary, so the reported problem is
+		// the named rule alone and not a second one about a retired operation
+		// or an unparseable target.
+		{"action without target", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: restart", 1), "target is required"},
+		{"action without operation", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - target: component:node-feature-discovery/Deployment/nfd-master", 1), "operation is required"},
+		{"blank operation", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: ' '\n        target: component:node-feature-discovery/Deployment/nfd-master", 1), "operation is required"},
 		{"unknown field", "scale:\n" + validEntry + "    bogus: true\n", "unknown fields are not allowed"},
 		{"missing timeout", "scale:\n" + strings.Replace(validEntry, "    timeout: 30m\n", "", 1), "timeout is required"},
 		{"missing runner type", "scale:\n" + strings.Replace(validEntry, "      type: kube-burner\n", "", 1), "runner.type is required"},
