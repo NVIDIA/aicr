@@ -309,12 +309,14 @@ rejection.
 README.md Validation section reads "not run; the validator could not start"
 or "interrupted" is a complete, redacted directory lacking only the
 validator's acceptance; every check has run. Rather than re-running the
-checks, check out the commit the README's Validation section records, build
-the validator there, and run it by hand from the staging root, where the
+checks, build the validator from a clean copy of the commit the README's
+Validation section records, and run it by hand from the staging root, where the
 layout is the one the validator reads (`docs/AIConformance-X.Y.yaml` beside
 `vX.Y/<name>/PRODUCT.yaml`). Build it first: `go run` on the script from the
 staging root fails, because the staging root has no `go.mod` to resolve the
-script's imports. Run it from the directory you ran `aicr validate` in; only
+script's imports. Build from `git archive` of that commit, not from your
+clone's working tree, so local edits cannot change the validator the README
+names. Run it from the directory you ran `aicr validate` in; only
 the validator runs from the staging root, in a subshell, so a failure leaves
 your shell where it was. The steps are chained, so the tree moves to
 `--evidence-dir` only when the validator accepts it and that directory is
@@ -323,12 +325,14 @@ non-empty one stops the move.
 
 ```bash
 EVIDENCE_DIR="submission"                # the --evidence-dir you passed, no trailing slash
-VALIDATOR_SRC="$HOME/src/k8s-ai-conformance"  # absolute path to a clone of cncf/k8s-ai-conformance
+VALIDATOR_SRC="$HOME/src/k8s-ai-conformance"  # a clone of cncf/k8s-ai-conformance
 VALIDATOR_COMMIT="<commit>"              # the commit the README's Validation section records
 PRODUCT="v1.35/nvidia-aicr"             # the vX.Y/<name> directory under the staging root
-git -C "${VALIDATOR_SRC}" checkout --detach "${VALIDATOR_COMMIT}" &&
-  go build -C "${VALIDATOR_SRC}" -tags validate -o validate ./scripts/ &&
-  (cd "${EVIDENCE_DIR}.incomplete" && "${VALIDATOR_SRC}/validate" "${PRODUCT}/PRODUCT.yaml") &&
+VALIDATOR_BUILD="$(mktemp -d)" &&
+  git -C "${VALIDATOR_SRC}" archive -o "${VALIDATOR_BUILD}/src.tar" "${VALIDATOR_COMMIT}" &&
+  tar -xf "${VALIDATOR_BUILD}/src.tar" -C "${VALIDATOR_BUILD}" &&
+  go build -C "${VALIDATOR_BUILD}" -tags validate -o validate ./scripts/ &&
+  (cd "${EVIDENCE_DIR}.incomplete" && "${VALIDATOR_BUILD}/validate" "${PRODUCT}/PRODUCT.yaml") &&
   { [ ! -e "${EVIDENCE_DIR}" ] || rmdir "${EVIDENCE_DIR}"; } &&
   mv "${EVIDENCE_DIR}.incomplete/${PRODUCT}" "${EVIDENCE_DIR}" &&
   rm -r "${EVIDENCE_DIR}.incomplete"
