@@ -338,9 +338,11 @@ func (p *ArtifactProvider) applyImageTarget(item artifact.Identity, target artif
 	if !ok {
 		return artifact.Invalid("artifact-target-invalid", "missing values file "+target.ValuesFile)
 	}
-	var values map[string]any
-	if err := yaml.Unmarshal(data, &values); err != nil {
-		return errors.Wrap(errors.ErrCodeInvalidRequest, "decode image target values", err)
+	values, parseErr := ParseValuesFile(target.ValuesFile, data)
+	if parseErr != nil {
+		// parseErr itself reports ErrCodeInternal, and an invalid target is the caller's error.
+		return errors.WrapWithContext(errors.ErrCodeInvalidRequest, "artifact-target-invalid: failed to parse values file "+target.ValuesFile,
+			stderrors.Unwrap(parseErr), map[string]any{errorReasonKey: "artifact-target-invalid"})
 	}
 	updates := []struct{ pointer, value string }{
 		{target.Write.Reference, strings.TrimPrefix(item.Reference, "oci://") + "@" + item.ManifestDigest},

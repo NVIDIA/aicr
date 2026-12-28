@@ -21,8 +21,11 @@ import (
 	"io/fs"
 	"maps"
 	"reflect"
+	"slices"
 	"testing"
 
+	"aicr.run/pkg/deprecation"
+	"aicr.run/pkg/deprecation/deprecationtest"
 	"aicr.run/pkg/errors"
 
 	"aicr.run/pkg/errors/errorstest"
@@ -554,6 +557,183 @@ func TestGetComponentValues_BareRef(t *testing.T) {
 			t.Fatal("GetComponentValues(nil) error = nil, want error")
 		}
 	})
+}
+
+// TestParseValuesFile reads path as a reference may spell it. The notice names
+// the path providers clean it to, which is the key the deprecation Recorder
+// warns once for.
+func TestParseValuesFile(t *testing.T) {
+	const path = "./components/x/../op/values.yaml"
+	tests := []struct {
+		name     string
+		data     string
+		want     map[string]any // nil when the file is refused
+		wantWarn bool
+	}{
+		{name: "one document", data: "a: 1\n", want: map[string]any{"a": 1}},
+		{name: "empty file", data: "", want: map[string]any{}},
+		{name: "comments only", data: "# a: 1\n", want: map[string]any{}},
+		{name: "null document", data: "null\n", want: map[string]any{}},
+		{name: "two documents", data: "a: 1\n---\nb: 2\n", want: map[string]any{"a": 1}, wantWarn: true},
+		{name: "second document does not parse", data: "a: 1\n---\nb: [c\n", want: map[string]any{"a": 1}, wantWarn: true},
+		{name: "first document does not parse", data: "a: [b\n"},
+		{name: "first document is not a mapping", data: "- a\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seen := observeDeprecations(t)
+			got, err := ParseValuesFile(path, []byte(tt.data))
+			if tt.want == nil {
+				errorstest.WantError(t, err, errors.ErrCodeInternal, `failed to parse values file "`+path+`"`)
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseValuesFile() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("ParseValuesFile() = %#v, want %#v", got, tt.want)
+			}
+			var want []deprecation.Notice
+			if tt.wantWarn {
+				want = []deprecation.Notice{multiDocumentValuesNotice("components/op/values.yaml")}
+			}
+			if !slices.Equal(*seen, want) {
+				t.Fatalf("warned %v, want %v", *seen, want)
+			}
+		})
+	}
+}
+
+// TestMultiDocumentValuesNoticeIsDocumented checks that the notice's anchor
+// names a heading on docs/user/deprecations.md with the same removal release.
+func TestMultiDocumentValuesNoticeIsDocumented(t *testing.T) {
+	notice := multiDocumentValuesNotice("components/op/values.yaml")
+	if release := deprecationtest.Entries(t)[notice.Anchor]; release != notice.RemovedIn {
+		t.Errorf("deprecations.md entry %q is removed in %q, want %q", notice.Anchor, release, notice.RemovedIn)
+	}
+}
+
+func TestGetComponentValues_ValuesFileDocuments(t *testing.T) {
+	const (
+		base    = "components/op/values.yaml"
+		overlay = "components/op/values-eks.yaml"
+	)
+	tests := []struct {
+		name       string
+		files      map[string]string
+		valuesFile string
+		overrides  map[string]any
+		want       map[string]any
+		warnFile   string
+		wantErrIn  string
+	}{
+		{
+			name:       "two documents",
+			files:      map[string]string{base: "a: 1\n---\nb: 2\n"},
+			valuesFile: base,
+			want:       map[string]any{"a": 1},
+			warnFile:   base,
+		},
+		{
+			name:       "overlay with two documents",
+			files:      map[string]string{base: "a: 1\n", overlay: "b: 2\n---\nc: 3\n"},
+			valuesFile: overlay,
+			want:       map[string]any{"a": 1, "b": 2},
+			warnFile:   overlay,
+		},
+		{
+			name:       "base with two documents under an overlay",
+			files:      map[string]string{base: "a: 1\n---\nb: 2\n", overlay: "c: 3\n"},
+			valuesFile: overlay,
+			want:       map[string]any{"a": 1, "c": 3},
+			warnFile:   base,
+		},
+		{
+			name:       "first document does not parse",
+			files:      map[string]string{base: "a: [b\n"},
+			valuesFile: base,
+			wantErrIn:  base,
+		},
+		{
+			name:       "overlay first document does not parse",
+			files:      map[string]string{base: "a: 1\n", overlay: "b: [c\n"},
+			valuesFile: overlay,
+			wantErrIn:  overlay,
+		},
+		{
+			name:       "base first document does not parse under an overlay",
+			files:      map[string]string{base: "a: [b\n", overlay: "c: 3\n"},
+			valuesFile: overlay,
+			wantErrIn:  base,
+		},
+		{
+			name:       "null document with overrides",
+			files:      map[string]string{base: "null\n"},
+			valuesFile: base,
+			overrides:  map[string]any{"a": 1},
+			want:       map[string]any{"a": 1},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seen := observeDeprecations(t)
+			ref := &ComponentRef{Name: "op", ValuesFile: tt.valuesFile, Overrides: tt.overrides}
+			got, err := GetComponentValuesWithContext(t.Context(), mapCatalog("documents", false, tt.files).Provider, ref)
+			if tt.wantErrIn != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErrIn)
+				return
+			}
+			if err != nil {
+				t.Fatalf("GetComponentValuesWithContext() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("GetComponentValuesWithContext() = %v, want %v", got, tt.want)
+			}
+			var want []deprecation.Notice
+			if tt.warnFile != "" {
+				want = []deprecation.Notice{multiDocumentValuesNotice(tt.warnFile)}
+			}
+			if !slices.Equal(*seen, want) {
+				t.Fatalf("warned %v, want %v", *seen, want)
+			}
+		})
+	}
+}
+
+func TestGetComponentValues_OverlayBaseRead(t *testing.T) {
+	const (
+		base    = "components/op/values.yaml"
+		overlay = "components/op/values-eks.yaml"
+	)
+	noBase := mapCatalog("no-base", false, map[string]string{overlay: "b: 2\n"}).Provider
+	failing := func(err error) DataProvider {
+		return &pathErrorProvider{delegate: noBase, failPath: base, failErr: err}
+	}
+	tests := []struct {
+		name     string
+		provider DataProvider
+		wantCode errors.ErrorCode // empty when the overlay stands alone
+	}{
+		{name: "no base", provider: noBase},
+		{name: "no base, reported with a code", provider: failing(errors.Wrap(errors.ErrCodeInvalidRequest, "read "+base, fs.ErrNotExist))},
+		{name: "base that may not be read", provider: failing(fs.ErrPermission), wantCode: errors.ErrCodeInternal},
+		{name: "base read that times out", provider: failing(errors.New(errors.ErrCodeTimeout, "read "+base)), wantCode: errors.ErrCodeTimeout},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := GetComponentValuesWithContext(t.Context(), tt.provider, &ComponentRef{Name: "op", ValuesFile: overlay})
+			if tt.wantCode != "" {
+				errorstest.WantError(t, err, tt.wantCode, base)
+				return
+			}
+			if err != nil {
+				t.Fatalf("GetComponentValuesWithContext() error = %v", err)
+			}
+			if want := map[string]any{"b": 2}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("GetComponentValuesWithContext() = %v, want %v", got, want)
+			}
+		})
+	}
 }
 
 // TestGetValuesForComponent_BuilderIntegration tests inline overrides
