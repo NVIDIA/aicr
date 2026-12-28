@@ -18,7 +18,6 @@ import (
 	"bytes"
 	stderrors "errors"
 	"fmt"
-	"io"
 	"path"
 	"slices"
 	"strings"
@@ -26,6 +25,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/helm"
 )
 
@@ -178,18 +178,17 @@ func ParseDeclaredImages(component string, data []byte) (*DeclaredImages, error)
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	var d DeclaredImages
-	if err := dec.Decode(&d); err != nil {
-		if stderrors.Is(err, io.EOF) {
-			return nil, errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("declared images document of component %q is empty", component))
-		}
+	switch found, err := fileformat.DecodeOne(dec, &d, new(any)); found {
+	case fileformat.NoDocument:
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("declared images document of component %q is empty", component))
+	case fileformat.BadDocument:
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("parse declared images of component %q", component), err)
-	}
-	var extra any
-	if err := dec.Decode(&extra); !stderrors.Is(err, io.EOF) {
+	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("declared images of component %q hold more than one YAML document", component))
+	case fileformat.OneDocument:
 	}
 	if d.Component != component {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(

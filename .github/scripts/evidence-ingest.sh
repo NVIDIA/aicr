@@ -7,7 +7,8 @@
 # helper. Two modes:
 #
 #   * BUNDLE_REF set — ingest one first-party bundle by ref, pinning the
-#     signature to the NVIDIA/aicr UAT identity.
+#     signature to the NVIDIA/aicr UAT identity and classifying via the
+#     in-tree allowlist when present.
 #   * otherwise — discover community/partner pointer files added or
 #     modified in this push (recipes/evidence/*.yaml), and for each pin
 #     verification to the signer the pointer claims (the verifier also
@@ -35,6 +36,10 @@ set -euo pipefail
 : "${TRUSTED_REGISTRIES:?TRUSTED_REGISTRIES is required}"
 
 ALLOWLIST="recipes/evidence/allowlist.yaml"
+# ${arr[@]+"${arr[@]}"} below keeps an empty array legal under set -u on
+# bash < 4.4, which macOS ships and `make test-shell` may use.
+allowlist_args=()
+[[ -f "$ALLOWLIST" ]] && allowlist_args=(--allowlist "$ALLOWLIST")
 
 mkdir -p "$OUT_DIR"
 
@@ -52,7 +57,8 @@ if [[ -n "${BUNDLE_REF:-}" ]]; then
     --expected-issuer "$FIRST_PARTY_ISSUER" \
     --expected-identity-regexp "$FIRST_PARTY_IDENTITY" \
     --trusted-registry "$TRUSTED_REGISTRIES" \
-    "${runid_args[@]}"
+    ${allowlist_args[@]+"${allowlist_args[@]}"} \
+    ${runid_args[@]+"${runid_args[@]}"}
   echo "done"
   exit 0
 fi
@@ -86,14 +92,11 @@ while IFS= read -r pf; do
     continue
   fi
 
-  allowlist_args=()
-  [[ -f "$ALLOWLIST" ]] && allowlist_args=(--allowlist "$ALLOWLIST")
-
   if "$INGEST" -in "$pf" -out "$OUT_DIR" \
       --expected-issuer "$issuer" \
       --expected-identity-regexp "^$(escape_regexp "$identity")$" \
       --trusted-registry "$TRUSTED_REGISTRIES" \
-      "${allowlist_args[@]}"; then
+      ${allowlist_args[@]+"${allowlist_args[@]}"}; then
     echo "ingested ${pf}"
   else
     echo "::warning::ingest failed for ${pf} (unverified or out-of-registry)"

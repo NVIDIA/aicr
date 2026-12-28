@@ -85,6 +85,7 @@ func TestParseTableRejects(t *testing.T) {
 		{"empty segment", "groups: [a]\nroutes:\n  - keys: [x..y]\n    groups: [a]"},
 		{"inner double star", "groups: [a]\nroutes:\n  - keys: [x.**.y]\n    groups: [a]"},
 		{"second document", "groups: [a]\n---\ngroups: [b]"},
+		{"malformed second document", "groups: [a]\n---\ngroups: ["},
 		{"omitted groups", "groups: [a]\nroutes:\n  - keys: [x]"},
 		{"null groups", "groups: [a]\nroutes:\n  - keys: [x]\n    groups:"},
 		{"unknown field", "groups: [a]\nroute: []"},
@@ -153,6 +154,7 @@ func TestClassifyRejectsMalformed(t *testing.T) {
 	tbl := mustTable(t)
 	for name, head := range map[string]string{
 		"second document":  "a: 1\n---\na: 2\n",
+		"bad second doc":   "a: 1\n---\na: [\n",
 		"duplicate key":    "a: 1\na: 2\n",
 		"nested duplicate": "a:\n  b: 1\n  b: 1\n",
 		"dotted key":       "a: 1\na.b: 1\n",
