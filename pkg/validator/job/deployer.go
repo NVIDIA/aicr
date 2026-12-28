@@ -91,7 +91,8 @@ type Config struct {
 	// ObserveExecution makes WaitForCompletion observe every pod of the Job,
 	// not only the terminal ones, so ClassifyExecution can tell a check that
 	// never started from one whose outcome is merely unknown. It also appends
-	// the classified state to the termination message HandleTimeout renders.
+	// the classified state to the termination message HandleTimeout renders,
+	// and to any ExtractResult message the container did not report itself.
 	// It is opt-in because that message is pinned wording for the phases that
 	// do not need the distinction.
 	ObserveExecution bool

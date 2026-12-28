@@ -22,6 +22,7 @@ import (
 
 	"aicr.run/pkg/k8s/pod"
 	"aicr.run/pkg/validator/ctrf"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -174,5 +175,85 @@ func TestHandleTimeoutWithoutObserveExecutionIsUnchanged(t *testing.T) {
 
 	if strings.Contains(result.TerminationMsg, "(execution ") {
 		t.Errorf("TerminationMsg = %q, want no execution suffix without ObserveExecution", result.TerminationMsg)
+	}
+}
+
+// TestExtractResultCarriesTheExecutionOfAJobThatOutlivedItsDeadline covers the
+// path a runner that never schedules actually takes. The Job controller
+// gives up before the orchestrator's wait envelope does, so the wait returns
+// normally and the result comes from ExtractResult, not HandleTimeout. The
+// pending reason is the only thing that says why nothing ran, so it must
+// reach the message there too, while the deadline verdict stays as it was.
+func TestExtractResultCarriesTheExecutionOfAJobThatOutlivedItsDeadline(t *testing.T) {
+	unschedulable := pod.JobExecution{
+		Continuous:     true,
+		PendingReason:  "Unschedulable",
+		PendingMessage: "0/3 nodes are available: 3 node(s) didn't match Pod's node affinity/selector",
+	}
+	tests := []struct {
+		name       string
+		observe    bool
+		podStatus  *corev1.PodStatus // nil: the Job controller deleted the pod
+		wantInMsg  []string
+		wantNotMsg string
+	}{
+		{
+			name:    "a never-started runner names its pending reason",
+			observe: true,
+			wantInMsg: []string{
+				"no pod remains for it",
+				" (execution " + ctrf.ScaleExecutionNeverStarted + ": Unschedulable: 0/3 nodes are available",
+			},
+		},
+		{
+			name:       "a run that did not ask for the observation is unchanged",
+			observe:    false,
+			wantInMsg:  []string{"no pod remains for it"},
+			wantNotMsg: "(execution ",
+		},
+		{
+			name:    "a verdict the container reported carries no suffix",
+			observe: true,
+			podStatus: &corev1.PodStatus{
+				Phase: corev1.PodFailed,
+				ContainerStatuses: []corev1.ContainerStatus{{
+					Name: ValidatorContainerName,
+					State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+						ExitCode: 1, Message: "pass condition unmet",
+					}},
+				}},
+			},
+			wantInMsg:  []string{"pass condition unmet"},
+			wantNotMsg: "(execution ",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ns := createUniqueNamespace(t)
+			d := deployTestJobWithLogs(t, ns, testEntry(), scriptedLogs(logResponse{logs: "no stamp here\n"}))
+			d.config.ObserveExecution = tt.observe
+			d.execution = unschedulable
+			if tt.podStatus != nil {
+				createPodForJob(t, ns, d.JobName(), *tt.podStatus)
+			} else {
+				setJobFailedCondition(t, ns, d.JobName(), batchv1.JobReasonDeadlineExceeded,
+					"Job was active longer than specified deadline")
+			}
+
+			result := d.ExtractResult(context.Background())
+
+			for _, want := range tt.wantInMsg {
+				if !strings.Contains(result.TerminationMsg, want) {
+					t.Errorf("TerminationMsg = %q, want substring %q", result.TerminationMsg, want)
+				}
+			}
+			if tt.wantNotMsg != "" && strings.Contains(result.TerminationMsg, tt.wantNotMsg) {
+				t.Errorf("TerminationMsg = %q, must not contain %q", result.TerminationMsg, tt.wantNotMsg)
+			}
+			if result.CTRFStatus() != ctrf.StatusFailed {
+				t.Errorf("CTRFStatus = %q, want %q: the suffix must not move the verdict", result.CTRFStatus(), ctrf.StatusFailed)
+			}
+		})
 	}
 }

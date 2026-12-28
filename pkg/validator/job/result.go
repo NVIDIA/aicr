@@ -73,7 +73,24 @@ const (
 //
 // This method must be called after WaitForCompletion returns, when the Job is
 // in a terminal state (Complete or Failed).
+//
+// When Config.ObserveExecution is set and the container reported no verdict of
+// its own, the same bounded " (execution ...)" suffix HandleTimeout appends
+// follows the message. A Job that outlives its deadline ends here rather than
+// in HandleTimeout, because the Job controller gives up before the
+// orchestrator's wait envelope does, and it is exactly the run that never
+// started whose pending reason the suffix carries.
 func (d *Deployer) ExtractResult(ctx context.Context) *ctrf.ValidatorResult {
+	result := d.extractResult(ctx)
+	if d.config.ObserveExecution && !result.FromContainer {
+		obs := d.observationFor(nil)
+		result.TerminationMsg = appendExecution(result.TerminationMsg,
+			ClassifyExecution(d.sawResultStamp, obs), obs)
+	}
+	return result
+}
+
+func (d *Deployer) extractResult(ctx context.Context) *ctrf.ValidatorResult {
 	result := d.newResult()
 
 	// Find the pod for this Job
