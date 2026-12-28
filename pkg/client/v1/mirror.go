@@ -124,7 +124,9 @@ type mirrorInventoryOptions struct {
 // for an air-gapped install must pass the same overrides they will bundle with
 // or they will mirror the wrong set. An override with Path "enabled" and
 // Value "false" drops the component and every image its images.yaml declares.
-// Otherwise an image a component declares in its images.yaml follows
+// For a component with no chart or Kustomize source, an override that changes
+// the operator image its manifests run also changes which entry's images are
+// listed. Otherwise an image a component declares in its images.yaml follows
 // overrides only through a template that resolves in the chart render.
 func WithMirrorValueOverrides(overrides []MirrorValueOverride) MirrorInventoryOption {
 	return func(o *mirrorInventoryOptions) {
@@ -146,11 +148,13 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 // MirrorInventory discovers every container image and Helm chart a recipe
 // references, by rendering its charts and scanning the resulting manifests.
 // It adds the images each component declares in its images.yaml for the
-// chart version it deploys. An image with a template is listed at the
-// reference the template resolves to in the chart render, and one with no
-// template, or whose template does not resolve, at the reference the file
-// names, the latter with a warning. It fails on a malformed images.yaml, and
-// on one with manifests entries, which it does not read yet.
+// chart version it deploys, or, for a component with no chart or Kustomize
+// source, for the container images its rendered manifests run, which it lists
+// too. An image with a template is listed at the reference the template
+// resolves to in the chart render, and one with no template, or whose template
+// does not resolve, at the reference the file names, the latter with a
+// warning. It fails on a malformed images.yaml, and on manifests entries that
+// the rendered manifests do not match or manifests that do not render.
 //
 // This performs real work: it renders every component's chart. Callers should
 // pass a context with a deadline appropriate to the recipe's size.

@@ -181,6 +181,7 @@ jobs:
               - 'recipes/components/*/images.yaml'
               - 'tools/bom/**'
               - 'pkg/bom/**'
+              - 'pkg/componentfiles/**'
               - 'pkg/digestform/**'
             nvcre:
               # The NVCRE wiring guard reads the "Enabling NVCRE" fragment out
