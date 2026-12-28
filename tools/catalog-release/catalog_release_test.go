@@ -461,6 +461,11 @@ func TestFetchRefusesOutAndReportPaths(t *testing.T) {
 	if err := os.Symlink("missing", "link"); err != nil {
 		t.Fatal(err)
 	}
+	other := t.TempDir()
+	if err := os.Symlink(other, "other"); err != nil {
+		t.Fatal(err)
+	}
+	pastSymlink := "other/../" + filepath.Base(other)
 	absReport := filepath.Join(dir, "catalog", "r.json")
 	tests := []struct {
 		name    string
@@ -468,13 +473,15 @@ func TestFetchRefusesOutAndReportPaths(t *testing.T) {
 		report  string
 		wantMsg string
 	}{
-		{"dangling symlink at report", "catalog", "link/", "-report link already exists"},
+		{"dangling symlink at report", "catalog", "link/", "-report link/ already exists"},
+		{"existing path past a symlink at report", "catalog", pastSymlink, "-report " + pastSymlink + " already exists"},
 		{"absolute report inside a relative out", "catalog", absReport, "-report " + absReport + " is inside -out catalog"},
 		{"relative report inside a relative out", "catalog", "catalog/r.json", "-report catalog/r.json is inside -out catalog"},
 		{"relative out inside a relative report", "r/catalog", "r", "-out r/catalog is inside -report r"},
-		{"dangling symlink at out", "link/", "r.json", "-out link already exists"},
-		{"regular file at out", "file/", "r.json", "-out file already exists"},
+		{"dangling symlink at out", "link/", "r.json", "-out link/ already exists"},
+		{"regular file at out", "file/", "r.json", "-out file/ already exists"},
 		{"out under a regular file", "file/catalog", "r.json", "-out file/catalog cannot be checked"},
+		{"empty out", "", filepath.Join(other, "r.json"), "-out  already exists"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

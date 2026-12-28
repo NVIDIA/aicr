@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Masterminds/semver/v3"
 
@@ -89,8 +90,6 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInvalidRequest, "-aicr-version must be SemVer", err)
 	}
-	// A trailing separator makes Lstat follow a symlink.
-	o.out, o.report = filepath.Clean(o.out), filepath.Clean(o.report)
 	absOut, outErr := filepath.Abs(o.out)
 	absReport, reportErr := filepath.Abs(o.report)
 	if err = cmp.Or(outErr, reportErr); err != nil {
@@ -103,7 +102,8 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 		return errors.New(errors.ErrCodeInvalidRequest, "-out "+o.out+" is inside -report "+o.report)
 	}
 	for _, p := range []struct{ flag, path string }{{"-out", o.out}, {"-report", o.report}} {
-		switch _, statErr := os.Lstat(p.path); {
+		// A trailing slash makes Lstat follow a symlink.
+		switch _, statErr := os.Lstat(cmp.Or(strings.TrimRight(p.path, "/"), "/")); {
 		case statErr == nil:
 			return errors.New(errors.ErrCodeInvalidRequest, p.flag+" "+p.path+" already exists")
 		case !stderrors.Is(statErr, os.ErrNotExist):
