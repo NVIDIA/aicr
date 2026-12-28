@@ -1,0 +1,59 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# What the churn scenario's one disruptive action restarts, and what its
+# podLifecycle observation watches.
+#
+# The name and namespace are load-bearing: the scenario's target is
+# "component:gpu-operator/Deployment/scale-fixture-target", and the preflight
+# resolves the namespace from the recipe's componentRefs entry for
+# gpu-operator, which is scale-fixture. Renaming either here without renaming
+# it in tests/fixtures/scale/recipe.yaml and validators/catalog.yaml turns the
+# restart into a resolution failure.
+#
+# Its pods live on the KWOK fake nodes so the real kind worker stays free for
+# the scale runner pod.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: scale-fixture
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scale-fixture-target
+  namespace: scale-fixture
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: scale-fixture-target
+  template:
+    metadata:
+      labels:
+        app: scale-fixture-target
+    spec:
+      nodeSelector:
+        type: kwok
+      tolerations:
+        - key: kwok.x-k8s.io/node
+          value: fake
+          effect: NoSchedule
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi

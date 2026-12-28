@@ -17,10 +17,12 @@ package validators
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/defaults"
 	aicrerrors "aicr.run/pkg/errors"
 
 	"aicr.run/pkg/errors/errorstest"
@@ -172,5 +174,159 @@ func TestEmitImage(t *testing.T) {
 	}
 	if got != in {
 		t.Errorf("round-trip = %+v, want %+v", got, in)
+	}
+}
+
+// TestEmitScaleResult pins the one thing the orchestrator needs from this
+// side of the pod boundary: the line carries the result nonce, so a record
+// this process wrote can be told from one it relayed. A binary that never
+// stamped emits a nonce-less line, which the orchestrator drops — the
+// fail-closed direction.
+func TestEmitScaleResult(t *testing.T) {
+	origNonce := scaleNonce
+	defer func() { scaleNonce = origNonce }()
+
+	tests := []struct {
+		name      string
+		nonce     string
+		record    *ctrf.ScaleResult
+		wantEmpty bool
+		wantNonce string
+	}{
+		{name: "a nil record writes nothing", nonce: "n1", wantEmpty: true},
+		{
+			name:      "a stamped binary carries its nonce",
+			nonce:     "n1",
+			record:    &ctrf.ScaleResult{Cleanup: ctrf.ScaleCleanupClean},
+			wantNonce: "n1",
+		},
+		{
+			name:      "an unstamped binary carries none",
+			nonce:     "",
+			record:    &ctrf.ScaleResult{Cleanup: ctrf.ScaleCleanupClean},
+			wantNonce: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			orig := extrasOut
+			extrasOut = &buf
+			defer func() { extrasOut = orig }()
+			scaleNonce = tt.nonce
+
+			if err := EmitScaleResult(tt.record); err != nil {
+				t.Fatalf("EmitScaleResult() = %v", err)
+			}
+			if tt.wantEmpty {
+				if buf.Len() != 0 {
+					t.Fatalf("nil record must be a no-op, wrote %q", buf.String())
+				}
+				return
+			}
+
+			line := strings.TrimSuffix(buf.String(), "\n")
+			payload, ok := strings.CutPrefix(line, ctrf.ScaleLinePrefix)
+			if !ok {
+				t.Fatalf("line %q lacks the scale prefix", line)
+			}
+			nonce, record, found := strings.Cut(payload, " ")
+			if !found {
+				t.Fatalf("payload %q carries no nonce field", payload)
+			}
+			if nonce != tt.wantNonce {
+				t.Errorf("nonce = %q, want %q", nonce, tt.wantNonce)
+			}
+			var got ctrf.ScaleResult
+			if err := json.Unmarshal([]byte(record), &got); err != nil {
+				t.Fatalf("record %q does not decode: %v", record, err)
+			}
+			if got.Cleanup != ctrf.ScaleCleanupClean {
+				t.Errorf("Cleanup = %q, want %q", got.Cleanup, ctrf.ScaleCleanupClean)
+			}
+			if strings.Contains(record, "\n") {
+				t.Error("the record must occupy exactly one line")
+			}
+		})
+	}
+}
+
+// TestEmitScaleResultShedsUIDsRatherThanLoseTheRecord pins the choice the
+// emit path makes when a record would exceed the cap the orchestrator's
+// parser applies: an oversized line is dropped whole, so the window, the
+// observed load, every condition result and the cleanup state would go with
+// it. The UID samples are what gets shed, and the counts they sampled stay.
+func TestEmitScaleResultShedsUIDsRatherThanLoseTheRecord(t *testing.T) {
+	origNonce := scaleNonce
+	defer func() { scaleNonce = origNonce }()
+	scaleNonce = "n1"
+
+	record := &ctrf.ScaleResult{Cleanup: ctrf.ScaleCleanupClean}
+	for i := range defaults.ScaleMaxResultEntries {
+		uids := make([]string, 0, defaults.ScaleMaxReplacementPodUIDs)
+		for u := range defaults.ScaleMaxReplacementPodUIDs {
+			uids = append(uids, fmt.Sprintf("3f1b0c%02d-9d4e-4a7b-8c2f-5e6a7b8c9d%02d", i, u))
+		}
+		record.Actions = append(record.Actions, ctrf.ScaleActionResult{
+			Operation: "restart",
+			Target:    "gpu-operator/Deployment/gpu-operator",
+			IssuedAt:  "2026-01-01T00:00:00Z",
+			Replacement: &ctrf.ScaleReplacement{
+				Count: len(uids), PodUIDs: uids,
+				ObservedAt: "2026-01-01T00:00:01Z", Complete: true,
+			},
+		})
+	}
+	// The premise: without shedding this record does not fit.
+	full, err := json.Marshal(record)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if len(full) <= defaults.ScaleResultMaxBytes {
+		t.Fatalf("record is %d bytes, which already fits under %d: the test proves nothing",
+			len(full), defaults.ScaleResultMaxBytes)
+	}
+
+	var buf bytes.Buffer
+	orig := extrasOut
+	extrasOut = &buf
+	defer func() { extrasOut = orig }()
+	if err := EmitScaleResult(record); err != nil {
+		t.Fatalf("EmitScaleResult() = %v", err)
+	}
+
+	payload, ok := strings.CutPrefix(strings.TrimSuffix(buf.String(), "\n"), ctrf.ScaleLinePrefix)
+	if !ok {
+		t.Fatalf("line %q lacks the scale prefix", buf.String())
+	}
+	if len(payload) > defaults.ScaleResultMaxBytes {
+		t.Fatalf("payload is %d bytes, over the %d the parser drops at",
+			len(payload), defaults.ScaleResultMaxBytes)
+	}
+	_, emitted, _ := strings.Cut(payload, " ")
+	var got ctrf.ScaleResult
+	if err := json.Unmarshal([]byte(emitted), &got); err != nil {
+		t.Fatalf("record does not decode: %v", err)
+	}
+	if len(got.Actions) != defaults.ScaleMaxResultEntries {
+		t.Fatalf("Actions = %d, want %d: shedding must not drop actions",
+			len(got.Actions), defaults.ScaleMaxResultEntries)
+	}
+	for i, a := range got.Actions {
+		if a.Replacement == nil {
+			t.Fatalf("Actions[%d].Replacement = nil: shedding the sample must not erase the observation", i)
+		}
+		if len(a.Replacement.PodUIDs) != 0 {
+			t.Errorf("Actions[%d].PodUIDs = %d, want all of them shed", i, len(a.Replacement.PodUIDs))
+		}
+		if a.Replacement.Count != defaults.ScaleMaxReplacementPodUIDs {
+			t.Errorf("Actions[%d].Count = %d, want %d: the count is the quantity and survives",
+				i, a.Replacement.Count, defaults.ScaleMaxReplacementPodUIDs)
+		}
+	}
+	// The caller's record is not the emitted one.
+	if len(record.Actions[0].Replacement.PodUIDs) == 0 {
+		t.Error("EmitScaleResult mutated the caller's record")
 	}
 }

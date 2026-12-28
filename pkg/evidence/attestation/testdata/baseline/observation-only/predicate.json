@@ -168,13 +168,14 @@
     },
     "redaction": {
       "policy": "minimal",
-      "version": "v18",
+      "version": "v19",
       "applied": [
         "ctrf.environment.extra.artifacts.bound",
         "ctrf.environment.extra.bound",
         "ctrf.tests.extra.allowlist",
         "ctrf.tests.images.bound",
         "ctrf.tests.omit:message",
+        "ctrf.tests.omit:scale",
         "ctrf.tests.omit:stdout",
         "ctrf.tests.runtimeProvenance.bound",
         "snapshot.header.allowlist",

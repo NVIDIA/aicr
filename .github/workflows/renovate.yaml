@@ -139,7 +139,7 @@ jobs:
           # (PR #2801).
           #
           # The merge-gate `settings-checksums` job now closes that gap for all
-          # seven checksum-pinned tools by re-deriving each digest from upstream
+          # checksum-pinned tools by re-deriving each digest from upstream
           # (tools/check-settings-checksums), so a stale pin fails the required
           # gate pre-merge rather than reaching UAT. Renovate's "Artifact update
           # problem" warning in the PR body is still the earliest signal, and
