@@ -145,7 +145,9 @@ files as they are needed. Recipes resolved from it carry no
 `metadata.catalog`, and each command warns once, naming the reason. From
 v2.0.0 the command fails instead. Go SDK callers see the warning through
 `slog` when `NewClient` or `NewClientContext` falls back; no identifier is
-deprecated, so `staticcheck` reports nothing.
+deprecated, so `staticcheck` reports nothing. An unreadable base values file
+under an overlay values file is the exception and fails from v1.6.0. See
+[A base values file that cannot be read under an overlay values file](#a-base-values-file-that-cannot-be-read-under-an-overlay-values-file).
 
 **What to do.** Point `--data` at a directory that holds only the catalog: no
 `.git/`, build output or other files, and every file readable. See
@@ -806,6 +808,64 @@ admits the catalog's publisher, or use the official catalog, signed by AICR's
 release workflow. See
 [Catalog rules](artifact-verification.md#catalog-rules) and
 [Who published an OCI catalog](../integrator/go-library.md#who-published-an-oci-catalog).
+
+### Values files with more than one YAML document
+
+**Surface:** CLI, Go SDK, aicrd serving an `AICR_DATA_DIR` catalog ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+A component values file is read as one YAML document. A file with a second
+document after a `---` marker loads its first document only and drops the
+rest, so a bundle built from it lacks values the file sets. Helm 4 reads every
+document of such a file, so `helm template -f` with the same file renders
+values the bundle never had. A final `---` with nothing after it counts as a
+second document, and so does a second document that does not parse.
+
+Through v1.x such a file still loads its first document, and AICR logs a
+warning that names the file and v2.0.0, once per file per run. It warns
+wherever it reads component values, which covers resolving a component's
+values, the check that a mixin's overrides do not collide with a values file,
+and binding an artifact image into a values file. From v2.0.0 AICR refuses the
+file with an `INVALID_REQUEST` error that names it. Go SDK callers see the
+warning through `slog`. A process that loads several catalogs warns once for
+each path relative to the catalog root, so files at the same path in two
+catalogs share one warning. No identifier is deprecated, so `staticcheck`
+reports nothing. An API server logs the warning in its own log, once per file
+while it runs, and responses carry no `Deprecation` or `Link` header for it.
+Every values file in the embedded catalog holds one document, so only a values
+file that an external catalog supplies, such as one under `--data` or
+`AICR_DATA_DIR`, is affected.
+
+A values file whose first document does not parse, or whose top level is not a
+mapping, is refused as before, with the same error code.
+
+**What to do.** Merge the documents into one mapping. Remove a final `---`
+that has nothing after it.
+
+### A base values file that cannot be read under an overlay values file
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+When a component reference names a values file other than the component's
+`components/<name>/values.yaml`, AICR reads that base file first and lays
+the named file over it. A base file that is missing still leaves the named
+file to stand alone. A base file that exists but cannot be read, such as one
+under `--data` without read permission, was treated the same way, so its
+values were dropped without an error. Resolving the component's values now
+fails with the read error, which names the file. The check that a mixin's
+overrides do not collide with a values file already refused such a base
+file, so the two readers disagreed. Under
+[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+this aligns the permissive reader with the stricter one, so it has no notice
+window. It is an exception to
+[`--data` directories the startup capture refuses](#--data-directories-the-startup-capture-refuses).
+Through v1.x such a directory still loads, but resolving the values of a
+component whose base values file it may not read now fails.
+
+**What to do.** Make the base values file readable, or remove it if the
+component has no base values.
 
 ## Removed
 
