@@ -15,6 +15,7 @@
 package recipe
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"regexp"
@@ -730,8 +731,8 @@ func loadComponentRegistryFor(provider DataProvider) (*ComponentRegistry, error)
 	}
 
 	var registry ComponentRegistry
-	if err := yaml.Unmarshal(data, &registry); err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse registry.yaml", err)
+	if err := decodeOne(yaml.NewDecoder(bytes.NewReader(data)), &registry, "registry.yaml"); err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to parse registry.yaml")
 	}
 	if err := validateComponentRegistryHeader(&registry, "registry.yaml"); err != nil {
 		return nil, err

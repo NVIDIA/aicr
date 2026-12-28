@@ -2820,7 +2820,7 @@ spec:
 	}
 }
 
-func TestLoadMetadataStore_RejectsInvalidCatalogHeaders(t *testing.T) {
+func TestLoadMetadataStore_RejectsInvalidCatalogFiles(t *testing.T) {
 	validBase := []byte(`kind: RecipeMetadata
 apiVersion: aicr.run/v1beta1
 metadata:
@@ -2864,6 +2864,18 @@ spec:
 			data:    []byte("kind: RecipeMixin\napiVersion: aicr.run/v9\nmetadata:\n  name: bad\nspec: {}\n"),
 			wantSub: `apiVersion "aicr.run/v9"`,
 		},
+		{
+			name:    "second RecipeMixin document",
+			path:    "mixins/bad.yaml",
+			data:    []byte("kind: RecipeMixin\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: bad\n---\n"),
+			wantSub: "mixins/bad.yaml contains more than one YAML document, and only one is supported",
+		},
+		{
+			name:    "malformed second RecipeMetadata document",
+			path:    "overlays/bad.yaml",
+			data:    []byte("kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: bad\n---\nkind: [\n"),
+			wantSub: "overlays/bad.yaml contains more than one YAML document, and one after the first does not parse",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2875,7 +2887,7 @@ spec:
 
 			_, err := LoadMetadataStoreFor(t.Context(), provider)
 			if err == nil {
-				t.Fatal("LoadMetadataStoreFor() error = nil, want header rejection")
+				t.Fatal("LoadMetadataStoreFor() error = nil, want a rejection")
 			}
 			if errorstest.ReportedCode(err) != aicrerrors.ErrCodeInvalidRequest {
 				t.Fatalf("error = %v, want ErrCodeInvalidRequest", err)

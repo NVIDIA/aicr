@@ -260,11 +260,12 @@ func readCatalogRegistry(ctx context.Context, dp DataProvider, label string) (*C
 			fmt.Sprintf("failed to read %s from catalog %s", registryFileName, label))
 	}
 	var reg ComponentRegistry
-	if unmarshalErr := yaml.Unmarshal(data, &reg); unmarshalErr != nil {
-		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest,
-			fmt.Sprintf("failed to parse %s from catalog %s", registryFileName, label), unmarshalErr)
+	source := fmt.Sprintf("catalog %s %s", label, registryFileName)
+	if parseErr := decodeOne(yaml.NewDecoder(bytes.NewReader(data)), &reg, source); parseErr != nil {
+		return nil, aicrerrors.PropagateOrWrap(parseErr, aicrerrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("failed to parse %s from catalog %s", registryFileName, label))
 	}
-	if headerErr := validateComponentRegistryHeader(&reg, fmt.Sprintf("catalog %s %s", label, registryFileName)); headerErr != nil {
+	if headerErr := validateComponentRegistryHeader(&reg, source); headerErr != nil {
 		return nil, headerErr
 	}
 	return &reg, nil

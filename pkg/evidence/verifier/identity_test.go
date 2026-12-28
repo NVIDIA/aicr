@@ -54,10 +54,11 @@ criteria:
 	}
 
 	tests := []struct {
-		name    string
-		profile string                         // pointer Profile field
-		mutate  func(p *attestation.Predicate) // optional predicate mutation
-		wantErr string                         // "" = must pass; otherwise required error substring
+		name     string
+		profile  string                         // pointer Profile field
+		mutate   func(p *attestation.Predicate) // optional predicate mutation
+		trailing string
+		wantErr  string // "" = must pass; otherwise required error substring
 	}{
 		{
 			name: "clean unprofiled",
@@ -96,6 +97,12 @@ criteria:
 			},
 			wantErr: "unprofiled",
 		},
+		{
+			// The digest covers the first document only.
+			name:     "second document",
+			trailing: "---\nkind: RecipeResult\n",
+			wantErr:  "more than one YAML document",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -103,7 +110,7 @@ criteria:
 			if tt.mutate != nil {
 				tt.mutate(p)
 			}
-			err := checkRecipeIdentity([]byte(recipeYAML), ptr(tt.profile), p, attestation.PredicateTypeV1)
+			err := checkRecipeIdentity([]byte(recipeYAML+tt.trailing), ptr(tt.profile), p, attestation.PredicateTypeV1)
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("checkRecipeIdentity() = %v, want nil", err)

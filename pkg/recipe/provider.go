@@ -33,6 +33,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/yamlalias"
 	"gopkg.in/yaml.v3"
 )
@@ -903,9 +904,9 @@ type fileReader interface {
 }
 
 // mergeEmbeddedAndExternal loads a YAML file from both embedded and external
-// sources, unmarshals each into type T, validates the raw external value when
-// a validator is supplied, merges them, and serializes the result back to YAML
-// bytes. Validation deliberately precedes merge so an embedded header cannot
+// sources, unmarshals each into type T, validates the external bytes and value
+// when a validator is supplied, merges them, and serializes the result back to
+// YAML bytes. Validation deliberately precedes merge so an embedded header cannot
 // erase an unsupported external one.
 //
 // baseOptional says the base may legitimately lack the file: a composition of
@@ -915,7 +916,7 @@ type fileReader interface {
 func mergeEmbeddedAndExternal[T any](
 	ctx context.Context,
 	embedded fileReader, externalDir string, maxFileSize int64, allowSymlinks bool,
-	fileName string, baseOptional bool, validateExternal func(embedded, external *T) error,
+	fileName string, baseOptional bool, validateExternal func(data []byte, external *T) error,
 	merge func(embedded, external *T) *T,
 ) ([]byte, error) {
 
@@ -948,7 +949,7 @@ func mergeEmbeddedAndExternal[T any](
 		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to parse external "+kind, unmarshalErr)
 	}
 	if validateExternal != nil {
-		if validateErr := validateExternal(&embeddedVal, &externalVal); validateErr != nil {
+		if validateErr := validateExternal(externalData, &externalVal); validateErr != nil {
 			return nil, validateErr
 		}
 	}
@@ -1000,8 +1001,12 @@ func (p *LayeredDataProvider) getMergedRegistry(ctx context.Context) ([]byte, er
 	return p.mergedRegistry.get(func() ([]byte, error) {
 		return mergeEmbeddedAndExternal(
 			ctx, p.embedded, p.externalDir, p.maxFileSize, p.allowSymlinks, registryFileName, false,
-			func(_ *ComponentRegistry, registry *ComponentRegistry) error {
-				return validateComponentRegistryHeader(registry, "external "+registryFileName)
+			func(data []byte, registry *ComponentRegistry) error {
+				const source = "external " + registryFileName
+				if err := requireOneDocument(data, serializer.FormatYAML, source); err != nil {
+					return err
+				}
+				return validateComponentRegistryHeader(registry, source)
 			},
 			mergeRegistries,
 		)

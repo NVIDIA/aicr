@@ -332,8 +332,8 @@ func mergeCapturedCatalog(embedded, external map[string][]byte, origins map[stri
 		if err := yaml.Unmarshal(embedded[registryFileName], &base); err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode captured base registry", err)
 		}
-		if err := yaml.Unmarshal(externalData, &overlay); err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode captured external registry", err)
+		if err := decodeOne(yaml.NewDecoder(bytes.NewReader(externalData)), &overlay, "external "+registryFileName); err != nil {
+			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "decode captured external registry")
 		}
 		if err := validateComponentRegistryHeader(&overlay, "external registry"); err != nil {
 			return nil, err

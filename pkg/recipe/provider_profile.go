@@ -56,9 +56,9 @@ func patchOverlayProfile(path string, embedded, external []byte) (merged []byte,
 	}
 
 	var base RecipeMetadata
-	if unmarshalErr := yaml.Unmarshal(embedded, &base); unmarshalErr != nil {
-		return nil, false, errors.Wrap(errors.ErrCodeInternal,
-			fmt.Sprintf("failed to parse embedded overlay %s", path), unmarshalErr)
+	if parseErr := decodeOne(yaml.NewDecoder(bytes.NewReader(embedded)), &base, "embedded overlay "+path); parseErr != nil {
+		return nil, false, errors.PropagateOrWrap(parseErr, errors.ErrCodeInternal,
+			fmt.Sprintf("failed to parse embedded overlay %s", path))
 	}
 	declared, added := base.Spec.Profile, patch.Spec.Profile
 	switch {

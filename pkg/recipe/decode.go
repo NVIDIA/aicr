@@ -20,16 +20,47 @@ import (
 	"fmt"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/serializer"
 	"gopkg.in/yaml.v3"
 )
 
-// DecodeRecipeResult decodes one in-memory RecipeResult artifact. Profile
-// artifacts are decoded strictly and as exactly one document; legacy
-// artifacts retain their historical additive/non-strict compatibility. The
-// typed version/profile gate runs in both cases so projections cannot discard
-// profile identity.
+// decodeOne decodes the one document dec holds into v. A second document is an
+// ErrCodeInvalidRequest error that names source. An empty stream leaves v
+// unchanged. The error of a first document that does not decode is returned
+// as is, for the caller to classify.
+func decodeOne(dec *yaml.Decoder, v any, source string) error {
+	switch found, err := fileformat.DecodeOne(dec, v, new(any)); found {
+	case fileformat.BadDocument:
+		return err
+	case fileformat.ExtraDocument:
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("%s contains more than one YAML document, and only one is supported", source))
+	case fileformat.BadExtraDocument:
+		return errors.Wrap(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("%s contains more than one YAML document, and one after the first does not parse", source), err)
+	case fileformat.NoDocument, fileformat.OneDocument:
+	}
+	return nil
+}
+
+// requireOneDocument returns an ErrCodeInvalidRequest error that names source
+// when data is YAML that does not parse or holds more than one document. It
+// does not check JSON, where rejectScaleExtraFields already fails on trailing
+// content.
+func requireOneDocument(data []byte, format serializer.Format, source string) error {
+	if format != serializer.FormatYAML {
+		return nil
+	}
+	return errors.PropagateOrWrap(decodeOne(yaml.NewDecoder(bytes.NewReader(data)), new(yaml.Node), source),
+		errors.ErrCodeInvalidRequest, "failed to parse "+source)
+}
+
+// DecodeRecipeResult decodes one in-memory RecipeResult artifact, which must
+// be exactly one document. Profile artifacts are decoded strictly, and legacy
+// artifacts may carry unknown fields. The typed version/profile gate runs in
+// both cases so projections cannot discard profile identity.
 func DecodeRecipeResult(data []byte, format serializer.Format) (*RecipeResult, error) {
 	var artifactHeader struct {
 		Kind       string `json:"kind" yaml:"kind"`
@@ -77,6 +108,9 @@ func DecodeRecipeResult(data []byte, format serializer.Format) (*RecipeResult, e
 	if err := reader.Deserialize(&result); err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
 			"failed to decode recipe artifact")
+	}
+	if err := requireOneDocument(data, format, "recipe artifact"); err != nil {
+		return nil, err
 	}
 	if err := result.ValidateProfileContract(); err != nil {
 		return nil, err

@@ -316,6 +316,12 @@ metadata:
 			wantErr:     true,
 			errContain:  `apiVersion "aicr.nvidia.com/v1alpha1"`,
 		},
+		{
+			name:        "RecipeResult with a second document",
+			yamlContent: "kind: RecipeResult\napiVersion: aicr.run/v1\n---\nkind: RecipeResult\n",
+			wantErr:     true,
+			errContain:  "recipe.yaml contains more than one YAML document",
+		},
 	}
 
 	for _, tt := range tests {
@@ -541,6 +547,15 @@ func TestRecipeInputHeaderErrorsNameTheFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLoadFromFile_JSONTrailingContent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "recipe.json")
+	if err := os.WriteFile(path, []byte(`{"kind":"RecipeResult","apiVersion":"aicr.run/v1"}{}`), 0o600); err != nil {
+		t.Fatalf("write recipe: %v", err)
+	}
+	_, err := LoadFromFileWithProvider(t.Context(), path, "", "test", nil)
+	errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, path)
 }
 
 func TestLoadFromFile_ScaleFieldClosure(t *testing.T) {

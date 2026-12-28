@@ -23,6 +23,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe/providertest"
 )
 
@@ -58,12 +60,13 @@ func TestPatchOverlayProfile(t *testing.T) {
 	const addZ = "spec: {profile: {values: {z: {componentRefs: [{name: c, overrides: {x: 9}}]}}}}"
 
 	tests := []struct {
-		name        string
-		patch       string
-		appended    string
-		wantPatched bool
-		wantErr     string
-		wantX       map[string]int
+		name             string
+		patch            string
+		appended         string
+		embeddedAppended string
+		wantPatched      bool
+		wantErr          string
+		wantX            map[string]int
 	}{
 		{
 			name:        "adds values and keeps the embedded overlay and profile settings",
@@ -122,11 +125,17 @@ func TestPatchOverlayProfile(t *testing.T) {
 			patch:   "{metadata: {name: other}, spec: {profile: {values: {z: {}}}}}",
 			wantErr: `is named "other"`,
 		},
+		{
+			name:             "a second document in the embedded overlay is rejected",
+			patch:            addZ,
+			embeddedAppended: "---\nspec: {}\n",
+			wantErr:          "embedded overlay overlays/fam.yaml contains more than one YAML document",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			external := withPatch(t, "patch.yaml", tt.patch) + tt.appended
-			got, patched, err := patchOverlayProfile("overlays/fam.yaml", embedded, []byte(external))
+			got, patched, err := patchOverlayProfile("overlays/fam.yaml", []byte(string(embedded)+tt.embeddedAppended), []byte(external))
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("error = %v, want %q", err, tt.wantErr)
@@ -229,9 +238,7 @@ func TestExternalOverlayContributesProfileValue(t *testing.T) {
 
 			store, err := buildMetadataStore(ctx, layered)
 			if tt.wantLoadErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantLoadErr) {
-					t.Fatalf("buildMetadataStore() error = %v, want %q", err, tt.wantLoadErr)
-				}
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantLoadErr)
 				return
 			}
 			if err != nil {

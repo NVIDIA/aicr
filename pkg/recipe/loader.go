@@ -98,6 +98,10 @@ func LoadFromFileWithProviderProfile(
 				kind, RecipeResultKind))
 	}
 
+	if documentErr := requireOneDocument(sourceData, sourceFormat, path); documentErr != nil {
+		return nil, documentErr
+	}
+
 	if scaleErr := rejectScaleExtraFields(sourceData, sourceFormat, sourceHeader.Kind == RecipeMetadataKind, path); scaleErr != nil {
 		return nil, scaleErr
 	}

@@ -798,7 +798,8 @@ paths:
         an already-selected RecipeResult, so this route has no profile-selection
         field; select the profile when resolving the recipe. Default recipes
         must be stamped aicr.run/v1; profile recipes stamped aicr.run/v1beta2
-        are decoded strictly. Content-Type must be application/json or
+        are decoded strictly. A body with more than one JSON or YAML document is
+        rejected with 400. Content-Type must be application/json or
         application/x-yaml. The query parameters below control deployer, value
         overrides, node scheduling, workload gating and attestation. A recipe
         that carries a Kustomize component (a componentRef with type
