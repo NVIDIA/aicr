@@ -65,23 +65,43 @@ func classifyReGetError(ctx context.Context, message string, getErr error) error
 	return errors.Wrap(errors.ErrCodeUnavailable, message, getErr)
 }
 
-// WaitForPodSucceeded waits for a pod to reach the Succeeded phase.
-// Returns nil on PodSucceeded, error on PodFailed, error on timeout.
-// Performs an initial Get to catch already-terminal pods, then uses the
-// watch API for efficient monitoring.
+// WaitForPodSucceeded waits for the initially observed Pod to succeed.
+// Failure, deletion, replacement and timeout return an error.
 func WaitForPodSucceeded(ctx context.Context, client kubernetes.Interface, namespace, name string, timeout time.Duration) error {
+	slog.Info("waiting for pod to reach Succeeded state", "name", name)
+	return waitForPodCondition(ctx, client, namespace, name, timeout, podWaitCondition{
+		check:   checkPodPhase,
+		waiting: "waiting for pod to succeed",
+		closed:  "pod watch closed before pod reached terminal state",
+	})
+}
+
+type podWaitCondition struct {
+	check   func(*corev1.Pod) (bool, error)
+	waiting string
+	closed  string
+}
+
+func waitForPodCondition(ctx context.Context, client kubernetes.Interface, namespace, name string, timeout time.Duration, condition podWaitCondition) error {
 	timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	slog.Info("waiting for pod to reach Succeeded state", "name", name)
-
-	// Fast path: pod may already be in a terminal phase.
+	// Fast path: the Pod may already have reached the requested state.
 	current, err := client.CoreV1().Pods(namespace).Get(timeoutCtx, name, metav1.GetOptions{})
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "failed to get pod", err)
 	}
-	if done, checkErr := checkPodPhase(current); done {
+	if done, checkErr := condition.check(current); done {
 		return checkErr
+	}
+
+	// A name selector can match a new Pod, including on the final re-Get.
+	check := func(observed *corev1.Pod) (bool, error) {
+		if observed.UID != current.UID {
+			return true, errors.NewWithContext(errors.ErrCodeInternal, "pod was replaced while waiting",
+				map[string]any{keyNamespace: namespace, keyName: name, "expectedUID": current.UID, "observedUID": observed.UID})
+		}
+		return condition.check(observed)
 	}
 
 	watcher, err := client.CoreV1().Pods(namespace).Watch(
@@ -90,7 +110,7 @@ func WaitForPodSucceeded(ctx context.Context, client kubernetes.Interface, names
 			FieldSelector: "metadata.name=" + name,
 			// Start the watch from the version observed by the fast-path Get so a
 			// terminal transition landing between the Get and the watch is
-			// replayed rather than missed (matching WaitForPodReady).
+			// replayed rather than missed.
 			ResourceVersion: current.ResourceVersion,
 		},
 	)
@@ -102,7 +122,7 @@ func WaitForPodSucceeded(ctx context.Context, client kubernetes.Interface, names
 	for {
 		select {
 		case <-timeoutCtx.Done():
-			return errors.WrapCtxErr(timeoutCtx.Err(), errors.ErrCodeTimeout, "waiting for pod to succeed")
+			return errors.WrapCtxErr(timeoutCtx.Err(), errors.ErrCodeTimeout, condition.waiting)
 		case event, ok := <-watcher.ResultChan():
 			if !ok {
 				// Watch channels close routinely on apiserver rolling
@@ -110,28 +130,32 @@ func WaitForPodSucceeded(ctx context.Context, client kubernetes.Interface, names
 				// the pod and reclassify rather than treating a transient
 				// apiserver event as a permanent failure.
 				if rcErr := timeoutCtx.Err(); rcErr != nil {
-					return errors.WrapCtxErr(rcErr, errors.ErrCodeTimeout, "waiting for pod to succeed")
+					return errors.WrapCtxErr(rcErr, errors.ErrCodeTimeout, condition.waiting)
 				}
-				current, getErr := client.CoreV1().Pods(namespace).Get(timeoutCtx, name, metav1.GetOptions{})
+				rechecked, getErr := client.CoreV1().Pods(namespace).Get(timeoutCtx, name, metav1.GetOptions{})
 				if getErr != nil {
 					return classifyReGetError(timeoutCtx, "pod watch closed and re-Get failed", getErr)
 				}
-				if done, checkErr := checkPodPhase(current); done {
+				if done, checkErr := check(rechecked); done {
 					return checkErr
 				}
 				return errors.NewWithContext(errors.ErrCodeUnavailable,
-					"pod watch closed before pod reached terminal state",
-					watchClosedContext(namespace, name, current))
+					condition.closed,
+					watchClosedContext(namespace, name, rechecked))
 			}
 
+			if event.Type == watch.Deleted {
+				return errors.NewWithContext(errors.ErrCodeInternal, "pod was deleted while waiting",
+					map[string]any{keyNamespace: namespace, keyName: name})
+			}
 			watchedPod, ok := event.Object.(*corev1.Pod)
-			if !ok {
+			if !ok || event.Type == watch.Bookmark {
 				continue
 			}
 
 			logPodPhase(watchedPod)
 
-			if done, checkErr := checkPodPhase(watchedPod); done {
+			if done, checkErr := check(watchedPod); done {
 				return checkErr
 			}
 		}
@@ -299,64 +323,14 @@ func isPodTerminal(p *corev1.Pod) bool {
 	return p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed
 }
 
-// WaitForPodReady waits for a pod to become ready within the specified timeout.
-// Returns nil if pod becomes ready, error if timeout or pod fails.
-// Uses the watch API for efficient monitoring with a fast-path Get for
-// pods that are already ready or failed.
+// WaitForPodReady waits for the initially observed Pod to become ready.
+// Failure, deletion, replacement and timeout return an error.
 func WaitForPodReady(ctx context.Context, client kubernetes.Interface, namespace, name string, timeout time.Duration) error {
-	timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	// Fast path: pod may already be ready or failed.
-	current, err := client.CoreV1().Pods(namespace).Get(timeoutCtx, name, metav1.GetOptions{})
-	if err != nil {
-		return errors.Wrap(errors.ErrCodeInternal, "failed to get pod", err)
-	}
-	if done, checkErr := checkPodReady(current); done {
-		return checkErr
-	}
-
-	watcher, err := client.CoreV1().Pods(namespace).Watch(timeoutCtx, metav1.ListOptions{
-		FieldSelector:   "metadata.name=" + name,
-		ResourceVersion: current.ResourceVersion,
+	return waitForPodCondition(ctx, client, namespace, name, timeout, podWaitCondition{
+		check:   checkPodReady,
+		waiting: "waiting for pod to become ready",
+		closed:  "pod watch closed before pod was ready",
 	})
-	if err != nil {
-		return errors.Wrap(errors.ErrCodeInternal, "failed to watch pod", err)
-	}
-	defer watcher.Stop()
-
-	for {
-		select {
-		case <-timeoutCtx.Done():
-			return errors.WrapCtxErr(timeoutCtx.Err(), errors.ErrCodeTimeout, "waiting for pod to become ready")
-		case event, ok := <-watcher.ResultChan():
-			if !ok {
-				// Watch channels close routinely on apiserver hiccups;
-				// re-Get and reclassify instead of declaring failure.
-				if rcErr := timeoutCtx.Err(); rcErr != nil {
-					return errors.WrapCtxErr(rcErr, errors.ErrCodeTimeout, "waiting for pod to become ready")
-				}
-				current, getErr := client.CoreV1().Pods(namespace).Get(timeoutCtx, name, metav1.GetOptions{})
-				if getErr != nil {
-					return classifyReGetError(timeoutCtx, "pod watch closed and re-Get failed", getErr)
-				}
-				if done, checkErr := checkPodReady(current); done {
-					return checkErr
-				}
-				return errors.NewWithContext(errors.ErrCodeUnavailable,
-					"pod watch closed before pod was ready",
-					watchClosedContext(namespace, name, current))
-			}
-			watchedPod, isPod := event.Object.(*corev1.Pod)
-			if !isPod {
-				continue
-			}
-			logPodPhase(watchedPod)
-			if done, checkErr := checkPodReady(watchedPod); done {
-				return checkErr
-			}
-		}
-	}
 }
 
 // checkPodReady returns (true, nil) when the pod is Ready, (true, error) when
