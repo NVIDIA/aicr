@@ -44,11 +44,12 @@ TOOLS=(
   update-grype-checksums
   update-helm-diff-checksums
   update-helmfile-checksums
+  update-kube-burner-checksums
   update-oasdiff-checksums
   update-oras-checksums
   update-setup-envtest-checksums
 )
-KEYS=(addlicense chainsaw clamav gitleaks grype helm_diff helmfile oasdiff oras setup_envtest)
+KEYS=(addlicense chainsaw clamav gitleaks grype helm_diff helmfile kube_burner oasdiff oras setup_envtest)
 
 failures=0
 fail() {

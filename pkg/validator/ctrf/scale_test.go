@@ -1,0 +1,144 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package ctrf
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func sampleScaleResult() *ScaleResult {
+	return &ScaleResult{
+		DefinitionDigest:      "abc123",
+		Runner:                ScaleRunnerIdentity{Type: "kube-burner", Version: "v1.2.3", SHA256: "deadbeef"},
+		InterpretationVersion: 1,
+		Execution:             ScaleExecutionStarted,
+		Window:                &ScaleWindow{Start: "2026-01-01T00:00:00Z", End: "2026-01-01T00:05:00Z"},
+		ObservedLoad:          []ScaleQuantity{{Name: "ready-nodes", Unit: "nodes", Value: 300}},
+		Conditions:            []ScaleConditionResult{{Observation: "podLifecycle", Field: "restarts", Value: "== 0", Met: true}},
+		Actions:               []ScaleActionResult{{Operation: "delete-pod", Target: "ns/pod-a"}},
+		Cleanup:               ScaleCleanupResidue,
+		Residue:               []string{"ns/aicr-scale-0000"},
+	}
+}
+
+// TestScaleResultCloneIsDeep pins that a clone shares no mutable state with
+// its source: a later mutation of either must not be visible in the other.
+func TestScaleResultCloneIsDeep(t *testing.T) {
+	src := sampleScaleResult()
+	got := src.Clone()
+
+	if got == src {
+		t.Fatal("Clone returned the same pointer")
+	}
+	if got.Window == src.Window {
+		t.Error("Clone aliased Window")
+	}
+
+	src.Window.Start = "mutated"
+	src.ObservedLoad[0].Name = "mutated"
+	src.Conditions[0].Field = "mutated"
+	src.Actions[0].Operation = "mutated"
+	src.Residue[0] = "mutated"
+
+	want := sampleScaleResult()
+	if got.Window.Start != want.Window.Start {
+		t.Errorf("Window.Start = %q, want %q", got.Window.Start, want.Window.Start)
+	}
+	if got.ObservedLoad[0].Name != want.ObservedLoad[0].Name {
+		t.Errorf("ObservedLoad[0].Name = %q, want %q", got.ObservedLoad[0].Name, want.ObservedLoad[0].Name)
+	}
+	if got.Conditions[0].Field != want.Conditions[0].Field {
+		t.Errorf("Conditions[0].Field = %q, want %q", got.Conditions[0].Field, want.Conditions[0].Field)
+	}
+	if got.Actions[0].Operation != want.Actions[0].Operation {
+		t.Errorf("Actions[0].Operation = %q, want %q", got.Actions[0].Operation, want.Actions[0].Operation)
+	}
+	if got.Residue[0] != want.Residue[0] {
+		t.Errorf("Residue[0] = %q, want %q", got.Residue[0], want.Residue[0])
+	}
+}
+
+func TestScaleResultCloneNil(t *testing.T) {
+	var s *ScaleResult
+	if got := s.Clone(); got != nil {
+		t.Errorf("Clone() = %+v, want nil", got)
+	}
+}
+
+// TestAddResultCopiesScale pins that the builder stores a copy, so mutating
+// the ValidatorResult after AddResult cannot alter the built report.
+func TestAddResultCopiesScale(t *testing.T) {
+	src := sampleScaleResult()
+	b := NewBuilder("aicr", "v0", testPhase)
+	b.AddResult(&ValidatorResult{Name: "scale-a", Phase: testPhase, Scale: src})
+
+	report := b.Build()
+	if len(report.Results.Tests) != 1 {
+		t.Fatalf("tests = %d, want 1", len(report.Results.Tests))
+	}
+	stored := report.Results.Tests[0].Scale
+	if stored == nil {
+		t.Fatal("TestResult.Scale = nil, want the carried record")
+	}
+	if stored == src {
+		t.Error("AddResult aliased the ValidatorResult's record")
+	}
+
+	src.Residue[0] = "mutated"
+	src.ObservedLoad[0].Value = 99
+	src.Window.End = "mutated"
+	if stored.Residue[0] == "mutated" || stored.ObservedLoad[0].Value == 99 || stored.Window.End == "mutated" {
+		t.Errorf("stored record followed a later mutation: %+v", stored)
+	}
+}
+
+// TestScaleResultOmitsEmptyRunner pins that a record with no runner identity
+// renders no runner object. Runner is a value, so only the `omitzero` tag
+// keeps an unset one out of the document.
+func TestScaleResultOmitsEmptyRunner(t *testing.T) {
+	data, err := json.Marshal(&ScaleResult{Cleanup: ScaleCleanupClean})
+	if err != nil {
+		t.Fatalf("marshal scale result: %v", err)
+	}
+	if strings.Contains(string(data), `"runner"`) {
+		t.Errorf("scale result carries an empty runner object: %s", data)
+	}
+
+	withRunner, err := json.Marshal(&ScaleResult{Runner: ScaleRunnerIdentity{Type: "kube-burner"}})
+	if err != nil {
+		t.Fatalf("marshal scale result: %v", err)
+	}
+	if !strings.Contains(string(withRunner), `"runner"`) {
+		t.Errorf("scale result dropped a set runner: %s", withRunner)
+	}
+}
+
+// TestAddResultWithoutScaleOmitsField pins that a non-scale result carries no
+// scale object at all, so the field never appears in a rendered report for
+// the phases that do not produce one.
+func TestAddResultWithoutScaleOmitsField(t *testing.T) {
+	b := NewBuilder("aicr", "v0", testPhase)
+	b.AddResult(&ValidatorResult{Name: "plain", Phase: testPhase})
+
+	data, err := json.Marshal(b.Build())
+	if err != nil {
+		t.Fatalf("marshal report: %v", err)
+	}
+	if strings.Contains(string(data), `"scale"`) {
+		t.Errorf("report carries a scale object for a non-scale result: %s", data)
+	}
+}

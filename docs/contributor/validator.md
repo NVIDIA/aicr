@@ -1489,7 +1489,7 @@ published SHA.
 first builds every validator architecture under one run-unique candidate tag,
 resolves one authoritative digest map, and scans both platforms and attests
 those exact digests. Only then may version aliases move; a stable release
-verifies all seven version aliases before it starts updating any `:latest`
+verifies all eight version aliases before it starts updating any `:latest`
 alias. A pre-release promotes its version alias but never `:latest`, so a
 validator change merged to `main` after the last stable release is absent from
 `:latest` until the next one. Running
@@ -1502,7 +1502,7 @@ the pin and runs its compiled default, which can surface as a misleading
 result (for `nccl-benchmark-profile`, a silent skip) rather than a clear
 version error.
 
-The seven GHCR alias updates cannot be atomic across repositories. Promotion
+The eight GHCR alias updates cannot be atomic across repositories. Promotion
 performs an all-images, read-only preflight before its first write and accepts
 each `:latest` only at that image's immediate-prior or current-candidate
 digest. It also rejects an out-of-order stable release when the same or a newer
@@ -3141,6 +3141,7 @@ Downstream goldens are built from the committed `phases.json`, so the first comm
 Each pull request that changes a baseline golden on purpose adds one line here: the pull request, the scenarios it changes, and why.
 
 - #4694, ADR-034 step 3: reason codes and the outcome field. `fail-fast` and `no-cluster` list only declared checks, with those codes; `goroutine-panic-stamped` records `crashed` (outcome `indeterminate`), `exit-2-unstamped` `unattributed` (`skipped`), `interrupted` `canceled`, and `timeout` `failReason: deadline-exceeded` (`indeterminate`); `all-skipped-live-phase` performance reads `skipped`. Every `report.json` and bundled CTRF report carries the outcome, predicates record redaction `v18` with new CTRF digests, and CNCF requirement reasons change with the codes. No exit code changes.
+- #4472, ADR-033 phase two: the minimal-evidence policy omits the per-test scale record. Every `verify.json` and `predicate.json` records redaction `v19` and lists `ctrf.tests.omit:scale` among the applied rules, and the CNCF submission READMEs name `minimal` `v19`. No scenario's verdict, outcome or exit code changes.
 
 ## Testing checklist
 

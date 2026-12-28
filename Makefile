@@ -250,6 +250,7 @@ LICENSE_IGNORES = \
 	-ignore 'recipes/evidence/*/*/*.yaml' \
 	-ignore 'THIRD_PARTY_NOTICES.md' \
 	-ignore 'validators/performance/licenses/**' \
+	-ignore 'validators/scale/licenses/**' \
 	-ignore '.licenses-cache/**' \
 	-ignore 'tools/mdx/node_modules/**'
 
@@ -960,6 +961,9 @@ image: ## Builds and pushes container image (IMAGE_REGISTRY, IMAGE_TAG)
 	KO_DOCKER_REPO=$(IMAGE_REGISTRY) ko build --bare --sbom=none --tags=$(IMAGE_TAG) ./cmd/aicr
 
 .PHONY: validator-binaries
+# The default phase set includes scale, which downloads the pinned
+# kube-burner release from github.com and verifies its SHA256. Set
+# VALIDATOR_PHASES to leave it out where that egress is not available.
 validator-binaries: ## Builds Linux validator binaries (VALIDATOR_PHASES, VALIDATOR_ARCHES)
 	@VALIDATOR_PHASES="$(VALIDATOR_PHASES)" VALIDATOR_ARCHES="$(VALIDATOR_ARCHES)" \
 		./tools/build-validator-binaries
@@ -979,7 +983,7 @@ image-validators: build ## Builds per-phase validator images (IMAGE_REGISTRY, IM
 	fi; \
 	echo "Building validator images for linux/$${arch}"; \
 	VALIDATOR_ARCHES="$${arch}" ./tools/build-validator-binaries; \
-	for phase in deployment performance conformance; do \
+	for phase in deployment performance conformance scale; do \
 		echo "Building validator image: $(IMAGE_REGISTRY)/aicr-validators/$${phase}:$(IMAGE_TAG)"; \
 		docker build -f validators/$${phase}/Dockerfile \
 			--platform linux/$${arch} \
@@ -1070,7 +1074,7 @@ validate-local: image-validators ## Builds validator images and runs validation 
 		exit 1; \
 	fi; \
 	echo "Loading validator images into Kind cluster..."; \
-	for phase in deployment performance conformance aiperf-bench; do \
+	for phase in deployment performance conformance scale aiperf-bench; do \
 		kind load docker-image $(IMAGE_REGISTRY)/aicr-validators/$${phase}:$(IMAGE_TAG) --name kind-aicr; \
 	done; \
 	echo "Running validation with local images..."; \
