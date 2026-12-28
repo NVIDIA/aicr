@@ -15,9 +15,11 @@
 package pod
 
 import (
+	"context"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/watch"
 )
 
 // ReadLogStreamForTest exposes readLogStream to the external test package.
@@ -34,6 +36,14 @@ func (o *JobPodObserver) LastForTest() *corev1.Pod {
 // without stopping it.
 func (o *JobExecutionObserver) SnapshotForTest() JobExecution {
 	return o.snapshot()
+}
+
+// ConsumeWatchForTest runs a fresh execution observer's consume over w, for
+// the Job "job" and container "validator", and returns whether it reported
+// the watch as broken.
+func ConsumeWatchForTest(ctx context.Context, w watch.Interface) bool {
+	_, errored := (&JobExecutionObserver{}).consume(ctx, w, "job", "validator")
+	return errored
 }
 
 // SetJobWatchResumeBackoffForTest shortens the watch resume backoff and returns

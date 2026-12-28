@@ -352,3 +352,36 @@ func TestParentContextDeathBreaksContinuity(t *testing.T) {
 		}
 	})
 }
+
+// TestCancellationErrorEventIsNotAGap pins that the Error event a watch
+// stream emits for its own cancellation does not break the observation.
+// client-go's stream watcher does not count a "context canceled" read as an
+// end of stream, so it delivers an Error event once the caller stops the
+// observer. Counting it as a broken stream turned a runner that genuinely
+// never started into "unknown" whenever the event won the race with the
+// drain. The event is queued before consume runs, so whichever ready case
+// select picks, the outcome is the one asserted.
+func TestCancellationErrorEventIsNotAGap(t *testing.T) {
+	tests := []struct {
+		name       string
+		canceled   bool
+		wantBroken bool
+	}{
+		{name: "an error while the observation is live is a gap", canceled: false, wantBroken: true},
+		{name: "an error after the caller ended it is not", canceled: true, wantBroken: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tt.canceled {
+				cancel()
+			}
+			w := watch.NewFakeWithChanSize(1, false)
+			w.Error(&metav1.Status{Status: metav1.StatusFailure, Message: "unable to decode an event from the watch stream: context canceled"})
+			if got := pod.ConsumeWatchForTest(ctx, w); got != tt.wantBroken {
+				t.Errorf("consume reported broken = %v, want %v", got, tt.wantBroken)
+			}
+		})
+	}
+}

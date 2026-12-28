@@ -202,7 +202,9 @@ func (o *JobExecutionObserver) run(ctx, parent context.Context, client kubernete
 
 // consume records events until the watch ends or ctx is done. It returns the
 // number of events delivered before the watch ended, not counting an error
-// event, and whether such an event ended it.
+// event, and whether such an event ended it while ctx was still live. An
+// Error event that arrives once ctx is done is the stream reporting its own
+// cancellation, not a gap: nothing after it was being watched for.
 func (o *JobExecutionObserver) consume(ctx context.Context, w watch.Interface, jobName, containerName string) (events int, errored bool) {
 	for {
 		select {
@@ -218,9 +220,12 @@ func (o *JobExecutionObserver) consume(ctx context.Context, w watch.Interface, j
 						return events, false
 					}
 					if event.Type == watch.Error {
-						// Same event, same meaning as on the main path: the
-						// stream broke, so states may have been missed.
-						return events, true
+						// Not a gap: the caller has already ended the
+						// observation, and a canceled stream reports its own
+						// cancellation as an Error event (the stream
+						// watcher's decoder does not count "context
+						// canceled" as an end of stream).
+						return events, false
 					}
 					events++
 					if p, isPod := event.Object.(*corev1.Pod); isPod {
@@ -235,7 +240,10 @@ func (o *JobExecutionObserver) consume(ctx context.Context, w watch.Interface, j
 				return events, false
 			}
 			if event.Type == watch.Error {
-				return events, true
+				// select picks at random when the context is done and an
+				// event is ready, so this path can see the cancellation's
+				// own Error event too.
+				return events, ctx.Err() == nil
 			}
 			events++
 			if p, isPod := event.Object.(*corev1.Pod); isPod {
