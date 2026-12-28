@@ -25,9 +25,15 @@ import (
 // projection of the live sources — the same freshness discipline the BOM uses.
 // The doc is host-level only, so it drifts (and this test fails) just when the
 // egress surface changes; run `make registry-docs` and commit to refresh it.
+// It fails on a source error first, since a partial inventory cannot show that
+// the page is fresh.
 func TestCommittedRegistryEgressDocFresh(t *testing.T) {
 	repoRoot := repoRootForTest()
-	want := renderDoc(Collect(repoRoot))
+	inv := Collect(repoRoot)
+	if err := refuseSourceErrors(inv); err != nil {
+		t.Fatal(err)
+	}
+	want := renderDoc(inv)
 	docPath := filepath.Join(repoRoot, "docs", "contributor", "registry-egress.md")
 	got, err := os.ReadFile(docPath) //nolint:gosec // fixed in-repo doc path
 	if err != nil {
