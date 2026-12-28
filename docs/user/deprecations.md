@@ -714,7 +714,8 @@ notice window.
 
 - For a Kustomize source, clone over ssh with a key, or give git the
   credential through a credential helper. Drop the user name from a copied
-  HTTPS clone URL such as `https://user@bitbucket.org/team/repo.git`.
+  HTTPS clone URL such as `https://user@bitbucket.org/team/repo.git`. Do the
+  same in an older recipe that you pass to `--inherit-from`.
 - For the GitOps repository URL, give Argo CD, Flux or Fleet the repository
   credential in their own configuration, and write an ssh login as
   `ssh://git@host/org/repo`.
