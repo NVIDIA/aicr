@@ -185,7 +185,8 @@ type Option func(*DefaultBundler)
 
 // validateConfig returns an error if cfg is invalid, or if its repository URL
 // or OCI parent namespace carries a credential, which the deployers would write
-// into the bundle. The error never quotes the URL.
+// into the bundle. A URL that the chosen deployer ignores is checked too. The
+// error never quotes the URL.
 func validateConfig(cfg *config.Config) error {
 	if err := cfg.Validate(); err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,

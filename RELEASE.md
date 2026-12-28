@@ -112,6 +112,7 @@ would write a credential into a bundle, or into any other file AICR generates,
 may be refused in any release. A warning would keep writing the credential
 until the next major, and one committed to Git cannot be taken back. The
 refusal may include a form that AICR cannot reliably tell from a credential.
+The refusal may also apply where AICR accepts the input but does not write it.
 Its error says what to use instead and does not show the value. Record the
 change in [`docs/user/deprecations.md`](docs/user/deprecations.md) with its
 real release.
