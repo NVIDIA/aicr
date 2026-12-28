@@ -50,8 +50,9 @@ func buildTestBundleOtherPhase(t *testing.T) string {
 	return buildBundle(t, ctrf.StatusOther)
 }
 
-// buildBundle records one deployment check that ended with status.
-func buildBundle(t *testing.T, status string) string {
+// buildBundle records one deployment check that ended with status, and images
+// as the predicate's validator images.
+func buildBundle(t *testing.T, status string, images ...attestation.ValidatorImage) string {
 	t.Helper()
 	dir := t.TempDir()
 
@@ -77,11 +78,14 @@ func buildBundle(t *testing.T, status string) string {
 	default:
 		t.Fatalf("buildBundle: unsupported status %q", status)
 	}
+	report.Results.Tests = []ctrf.TestResult{{Name: "deployment-check", Status: status}}
 	phaseResults := []*validator.PhaseResult{
 		{Phase: validator.PhaseDeployment, Status: status, Report: report, Duration: time.Second},
 	}
 
 	_, err := attestation.Build(context.Background(), attestation.BuildOptions{
+		ValidatorImages: images,
+
 		OutputDir:    dir,
 		Recipe:       rec,
 		RecipeYAML:   []byte("apiVersion: aicr.run/v1\nkind: RecipeResult\n"),

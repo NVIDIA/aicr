@@ -1,7 +1,7 @@
 {
   "predicateType": "https://aicr.run/recipe-evidence/v4",
   "predicate": {
-    "schemaVersion": "1.1.0",
+    "schemaVersion": "1.2.0",
     "attestedAt": "2026-01-01T00:00:00Z",
     "aicrVersion": "0.0.0-baseline",
     "validatorCatalogVersion": "1.0.0",
@@ -85,20 +85,66 @@
         "passed": 0,
         "failed": 0,
         "skipped": 11,
-        "ctrfDigest": "sha256:296144f253a9add69d92231c5d7dc3d1fd4f0e01c4a0d64138b564629dcd3abf"
+        "ctrfDigest": "sha256:296144f253a9add69d92231c5d7dc3d1fd4f0e01c4a0d64138b564629dcd3abf",
+        "state": "incomplete",
+        "expected": [
+          "platform-health",
+          "gpu-operator-health",
+          "dra-support",
+          "accelerator-metrics",
+          "ai-service-metrics",
+          "gang-scheduling",
+          "pod-autoscaling",
+          "cluster-autoscaling",
+          "secure-accelerator-access",
+          "driver-runtime-management",
+          "robust-controller"
+        ],
+        "results": {
+          "not-run": 11
+        }
       },
       "deployment": {
         "passed": 3,
         "failed": 1,
         "skipped": 0,
-        "ctrfDigest": "sha256:b12ad9bef8e00b98af0b282b211d572b396911eff7dd6710575ad3558f52bed3"
+        "ctrfDigest": "sha256:b12ad9bef8e00b98af0b282b211d572b396911eff7dd6710575ad3558f52bed3",
+        "state": "failed",
+        "expected": [
+          "operator-health",
+          "expected-resources",
+          "gpu-operator-version",
+          "check-nvidia-smi"
+        ],
+        "results": {
+          "demonstrated": 3,
+          "failed": 1
+        }
       },
       "performance": {
         "passed": 0,
         "failed": 0,
         "skipped": 3,
-        "ctrfDigest": "sha256:f476ccba18fbe865b4f794fb1bed75b650b454d57a735744064862ee71983f35"
+        "ctrfDigest": "sha256:f476ccba18fbe865b4f794fb1bed75b650b454d57a735744064862ee71983f35",
+        "state": "incomplete",
+        "expected": [
+          "nccl-all-reduce-bw",
+          "nccl-cre-all-reduce-bw",
+          "cre-training-goodput"
+        ],
+        "results": {
+          "not-run": 3
+        }
       }
+    },
+    "resultVocabulary": 1,
+    "run": {
+      "phases": [
+        "deployment",
+        "conformance",
+        "performance"
+      ],
+      "verdict": "failed"
     },
     "bom": {
       "format": "CycloneDX",

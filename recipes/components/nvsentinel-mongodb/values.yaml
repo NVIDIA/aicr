@@ -134,12 +134,12 @@ backup:
   enabled: false
   image:
     repository: docker.io/percona/percona-backup-mongodb
-    tag: "2.17.1@sha256:4ca3b7d67106a2a90cef6b697d8da6b7154c0fdebd2641b2ec57e6db5e0450d9"
+    tag: "2.18.0@sha256:35832f004f7945bd8eb6b7896347ea446a75c6d82afc0a7615eb7071eb750fb1"
 logcollector:
   enabled: false
   image:
     repository: docker.io/percona/fluentbit
-    tag: "5.2.1-1@sha256:e6cc328dab307da134934ab7738eb0dcde693b12dfce7ce8c02caed0eac83d9e"
+    tag: "5.2.2-1@sha256:f0a87f7ed5d86ebad076b703f9ed406f3c3dee77b2f4180e624a08ef91beeb36"
 pmm:
   enabled: false
   image:

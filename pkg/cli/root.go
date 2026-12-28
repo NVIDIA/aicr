@@ -625,7 +625,7 @@ func catalogInputsFromCmd(cmd *cli.Command, cfg *aicr.Config) (string, bool, err
 
 // embeddedClient constructs an aicr.Client bound to the embedded recipe data,
 // for the supply-chain commands that operate on an artifact rather than on a
-// recipe catalog (verify, evidence verify/digest/publish, recipe
+// recipe catalog (verify, evidence verify/publish/index add, recipe
 // verify-catalog/sign-catalog).
 //
 // Deliberately NOT recipeClientFromCmd: none of these commands defines --data,

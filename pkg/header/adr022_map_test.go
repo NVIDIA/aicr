@@ -21,9 +21,11 @@ import (
 	"aicr.run/pkg/assess"
 	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/config"
+	"aicr.run/pkg/evidence/catalogindex"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/snapshotter"
+	"aicr.run/pkg/trustpolicy"
 )
 
 // adr022Row is one row of the ADR-022 §2 per-kind maturity map, bound to the
@@ -64,12 +66,16 @@ type adr022Row struct {
 // ComponentUpgrades (ADR-021) has a §2 row but no emitter yet, so it has no
 // row here. It starts at header.GroupVersionV1Beta1, which
 // IsSupportedAuthoringAPIVersion already accepts; add a row with its constant
-// when its loader lands.
+// when its loader lands. A kind with a loader but no emitter, such as
+// EvidenceTrustPolicy, has a row whose emitted is the version its loader
+// accepts.
 func adr022Map() []adr022Row {
 	return []adr022Row{
 		{kind: artifact.InventoryKind, emitted: artifact.APIVersion, target: header.GroupVersionV1Beta1, accepts: func(v string) bool { return header.IsSupportedArtifactInventory(artifact.InventoryKind, v) }},
 		{kind: artifact.BindingsKind, emitted: artifact.APIVersion, target: header.GroupVersionV1Beta1, accepts: func(v string) bool { return header.IsSupportedArtifactBindings(artifact.BindingsKind, v) }},
 		{kind: assess.Kind, emitted: assess.APIVersion, target: header.GroupVersionV1Beta1, accepts: func(v string) bool { return header.IsSupportedImageAssessment(assess.Kind, v) }},
+		{kind: trustpolicy.Kind, emitted: trustpolicy.APIVersion, target: header.GroupVersionV1Beta1, accepts: func(v string) bool { return header.IsSupportedEvidenceTrustPolicy(trustpolicy.Kind, v) }},
+		{kind: catalogindex.Kind, emitted: catalogindex.APIVersion, target: header.GroupVersionV1Beta1, accepts: func(v string) bool { return header.IsSupportedEvidenceIndex(catalogindex.Kind, v) }},
 		{
 			kind:    "Snapshot",
 			emitted: snapshotter.FullAPIVersion,
@@ -290,6 +296,29 @@ func TestADR022GatesRejectEmptyAndUnknown(t *testing.T) {
 				if row.accepts(version) {
 					t.Errorf("read gate accepted %q, want rejected", version)
 				}
+			}
+		})
+	}
+}
+
+func TestIsSupportedEvidenceIndex(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		kind, version string
+		want          bool
+	}{
+		{catalogindex.Kind, "aicr.run/v1beta1", true},
+		{"EvidenceIndex", "v1", false},
+		{"EvidenceIndex", "aicr.run/v1", false},
+		{"EvidenceIndex", "", false},
+		{"EvidenceTrustPolicy", "aicr.run/v1beta1", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.kind+" "+tt.version, func(t *testing.T) {
+			t.Parallel()
+			if got := header.IsSupportedEvidenceIndex(tt.kind, tt.version); got != tt.want {
+				t.Errorf("IsSupportedEvidenceIndex(%q, %q) = %v, want %v", tt.kind, tt.version, got, tt.want)
 			}
 		})
 	}

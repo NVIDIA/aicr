@@ -15,10 +15,16 @@
 package mirror
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -33,6 +39,7 @@ import (
 	"aicr.run/pkg/helm"
 	"aicr.run/pkg/helm/helmtest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/yamlalias/yamlaliastest"
 )
 
 func newProfiledRecipe() *recipe.RecipeResult {
@@ -961,7 +968,7 @@ func TestDiscoverRejectsNullOperatorImageNameOverride(t *testing.T) {
 }
 
 // inMemoryDataProvider is a minimal recipe.DataProvider backed by an
-// in-memory map[path]content. Only ReadFile is exercised by extractManifestImages;
+// in-memory map[path]content. Only ReadFile is exercised by discovery's reads.
 // WalkDir and Source are implemented to satisfy the interface.
 type inMemoryDataProvider struct {
 	files    map[string][]byte
@@ -989,9 +996,9 @@ func (p *inMemoryDataProvider) WalkDir(ctx context.Context, _ string, _ fs.WalkD
 func (p *inMemoryDataProvider) Source(path string) string { return "inmem:" + path }
 
 // TestDiscover_HonorsRecipeBoundDataProviderForManifests pins the invariant
-// that extractManifestImages reads ManifestFiles through the recipe-bound
+// that DiscoverComponent reads ManifestFiles through the recipe-bound
 // DataProvider. Without the binding, mirror would silently fall back to the
-// package-global embedded provider — making `aicr mirror --data <dir>`
+// package-global embedded provider, making `aicr mirror --data <dir>`
 // inconsistent with `aicr bundle --data <dir>` for overlay-shadowed manifests.
 func TestDiscover_HonorsRecipeBoundDataProviderForManifests(t *testing.T) {
 	const manifestPath = "components/network-operator/manifests/overlay-only.yaml"
@@ -1079,6 +1086,209 @@ spec:
 	}
 }
 
+// mirrorAliasFanOut returns a Pod whose aliases lead the image walk to about
+// 10 * 2^levels nodes.
+func mirrorAliasFanOut(levels int) []byte {
+	return []byte("kind: Pod\n" + yamlaliastest.FanOut{Width: 2, Levels: levels, Leaf: "{image: nvcr.io/nvidia/app:v1}"}.String())
+}
+
+// aliasDiscoveryRecipe returns a recipe whose component app has rendered as
+// its chart render and manifest as its one manifest file, each when non-nil.
+func aliasDiscoveryRecipe(manifestPath string, rendered, manifest []byte) (*recipe.RecipeResult, *helmtest.MockRenderer) {
+	ref := recipe.ComponentRef{Name: "app", Type: recipe.ComponentTypeHelm}
+	renderer := &helmtest.MockRenderer{}
+	if rendered != nil {
+		ref.Source, ref.Chart, ref.Version = "oci://nvcr.io/nvidia", "app", "v1"
+		renderer.Rendered = map[string][]byte{"app": rendered}
+	}
+	rec := &recipe.RecipeResult{APIVersion: recipe.RecipeResultAPIVersion}
+	if manifest != nil {
+		ref.ManifestFiles = []string{manifestPath}
+		rec.BindDataProvider(&inMemoryDataProvider{files: map[string][]byte{manifestPath: manifest}})
+	}
+	rec.ComponentRefs = []recipe.ComponentRef{ref}
+	return rec, renderer
+}
+
+func TestDiscover_RejectsCyclicYAMLAlias(t *testing.T) {
+	const manifestPath = "components/app/manifests/app.yaml"
+	cycle := []byte("kind: Pod\nspec:\n  containers:\n    - image: nvcr.io/nvidia/app:v1\nloop: &l [*l]\n")
+	tests := []struct {
+		name     string
+		rendered []byte
+		manifest []byte
+		wantIn   string
+	}{
+		{name: "in the chart render", rendered: cycle, wantIn: `cyclic YAML alias in component "app"`},
+		{name: "in a manifest", manifest: cycle,
+			wantIn: `cyclic YAML alias in component "app" manifest "` + manifestPath + `"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec, renderer := aliasDiscoveryRecipe(manifestPath, tt.rendered, tt.manifest)
+			_, err := NewLister(WithHelmRenderer(renderer)).Discover(context.Background(), rec)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantIn)
+			if !bom.IsYAMLAliasCycle(err) {
+				t.Errorf("error %v is not a YAML alias cycle", err)
+			}
+		})
+	}
+}
+
+// Through v1.x, a document whose aliases pass the image walk's limit is read
+// in full, with the deprecation notice.
+func TestDiscover_ReadsPastYAMLAliasLimitWithNotice(t *testing.T) {
+	const manifestPath = "components/app/manifests/app.yaml"
+	// The walk passes the limit before it reaches the key after.
+	doc := append(mirrorAliasFanOut(16), "after: {image: nvcr.io/nvidia/after:v1}\n"...)
+	tests := []struct {
+		name     string
+		rendered []byte
+		manifest []byte
+		wantPath any
+	}{
+		{name: "in the chart render", rendered: doc},
+		{name: "in a manifest", manifest: doc, wantPath: manifestPath},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var notices []deprecation.Notice
+			previous := warnDeprecated
+			warnDeprecated = func(n deprecation.Notice) { notices = append(notices, n) }
+			t.Cleanup(func() { warnDeprecated = previous })
+			warnings := captureWarnings(t)
+
+			rec, renderer := aliasDiscoveryRecipe(manifestPath, tt.rendered, tt.manifest)
+			list, err := NewLister(WithHelmRenderer(renderer)).Discover(context.Background(), rec)
+			if err != nil {
+				t.Fatalf("Discover() error = %v", err)
+			}
+			if want := []string{"nvcr.io/nvidia/after:v1", "nvcr.io/nvidia/app:v1"}; !slices.Equal(list.Images, want) {
+				t.Errorf("Images = %v, want %v", list.Images, want)
+			}
+			if len(notices) != 1 || notices[0].Subject != aliasLimitNotice.Subject || notices[0].RemovedIn != "v2.0.0" {
+				t.Errorf("notices = %+v, want aliasLimitNotice once", notices)
+			}
+			got := warnings("YAML aliases pass the image walk's limit, reading them in full")
+			if len(got) != 1 || got[0][logKeyComponent] != "app" || got[0]["path"] != tt.wantPath {
+				t.Errorf("warnings = %v, want one naming component app and path %v", got, tt.wantPath)
+			}
+		})
+	}
+}
+
+// captureWarnings sends slog's warnings to a buffer until t ends. The
+// function it returns decodes the warnings logged with message msg.
+func captureWarnings(t *testing.T) func(msg string) []map[string]any {
+	t.Helper()
+	var buf bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return func(msg string) []map[string]any {
+		var records []map[string]any
+		for line := range bytes.Lines(buf.Bytes()) {
+			var record map[string]any
+			if err := json.Unmarshal(line, &record); err != nil {
+				t.Fatalf("decode log line %q: %v", line, err)
+			}
+			if record[slog.MessageKey] == msg {
+				records = append(records, record)
+			}
+		}
+		return records
+	}
+}
+
+// The anchor and release are written by hand, so this checks them against
+// the deprecations.md entry they link to.
+func TestAliasLimitNoticeAnchor(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "deprecations.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	drop := regexp.MustCompile(`[^a-z0-9 _-]`)
+	removal := regexp.MustCompile(`\*\*Removed in:\*\* (\S+)`)
+	removedIn := map[string]string{}
+	slug := ""
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if heading, ok := strings.CutPrefix(line, "### "); ok {
+			slug = strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")
+			removedIn[slug] = ""
+			continue
+		}
+		if m := removal.FindStringSubmatch(line); m != nil && slug != "" && removedIn[slug] == "" {
+			removedIn[slug] = m[1]
+		}
+	}
+	release, ok := removedIn[aliasLimitNotice.Anchor]
+	if !ok {
+		t.Fatalf("no deprecations.md heading has anchor %q", aliasLimitNotice.Anchor)
+	}
+	if aliasLimitNotice.RemovedIn != release {
+		t.Errorf("aliasLimitNotice is removed in %q, but its deprecations.md entry says %q", aliasLimitNotice.RemovedIn, release)
+	}
+}
+
+// The full read of 40 levels would take hours, so Discover returns only if the
+// read stops when the context ends.
+func TestDiscover_StopsReadingPastYAMLAliasLimitWithContext(t *testing.T) {
+	const manifestPath = "components/app/manifests/app.yaml"
+	tests := []struct {
+		name     string
+		rendered []byte
+		manifest []byte
+	}{
+		{name: "in the chart render", rendered: mirrorAliasFanOut(40)},
+		{name: "in a manifest", manifest: mirrorAliasFanOut(40)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			previous := warnDeprecated
+			warnDeprecated = func(deprecation.Notice) { cancel() }
+			t.Cleanup(func() { warnDeprecated = previous })
+			warnings := captureWarnings(t)
+
+			rec, renderer := aliasDiscoveryRecipe(manifestPath, tt.rendered, tt.manifest)
+			_, err := NewLister(WithHelmRenderer(renderer)).Discover(ctx, rec)
+			errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+			if !stderrors.Is(err, context.Canceled) {
+				t.Errorf("Discover() error = %v, want context.Canceled", err)
+			}
+			for _, msg := range []string{"image extraction failed", "manifest image extraction failed"} {
+				if got := warnings(msg); len(got) != 0 {
+					t.Errorf("warned %q on cancellation: %v", msg, got)
+				}
+			}
+		})
+	}
+}
+
+func TestExtractionRefusal(t *testing.T) {
+	tests := []struct {
+		name string
+		in   []byte
+		want string
+	}{
+		{name: "cyclic alias", in: []byte("kind: Pod\nspec: &a [*a]\n"), want: "cyclic YAML alias"},
+		{name: "past the alias limit", in: mirrorAliasFanOut(16), want: "runaway YAML aliases"},
+		{name: "undecodable YAML", in: []byte("kind: [\n"), want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := bom.ExtractImageSetFromYAML(tt.in)
+			if err == nil {
+				t.Fatal("ExtractImageSetFromYAML() error = nil")
+			}
+			if got := extractionRefusal(err); got != tt.want {
+				t.Errorf("extractionRefusal(%v) = %q, want %q", err, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestDiscover_PropagatesManifestReadCancellation(t *testing.T) {
 	const manifestPath = "components/test/manifests/canceled.yaml"
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1150,11 +1360,6 @@ spec:
 	}
 }
 
-// TestDiscover_NilDataProviderFallsBackToEmbedded confirms the back-compat
-// path: when a RecipeResult has no bound provider, extractManifestImages must
-// still resolve manifest paths via the package-global embedded provider
-// (recipe.GetManifestContentWithContext treats a nil dp as embedded fallback).
-
 func TestDiscover_OverrideAliasRegistryFailureIsFatal(t *testing.T) {
 	dp := &inMemoryDataProvider{files: map[string][]byte{
 		"registry.yaml": []byte("components: ["),
@@ -1212,7 +1417,7 @@ func TestDiscover_RegistryFailureWithoutOverridesIsNotFatal(t *testing.T) {
 }
 
 // TestDiscover_NilDataProviderFallsBackToEmbedded confirms the back-compat
-// path: when a RecipeResult has no bound provider, extractManifestImages must
+// path. When a RecipeResult has no bound provider, DiscoverComponent must
 // still resolve manifest paths via the package-global embedded provider
 // (recipe.GetManifestContentWithContext treats a nil dp as embedded fallback).
 // We use a real embedded manifest path to keep the test hermetic.

@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,8 @@ import (
 
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/validator"
 )
 
 func stepByNumber(t *testing.T, r *VerifyResult, step int) *StepResult {
@@ -438,6 +441,23 @@ func TestRenderMarkdown_FailedStepDetailsListsFiles(t *testing.T) {
 	}
 }
 
+// Sub-row values can quote report content, so each is escaped whatever the
+// step's status.
+func TestRenderMarkdown_StepDetailsEscapeValues(t *testing.T) {
+	const raw = "report is not valid CTRF JSON: a|b\nc"
+	const escaped = `report is not valid CTRF JSON: a\|b c`
+	for _, status := range []StepStatus{StepFailed, StepInformational} {
+		t.Run(string(status), func(t *testing.T) {
+			r := &VerifyResult{Steps: []StepResult{{Step: stepRecount, Name: "results-recount", Status: status,
+				SubRows: []KV{{Key: "ctrf/deployment.json", Value: raw}}}}}
+			md := RenderMarkdown(r)
+			if !strings.Contains(md, "`ctrf/deployment.json` — "+escaped+"\n") {
+				t.Errorf("want the escaped value %q in:\n%s", escaped, md)
+			}
+		})
+	}
+}
+
 func TestRenderMarkdown_HeaderDistinguishesFailedFromUnsigned(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -514,5 +534,83 @@ func TestVerify_PredicateParseFailureRecordedAsPredicateStep(t *testing.T) {
 	}
 	if pred.Name != "predicate-parse" {
 		t.Errorf("predicate step name = %q, want predicate-parse", pred.Name)
+	}
+}
+
+// TestVerifyResultCatalogDigest pins that CatalogDigest and ValidationPhases
+// are read from the manifest-verified recipe.yaml, and are left empty when its
+// bytes do not verify.
+func TestVerifyResultCatalogDigest(t *testing.T) {
+	catalogDigest := "sha256:" + strings.Repeat("c", 64)
+	recorded := func(o *attestation.EmitOptions) {
+		o.Recipe.Metadata.Catalog = &recipe.CatalogIdentity{Mode: recipe.CatalogModeLayered, Digest: catalogDigest}
+	}
+	tests := []struct {
+		name       string
+		override   func(*attestation.EmitOptions)
+		tamper     bool
+		wantDigest string
+		wantPhases []string
+	}{
+		{
+			name:       "recorded",
+			override:   recorded,
+			wantDigest: catalogDigest,
+			wantPhases: []string{"deployment", "conformance", "performance"},
+		},
+		{
+			name: "absent",
+			override: func(o *attestation.EmitOptions) {
+				o.Recipe.Metadata.Catalog = nil
+				o.Recipe.Validation = nil
+			},
+		},
+		{
+			name: "two phases declared",
+			override: func(o *attestation.EmitOptions) {
+				recorded(o)
+				o.Recipe.Validation.Performance = nil
+				o.Phases = []validator.Phase{validator.PhaseDeployment, validator.PhaseConformance}
+				o.PhaseResults = slices.DeleteFunc(o.PhaseResults, func(pr *validator.PhaseResult) bool {
+					return pr.Phase == validator.PhasePerformance
+				})
+			},
+			wantDigest: catalogDigest,
+			wantPhases: []string{"deployment", "conformance"},
+		},
+		{
+			name:     "recipe changed after the manifest was written",
+			override: recorded,
+			tamper:   true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := emitBaselineBundleWith(t, "all-pass", tt.override)
+			if tt.tamper {
+				path := filepath.Join(dir, attestation.RecipeFilename)
+				body, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				edited := strings.Replace(string(body), catalogDigest, "sha256:"+strings.Repeat("d", 64), 1)
+				if edited == string(body) {
+					t.Fatal("recipe.yaml records no catalog digest to change")
+				}
+				if err = os.WriteFile(path, []byte(edited), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result := verifyBundle(t, dir)
+			if inventory := stepByNumber(t, result, stepInventory); (inventory.Status == StepPassed) == tt.tamper {
+				t.Fatalf("manifest hash check = %s (%s), want passed %t", inventory.Status, inventory.Detail, !tt.tamper)
+			}
+			if result.CatalogDigest != tt.wantDigest {
+				t.Errorf("CatalogDigest = %q, want %q", result.CatalogDigest, tt.wantDigest)
+			}
+			if !slices.Equal(result.ValidationPhases, tt.wantPhases) {
+				t.Errorf("ValidationPhases = %q, want %q", result.ValidationPhases, tt.wantPhases)
+			}
+		})
 	}
 }

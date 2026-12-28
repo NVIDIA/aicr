@@ -16,22 +16,17 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"os"
-	"strings"
 
 	"github.com/Masterminds/semver/v3"
-	"github.com/opencontainers/go-digest"
-	ociv1 "github.com/opencontainers/image-spec/specs-go/v1"
 
+	bundleattest "aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/bundler/verifier"
-	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
-	evattest "aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/oci"
-	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/catalog"
 )
 
 type fetchOptions struct {
@@ -44,7 +39,8 @@ type fetchOptions struct {
 
 // fetchReport records what was selected (the manifest digest the signature
 // covers) separately from what was resolved (the extracted catalog's content
-// digest, the identity a recipe resolved from it records).
+// digest, the identity a recipe resolved from it records). Signer is the
+// certificate identity of the signature and Rule the catalog rule it satisfied.
 type fetchReport struct {
 	Reference      string `json:"reference"`
 	ManifestDigest string `json:"manifestDigest"`
@@ -53,22 +49,20 @@ type fetchReport struct {
 	AICRVersions   string `json:"aicrVersions"`
 	AICRVersion    string `json:"aicrVersion"`
 	Signer         string `json:"signer"`
+	Rule           string `json:"rule"`
 }
 
 // stagedCatalog is the part of *oci.StagedRecipeArtifact fetch uses.
 type stagedCatalog interface {
-	Descriptor() ociv1.Descriptor
+	catalog.StagedArtifact
 	Annotations() map[string]string
-	ReferrerLayers(context.Context, string, int64) ([][]byte, error)
-	AuthorizeDigestMaterialization(context.Context) error
-	Materialize(context.Context) (string, error)
 	Close() error
 }
 
 type fetchDeps struct {
-	stage    func(context.Context, oci.RecipePullOptions) (stagedCatalog, error)
-	verify   func(ctx context.Context, bundle []byte, identity string, sum []byte) (string, error)
-	identify func(ctx context.Context, dir string) (string, error)
+	stage func(context.Context, oci.RecipePullOptions) (stagedCatalog, error)
+	// trustedRoot is the Sigstore trust root. Nil means the public-good root.
+	trustedRoot bundleattest.TrustedRootSource
 }
 
 func defaultFetchDeps() fetchDeps {
@@ -76,19 +70,13 @@ func defaultFetchDeps() fetchDeps {
 		stage: func(ctx context.Context, o oci.RecipePullOptions) (stagedCatalog, error) {
 			return oci.StageRecipeArtifact(ctx, o)
 		},
-		verify:   verifier.VerifyBinaryAttestationData,
-		identify: contentDigest,
 	}
 }
 
 func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
-	repository, selector, ok := strings.Cut(o.reference, "@")
-	if !ok {
-		return errors.New(errors.ErrCodeInvalidRequest, "-reference must pin a digest: registry/repository@sha256:<hex>")
-	}
-	manifestDigest, err := digest.Parse(selector)
-	if err != nil || manifestDigest.Algorithm() != digest.SHA256 {
-		return errors.New(errors.ErrCodeInvalidRequest, "-reference must pin a sha256 digest")
+	repository, selector, err := catalog.ParsePinnedReference(o.reference)
+	if err != nil {
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "invalid -reference", err)
 	}
 	if err = verifier.ValidateIdentityPattern(o.identity); err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "invalid -identity")
@@ -108,60 +96,70 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	defer func() { _ = os.RemoveAll(work) }()
 
 	staged, err := deps.stage(ctx, oci.RecipePullOptions{
-		Repository: "oci://" + repository, Selector: manifestDigest.String(), TempDir: work,
+		Repository: oci.URIScheme + repository, Selector: selector, TempDir: work,
 	})
 	if err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeUnavailable, "stage "+o.reference)
 	}
 	defer func() { _ = staged.Close() }()
-	if err = staged.AuthorizeDigestMaterialization(ctx); err != nil {
-		return errors.PropagateOrWrap(err, errors.ErrCodeUnauthorized, "authorize "+o.reference)
-	}
 
-	// The signature covers the annotations, so nothing in them is trusted
-	// until it verifies.
-	signer, err := verifySignature(ctx, staged, o.identity, manifestDigest, deps.verify)
+	// The signature covers the annotations, so nothing in them is read until
+	// the trust decision is made.
+	var version, supportedRange string
+	extracted, verification, err := catalog.VerifyArtifact(ctx, staged, catalog.ArtifactOptions{
+		Reference:      o.reference,
+		Repository:     repository,
+		Enforce:        true,
+		NVIDIAIdentity: o.identity,
+		TrustedRoot:    deps.trustedRoot,
+		BeforeMaterialize: func(context.Context) error {
+			annotations := staged.Annotations()
+			catalogVersion, supported, metadataErr := releaseMetadata(annotations)
+			if metadataErr != nil {
+				return metadataErr
+			}
+			version, supportedRange = catalogVersion, annotations[annotationAICRVersions]
+			if !supported.Check(aicrVersion) {
+				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+					"catalog %s supports AICR %s, not %s", version, supportedRange, o.aicrVersion))
+			}
+			return nil
+		},
+	})
 	if err != nil {
 		return err
 	}
-	annotations := staged.Annotations()
-	version, supported, err := releaseMetadata(annotations)
-	if err != nil {
-		return err
+	for _, warning := range verification.Warnings {
+		slog.Warn(warning, "reference", o.reference)
 	}
-	if !supported.Check(aicrVersion) {
-		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"catalog %s supports AICR %s, not %s", version, annotations[annotationAICRVersions], o.aicrVersion))
-	}
-
-	extracted, err := staged.Materialize(ctx)
-	if err != nil {
-		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "extract "+o.reference)
+	// The release workflow compares contentDigest, and VerifyArtifact leaves
+	// it empty when the host filesystem cannot reproduce it.
+	if verification.ContentDigest == "" {
+		return errors.New(errors.ErrCodeInvalidRequest, "cannot record the content digest of "+o.reference+
+			": the catalog is extracted under TMPDIR, which is on a case-insensitive filesystem; "+
+			"set TMPDIR to a directory on a case-sensitive filesystem")
 	}
 	// -out did not exist before this run, so a failure from here on removes
 	// it: a half-written catalog must not be used, nor block the next fetch.
 	keep := false
 	defer func() {
 		if !keep {
-			_ = os.RemoveAll(o.out)
+			_ = os.RemoveAll(o.out) //nolint:gosec // G703: -out is the operator's own path, refused above if it existed
 		}
 	}()
 	if err = os.CopyFS(o.out, os.DirFS(extracted)); err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "copy the catalog to "+o.out, err)
 	}
-	content, err := deps.identify(ctx, o.out)
-	if err != nil {
-		return err
-	}
 	if err = writeJSON(o.report, fetchReport{
-		Reference: o.reference, ManifestDigest: manifestDigest.String(), ContentDigest: content,
-		CatalogVersion: version, AICRVersions: annotations[annotationAICRVersions],
-		AICRVersion: o.aicrVersion, Signer: signer,
+		Reference: o.reference, ManifestDigest: verification.ManifestDigest, ContentDigest: verification.ContentDigest,
+		CatalogVersion: version, AICRVersions: supportedRange, AICRVersion: o.aicrVersion,
+		Signer: verification.SignerIdentity, Rule: verification.Rule,
 	}); err != nil {
 		return err
 	}
 	keep = true
-	slog.Info("catalog verified and extracted", "reference", o.reference, "signer", signer, "out", o.out)
+	slog.Info("catalog verified and extracted", "reference", o.reference,
+		"signer", verification.SignerIdentity, "rule", verification.Rule, "out", o.out)
 	return nil
 }
 
@@ -180,51 +178,4 @@ func releaseMetadata(annotations map[string]string) (string, *semver.Constraints
 		return "", nil, errors.Wrap(errors.ErrCodeInvalidRequest, "catalog AICR version range does not parse", err)
 	}
 	return version, supported, nil
-}
-
-// verifySignature returns the signer of the first attached Sigstore bundle
-// that verifies against identity over the manifest digest. An unsigned
-// catalog, or one no bundle verifies for, is refused before extraction.
-func verifySignature(ctx context.Context, staged stagedCatalog, identity string, manifestDigest digest.Digest,
-	verify func(context.Context, []byte, string, []byte) (string, error)) (string, error) {
-
-	bundles, err := staged.ReferrerLayers(ctx, evattest.SigstoreBundleMediaType, defaults.MaxSigstoreBundleSize)
-	if err != nil {
-		return "", err
-	}
-	if len(bundles) == 0 {
-		return "", errors.New(errors.ErrCodeUnauthorized, "catalog carries no Sigstore signature")
-	}
-	sum, err := hex.DecodeString(manifestDigest.Encoded())
-	if err != nil {
-		return "", errors.Wrap(errors.ErrCodeInternal, "decode the manifest digest", err)
-	}
-	var last error
-	for _, bundle := range bundles {
-		signer, verifyErr := verify(ctx, bundle, identity, sum)
-		if verifyErr == nil {
-			return signer, nil
-		}
-		last = verifyErr
-	}
-	return "", errors.PropagateOrWrap(last, errors.ErrCodeUnauthorized,
-		fmt.Sprintf("none of %d signatures verifies against %s", len(bundles), identity))
-}
-
-// contentDigest returns the standalone catalog identity of dir, the digest a
-// recipe resolved from it with --data dir --external-only records.
-func contentDigest(ctx context.Context, dir string) (string, error) {
-	layered, err := recipe.NewLayeredDataProvider(nil, recipe.LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
-	if err != nil {
-		return "", errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "load the extracted catalog")
-	}
-	snapshot, err := recipe.NewCatalogSnapshot(ctx, layered)
-	if err != nil {
-		return "", errors.PropagateOrWrap(err, errors.ErrCodeInternal, "capture the extracted catalog")
-	}
-	identity, err := snapshot.CatalogIdentity()
-	if err != nil {
-		return "", errors.PropagateOrWrap(err, errors.ErrCodeInternal, "identify the extracted catalog")
-	}
-	return identity.Digest, nil
 }

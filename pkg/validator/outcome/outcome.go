@@ -172,10 +172,17 @@ type classified struct {
 	reason string
 }
 
+// classifyPhase must stay linear in the declared checks and the report's tests:
+// the evidence verifier classifies reports from bundles it does not trust.
 func classifyPhase(p PhaseInput) ctrf.PhaseOutcome {
 	po := ctrf.PhaseOutcome{Phase: p.Phase, Checks: []ctrf.CheckOutcome{}}
+	declared := make(map[string]struct{}, len(p.Declared))
+	for _, name := range p.Declared {
+		declared[name] = struct{}{}
+	}
 	results := map[string]classified{}
 	var unexpected []string
+	seenUnexpected := map[string]struct{}{}
 	if p.Report != nil {
 		for _, t := range p.Report.Results.Tests {
 			if t.Name == InterruptedTestName {
@@ -183,8 +190,9 @@ func classifyPhase(p PhaseInput) ctrf.PhaseOutcome {
 				continue
 			}
 			r, reason := ClassifyTest(t)
-			if !slices.Contains(p.Declared, t.Name) {
-				if !slices.Contains(unexpected, t.Name) {
+			if _, ok := declared[t.Name]; !ok {
+				if _, seen := seenUnexpected[t.Name]; !seen {
+					seenUnexpected[t.Name] = struct{}{}
 					unexpected = append(unexpected, t.Name)
 				}
 				continue

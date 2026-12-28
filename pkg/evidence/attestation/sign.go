@@ -110,7 +110,11 @@ func SignExisting(ctx context.Context, opts SignExistingOptions) error {
 	}
 
 	artifactDigestHex := strings.TrimPrefix(opts.Artifact.Digest, "sha256:")
-	artifactStmt, err := BuildArtifactStatement(oci.TrimScheme(reference), artifactDigestHex, bundle.PredicateType, bundle.Predicate)
+	predicate, err := bundlePredicateStruct(bundle)
+	if err != nil {
+		return err
+	}
+	artifactStmt, err := BuildArtifactStatementFromStruct(oci.TrimScheme(reference), artifactDigestHex, bundle.PredicateType, predicate)
 	if err != nil {
 		return err
 	}

@@ -397,6 +397,39 @@ func TestComposedProviderCatalogNames(t *testing.T) {
 	}
 }
 
+func TestReadCatalogName(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		provider DataProvider
+		want     string
+		wantErr  bool
+	}{
+		{name: "declared", provider: mapCatalog("a", false, map[string]string{"registry.yaml": registryDoc("partner-x")}).Provider,
+			want: "partner-x"},
+		{name: "absent", provider: mapCatalog("a", false, map[string]string{"registry.yaml": registryDoc("")}).Provider},
+		{name: "no registry", provider: mapCatalog("a", false, map[string]string{"overlays/x.yaml": "x: 1\n"}).Provider,
+			wantErr: true},
+		{name: "not a registry", provider: mapCatalog("a", false, map[string]string{"registry.yaml": "kind: Other\n"}).Provider,
+			wantErr: true},
+		{name: "nil provider", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := ReadCatalogName(t.Context(), tt.provider)
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Errorf("ReadCatalogName = %q, %v; want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
 // TestComposedProviderCatalogNameGrammar pins the rule on metadata.name: a
 // lowercase DNS label. The name appears in errors now and in provenance later,
 // so "NVIDIA" may not sit next to "nvidia", and "+" is the separator of the
@@ -429,6 +462,16 @@ func TestComposedProviderCatalogNameGrammar(t *testing.T) {
 			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
 		})
 	}
+
+	t.Run("exported check", func(t *testing.T) {
+		t.Parallel()
+		if err := ValidateCatalogName("acme-2"); err != nil {
+			t.Errorf("ValidateCatalogName() = %v", err)
+		}
+		for _, name := range append(invalid, "") {
+			errorstest.WantError(t, ValidateCatalogName(name), aicrerrors.ErrCodeInvalidRequest, "lowercase DNS label")
+		}
+	})
 
 	t.Run("the built-in catalog is held to it too", func(t *testing.T) {
 		t.Parallel()

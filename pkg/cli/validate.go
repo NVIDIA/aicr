@@ -980,6 +980,7 @@ func finishValidation(
 	// outcome.
 	var outcome error
 	var decided bool
+	var checklistVersion string
 	if cfg.cncfSubmission {
 		opts := aicr.CNCFSubmissionOptions{
 			ConformanceVersion: cfg.cncfConformanceVersion,
@@ -992,6 +993,7 @@ func finishValidation(
 			opts.Vendor = *cfg.cncfVendor
 		}
 		res, err := client.WriteCNCFSubmission(ctx, combined, cfg.evidenceDir, snap, rec, opts)
+		checklistVersion = submissionChecklistVersion(res)
 		switch {
 		case err != nil:
 			renderErr = err
@@ -1016,7 +1018,13 @@ func finishValidation(
 	// source), and attestation.Emit; the CLI shim only adds the interactive
 	// signing-disclosure prompt.
 	if cfg.evidence != nil {
-		emission, err := emitRecipeEvidence(ctx, client, rec, snap, results, requestedPhases(cfg), cfg.evidence)
+		emission, err := emitRecipeEvidence(ctx, client, rec, snap, results, requestedPhases(cfg), cfg.evidence,
+			evidenceRunSettings{
+				failFast:         cfg.failFast,
+				failOnError:      cfg.failOnError,
+				strictResults:    cfg.strictResults,
+				checklistVersion: checklistVersion,
+			})
 		if err != nil {
 			return err
 		}
@@ -1026,6 +1034,15 @@ func finishValidation(
 	}
 
 	return strictExit(cfg, combined, validationExit(decided, outcome, cfg.failOnError && anyFailed, renderErr))
+}
+
+// submissionChecklistVersion returns the checklist version a CNCF submission
+// was rendered for, or "" when the write produced no aggregate.
+func submissionChecklistVersion(res *aicr.CNCFSubmissionResult) string {
+	if res == nil || res.Aggregate == nil {
+		return ""
+	}
+	return string(res.Aggregate.Version)
 }
 
 // reportOutcome returns the outcome a combined report carries, or nil.

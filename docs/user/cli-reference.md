@@ -660,6 +660,47 @@ Whether AICR should gain one — finer-grained accelerator values, a machine-typ
 axis, or a fabric class — is tracked in
 [#2377](https://github.com/NVIDIA/aicr/issues/2377).
 
+#### External-Catalog Evidence Gate
+
+Require signed evidence for a recipe resolved from a third-party catalog
+directory. These flags apply in every mode above and below, to `aicr recipe`
+alone: `query` and the `recipe` subcommands do not take them. What the gate
+checks, and the admission rule, are in
+[Evidence for a third-party catalog](artifact-verification.md#evidence-for-a-third-party-catalog).
+
+| Flag | Type | Description |
+|------|------|-------------|
+| `--require-catalog-evidence` | bool | Refuse a recipe from a non-embedded catalog unless `--evidence-index` holds evidence for it that verifies under `--policy`. |
+| `--evidence-index` | string | [EvidenceIndex](artifact-verification.md#evidence-index) file listing evidence bundles by recipe digest and catalog name. Required with the gate. |
+| `--policy` | string | [EvidenceTrustPolicy](artifact-verification.md#evidence-trust-policy) file that admits the catalog and names who may sign its evidence. Required with the gate. |
+| `--trust-root` | string | Private Sigstore `trusted_root.json`, added to the public-good root. Same meaning as on [`aicr evidence verify`](#aicr-evidence-verify). Optional. |
+
+These are refused with `INVALID_REQUEST`:
+
+- `--evidence-index`, `--policy` or `--trust-root` without
+  `--require-catalog-evidence`, an empty value for any of them, or a gate flag
+  given twice;
+- `--require-catalog-evidence` without `--evidence-index` or `--policy`;
+- the gate with `--require-evidence`, `AICR_REQUIRE_EVIDENCE` or
+  `spec.recipe.requireEvidence: true` in `--config`;
+- the gate on the embedded catalog (no `--data` or `spec.recipe.data`), or
+  with a `--with` composition;
+- a gate flag placed ahead of a `recipe` subcommand, such as
+  `aicr recipe --policy p.yaml list`.
+
+On success, stderr carries
+`catalog evidence: <recipe> admitted by <bundle.oci>@<bundle.digest> (signer <identity>, <class>)`,
+where `<recipe>` is the resolved recipe's name, not the index entry's.
+A refusal writes no recipe. It exits `4` (`UNAUTHORIZED`) when the catalog or
+its evidence is not admitted, `2` for `INVALID_REQUEST` or a `--data` directory
+that changed after it was loaded (`CONFLICT`), and `3`, `6` or `5` when no
+entry could be checked (`NOT_FOUND`, `UNAVAILABLE`, `TIMEOUT`).
+
+```shell
+aicr recipe --data ./catalog --service partner-cloud --accelerator h100 --intent training \
+  --require-catalog-evidence --evidence-index evidence-index.yaml --policy policy.yaml
+```
+
 #### Snapshot Mode
 
 Generate recipes from captured snapshots:
@@ -1035,26 +1076,66 @@ block is present only for leaf overlays — non-leaf overlays omit it.
 ### aicr recipe verify-catalog
 
 Verify the embedded recipe catalog (`registry.yaml` + `validators/catalog.yaml`)
-against its Sigstore bundle. The bundle is distributed as `recipe-catalog.sigstore.json`
+against its Sigstore bundle, or an OCI or directory catalog against a trust
+policy. The embedded catalog's bundle is distributed as `recipe-catalog.sigstore.json`
 release asset alongside each tagged `aicr` binary.
 
-`aicr recipe verify-catalog` recomputes a deterministic SHA-256 over the embedded
-catalog content using a length-prefixed encoding of the two raw files, then
-verifies the digest against the Sigstore bundle, pinned to the identity of the
-AICR release workflow (`on-tag.yaml`) in `NVIDIA/aicr`.
+With `<bundle-path>`, `aicr recipe verify-catalog` recomputes a deterministic
+SHA-256 over the embedded catalog content using a length-prefixed encoding of
+the two raw files, then verifies the digest against the Sigstore bundle, pinned
+to the identity of the AICR release workflow (`on-tag.yaml`) in `NVIDIA/aicr`.
+
+With `--ref` or `--dir`, it verifies a third-party catalog instead of the
+embedded one, and loads nothing:
+
+- `--ref` pulls a digest-pinned OCI catalog artifact and admits it only when a
+  catalog signature attached to it verifies against the built-in `nvidia` rule
+  or a `--policy` `oci` catalog rule for its repository. Without `--policy`,
+  only the built-in rule applies, so a catalog that AICR's catalog release
+  workflow did not sign is refused.
+- `--dir` admits a local catalog directory only when a `--policy` `dir` catalog
+  rule pins its content digest. The directory is read alone, without the
+  embedded catalog under it. Its content digest cannot be computed on a
+  case-insensitive filesystem, such as the macOS default, so there the
+  directory is refused.
+
+Either way, the catalog's `registry.yaml` must declare the `metadata.name` the
+admitting rule allows. See
+[Catalog rules](artifact-verification.md#catalog-rules) for the rule format and
+the checks.
+
 Exit code is 0 on success, non-zero on any verification failure.
 
 **Synopsis:**
 
 ```text
 aicr recipe verify-catalog <bundle-path> [flags]
+aicr recipe verify-catalog --ref <oci-ref> [--policy <file>] [--report <file>]
+aicr recipe verify-catalog --dir <path> --policy <file> [--report <file>]
 ```
 
 **Flags:**
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--identity-pattern` | string | | Override the AICR release workflow certificate identity regexp. Must *begin with* `https://github.com/NVIDIA/aicr/` (a leading `^` is allowed; `github\.com` also accepted) and must not use top-level alternation, so the pattern stays confined to the repository. Put any alternatives after the prefix, e.g. `.../aicr/\.github/workflows/(on-tag\|release)\.yaml@.*`. Also reads `AICR_CATALOG_IDENTITY_PATTERN`. |
+| `--identity-pattern` | string | | Override the AICR release workflow certificate identity regexp. Must *begin with* `https://github.com/NVIDIA/aicr/` (a leading `^` is allowed; `github\.com` also accepted) and must not use top-level alternation, so the pattern stays confined to the repository. Put any alternatives after the prefix, e.g. `.../aicr/\.github/workflows/(on-tag\|release)\.yaml@.*`. Also reads `AICR_CATALOG_IDENTITY_PATTERN`. Applies only to `<bundle-path>`. |
+| `--ref` | string | | Verify a digest-pinned OCI catalog artifact (`registry/repo@sha256:<hex>`, `oci://` allowed) instead of the embedded catalog's bundle. A tag is refused, alone or beside the digest. |
+| `--dir` | string | | Verify a local catalog directory against a `--policy` `dir` rule that pins its content digest. Requires `--policy`. |
+| `--policy` | string | | [EvidenceTrustPolicy](artifact-verification.md#evidence-trust-policy) file with catalog rules; the built-in `nvidia` rule always applies. Applies only to `--ref` and `--dir`. |
+| `--report` | string | | Write the verification record as JSON to this file. Applies only to `--ref` and `--dir`, and must lie outside the `--dir` directory. |
+
+These combinations are refused with `INVALID_REQUEST` before anything is read:
+
+- `<bundle-path>` with `--ref` or `--dir`;
+- `--identity-pattern`, or a non-empty `AICR_CATALOG_IDENTITY_PATTERN`, with
+  `--ref` or `--dir`;
+- `--policy` or `--report` without `--ref` or `--dir`;
+- `--ref` with `--dir`;
+- `--dir` without `--policy`;
+- a `--report` path inside the `--dir` directory, symlinks resolved, because
+  writing it would change the content digest just verified;
+- an empty value for `--ref`, `--dir`, `--policy` or `--report`, or any of
+  them given twice.
 
 **Examples:**
 
@@ -1064,18 +1145,52 @@ curl -Lo recipe-catalog.sigstore.json \
   https://github.com/NVIDIA/aicr/releases/download/vX.Y.Z/recipe-catalog.sigstore.json
 
 aicr recipe verify-catalog recipe-catalog.sigstore.json
+
+# Verify a third-party OCI catalog, pinned by digest, against a trust policy.
+DIGEST="sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"  # replace with the catalog's manifest digest
+aicr recipe verify-catalog --ref "ghcr.io/example/catalogs/partner-x@${DIGEST}" \
+  --policy catalog-policy.yaml --report catalog-report.json
+
+# Verify a local catalog directory against the dir rule that pins its digest.
+aicr recipe verify-catalog --dir ./team-overlay --policy catalog-policy.yaml
 ```
 
 **Output:**
 
-On success, prints the verified content digest and the Fulcio certificate
-identity (the GitHub Actions workflow that signed the release):
+With `<bundle-path>`, on success, prints the verified content digest and the
+Fulcio certificate identity (the GitHub Actions workflow that signed the
+release):
 
 ```text
 catalog verified
   digest:   sha256:<hex>
   identity: https://github.com/NVIDIA/aicr/.github/workflows/on-tag.yaml@refs/tags/vX.Y.Z
 ```
+
+With `--ref` or `--dir`, on success, prints the rule that admitted the catalog,
+the signer's certificate identity or key fingerprint, the class the rule grants,
+and the digests. `rule` is `built-in nvidia`, `<name> (oci <repository>)` or
+`<name> (dir <digest>)`. A `--dir` run has no signer, class or manifest digest,
+so those lines are left out:
+
+```text
+catalog verified
+  rule:            partner-x (oci ghcr.io/example/catalogs/)
+  signer:          https://github.com/example/catalog/.github/workflows/release.yaml@refs/tags/v1.0.0
+  class:           partner
+  manifest digest: sha256:<hex>
+  content digest:  sha256:<hex>
+```
+
+`content digest` reads `not recorded` when the temporary directory (`TMPDIR`)
+the OCI catalog is extracted under is on a case-insensitive filesystem; the
+record's warning says so, and is logged to stderr. `--report` writes the same
+record as JSON, with the keys `reference`, `manifestDigest`, `contentDigest`,
+`catalogName`, `admitted`, `rule`, `signer` (the admitting signer rule),
+`signerIdentity`, `signerIssuer`, `class`, `rekorLogIndex` and `warnings`;
+empty keys other than `admitted` are left out.
+For `--dir`, `reference` is the directory as given. A refused catalog exits
+non-zero and writes no output and no report.
 
 ---
 
@@ -4041,8 +4156,14 @@ tag or digest and a registry host that contains a `.` or is `localhost`
 hand).
 Recognized mapping-valued image descriptors with null, empty, or non-scalar
 members are rejected so the command cannot succeed with a known-incomplete
-image set. GPU and DOCA driver images are listed with the OS-qualified tag the
-operator pulls on a node; a driver whose tag the recipe does not determine is
+image set, as is a YAML alias inside the node it refers to in a manifest file
+or in YAML embedded in a string value. In a chart template, such an alias fails
+`helm template`, which is a warning on the component. A chart render or
+manifest whose aliases lead to more than 100,000 nodes is read in full with a
+warning, and fails the command from v2.0.0 (see
+[Deprecations](deprecations.md#yaml-aliases-that-lead-to-more-than-100000-nodes-in-a-chart-render-or-manifest)).
+GPU and DOCA driver images are listed with the OS-qualified tag the operator
+pulls on a node; a driver whose tag the recipe does not determine is
 named in the component's `warnings` instead (see
 [Air-Gapped Mirroring](air-gap-mirror.md#overriding-component-values)).
 
@@ -4057,7 +4178,11 @@ follows `--set`. A template that does not resolve lists its image at the referen
 names with a warning. A deployed chart
 version with no entry omits that component's declared images with a warning, unless
 no entry in the file lists `launched` images, since then no declared image is omitted.
-A malformed `images.yaml`, or one with `manifests` entries or an `enabledBy` that
+For a component with no chart or Kustomize source whose `images.yaml` has `manifests`
+entries, the list includes the container images its manifests run, rendered with the
+recipe's values and any `--set` override, and the `launched` images of each entry whose
+operator image is one of them. Manifests that no entry matches, or that do not render,
+fail the command. A malformed `images.yaml`, or one with an `enabledBy` that
 has a value, which `mirror list` does not read yet, fails the command (see
 [Declared Images](../contributor/component.md#declared-images)).
 
@@ -4081,7 +4206,7 @@ aicr mirror list [flags]
 | `--profile` | | string | | Profile selection in exact `name=value` form when resolving from criteria. Cannot be combined with `--recipe`. |
 | `--inherit-from` | | string | | Prior recipe file, or bundle directory, whose component namespace, chart, source, path, manifest files and pre-manifest files the resolved recipe keeps instead of re-deriving them from the registry; a bundle directory also supplies its object names. When both artifacts state a deployment type and they differ, such as a Helm to Kustomize change, only the namespace is kept for that component and `aicr upgrade-check` reports the type move. Applies to criteria-based resolution only, and cannot be combined with `--recipe`, because that file already records the identity it resolved to. See [Upgrading a Deployed Stack](upgrading.md#pinning-the-namespaces-you-already-deployed-into). |
 | `--inherit` | | string | `all` | Select what to keep from `--inherit-from`: `all` preserves full component identity; `namespace` preserves only namespaces and rebinds health checks, leaving chart, source, path, manifest sets and object names as newly resolved. Requires `--inherit-from`; cannot be combined with `--recipe`. |
-| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. Otherwise an override changes a declared image only through the image's `template`. |
+| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. For a component with no chart or Kustomize source, an override that changes the operator image its manifests run also changes which entry's images are listed. Otherwise an override changes a declared image only through the image's `template`. |
 | `--data` | | string | | External data directory to overlay on embedded data. Overlay-provided component values, manifests and `images.yaml` files feed image discovery (see [External Data](#external-data-directory)). |
 | `--external-only` | | bool | false | Use only `--data`, without embedded catalog merging or fallback |
 | `--with` | | string[] | | Compose catalogs by graph union. Repeat the flag to add a catalog; each value is taken whole, commas included. Each is `nvidia` or a catalog directory declaring `metadata.name`, and exactly one composed catalog supplies `overlays/base.yaml` (see [Composing catalogs](../integrator/data-extension.md#composing-catalogs)). Not with `--external-only` |
@@ -4167,6 +4292,10 @@ is one the node already holds and no registry serves. It is reported with
 `nodeProvided: true` and counted under `coverage.nodeProvided`. No registry is
 asked about it, and it does not count as unresolved, unchecked or unscanned. A
 digest its reference carries is kept, so a scan of that digest still matches.
+A scan that shares only its reference is not matched to it, because nothing
+ties that scan to the copy on the node; it is listed under `unmatchedScans`
+unless it matches another image. The project's Recipe Image Scan workflow plans
+no scan for it.
 The pull policy decides this, not a list of names, and the effective policy
 counts, including one a container takes through a YAML merge key. If even one
 use may pull the image, it needs a digest like any other.
@@ -4178,7 +4307,8 @@ is refused when it exceeds 512 MiB, does not decode, scans anything but a
 container image, or names no image digest. A scan matches every recipe image
 whose index or platform manifest digest it records. A scan that matches none
 of them is matched to an image without a digest whose reference it was given,
-and the image takes the digest the scan records (`digestSource: scan`, as the
+unless that image is node-provided, and the image takes the digest the scan
+records (`digestSource: scan`, as the
 registry served it when scanned). A scan covers the platform whose manifest it
 read: once the image's platform manifests are known, the scan's manifest digest
 decides the platform, not its label, and a scan of a manifest the image does not
@@ -4414,6 +4544,8 @@ aicr evidence digest -r <recipe-or-overlay> [flags]
 | `--recipe` | `-r` | string | | Path/URI to a recipe or overlay file (file, HTTP/HTTPS, or `cm://namespace/name`). Required. |
 | `--profile` | | string | | Profile selection in exact `name=value` form for overlay inputs on a profiled family (e.g. `gpuStack=operator-managed` on AKS); omit for the declaration default. Rejected when the input is a hydrated `RecipeResult` — its selection is already baked into `metadata.selectedProfile`. |
 | `--kubeconfig` | `-k` | string | | Kubeconfig path; consulted only when the input is a `cm://` URI. |
+| `--data` | | string | | External data directory to overlay on the embedded data, with the same meaning as on [`aicr recipe`](#aicr-recipe). Use it for a recipe or overlay from an external catalog. |
+| `--external-only` | | bool | `false` | Use only `--data`, without embedded catalog merging or fallback. Requires `--data`. |
 
 **Exit codes:**
 
@@ -4451,6 +4583,62 @@ signed=$(aicr evidence verify "$ptr" --format json \
          | jq -r .predicate.recipe.digest)
 current=$(aicr evidence digest -r "recipes/overlays/${OVERLAY}.yaml" ${prof:+--profile "$prof"})
 [[ "$signed" == "$current" ]] || echo "evidence is stale"
+
+# A recipe resolved from an external catalog.
+aicr evidence digest -r recipe.yaml --data ./catalog
+```
+
+---
+
+### aicr evidence index add
+
+Verify an evidence bundle under a trust policy and add it to an
+[EvidenceIndex](artifact-verification.md#evidence-index), which
+[`aicr recipe --require-catalog-evidence`](#external-catalog-evidence-gate)
+reads. A catalog publisher runs it in CI.
+
+**Synopsis:**
+
+```text
+aicr evidence index add --index <file> --bundle <oci-ref@sha256:hex> --catalog <name> --policy <file> [flags]
+```
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--index` | string | | EvidenceIndex file to add to, created when missing. Required. |
+| `--bundle` | string | | Evidence bundle pinned by digest, `registry/repository[:tag]@sha256:<hex>`, with an optional `oci://`. Required. |
+| `--catalog` | string | | Name of the catalog the evidence is for. `nvidia` is refused. Required. |
+| `--policy` | string | | EvidenceTrustPolicy file that names who may sign evidence for the catalog. Required. |
+| `--catalog-digest` | string | | Content digest, `sha256:<hex>`, of the catalog directory. Selects the `dir` rule whose `match.digest` equals it, as the gate does for a catalog directory (`--data`). Required when the `evidence` blocks of the rules named `--catalog` differ. See [Adding an entry](artifact-verification.md#adding-an-entry). |
+| `--name` | string | the `--catalog` value | Name of an index this command creates. A value that differs from an existing index's `metadata.name` is refused. |
+| `--trust-root` | string | | Private Sigstore `trusted_root.json`, added to the public-good root. |
+
+The command takes flags only, and each at most once. The bundle must pass the
+[admission rule](artifact-verification.md#admission-rule) except the recipe
+match, and be `recipe-evidence` v4. On success it prints
+`added to <index>: recipe <recipeDigest>, catalog <catalog>, bundle <ref>@<digest>`.
+When the index already lists an entry identical in every field, it writes
+nothing and prints the same line starting `already listed in <index>:`, so a
+failed CI step can be run again.
+
+**Exit codes:**
+
+| Code | Meaning |
+|------|---------|
+| 0 | Entry added, or already listed. |
+| 2 | `INVALID_REQUEST` (bad flags, an index or policy that does not load, a bundle reference without a digest, a bundle that is not `recipe-evidence` v4, a malformed `--catalog-digest`, or same-named rules with different `evidence` blocks and no `--catalog-digest`) or `CONFLICT` (the bundle is already listed for that recipe and catalog by an entry that differs, such as in its tag). |
+| 4 | `UNAUTHORIZED`: no rule with an `evidence` block for the catalog, no `dir` rule of that name pins `--catalog-digest`, or the bundle is refused. |
+| 3, 5, 6 | The bundle could not be checked (`NOT_FOUND`, `TIMEOUT`, `UNAVAILABLE`). |
+
+**Examples:**
+
+```shell
+DIGEST="sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"  # replace with the evidence bundle's digest
+aicr evidence index add --index evidence-index.yaml \
+  --bundle "ghcr.io/example/evidence@${DIGEST}" \
+  --catalog partner-x --policy policy.yaml
 ```
 
 ---
@@ -4599,12 +4787,14 @@ The positional argument is auto-detected as one of:
 | `--format` | `-t` | string | `text` | Output format: `text` (Markdown) or `json`. Applies regardless of destination. |
 | `--expected-issuer` | | string | | Pin the OIDC issuer URL on the signing certificate. Empty allows any issuer. Keyless only: rejected with `--key`. |
 | `--expected-identity-regexp` | | string | | Pin the signer's `SubjectAlternativeName` via regex. Empty allows any identity. Keyless only: rejected with `--key`. |
-| `--key` | | string | | Verify evidence signed with `--signing-key` against a KMS key URI (`awskms://`, `gcpkms://`, `azurekms://`, `hashivault://`) or a local PEM public-key file. The key pins the signer: evidence signed by another key, or keylessly, fails. The verified signer is reported as issuer `key` with the key's `sha256:` public-key fingerprint as its identity, and a pointer's `signer` block must match it. A KMS URI makes a live `GetPublicKey` call; a PEM file makes none. A key-signed bundle verified without `--key` fails with a message naming this flag. |
+| `--key` | | string | | Verify evidence signed with `--signing-key` against a KMS key URI (`awskms://`, `gcpkms://`, `azurekms://`, `hashivault://`) or a local PEM public-key file. The key pins the signer: evidence signed by another key, or keylessly, fails. The verified signer is reported as issuer `key` with the key's `sha256:` public-key fingerprint as its identity, and a pointer's `signer` block must match it. A KMS URI makes a live `GetPublicKey` call; a PEM file makes none. Without `--policy`, a key-signed bundle verified without `--key` fails with a message naming this flag. |
 | `--trust-root` | | string | | Verify against a private Sigstore trusted root (a `trusted_root.json` from a self-hosted Fulcio/Rekor). Additive to AICR's built-in public-good root. Composes with `--key`. The verify counterpart to `--fulcio-url` / `--rekor-url` / `--signing-config` on the signing commands. |
+| `--policy` | | string | | Verify against an [EvidenceTrustPolicy](artifact-verification.md#evidence-trust-policy) file that names who may sign evidence, by catalog. A signer or bundle it refuses, including an unsigned one, gets verdict `2` with class `policy`. Cannot be combined with `--expected-issuer`, `--expected-identity-regexp`, `--key` or `--insecure-ignore-tlog`, and an empty value is refused. Composes with `--trust-root`. |
 | `--insecure-ignore-tlog` | | bool | `false` | Skip transparency-log verification for evidence signed with `--signing-key ... --tlog-upload=false`. Requires `--key`; with a PEM key the signature check runs fully offline. "Insecure" because, with no transparency log, there is no trusted timestamp proving when the signature was made. |
 | `--bundle` | | string | | OCI reference override for a local-only pointer that carries no `bundle.oci`. Use a digest-pinned ref (`...@sha256:<hex>`); a tag-only ref is refused unless `--allow-unpinned-tag` is set. |
 | `--registry-plain-http` | | bool | `false` | Use HTTP for registry traffic (local-registry tests only). |
 | `--registry-insecure-tls` | | bool | `false` | Skip TLS verification for the registry (self-signed certificates). |
+| `--strict-results` | | bool | `false` | Give verdict `1` to a bundle that would otherwise get verdict `0` when its recomputed results fail strict results. Becomes the default in v2.0.0. See [Strict results in verify](#strict-results-in-verify). |
 | `--allow-unpinned-tag` | | bool | `false` | Accept tag-only OCI references. By default the verifier refuses unpinned refs because tags are registry-rewritable; opt in only for one-off debugging. Pointer-driven flows ignore this flag when the pointer carries a `sha256:` digest. |
 
 **Verdict codes:**
@@ -4613,10 +4803,10 @@ These are the values of the `exit` field in the JSON/Markdown output, mirroring 
 
 | Code | Meaning |
 |------|---------|
-| 0 | Bundle valid; every check passed (or valid but **unsigned** — see pending below). |
-| 1 | Bundle valid, but recorded validator phase results show failures (informational): a phase records a `failed` check, or an `other` check that ended without a verdict (crash, timeout, an abandoned wait). Predicates from before schema `1.1.0` carry no `other` count, so only their `failed` checks count. |
-| 2 | Bundle invalid. The `failureCause.class` field gives the specific reason — registry access (`registry-forbidden`/`not-found`/`registry`), `signature`, `integrity`, `schema`, or `unknown` (see Failure cause below). |
-| 3 | Verification **did not complete**, so no verdict was reached. `failureCause.class` is `transient` (the bundle was not readable — dead NFS/FUSE mount, unreachable registry) or `canceled` (the operator aborted the run). This is **not** a statement about the bundle — nothing was proven about it either way. For `transient`, retry; do not reject the artifact. |
+| 0 | Bundle valid; every check passed (or valid but **unsigned** — see pending below). With `--strict-results`, a bundle with findings gets verdict `1` instead, unsigned or not ([Strict results in verify](#strict-results-in-verify)). |
+| 1 | Bundle valid, but recorded validator phase results show failures (informational): a phase records a `failed` check, or an `other` check that ended without a verdict (crash, timeout, an abandoned wait). Predicates from before schema `1.1.0` carry no `other` count, so only their `failed` checks count. With `--strict-results`, also a bundle whose recomputed results fail strict results. |
+| 2 | Bundle invalid. The `failureCause.class` field gives the specific reason — registry access (`registry-forbidden`/`not-found`/`registry`), `signature`, `policy`, `integrity`, `schema`, or `unknown` (see Failure cause below). |
+| 3 | Verification **did not complete**, so no verdict was reached. `failureCause.class` is `transient` (the bundle was not readable — dead NFS/FUSE mount, unreachable registry — or the results recount did not finish before the deadline; `failureCause.hint` says which) or `canceled` (the operator aborted the run). This is **not** a statement about the bundle — nothing was proven about it either way. For `transient`, retry; do not reject the artifact. |
 
 **Process exit codes:**
 
@@ -4631,9 +4821,18 @@ Verdicts 1 and 2 are indistinguishable at the process level because both map thr
 
 **`other` results.** A bundle whose predicate records an `other` result in any phase (a check that ended without a verdict: a crash, a timeout, a wait the run gave up on) gets verdict 1, "recorded validator phase results show failures", the same as a bundle with a `failed` check. Predicates gained the `other` count in schema `1.1.0`; an earlier predicate left such a check out of its phase counts, so such a check did not affect its verdict. Bundles whose predicate has no `other` field, including every bundle produced before schema `1.1.0`, are unaffected and keep the verdict they had. `aicr` verifiers older than this change ignore the `other` count and verify such bundles as before.
 
-**Pending signature.** An unsigned bundle whose pointer carries no `signer` (e.g. one published with `--no-sign`, awaiting the signing leg) is **not** a `verify` failure: it verifies at exit `0` with `pending: true` in the JSON output and a "pending signature" verdict in the Markdown summary. This is a useful local check on a not-yet-signed bundle. The committed flat pending pointer is signed and relocated to its nested per-source path by the fork CI signing leg (`aicr evidence sign --relocate`); the blocking *Evidence Pointer Contract* gate (`pkg/evidence/verifier/discover.go`) requires that final signed, nested pointer. See [Publishing Recipe Evidence](../contributor/evidence-publishing.md#recommended-path-split-the-legs-sign-in-ci).
+**Recount.** Once the manifest hash check passes, step 5, `results-recount`, recomputes each phase's status counts, check results and state, and the run verdict, from the bundled `recipe.yaml` and `ctrf/<phase>.json` reports. `render-summary` is step 6. The predicate's `schemaVersion` decides what a disagreement does:
 
-**Failure cause.** On verdict 2 or 3, the JSON output carries a structured `failureCause` object — `class` (one of `registry-forbidden`, `not-found`, `registry`, `signature`, `integrity`, `schema`, `transient`, `canceled`, `unknown`), an optional `httpStatus`, and an actionable `hint`. For example, a private fork registry returns `class: registry-forbidden`, `httpStatus: 403` with a hint to make the package public — so the reason is self-serviceable rather than a bare "invalid". The Markdown summary renders the same as **Cause**/**Hint** lines.
+- **`1.2.0` or later:** the predicate also records the run's classified [outcome](#run-outcome), and any disagreement with the recount, including an outcome stamped in a report, is verdict `2` with class `integrity`. So are a report that cannot be parsed, a `ctrf/<name>.json` in `manifest.json` whose phase has no entry in the predicate's `phases`, and a signed `failFast: false` beside a check that was not run because of fail-fast. A missing required field, an unknown `resultVocabulary`, or an unknown or repeated phase in `run.phases` is rejected at step 3 with class `schema`. `failOnError`, `strictResults` and `checklistVersion` are recorded as given, because the reports hold nothing to check them against.
+- **Before `1.2.0`:** only the status counts are compared (`other` from `1.1.0` on). A mismatch, an unparseable report or a report with no `phases` entry is a warning, listed under "Check warnings" in the Markdown summary and as sub-rows of an `informational` step, and never changes the verdict.
+
+Step 3 also rejects, with class `schema`, a `schemaVersion` that is not a semantic version or whose major version is not `1`, and a predicate below `1.2.0` that carries `1.2.0` fields. A bundle produced at `1.2.0` and then signed by an `aicr` binary older than v1.6 loses those fields and is rejected as missing them; sign it with v1.6 or later.
+
+The JSON output carries the recomputed outcome as `outcome`, for evidence of any schema version. It is absent unless step 4 passes, when the recipe or a report cannot be decoded, and when verification is canceled or times out during the recount, which then ends as verdict `3`.
+
+**Pending signature.** An unsigned bundle whose pointer carries no `signer` (e.g. one published with `--no-sign`, awaiting the signing leg) is **not** a `verify` failure: it verifies at exit `0` with `pending: true` in the JSON output and a "pending signature" verdict in the Markdown summary, unless `--strict-results` is set and it has findings, which gives verdict `1` ([Strict results in verify](#strict-results-in-verify)). This is a useful local check on a not-yet-signed bundle. With [`--policy`](artifact-verification.md#evidence-trust-policy), an unsigned bundle is refused instead (verdict `2`, class `policy`). The committed flat pending pointer is signed and relocated to its nested per-source path by the fork CI signing leg (`aicr evidence sign --relocate`); the blocking *Evidence Pointer Contract* gate (`pkg/evidence/verifier/discover.go`) requires that final signed, nested pointer. See [Publishing Recipe Evidence](../contributor/evidence-publishing.md#recommended-path-split-the-legs-sign-in-ci).
+
+**Failure cause.** On verdict 2 or 3, the JSON output carries a structured `failureCause` object — `class` (one of `registry-forbidden`, `not-found`, `registry`, `signature`, `policy`, `integrity`, `schema`, `transient`, `canceled`, `unknown`), an optional `httpStatus`, and an actionable `hint`. For example, a private fork registry returns `class: registry-forbidden`, `httpStatus: 403` with a hint to make the package public — so the reason is self-serviceable rather than a bare "invalid". The Markdown summary renders the same as **Cause**/**Hint** lines.
 
 **Examples:**
 ```shell
@@ -4655,6 +4854,9 @@ aicr evidence verify "recipes/evidence/${RECIPE}/${SRC}/${DIGEST}.yaml" \
   --expected-issuer https://token.actions.githubusercontent.com \
   --expected-identity-regexp '^https://github\.com/myorg/myrepo/\.github/workflows/release\.yaml@refs/tags/.+$'
 
+# Judge the signer and bundle against a trust policy.
+aicr evidence verify "recipes/evidence/${RECIPE}/${SRC}/${DIGEST}.yaml" --policy evidence-policy.yaml
+
 # Verify evidence signed with --signing-key --tlog-upload=false, offline, against
 # the exported public key.
 aicr evidence verify ./out/summary-bundle --key ./evidence-signer.pub --insecure-ignore-tlog
@@ -4666,6 +4868,15 @@ aicr evidence verify "recipes/evidence/${RECIPE}/${SRC}/${DIGEST}.yaml" -o resul
 See [`demos/evidence.md`](https://github.com/NVIDIA/aicr/blob/main/demos/evidence.md) for a full producer-and-consumer walkthrough.
 
 > **Stale root:** If verification fails with certificate chain errors, run `aicr trust update` to refresh the Sigstore trusted root.
+
+#### Strict results in verify
+
+Verify applies the [strict results rule](validation.md#exit-modes) of `aicr validate` to the recomputed outcome, not to the signed fields, so it covers older evidence too. What fails the rule is listed in the JSON `strictFindings` field and in the "Strict results" section of the Markdown summary, with or without the flag.
+
+- With `--strict-results`, a bundle that would get verdict `0` and has findings gets verdict `1` (process exit `2`), including an unsigned bundle that would otherwise be pending. Verdicts `1`, `2` and `3` do not change, and the JSON output records `strictResults: true`.
+- Without the flag, a verdict `0` bundle with findings logs a warning on stderr that names the findings, `--strict-results`, v2.0.0, where strict results become the default, and `--strict-results=false`. An explicit `--strict-results=false` keeps today's rule and silences the warning.
+- Evidence from a `--fail-on-error=false` run gets no exemption, unlike `aicr validate`: verify judges what the evidence demonstrates, not how its run exited.
+- Older evidence whose outcome cannot be recomputed has the finding `outcome could not be recomputed`, so it fails under the flag.
 
 ---
 

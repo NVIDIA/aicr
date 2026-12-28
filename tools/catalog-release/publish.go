@@ -49,6 +49,8 @@ type publishOptions struct {
 	version      string
 	aicrVersions string
 	sign         bool
+	signingKey   string
+	noTLog       bool
 	out          string
 }
 
@@ -65,30 +67,20 @@ type publishResult struct {
 }
 
 type publishDeps struct {
-	pkg    func(context.Context, oci.PackageOptions) (*oci.PackageResult, error)
-	push   func(context.Context, string, ociv1.Descriptor, oci.PushOptions) (*oci.PushResult, error)
-	attest func(context.Context, attestation.AttestSubject) ([]byte, error)
-	attach func(context.Context, evattest.AttachReferrerOptions) (*evattest.PushResult, error)
+	pkg      func(context.Context, oci.PackageOptions) (*oci.PackageResult, error)
+	push     func(context.Context, string, ociv1.Descriptor, oci.PushOptions) (*oci.PushResult, error)
+	attester func(context.Context, attestation.ResolveOptions) (attestation.Attester, error)
+	attach   func(context.Context, evattest.AttachReferrerOptions) (*evattest.PushResult, error)
 }
 
 func defaultPublishDeps() publishDeps {
 	return publishDeps{
 		pkg:  oci.Package,
 		push: oci.PushFromStore,
-		attest: func(ctx context.Context, subject attestation.AttestSubject) ([]byte, error) {
-			// Lazy: Fulcio binds the certificate to a token issued at the
-			// first Attest call, not ahead of it.
-			attester, err := attestation.ResolveAttesterLazy(ctx, attestation.ResolveOptions{
-				Attest:       true,
-				AmbientURL:   os.Getenv("ACTIONS_ID_TOKEN_REQUEST_URL"),
-				AmbientToken: os.Getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN"),
-			})
-			if err != nil {
-				return nil, errors.PropagateOrWrap(err, errors.ErrCodeUnauthorized, "resolve the OIDC attester")
-			}
-			return attester.Attest(ctx, subject)
-		},
-		attach: evattest.AttachSigstoreBundleAsReferrer,
+		// Lazy: Fulcio binds the certificate to a token issued at the first
+		// Attest call, not ahead of it.
+		attester: attestation.ResolveAttesterLazy,
+		attach:   evattest.AttachSigstoreBundleAsReferrer,
 	}
 }
 
@@ -105,6 +97,18 @@ func publish(ctx context.Context, o publishOptions, deps publishDeps) error {
 	}
 	if o.tag == "" {
 		return errors.New(errors.ErrCodeInvalidRequest, "-tag is required")
+	}
+	if o.signingKey != "" {
+		if !o.sign {
+			return errors.New(errors.ErrCodeInvalidRequest, "-signing-key requires -sign")
+		}
+		if err := attestation.ValidateSigningKeyRef(o.signingKey); err != nil {
+			return errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "invalid -signing-key")
+		}
+	}
+	if o.noTLog && o.signingKey == "" {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"-tlog=false requires -signing-key: a keyless signature cannot be verified without a transparency-log entry")
 	}
 
 	work, err := os.MkdirTemp("", "catalog-release-")
@@ -153,7 +157,20 @@ func publish(ctx context.Context, o publishOptions, deps publishDeps) error {
 
 	if o.sign {
 		hexDigest := strings.TrimPrefix(pushed.Digest, "sha256:")
-		bundle, attestErr := deps.attest(ctx, attestation.AttestSubject{
+		attester, resolveErr := deps.attester(ctx, attestation.ResolveOptions{
+			Attest:       true,
+			SigningKey:   o.signingKey,
+			AmbientURL:   os.Getenv("ACTIONS_ID_TOKEN_REQUEST_URL"),
+			AmbientToken: os.Getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN"),
+			// A KMS signature records to the same transparency log the aicr
+			// CLI's --signing-key does, unless -tlog=false skips the upload.
+			UseTUFSigningConfig: o.signingKey != "",
+			DisableTLogUpload:   o.noTLog,
+		})
+		if resolveErr != nil {
+			return errors.PropagateOrWrap(resolveErr, errors.ErrCodeUnauthorized, "resolve the attester")
+		}
+		bundle, attestErr := attester.Attest(ctx, attestation.AttestSubject{
 			Name:   o.repository,
 			Digest: map[string]string{"sha256": hexDigest},
 			Metadata: attestation.StatementMetadata{
@@ -168,7 +185,7 @@ func publish(ctx context.Context, o publishOptions, deps publishDeps) error {
 			return errors.PropagateOrWrap(attestErr, errors.ErrCodeUnauthorized, "sign the catalog digest")
 		}
 		if len(bundle) == 0 {
-			return errors.New(errors.ErrCodeUnauthorized, "signing produced no Sigstore bundle (is an OIDC token available?)")
+			return errors.New(errors.ErrCodeUnauthorized, "signing produced no Sigstore bundle (is an OIDC token or -signing-key available?)")
 		}
 		if _, err = deps.attach(ctx, evattest.AttachReferrerOptions{
 			Reference:  o.repository + ":" + o.tag,

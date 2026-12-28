@@ -1989,15 +1989,58 @@ phase_serve() {
 }
 
 phase_verify() {
+  local workflow="${EVIDENCE_SIGNER_WORKFLOW:-}"
+  if [[ -n "${workflow}" ]]; then
+    if [[ -n "${EXPECTED_ISSUER:-}" || -n "${EXPECTED_IDENTITY_REGEXP:-}" ]]; then
+      echo "::error::EVIDENCE_SIGNER_WORKFLOW cannot be combined with EXPECTED_ISSUER or EXPECTED_IDENTITY_REGEXP" >&2
+      exit 2
+    fi
+    # The name is interpolated into both the policy YAML and a regexp.
+    if [[ ! "${workflow}" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+      echo "::error::EVIDENCE_SIGNER_WORKFLOW must match ^[a-z0-9]+(-[a-z0-9]+)*\$, got '${workflow}'" >&2
+      exit 2
+    fi
+  fi
+
   echo "::group::Bootstrap Sigstore TUF root"
   "${AICR_BIN}" trust update
   echo "::endgroup::"
 
-  # Pin the expected signer when EXPECTED_ISSUER / EXPECTED_IDENTITY_REGEXP
-  # are set (CI sets them to the workflow's OIDC identity). Without pinning,
-  # any Fulcio-signed payload would pass verification — useful for local
-  # dev where the signing identity is the user, mandatory in CI.
+  # Pin the expected signer: CI sets EVIDENCE_SIGNER_WORKFLOW to the lane's own
+  # workflow name, and EXPECTED_ISSUER / EXPECTED_IDENTITY_REGEXP pin any other
+  # identity. Without a pin, any Fulcio-signed payload would pass verification —
+  # useful for local dev where the signing identity is the user, mandatory in CI.
   local args=(evidence verify ./evidence/pointer.yaml)
+  local policy="" help=""
+  if [[ -n "${workflow}" ]]; then
+    # Captured rather than piped: under pipefail an early-exiting grep can
+    # SIGPIPE the binary and read as "no --policy".
+    help="$("${AICR_BIN}" evidence verify --help 2>&1)" || true
+    if [[ "${help}" =~ (^|[[:space:]])--policy([[:space:]=]|$) ]]; then
+      policy="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/evidence-trust-policy.XXXXXX")"
+      cat > "${policy}" <<EOF
+kind: EvidenceTrustPolicy
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: ${workflow}
+spec:
+  catalogs:
+    - match: {name: nvidia, source: embedded}
+      evidence:
+        signers:
+          - class: first-party
+            firstParty: {workflows: [${workflow}], branches: ["*"]}
+        transparencyLog: required
+        legacyEvidence: reject
+EOF
+      args+=(--policy "${policy}")
+    else
+      # Nightly release cells run this file against older release binaries.
+      # Delete this fallback once no scheduled release cell runs below v1.6.0.
+      args+=(--expected-issuer https://token.actions.githubusercontent.com)
+      args+=(--expected-identity-regexp "^https://github\.com/NVIDIA/aicr/\.github/workflows/${workflow}\.yaml@refs/heads/.+\$")
+    fi
+  fi
   if [[ -n "${EXPECTED_ISSUER:-}" ]]; then
     args+=(--expected-issuer "${EXPECTED_ISSUER}")
   fi
@@ -2013,6 +2056,9 @@ phase_verify() {
   # leave the ::group:: unclosed. Print the result, then propagate the status.
   local vrc=0
   "${AICR_BIN}" "${args[@]}" || vrc=$?
+  if [[ -n "${policy}" ]]; then
+    rm -f "${policy}"
+  fi
   echo "::endgroup::"
 
   if (( vrc != 0 )); then

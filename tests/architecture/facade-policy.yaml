@@ -272,7 +272,12 @@ constrained:
       pkg/evidence/attestation above: pulling and materializing the bundle a
       committed pointer references (LoadAndValidatePointerContext,
       MaterializeBundle) so it can be verified and re-signed. Narrow,
-      self-contained, no server counterpart.
+      self-contained, no server counterpart. Separately,
+      pkg/client/v1.EvidenceVerification is a transparent alias of
+      verifier.VerifyResult, so `aicr evidence verify` calling
+      HasPhaseFailures() on the value VerifyEvidence returned is calling the
+      facade's own declared return type, and keeps its exit message from
+      disagreeing with the SDK about which phases failed.
     permanent: true
     symbols:
       InputFormPointer: const
@@ -280,6 +285,7 @@ constrained:
       MaterializeBundle: behavioral
       MaterializedBundle.Cleanup: behavioral
       VerifyOptions: type
+      VerifyResult.HasPhaseFailures: behavioral
   pkg/health:
     reason: >-
       Client.ComputeHealth returns *health.Report un-wrapped (no facade

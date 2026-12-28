@@ -19,7 +19,6 @@ import (
 	"context"
 	"encoding/json"
 	stderrors "errors"
-	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -590,11 +589,12 @@ func encodeComposedArtifactFile(name string, value any) ([]byte, error) {
 func requireSingleArtifactCatalogDocument(data []byte) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	var document any
-	if err := decoder.Decode(&document); err != nil {
+	switch found, err := fileformat.DecodeOne(decoder, &document, &document); found {
+	case fileformat.NoDocument, fileformat.BadDocument:
 		return errors.Wrap(errors.ErrCodeInvalidRequest, "decode artifact catalog document", err)
-	}
-	if err := decoder.Decode(&document); !stderrors.Is(err, io.EOF) {
+	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
 		return artifact.Invalid("artifact-invalid", "catalog rebinding requires one YAML document")
+	case fileformat.OneDocument:
 	}
 	return nil
 }

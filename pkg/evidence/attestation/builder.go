@@ -17,19 +17,24 @@ package attestation
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"aicr.run/pkg/allocpolicy"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/fingerprint"
 	"aicr.run/pkg/measurement"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/validator"
+	"aicr.run/pkg/validator/ctrf"
+	validatorv1 "aicr.run/pkg/validator/v1"
 )
 
 // BuildOptions controls bundle construction. The zero value is not usable.
@@ -58,6 +63,18 @@ type BuildOptions struct {
 	BOM BOMInputs
 
 	PhaseResults []*validator.PhaseResult
+
+	// Phases are the phases the run requested, in order, for the outcome Build
+	// classifies once, stamps into every bundled report and records in the
+	// predicate. Empty means the phases that have a report, in
+	// validator.PhaseOrder, so a bundle of a partial run does not sign the
+	// rest as not-run. A repeated phase counts once, at its first occurrence.
+	// Build rejects a list that names a phase outside AllPhases, names a phase
+	// with no report, or leaves out a phase that has a report.
+	Phases []validator.Phase
+
+	// Run is recorded in the predicate's run block and checklistVersion.
+	Run RunSettings
 
 	AICRVersion             string
 	AICRCommit              string
@@ -140,8 +157,22 @@ type Bundle struct {
 // manifest *except* attestation.intoto.jsonl, which is the signature
 // itself. The manifest digest recorded in the predicate is therefore
 // stable: signing does not alter the predicate.
+//
+// Build classifies the run once (ADR-034) and stamps the outcome into every
+// bundled report before writing it, so the reports' digests cover it. The
+// predicate's schema 1.2.0 fields are SummarizeOutcome of that outcome, and
+// each phase's counts are StatusCounts of its report.
+//
+// The bundle carries only this run's reports: a ctrf directory left in
+// OutputDir by an earlier run is removed first. A report larger than
+// defaults.MaxAttestationFileBytes, which verifiers cannot read, is rejected
+// with ErrCodeInvalidRequest before anything is written.
 func Build(ctx context.Context, opts BuildOptions) (*Bundle, error) {
 	if err := validateOpts(opts); err != nil {
+		return nil, err
+	}
+	phases := validator.UniquePhases(opts.Phases)
+	if err := checkRequestedPhases(phases, opts.PhaseResults); err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -153,8 +184,14 @@ func Build(ctx context.Context, opts BuildOptions) (*Bundle, error) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "recipe has no resolvable name")
 	}
 
+	phaseResults, runOutcome := stampOutcome(opts.Recipe, phases, opts.PhaseResults)
+	phaseReports, err := encodePhaseReports(ctx, phaseResults)
+	if err != nil {
+		return nil, err
+	}
+
 	summaryDir := filepath.Join(opts.OutputDir, SummaryBundleDirName)
-	if err := os.MkdirAll(summaryDir, 0o755); err != nil {
+	if err = os.MkdirAll(summaryDir, 0o755); err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create summary bundle dir", err)
 	}
 
@@ -187,35 +224,9 @@ func Build(ctx context.Context, opts BuildOptions) (*Bundle, error) {
 		return nil, err
 	}
 
-	phasesDir := filepath.Join(summaryDir, ctrfDirName)
-	if mkErr := os.MkdirAll(phasesDir, 0o755); mkErr != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create ctrf dir", mkErr)
-	}
-	phaseSummaries := map[Phase]PhaseSummary{}
-	for _, pr := range opts.PhaseResults {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, errors.Wrap(errors.ErrCodeUnavailable, "build canceled", ctxErr)
-		}
-		if pr == nil || pr.Report == nil {
-			continue
-		}
-		phaseKey := Phase(pr.Phase)
-		body, mErr := json.MarshalIndent(pr.Report, "", "  ")
-		if mErr != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to marshal CTRF report", mErr)
-		}
-		body = append(body, '\n')
-		ctrfPath := filepath.Join(phasesDir, string(phaseKey)+".json")
-		if writeErr := os.WriteFile(ctrfPath, body, 0o600); writeErr != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to write CTRF report", writeErr)
-		}
-		phaseSummaries[phaseKey] = PhaseSummary{
-			Passed:     pr.Report.Results.Summary.Passed,
-			Failed:     pr.Report.Results.Summary.Failed,
-			Skipped:    pr.Report.Results.Summary.Skipped,
-			Other:      pr.Report.Results.Summary.Other,
-			CTRFDigest: HashBytesSHA256(body),
-		}
+	phaseSummaries, err := writePhaseReports(ctx, filepath.Join(summaryDir, ctrfDirName), phaseReports)
+	if err != nil {
+		return nil, err
 	}
 
 	manifest, err := BuildManifestContext(ctx, summaryDir, ManifestFilename, StatementFilename, AttestationFilename)
@@ -237,6 +248,7 @@ func Build(ctx context.Context, opts BuildOptions) (*Bundle, error) {
 	}
 	fp := fingerprint.FromMeasurements(snapMeasurements)
 	cm := fp.MatchWith(criteriaOf(opts.Recipe), recipe.NewCriteriaRegistry())
+	results := SummarizeOutcome(runOutcome)
 	pred := BuildPredicate(PredicateInputs{
 		Profile:                 profilePredicateOf(opts.Recipe),
 		AttestedAt:              attestedAt,
@@ -259,6 +271,8 @@ func Build(ctx context.Context, opts BuildOptions) (*Bundle, error) {
 			FileCount: len(manifest.Files),
 		},
 		Redaction: opts.Redaction,
+		Results:   &results,
+		Run:       opts.Run,
 	})
 
 	stmt, err := BuildStatement(recipeName, subjectDigest, pred)
@@ -290,6 +304,134 @@ func Build(ctx context.Context, opts BuildOptions) (*Bundle, error) {
 		Predicate:                pred,
 		StatementJSON:            stmt,
 	}, nil
+}
+
+// checkRequestedPhases rejects a non-empty requested phase list naming a phase
+// outside AllPhases, or leaving out a phase whose report the bundle carries:
+// the signed outcome would cover other phases than the bundle does. It also
+// rejects a requested phase with no report, so every phase the predicate's run
+// names has an entry binding its report.
+func checkRequestedPhases(phases []validator.Phase, results []*validator.PhaseResult) error {
+	if len(phases) == 0 {
+		return nil
+	}
+	for _, p := range phases {
+		if !slices.Contains(AllPhases, Phase(p)) {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("requested phase %q is not a recipe evidence phase", p))
+		}
+	}
+	reported := map[validator.Phase]bool{}
+	for _, pr := range results {
+		if pr != nil && pr.Report != nil {
+			reported[pr.Phase] = true
+		}
+	}
+	for _, p := range phases {
+		if !reported[p] {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("requested phase %q has no report: a run that did not finish is not evidence", p))
+		}
+	}
+	for _, pr := range results {
+		if pr != nil && pr.Report != nil && !slices.Contains(phases, pr.Phase) {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("phase %q has a report but is not a requested phase", pr.Phase))
+		}
+	}
+	return nil
+}
+
+// phaseReport is one phase's encoded report and its StatusCounts.
+type phaseReport struct {
+	body   []byte
+	counts PhaseSummary
+}
+
+// encodePhaseReports encodes each report in results as it is bundled. A later
+// report for a phase replaces an earlier one. It rejects an encoded report over
+// the size verifiers read.
+func encodePhaseReports(ctx context.Context, results []*validator.PhaseResult) (map[Phase]phaseReport, error) {
+	reports := map[Phase]phaseReport{}
+	for _, pr := range results {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Wrap(errors.ErrCodeUnavailable, "build canceled", err)
+		}
+		if pr == nil || pr.Report == nil {
+			continue
+		}
+		body, err := json.MarshalIndent(pr.Report, "", "  ")
+		if err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to marshal CTRF report", err)
+		}
+		body = append(body, '\n')
+		if size := int64(len(body)); size > defaults.MaxAttestationFileBytes {
+			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"CTRF report for phase %q is %d bytes, over the %d byte limit verifiers read",
+				pr.Phase, size, defaults.MaxAttestationFileBytes))
+		}
+		reports[Phase(pr.Phase)] = phaseReport{body: body, counts: StatusCounts(pr.Report)}
+	}
+	return reports, nil
+}
+
+// writePhaseReports replaces dir with one <phase>.json per report, so a report
+// an earlier run left there is not bundled, and returns each phase's counts
+// with the digest of the bytes written.
+func writePhaseReports(ctx context.Context, dir string, reports map[Phase]phaseReport) (map[Phase]PhaseSummary, error) {
+	if err := os.RemoveAll(dir); err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to clear ctrf dir", err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create ctrf dir", err)
+	}
+	summaries := map[Phase]PhaseSummary{}
+	for p, report := range reports {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Wrap(errors.ErrCodeUnavailable, "build canceled", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, string(p)+".json"), report.body, 0o600); err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to write CTRF report", err)
+		}
+		counts := report.counts
+		counts.CTRFDigest = HashBytesSHA256(report.body)
+		summaries[p] = counts
+	}
+	return summaries, nil
+}
+
+// stampOutcome classifies the run (ADR-034) and returns results with that
+// outcome set at results.environment.extra.outcome of every report, and the
+// outcome. An empty phases means the phases that have a report, in
+// validator.PhaseOrder. The caller's results and reports are not modified.
+func stampOutcome(rec *recipe.RecipeResult, phases []validator.Phase, results []*validator.PhaseResult) ([]*validator.PhaseResult, *ctrf.Outcome) {
+	reports := map[validatorv1.Phase]*ctrf.Report{}
+	for _, pr := range results {
+		if pr != nil && pr.Report != nil {
+			reports[pr.Phase] = pr.Report
+		}
+	}
+	if len(phases) == 0 {
+		phases = nil // never append into the caller's backing array
+		for _, p := range validator.PhaseOrder {
+			if _, ok := reports[p]; ok {
+				phases = append(phases, p)
+			}
+		}
+	}
+	runOutcome := validatorv1.ClassifyRun(validatorv1.ToValidationInput(rec), phases, reports)
+
+	stamped := make([]*validator.PhaseResult, len(results))
+	for i, pr := range results {
+		if pr == nil || pr.Report == nil {
+			stamped[i] = pr
+			continue
+		}
+		clone := *pr
+		clone.Report = ctrf.WithOutcome(pr.Report, runOutcome)
+		stamped[i] = &clone
+	}
+	return stamped, runOutcome
 }
 
 func normalizeManifestBuildError(ctx context.Context, err error) error {

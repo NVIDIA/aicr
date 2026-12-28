@@ -16,9 +16,12 @@ package attestation
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	intoto "github.com/in-toto/attestation/go/v1"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -50,6 +53,15 @@ type PredicateInputs struct {
 	// Profile is nil for unprofiled recipes and set for profile-bearing
 	// ones.
 	Profile *ProfilePredicate
+
+	// Results is the run's classified outcome, from SummarizeOutcome. It is
+	// required for a verifiable predicate: one built without it carries
+	// schemaVersion 1.2.0 with none of the fields that version requires, Run's
+	// included, so verifiers reject it.
+	Results *OutcomeSummary
+
+	// Run is recorded with Results.
+	Run RunSettings
 }
 
 // BuildPredicate constructs the predicate body from in. The result matches
@@ -58,6 +70,10 @@ type PredicateInputs struct {
 // then platform, then digest, for deterministic field ordering. AICRCommit
 // is lowercased and dropped unless it is a 7-40 character hex SHA, so the
 // ldflags default "unknown" is never recorded.
+//
+// The predicate records the outcome fields of schema 1.2.0 from in.Results,
+// which verifiers require; see PredicateInputs.Results. A phase's state, expected checks and result counts are added to its
+// in.Phases entry, so a phase without an entry is named only in run.phases.
 func BuildPredicate(in PredicateInputs) *Predicate {
 	commit := strings.ToLower(in.AICRCommit)
 	if !catalog.IsValidCommit(commit) {
@@ -76,7 +92,7 @@ func BuildPredicate(in PredicateInputs) *Predicate {
 		}
 	}
 
-	return &Predicate{
+	pred := &Predicate{
 		SchemaVersion:           PredicateSchemaVersion,
 		AttestedAt:              in.AttestedAt.UTC().Truncate(time.Second),
 		AICRVersion:             in.AICRVersion,
@@ -92,6 +108,48 @@ func BuildPredicate(in PredicateInputs) *Predicate {
 		Redaction:               in.Redaction,
 		Profile:                 in.Profile,
 	}
+	if in.Results != nil {
+		recordOutcome(pred, in.Results, in.Run)
+	}
+	return pred
+}
+
+// recordOutcome sets pred's schema 1.2.0 fields from r and run, copying every
+// value so pred shares no memory with them. run.phases and each recorded
+// expected and results are never nil, so an empty one still serializes, as []
+// or {}.
+func recordOutcome(pred *Predicate, r *OutcomeSummary, run RunSettings) {
+	vocabulary := r.ResultVocabulary
+	pred.ResultVocabulary = &vocabulary
+	phases := make([]Phase, len(r.Phases))
+	copy(phases, r.Phases)
+	pred.Run = &PredicateRun{
+		Phases:        phases,
+		FailFast:      cloneBool(run.FailFast),
+		FailOnError:   cloneBool(run.FailOnError),
+		StrictResults: cloneBool(run.StrictResults),
+		Withheld:      slices.Clone(r.Withheld),
+		Verdict:       r.Verdict,
+	}
+	pred.ChecklistVersion = run.ChecklistVersion
+	for p, pr := range r.PhaseResults {
+		entry, ok := pred.Phases[p]
+		if !ok {
+			continue
+		}
+		expected := append([]string{}, pr.Expected...)
+		results := make(map[string]int, len(pr.Results))
+		maps.Copy(results, pr.Results)
+		entry.State, entry.Expected, entry.Results = pr.State, &expected, &results
+		pred.Phases[p] = entry
+	}
+}
+
+func cloneBool(b *bool) *bool {
+	if b == nil {
+		return nil
+	}
+	return new(*b)
 }
 
 // StatementPredicateType returns the predicate type for newly produced
@@ -225,6 +283,20 @@ func BuildStatement(recipeName, recipeSubjectDigest string, pred *Predicate) ([]
 // SubjectDigestForType then recomputes under V4 canonicalization and
 // rejects as a mismatch.
 func BuildArtifactStatement(ociRef, artifactDigest, predicateType string, pred *Predicate) ([]byte, error) {
+	if pred == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "predicate is required")
+	}
+	predicate, err := predicateAsStruct(pred)
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to convert predicate to struct", err)
+	}
+	return BuildArtifactStatementFromStruct(ociRef, artifactDigest, predicateType, predicate)
+}
+
+// BuildArtifactStatementFromStruct is BuildArtifactStatement for a predicate
+// that is already in struct form. pred is embedded as it is, so fields this
+// binary does not know are kept; an empty predicateType means PredicateTypeV4.
+func BuildArtifactStatementFromStruct(ociRef, artifactDigest, predicateType string, pred *structpb.Struct) ([]byte, error) {
 	if ociRef == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "OCI reference is required")
 	}
@@ -234,23 +306,9 @@ func BuildArtifactStatement(ociRef, artifactDigest, predicateType string, pred *
 	if len(artifactDigest) != 64 {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "artifact digest must be 64 hex characters")
 	}
-	if pred == nil {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, "predicate is required")
-	}
-	if pred.Recipe.Name == "" || pred.Recipe.Digest == "" {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, "predicate.recipe.{name,digest} must be populated for artifact-subject statement")
-	}
-	if predicateType == "" {
-		predicateType = StatementPredicateType(pred)
-	}
-	// Producer-side coherence — same rationale as BuildStatement.
-	if err := ValidatePredicateTypeCoherence(predicateType, pred); err != nil {
-		return nil, err
-	}
-
-	predicate, err := predicateAsStruct(pred)
+	predicateType, err := checkArtifactPredicate(predicateType, pred)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to convert predicate to struct", err)
+		return nil, err
 	}
 
 	stmt := &intoto.Statement{
@@ -262,7 +320,7 @@ func BuildArtifactStatement(ociRef, artifactDigest, predicateType string, pred *
 			},
 		},
 		PredicateType: predicateType,
-		Predicate:     predicate,
+		Predicate:     pred,
 	}
 	if vErr := stmt.Validate(); vErr != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "in-toto artifact statement failed validation", vErr)
@@ -273,6 +331,35 @@ func BuildArtifactStatement(ociRef, artifactDigest, predicateType string, pred *
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to marshal in-toto artifact statement", err)
 	}
 	return out, nil
+}
+
+// checkArtifactPredicate checks that pred can be the predicate of an
+// artifact-subject statement typed predicateType, and returns the type that
+// statement carries: predicateType, or PredicateTypeV4 when it is empty. It
+// needs no artifact digest, so a caller can run it before pushing.
+func checkArtifactPredicate(predicateType string, pred *structpb.Struct) (string, error) {
+	if pred == nil {
+		return "", errors.New(errors.ErrCodeInvalidRequest, "predicate is required")
+	}
+	body, err := pred.MarshalJSON()
+	if err != nil {
+		return "", errors.Wrap(errors.ErrCodeInternal, "failed to marshal predicate", err)
+	}
+	var known Predicate
+	if err = json.Unmarshal(body, &known); err != nil {
+		return "", errors.Wrap(errors.ErrCodeInvalidRequest, "predicate does not match the recipe-evidence shape", err)
+	}
+	if known.Recipe.Name == "" || known.Recipe.Digest == "" {
+		return "", errors.New(errors.ErrCodeInvalidRequest, "predicate.recipe.{name,digest} must be populated for artifact-subject statement")
+	}
+	if predicateType == "" {
+		predicateType = StatementPredicateType(&known)
+	}
+	// Producer-side coherence — same rationale as BuildStatement.
+	if err = ValidatePredicateTypeCoherence(predicateType, &known); err != nil {
+		return "", err
+	}
+	return predicateType, nil
 }
 
 // predicateAsStruct serializes the Predicate via JSON (the on-the-wire
@@ -289,4 +376,111 @@ func predicateAsStruct(pred *Predicate) (*structpb.Struct, error) {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "predicate is not valid struct JSON", err)
 	}
 	return s, nil
+}
+
+// bundlePredicateStruct returns the predicate inside b.StatementJSON verbatim,
+// so re-signing a bundle keeps fields a newer binary wrote. Without a
+// statement it converts b.Predicate. A statement predicate holding an object
+// with two keys that differ only in case is rejected: encoding/json matches
+// keys case-insensitively, so what was decoded and checked could differ from
+// what gets signed.
+func bundlePredicateStruct(b *Bundle) (*structpb.Struct, error) {
+	if b == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "bundle is required")
+	}
+	if len(b.StatementJSON) == 0 {
+		if b.Predicate == nil {
+			return nil, errors.New(errors.ErrCodeInvalidRequest, "predicate is required")
+		}
+		return predicateAsStruct(b.Predicate)
+	}
+	// DiscardUnknown applies to the Statement envelope only; a Struct keeps
+	// every predicate key.
+	var stmt intoto.Statement
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(b.StatementJSON, &stmt); err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "statement is not a valid in-toto Statement", err)
+	}
+	if stmt.GetPredicate() == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "statement has no predicate")
+	}
+	if err := rejectCaseCollidingKeys("predicate", structpb.NewStructValue(stmt.GetPredicate())); err != nil {
+		return nil, err
+	}
+	return stmt.GetPredicate(), nil
+}
+
+// checkStatementKeys rejects a statement holding an object, the envelope
+// included, with two keys that differ only in case. encoding/json matches keys
+// case-insensitively and the signer does not, so "predicate" beside
+// "Predicate" would check one predicate and sign another.
+func checkStatementKeys(statement []byte) error {
+	var v structpb.Value
+	if err := protojson.Unmarshal(statement, &v); err != nil {
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "statement is not valid JSON", err)
+	}
+	return rejectCaseCollidingKeys("statement", &v)
+}
+
+// rejectCaseCollidingKeys returns an error when v, or any value nested in it,
+// is an object with two keys equal under strings.EqualFold. root names v in the
+// error. The decoder that produced v bounds its depth.
+func rejectCaseCollidingKeys(root string, v *structpb.Value) error {
+	c := findCaseCollision(v)
+	if c == nil {
+		return nil
+	}
+	slices.Reverse(c.path)
+	return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("%s%s: keys %q and %q differ only in case",
+		root, strings.Join(c.path, ""), c.first, c.second))
+}
+
+// caseCollision is two keys of one object that differ only in case. path holds
+// the segments leading to that object, innermost first.
+type caseCollision struct {
+	path          []string
+	first, second string
+}
+
+// findCaseCollision returns the first collision in v, or nil. Keys and objects
+// are visited in order, so the result is deterministic. Path segments are added
+// only while returning a collision: building the path on the way down would
+// cost memory in proportion to depth times size.
+func findCaseCollision(v *structpb.Value) *caseCollision {
+	switch kind := v.GetKind().(type) {
+	case *structpb.Value_StructValue:
+		fields := kind.StructValue.GetFields()
+		seen := make(map[string]string, len(fields))
+		for _, key := range slices.Sorted(maps.Keys(fields)) {
+			folded := foldKey(key)
+			if other, ok := seen[folded]; ok {
+				return &caseCollision{first: other, second: key}
+			}
+			seen[folded] = key
+			if c := findCaseCollision(fields[key]); c != nil {
+				c.path = append(c.path, "."+key)
+				return c
+			}
+		}
+	case *structpb.Value_ListValue:
+		for i, item := range kind.ListValue.GetValues() {
+			if c := findCaseCollision(item); c != nil {
+				c.path = append(c.path, fmt.Sprintf("[%d]", i))
+				return c
+			}
+		}
+	}
+	return nil
+}
+
+// foldKey maps s to a form that is identical for exactly the strings equal
+// under strings.EqualFold: each rune becomes the smallest of its case-folding
+// orbit.
+func foldKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		lowest := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			lowest = min(lowest, next)
+		}
+		return lowest
+	}, s)
 }

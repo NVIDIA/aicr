@@ -1,0 +1,41 @@
+{
+  "schemaVersion": "1.0.0",
+  "files": [
+    {
+      "path": "bom.cdx.json",
+      "size": 57,
+      "sha256": "sha256:02f6a105355f47d032e4a79def266aabfb1c12f6611cb7d176bd596525e0b0fb",
+      "mediaType": "application/vnd.cyclonedx+json"
+    },
+    {
+      "path": "ctrf/conformance.json",
+      "size": 8795,
+      "sha256": "sha256:c48b0d21ca12e71e20379aeb0b7a5816256df2d787cfe5c8e4ae69cb88be2236",
+      "mediaType": "application/json"
+    },
+    {
+      "path": "ctrf/deployment.json",
+      "size": 5301,
+      "sha256": "sha256:9076d0681cfe157d9a18a0044b987debdf2f6ce7b08e96eae4aa1e765dfea2f8",
+      "mediaType": "application/json"
+    },
+    {
+      "path": "ctrf/performance.json",
+      "size": 4826,
+      "sha256": "sha256:68695d9020d382bd4bd02132ee712238489702f1b9a52d5b6478b4c2f2866e08",
+      "mediaType": "application/json"
+    },
+    {
+      "path": "recipe.yaml",
+      "size": 160512,
+      "sha256": "sha256:9676ab02c680bf49922c8015ae4fe33d05cdb4e535436d580929c6eafca7dd70",
+      "mediaType": "application/yaml"
+    },
+    {
+      "path": "snapshot.yaml",
+      "size": 335,
+      "sha256": "sha256:e844e59ea436977d28ced9d43ff1ccba7138a14a6b3258c96c46ec836cce6ae8",
+      "mediaType": "application/yaml"
+    }
+  ]
+}

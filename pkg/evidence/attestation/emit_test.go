@@ -34,6 +34,7 @@ import (
 	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/catalog"
 	"aicr.run/pkg/validator/ctrf"
+	"aicr.run/pkg/validator/outcome"
 )
 
 // snapshotWithSensitiveData builds a snapshot whose measurements include the
@@ -728,13 +729,13 @@ func TestEmit_RejectsRequestedPhases(t *testing.T) {
 	}
 }
 
-func TestEmit_AcceptsRequestedPhaseWithoutReport(t *testing.T) {
+func TestEmit_IgnoresResultsWithoutReport(t *testing.T) {
 	_, err := Emit(context.Background(), EmitOptions{
 		OutDir:      t.TempDir(),
 		Recipe:      emitRecipe(),
 		Snapshot:    snapshotWithSensitiveData(),
 		AICRVersion: "v0.0.0-test",
-		Phases:      []validator.Phase{validator.PhaseDeployment, validator.PhaseConformance},
+		Phases:      []validator.Phase{validator.PhaseDeployment},
 		PhaseResults: []*validator.PhaseResult{
 			{Phase: validator.PhaseDeployment, Report: &ctrf.Report{}},
 			{Phase: validator.PhasePerformance},
@@ -743,5 +744,93 @@ func TestEmit_AcceptsRequestedPhaseWithoutReport(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Emit: %v", err)
+	}
+}
+
+func TestBuildRefusesRequestedPhaseWithoutReport(t *testing.T) {
+	phases := []validator.Phase{validator.PhaseDeployment, validator.PhaseConformance}
+	build := func(dir string, results []*validator.PhaseResult) error {
+		_, err := Build(context.Background(), BuildOptions{
+			OutputDir:    dir,
+			Recipe:       emitRecipe(),
+			RecipeYAML:   buildTestRecipeYAML,
+			SnapshotYAML: []byte("measurements: []\n"),
+			BOM:          BOMInputs{Body: []byte("{}"), CycloneDXVersion: DefaultCycloneDXVersion},
+			Phases:       phases,
+			PhaseResults: results,
+		})
+		return err
+	}
+	emit := func(dir string, results []*validator.PhaseResult) error {
+		_, err := Emit(context.Background(), EmitOptions{
+			OutDir:       dir,
+			Recipe:       emitRecipe(),
+			Snapshot:     snapshotWithSensitiveData(),
+			AICRVersion:  "v0.0.0-test",
+			Phases:       phases,
+			PhaseResults: results,
+		})
+		return err
+	}
+	onlyDeployment := func() []*validator.PhaseResult {
+		return []*validator.PhaseResult{{Phase: validator.PhaseDeployment, Report: &ctrf.Report{}}}
+	}
+	reportlessConformance := func() []*validator.PhaseResult {
+		return append(onlyDeployment(), &validator.PhaseResult{Phase: validator.PhaseConformance})
+	}
+
+	tests := []struct {
+		name    string
+		run     func(string, []*validator.PhaseResult) error
+		results []*validator.PhaseResult
+	}{
+		{"build, only a deployment result", build, onlyDeployment()},
+		{"build, conformance result without a report", build, reportlessConformance()},
+		{"emit, only a deployment result", emit, onlyDeployment()},
+		{"emit, conformance result without a report", emit, reportlessConformance()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			err := tt.run(dir, tt.results)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `requested phase "conformance" has no report`)
+			if entries, readErr := os.ReadDir(dir); readErr != nil || len(entries) != 0 {
+				t.Errorf("a refused run wrote %d entries (%v), want none", len(entries), readErr)
+			}
+		})
+	}
+}
+
+func TestEmitRecordsRunSettings(t *testing.T) {
+	rec, snap, results := baselineInputs(t, "skip-check")
+	yes, no := true, false
+	settings := RunSettings{FailFast: &yes, FailOnError: &no, StrictResults: &yes, ChecklistVersion: "v1.36"}
+
+	res, err := Emit(t.Context(), EmitOptions{
+		OutDir:       t.TempDir(),
+		Recipe:       rec,
+		Snapshot:     snap,
+		PhaseResults: results,
+		AICRVersion:  baselineVersion,
+		Run:          settings,
+	})
+	if err != nil {
+		t.Fatalf("Emit: %v", err)
+	}
+
+	pred := res.Bundle.Predicate
+	want := &PredicateRun{
+		Phases:        []Phase{PhaseDeployment, PhaseConformance, PhasePerformance},
+		FailFast:      &yes,
+		FailOnError:   &no,
+		StrictResults: &yes,
+		Withheld:      []string{"accelerator-metrics"},
+		Verdict:       string(outcome.StateIncomplete),
+	}
+	if !reflect.DeepEqual(pred.Run, want) {
+		t.Errorf("run = %+v, want %+v", pred.Run, want)
+	}
+	if pred.ChecklistVersion != settings.ChecklistVersion {
+		t.Errorf("checklistVersion = %q, want %q", pred.ChecklistVersion, settings.ChecklistVersion)
 	}
 }

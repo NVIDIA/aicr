@@ -14,9 +14,13 @@ offline deployment shapes. For the exhaustive per-flag reference, see the
 | Deployment bundle | `aicr bundle` | [`aicr verify`](cli-reference.md#aicr-verify) |
 | Recipe-evidence bundle | `aicr validate --emit-attestation` | [`aicr evidence verify`](cli-reference.md#aicr-evidence-verify) |
 | Embedded recipe catalog | shipped in the `aicr` binary | [`aicr recipe verify-catalog`](cli-reference.md#aicr-recipe-verify-catalog) |
+| OCI recipe catalog | a publisher, with `tools/catalog-release publish` | `aicr recipe verify-catalog --ref`, or the Go SDK's `OCISource` |
+| Local catalog directory | you | `aicr recipe verify-catalog --dir` |
 
-This guide focuses on the first two. Catalog verification is a single
+This guide focuses on the first two. Verifying the embedded catalog is a single
 self-contained command; see its [CLI reference entry](cli-reference.md#aicr-recipe-verify-catalog).
+OCI and directory catalogs are verified against a trust policy; see
+[Catalog rules](#catalog-rules).
 
 Bundles are unsigned by default; attestation is opt-in via `aicr bundle
 --attest`. An unsigned bundle can still have its closed-world inventory
@@ -386,7 +390,9 @@ cloud account and cannot be recovered from the signature.
 Verify with `--key`, supplying the KMS URI or an exported PEM public key. The
 key is the signer pin, so `--expected-issuer` and `--expected-identity-regexp`
 are rejected alongside it, and a pointer whose `signer` block names another key
-fails the cross-check:
+fails the cross-check. A
+[trust policy](#evidence-trust-policy) can instead list `key` or `kms` signers,
+and `--policy` then verifies the bundle without `--key`:
 
 ```shell
 # Sign and push with a KMS key.
@@ -409,6 +415,595 @@ against a private Fulcio/Rekor (`--fulcio-url`, `--rekor-url`,
 Key-signed evidence is for private use. The `Evidence Pointer Contract` gate
 rejects a committed key-signed pointer, because the signer allowlist pins
 keyless OIDC identities, not public keys.
+
+### Evidence Trust Policy
+
+An `EvidenceTrustPolicy` file names who may sign evidence, so the rule can be
+reviewed and committed instead of repeated as flags:
+
+```shell
+aicr evidence verify ./out/pointer.yaml --policy evidence-policy.yaml
+```
+
+The same file can also name who may publish a third-party recipe catalog, and
+who may sign evidence for it; see [Catalog rules](#catalog-rules) and
+[Evidence for a third-party catalog](#evidence-for-a-third-party-catalog). This
+section describes the `embedded` evidence rule, the one
+`aicr evidence verify` uses.
+
+The document has `kind: EvidenceTrustPolicy` and `apiVersion: aicr.run/v1beta1`,
+in YAML or JSON:
+
+```yaml
+kind: EvidenceTrustPolicy
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: example
+spec:
+  catalogs:
+    - match: {name: nvidia, source: embedded}
+      evidence:
+        signers:
+          # AICR's own GitHub Actions workflows.
+          - class: first-party
+            firstParty: {workflows: [uat-aws, uat-gcp], branches: [main, "release/*"]}
+          # A partner's keyless CI identity.
+          - class: partner
+            keyless:
+              issuer: https://token.actions.githubusercontent.com
+              identity: '^https://github\.com/example/validation/\.github/workflows/uat\.yaml@refs/heads/main$'
+          # A public key, relative to this file's directory.
+          - class: partner
+            key: {publicKey: keys/partner.pub}
+          # A KMS key.
+          - class: community
+            kms: awskms:///arn:aws:kms:us-east-1:111122223333:key/example
+        transparencyLog: required
+        registries:
+          evidence: [ghcr.io/nvidia/, ghcr.io/example/]
+          validatorImages: [ghcr.io/nvidia/aicr-validators/]
+        legacyEvidence: accept
+```
+
+The file must be a single document of at most 1 MiB. Unknown fields, repeated
+keys and keys spelled in another case (`Kind` for `kind`) are refused, in JSON
+as in YAML. A load error is `INVALID_REQUEST` and names the field, such as
+`spec.catalogs[0].evidence.signers[1].class`.
+
+| Field | Rule |
+|-------|------|
+| `metadata.name` | Required. |
+| `spec.catalogs` | At least one rule, with at most one `embedded` rule. |
+| `match` | `source` is `embedded`, `oci` or `dir`. An `embedded` rule takes only `name: nvidia` and carries `evidence`; `repository`, `digest` and a `catalog` block are refused on it. `oci` and `dir` rules are [catalog rules](#catalog-rules): an `oci` rule requires a `catalog` block, a `dir` rule refuses one, and both may carry an [`evidence` block](#evidence-signers-on-a-catalog-rule). |
+| `evidence.signers` | At least one signer. Each sets exactly one of `keyless`, `key`, `kms` or `firstParty`, and a `class` of `first-party`, `partner` or `community`. A catalog rule's `catalog.signers` and `evidence.signers` follow the same rules. |
+| `keyless` | `issuer` is matched exactly. `identity` is a regular expression anchored as a whole (`^…$`): write alternatives as `^(?:a\|b)$`, not `^a$\|^b$`. Checks the issuer and identity only; the first-party signer additionally requires the source repository `https://github.com/NVIDIA/aicr`, so use `firstParty` for AICR's own workflows. |
+| `key.publicKey` | Path to a PEM public key, relative to the policy file's directory unless absolute. Read when the policy loads, which refuses a key that cannot verify signatures, such as X25519. |
+| `kms` | An `awskms://`, `gcpkms://`, `azurekms://` or `hashivault://` URI. Not resolved when the policy loads. |
+| `firstParty` | Requires `class: first-party`. `workflows` are NVIDIA/aicr workflow names matching `^[a-z0-9]+(-[a-z0-9]+)*$` (`uat-aws` means `.github/workflows/uat-aws.yaml`), with the GitHub Actions issuer. As defense in depth for reusable workflows, the signing certificate's source repository (Fulcio extension `1.3.6.1.4.1.57264.1.12`) must also be exactly `https://github.com/NVIDIA/aicr`. `branches` are literal names or a prefix ending in `*` (`release/*`); `*` alone admits any branch. No `refs/` prefix and no other wildcards. |
+| `transparencyLog` | `required` (default) or `ignore`, set in a rule's `evidence` or `catalog` block. `ignore` is refused when that block has a `keyless` or `firstParty` signer. |
+| `registries.evidence`, `registries.validatorImages` | Optional prefixes; an empty or absent list allows any. Each must end in `/`, have no scheme (`oci://` is refused) and not repeat. |
+| `legacyEvidence` | `accept` (default) or `reject`. |
+
+#### What a policy run checks
+
+The bundle is pulled first, and every policy check runs after that. The steps
+and their order do not change.
+
+- At the signature step, verify selects the catalog rule, checks the pulled
+  reference against `registries.evidence` (a directory input is refused when
+  that list is non-empty), verifies the signature, and matches the signer to the
+  signer rules in document order. The first match wins. `aicr evidence verify`
+  always selects the `embedded` `nvidia` rule; `oci` and `dir` catalog rules
+  play no part in it, so a policy without an `embedded` rule refuses all
+  evidence it checks. The
+  [external-catalog gate](#evidence-for-a-third-party-catalog) selects a
+  catalog rule's `evidence` block instead.
+- An unsigned bundle, which would otherwise be
+  [pending](cli-reference.md#aicr-evidence-verify), is refused.
+- `key` and `kms` signers are tried only for a key-signed bundle, so a KMS key
+  is resolved only then. An unreachable KMS signer adds a `trust.warnings` entry
+  and the next signer is tried. If nothing verifies and a KMS signer could not
+  be resolved, the run reports that resolution error, for example verdict `3`
+  with class `transient`.
+- At the predicate step, `legacyEvidence: reject` refuses a predicate schema
+  below `1.2.0`, and every recorded `validatorImages[].image` must start with a
+  `registries.validatorImages` prefix. A predicate that records no images passes.
+
+A refusal is verdict `2` with `failureCause.class: policy` and a hint naming
+what to change. A key-signed bundle that no listed key verifies stays class
+`signature`, because a key missing from the policy cannot be told apart from
+tampering.
+
+#### Flags and the trust block
+
+`--policy` cannot be combined with `--expected-issuer`,
+`--expected-identity-regexp`, `--key` or `--insecure-ignore-tlog`. It composes
+with `--trust-root`. Those signer flags act as an implicit one-rule `community`
+policy: any catalog, the one signer they pin, no registry limits, legacy
+evidence accepted and an unsigned bundle allowed.
+
+With or without a policy, the JSON output of a run whose bundle was read carries
+a `trust` block, and the Markdown summary a "Trust" section:
+
+| Field | Value |
+|-------|-------|
+| `source` | `policy`, `flags` or `none`. |
+| `policy` | The policy's `metadata.name`. |
+| `catalog` | `nvidia (embedded)` under a policy, or `any catalog` without one. |
+| `signer` | The rule that accepted the signer, such as `signers[0] first-party: uat-aws on any branch`, `flags: key sha256:…` or `any keyless identity`. |
+| `class` | The trust class that rule grants. |
+| `warnings` | For example, `signature verified but no signer pinned — any Fulcio identity will pass`, recorded when neither flags nor a policy restrict a keyless signer. |
+
+#### Catalog rules
+
+Catalog rules say who may publish a recipe catalog that AICR reads from
+somewhere other than its own binary. They apply in three places:
+
+- [`aicr recipe --require-catalog-evidence` and `aicr evidence index add`](#evidence-for-a-third-party-catalog),
+  and their SDK forms, which use a catalog rule to admit the catalog and its
+  evidence.
+- `aicr recipe verify-catalog --ref` or `--dir`, with `--policy`, which verifies
+  a catalog without loading it; see the
+  [CLI reference](cli-reference.md#aicr-recipe-verify-catalog).
+- The Go SDK's `aicr.WithTrustPolicy`, which applies them when a `Client` loads
+  an `OCISource` catalog; see
+  [Who published an OCI catalog](../integrator/go-library.md#who-published-an-oci-catalog).
+
+Nothing else reads them. `aicr evidence verify` uses only the `embedded` rule.
+Without the evidence gate, `--data`, `--with` and the SDK's directory sources
+load a directory without checking any rule.
+
+A rule's `match.source` says how the catalog is identified: an `oci` catalog by
+the repository it is pulled from, a `dir` catalog by its content digest. A
+policy can hold catalog rules alone, or beside the `embedded` evidence rule:
+
+```yaml
+kind: EvidenceTrustPolicy
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: catalogs
+spec:
+  catalogs:
+    # An OCI catalog, selected by the repository it is pulled from.
+    - match:
+        name: partner-x
+        source: oci
+        repository: ghcr.io/example/catalogs/
+      catalog:
+        signers:
+          # The publisher's keyless release workflow.
+          - class: partner
+            keyless:
+              issuer: https://token.actions.githubusercontent.com
+              identity: '^https://github\.com/example/catalog/\.github/workflows/release\.yaml@refs/tags/v.+$'
+          # The publisher's KMS key, as its exported PEM public key.
+          - class: partner
+            key: {publicKey: keys/partner-catalog.pub}
+        transparencyLog: required
+    # A local catalog directory, pinned by its content digest.
+    - match:
+        name: team-overlay
+        source: dir
+        digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+```
+
+| Field | Rule |
+|-------|------|
+| `match.name` | Required. The `metadata.name` the catalog's `registry.yaml` must declare: a lowercase DNS label of at most 63 characters. `nvidia` is refused; it belongs to the built-in rule below. Two rules may share a name when their sources, repositories or digests differ. |
+| `match.repository` | Required for `oci`, refused for `dir`. A `registry/path/` prefix that ends in `/` and has no scheme. It selects the rule for every repository below it: `ghcr.io/example/catalogs/` selects `ghcr.io/example/catalogs/partner-x`, but not `ghcr.io/example/catalogs`. The repository is compared in canonical form, without `oci://`, tag or digest, so a Docker Hub short name such as `example/catalog` is `docker.io/example/catalog`. Two `oci` rules whose prefixes overlap, one starting with the other, are refused. |
+| `match.digest` | Required for `dir`, refused for `oci`. The directory's content digest: `sha256:` and 64 lowercase hex characters. Two `dir` rules with the same digest are refused. |
+| `catalog.signers` | Required for `oci`, refused for `dir`. At least one signer, with the same kinds and checks as `evidence.signers`. |
+| `catalog.transparencyLog` | `required` (default) or `ignore`. `ignore` is refused with a `keyless` or `firstParty` signer. |
+
+**The built-in `nvidia` rule.** To an OCI catalog, AICR always applies one
+catalog rule that no policy holds or changes; a directory catalog is checked
+only against the policy's `dir` rules. The built-in rule admits a catalog that
+AICR's catalog release workflow signed keylessly from a release tag:
+
+- issuer `https://token.actions.githubusercontent.com`;
+- identity `^https://github\.com/NVIDIA/aicr/\.github/workflows/catalog-release\.yaml@refs/tags/v.+$`;
+- source repository `https://github.com/NVIDIA/aicr`;
+- a transparency-log entry, which is required.
+
+It admits only a catalog whose `metadata.name` is `nvidia`, and is reported as
+`built-in nvidia`. A policy cannot extend it: a rule that names `nvidia` with
+`source: oci` or `source: dir`, or an `embedded` rule with a `catalog` block, is
+refused when the policy loads. A catalog that declares `metadata.name: nvidia`
+is admitted under this rule only.
+
+**How an OCI catalog is checked.** The reference must pin a manifest digest.
+
+1. Before extracting anything, AICR reads the Sigstore bundles attached to the
+   artifact as OCI referrers. A bundle counts as a catalog signature only when
+   it is a DSSE in-toto statement of SLSA provenance
+   (`https://slsa.dev/provenance/v1`) whose `buildType` is
+   `https://aicr.run/recipe-catalog/v1` and whose subject digest is the
+   artifact's manifest digest. `tools/catalog-release publish` writes that
+   statement. Any other bundle, such as an SBOM attestation from the same
+   signer, is ignored.
+2. Each catalog signature is verified against the built-in rule, then against
+   the policy's `oci` rule for the artifact's repository. The first signer that
+   verifies admits the catalog.
+3. After extraction, the catalog's `registry.yaml` must declare the
+   `metadata.name` the admitting rule allows: `nvidia` under the built-in rule,
+   or the rule's `match.name` under a policy rule. A catalog that holds
+   `artifacts/inventory.yaml` is refused with `INVALID_REQUEST`, with or
+   without a policy: an OCI catalog cannot supply an artifact inventory.
+
+With a policy, and always with `verify-catalog --ref`, nothing is extracted
+until a signature verifies. A catalog no rule admits, or that declares another
+name or none, is refused with `UNAUTHORIZED`. A catalog whose signatures could
+not be checked is refused with that failure's own code: referrers the registry
+cannot list, a Sigstore trust root that does not load, or a bundle that does
+not parse. Referrer reads are capped, and an artifact with more than 32
+Sigstore bundle referrers, or more than 16 MiB of referrer manifests and layers
+in total, cannot be checked. Without a policy, the SDK's `OCISource` runs the
+same check but still loads such a catalog, with a warning, until v2.0.0; see
+[`OCISource` loading a catalog no trust rule admits](deprecations.md#ocisource-loading-a-catalog-no-trust-rule-admits).
+
+**What admission means.** Admission says who published the catalog, nothing
+more. It does not change how the catalog is used: `OCISource` layers an
+admitted catalog over the embedded one, last file wins, as it always has, so an
+admitted catalog can still replace files of the embedded `nvidia` catalog. That
+no other catalog can claim `nvidia` refers to its declared name and its signer,
+not to the files it carries. Review what a publisher ships before you admit
+them.
+
+**Directory catalogs.** A `dir` rule pins a directory by its content digest, the
+`metadata.catalog.digest` that a recipe resolved with
+`--data <dir> --external-only` records with mode `standalone`. The digest
+covers the path, size and content of every regular file, VCS metadata
+included, with one exception: `artifacts/bindings.yaml` counts only when
+another catalog file uses it as data. Empty directories and file modes do not
+count. See
+[Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes)
+for the full rules. `aicr recipe verify-catalog --dir`, the SDK's
+`VerifyCatalogArtifact` and the
+[external-catalog gate](#evidence-for-a-third-party-catalog) check a `dir`
+rule's digest and name. All three refuse a directory that holds
+`artifacts/inventory.yaml`, and a directory on a case-insensitive filesystem,
+such as the macOS default, where the digest cannot be computed.
+
+```shell
+# Verify an OCI catalog pinned by its manifest digest, and keep the record.
+DIGEST="sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"  # replace with the catalog's manifest digest
+aicr recipe verify-catalog --ref "ghcr.io/example/catalogs/partner-x@${DIGEST}" \
+  --policy catalog-policy.yaml --report catalog-report.json
+
+# Verify a local catalog directory against the dir rule that pins it.
+aicr recipe verify-catalog --dir ./team-overlay --policy catalog-policy.yaml
+```
+
+Without `--policy`, `--ref` applies only the built-in rule, so it admits only
+AICR's own catalog. A refusal exits non-zero and writes no report. On success,
+the command prints the rule that admitted the catalog and what it checked:
+
+```text
+catalog verified
+  rule:            partner-x (oci ghcr.io/example/catalogs/)
+  signer:          https://github.com/example/catalog/.github/workflows/release.yaml@refs/tags/v1.0.0
+  class:           partner
+  manifest digest: sha256:<hex>
+  content digest:  sha256:<hex>
+```
+
+#### Publishing a signed catalog
+
+A publisher packages, pushes and signs a catalog with
+`tools/catalog-release publish`, the tool AICR's own catalog releases use. Run
+it from a clone of `NVIDIA/aicr`, pinned to a commit you have reviewed.
+`go run aicr.run/tools/catalog-release@<version>` works only with an AICR
+release that contains the tool; v1.5.0 and earlier do not.
+
+`publish` packages the catalog tree that `-dir` names, with `registry.yaml` at
+its root, as the OCI artifact `OCISource` reads. The catalog version and the
+AICR versions it supports go in as manifest annotations: `catalog-release fetch`
+checks that range, and `verify-catalog` and `OCISource` do not. It pushes the
+artifact to `-repository` under `-tag`, using the registry credentials in the
+standard Docker configuration. With `-sign`, it signs the manifest digest and
+attaches the Sigstore bundle to the artifact as an OCI referrer. It writes what
+it published to `-out`, `publish.json` by default. Hand consumers the
+digest-pinned `reference` recorded there, not the tag.
+
+Set `metadata.name` in the catalog's `registry.yaml` first. Consumers' rules
+admit the catalog only under that name, and `nvidia` is reserved.
+
+Without `-signing-key`, `-sign` signs keylessly with the GitHub Actions OIDC
+token, so run it in a GitHub Actions job that has the `id-token: write`
+permission. The signature carries that workflow's identity, such as
+`https://github.com/example/catalog/.github/workflows/release.yaml@refs/tags/v1.0.0`:
+
+```shell
+CATALOG_DIR="${PWD}/catalog"                               # the catalog tree, registry.yaml at its root
+AICR_COMMIT="0123456789abcdef0123456789abcdef01234567"     # replace with the reviewed NVIDIA/aicr commit
+git clone https://github.com/NVIDIA/aicr.git aicr-src
+git -C aicr-src checkout "${AICR_COMMIT}"
+cd aicr-src
+go run ./tools/catalog-release publish \
+  -dir "${CATALOG_DIR}" \
+  -repository ghcr.io/example/catalogs/partner-x \
+  -tag v1.0.0 \
+  -version v1.0.0 \
+  -aicr-versions '>=1.6.0 <1.7.0' \
+  -sign \
+  -out publish.json
+```
+
+To sign with a KMS key instead, add `-signing-key` with an `awskms://`,
+`gcpkms://`, `azurekms://` or `hashivault://` URI. It requires `-sign`, and a
+local key file is refused. The KMS provider's credentials come from the
+environment, and the signature is recorded in the transparency log, as with
+`aicr bundle --signing-key`:
+
+```shell
+go run ./tools/catalog-release publish \
+  -dir "${CATALOG_DIR}" \
+  -repository ghcr.io/example/catalogs/partner-x \
+  -tag v1.0.0 \
+  -version v1.0.0 \
+  -aicr-versions '>=1.6.0 <1.7.0' \
+  -sign \
+  -signing-key awskms:///alias/partner-catalog \
+  -out publish.json
+
+# Export the public key for consumers who verify without KMS access.
+cosign public-key --key awskms:///alias/partner-catalog > partner-catalog.pub
+```
+
+For offline signing, add `-tlog=false`, as with
+`aicr evidence sign --tlog-upload=false`. It requires `-signing-key`, and no
+transparency-log entry is written. Consumers then admit the catalog only with a
+rule whose `catalog.transparencyLog` is `ignore`; without a transparency log
+there is no trusted proof of when the signature was made.
+
+Consumers admit a keyless-signed catalog with a `keyless` signer that pins the
+workflow identity, and a KMS-signed one with a `kms` signer naming the key or a
+`key` signer holding the exported public key, as in the
+[example above](#catalog-rules). `catalog-release fetch` verifies only AICR's
+own catalogs: its one rule is the built-in keyless rule, pinned to
+`NVIDIA/aicr`, so it refuses a catalog signed with `-signing-key` or by any
+other publisher. Consumers verify a third-party catalog through a trust policy,
+with `aicr recipe verify-catalog --ref --policy` or `aicr.WithTrustPolicy`.
+
+## Evidence for a Third-Party Catalog
+
+A signature on a catalog says who published it, not that its recipes were
+validated. The external-catalog gate adds that check: it returns a recipe from
+a third-party catalog only when an index lists signed
+[recipe evidence](#recipe-evidence-verification) for that exact recipe, and the
+evidence passes under your own trust policy. The gate is opt-in. It does not
+change `--require-evidence`, the REST API's `requireEvidence` or the SDK's
+`RequirePublishedEvidence`, which check the committed pointers for the embedded
+catalog.
+
+Two parties take part:
+
+| Who | What they run |
+|-----|---------------|
+| The partner that publishes the catalog | Validates its recipes, pushes signed evidence, and runs [`aicr evidence index add`](cli-reference.md#aicr-evidence-index-add) in its CI. The command verifies each bundle under the policy the runner supplies before listing it. |
+| The consumer | Runs [`aicr recipe --require-catalog-evidence`](cli-reference.md#external-catalog-evidence-gate), which verifies every candidate entry again, under the consumer's own `--policy`, at the time of use. |
+
+The index only points at bundles, so listing an entry grants no trust. The Go
+SDK forms are in
+[Requiring evidence for a third-party catalog](../integrator/go-library.md#requiring-evidence-for-a-third-party-catalog).
+
+### Evidence signers on a catalog rule
+
+An `oci` or `dir` [catalog rule](#catalog-rules) may carry an `evidence` block
+that names who may sign evidence for that catalog. It has the same fields and
+checks as the [`embedded` rule's block](#evidence-trust-policy), including
+`transparencyLog`, `registries` and `legacyEvidence`. A rule without one admits
+no evidence. On an `oci` rule it sits beside the `catalog` block, which is
+still required:
+
+```yaml
+kind: EvidenceTrustPolicy
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: partner-x
+spec:
+  catalogs:
+    # The pulled catalog directory, pinned by its content digest.
+    - match:
+        name: partner-x
+        source: dir
+        digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      evidence:
+        signers:
+          - class: partner
+            key: {publicKey: keys/partner-evidence.pub}
+        registries:
+          evidence: [ghcr.io/example/]
+```
+
+The class of the signer that verifies is reported; the gate does not require a
+particular class.
+
+### Evidence index
+
+An `EvidenceIndex` is a file that lists evidence bundles. It has
+`kind: EvidenceIndex` and `apiVersion: aicr.run/v1beta1`:
+
+```yaml
+kind: EvidenceIndex
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: partner-x
+spec:
+  entries:
+    - recipe: h100-partner-cloud-training
+      recipeDigest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      catalog: partner-x
+      catalogDigest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      bundle:
+        oci: ghcr.io/example/evidence
+        digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+```
+
+| Field | Rule |
+|-------|------|
+| `metadata.name` | Required. A lowercase DNS label of at most 63 characters. |
+| `spec.entries[].recipe` | Optional. The recipe name, for a reader. Not part of the key, and not verified. |
+| `spec.entries[].recipeDigest` | Required. The recipe's [v4 digest](cli-reference.md#aicr-evidence-digest), as `sha256:` and 64 lowercase hex characters. |
+| `spec.entries[].catalog` | Required. The catalog name. `nvidia` is refused. |
+| `spec.entries[].catalogDigest` | Optional. The catalog digest the bundled recipe recorded. It is recorded only, never compared. |
+| `spec.entries[].bundle.oci` | Required. The bundle's repository, with an optional `oci://` and tag, and never a digest. A tag is ignored. |
+| `spec.entries[].bundle.digest` | Required. The manifest digest the bundle is pulled by. |
+
+The gate looks entries up by (`recipeDigest`, `catalog`). One pair may list
+several bundles, and an entry repeating a pair's `bundle.digest` is refused.
+The file is one YAML or JSON document of at most 1 MiB. Unknown fields,
+repeated keys and keys spelled in another case are refused, and so is any other
+`kind` or `apiVersion`, all with `INVALID_REQUEST`.
+
+### Adding an entry
+
+```shell
+DIGEST="sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"  # replace with the evidence bundle's digest
+aicr evidence index add --index evidence-index.yaml \
+  --bundle "ghcr.io/example/evidence@${DIGEST}" \
+  --catalog partner-x --policy policy.yaml
+```
+
+The command picks the policy rule whose `evidence` block verifies the bundle,
+and that rule must have one.
+
+- **With `--catalog-digest sha256:<hex>`**, it picks the `dir` rule whose
+  `match.digest` equals the digest, as the
+  [gate](#requiring-evidence-at-resolve-time) does for a catalog directory
+  (`--data`). That rule must be named `--catalog`. For an OCI catalog loaded
+  with the SDK's `OCISource`, the gate selects an `oci` rule by repository
+  instead.
+- **Without it**, it considers the `dir` and `oci` rules named `--catalog` that
+  have an `evidence` block; a rule without one is not a candidate. If their
+  blocks are equal, it uses the first such `dir` rule, or else the first such
+  `oci` rule. If they differ, it refuses with `INVALID_REQUEST` and names the
+  rules. Blocks are compared after the policy's defaults are applied; signer
+  order and the spelling of a `publicKey` path count.
+
+`--catalog-digest` selects only `dir` rules. When the differing rules are all
+`oci` rules, either give them the same `evidence` block, or pin the catalog's
+content digest in a `dir` rule with an `evidence` block and pass the flag.
+
+A policy can hold one `dir` rule per catalog version, so pass the digest of the
+version the evidence is for. It is the `content digest` that
+`aicr recipe verify-catalog --dir <path> --policy <file>` prints when a rule
+admits the directory:
+
+```shell
+aicr evidence index add --index evidence-index.yaml \
+  --bundle "ghcr.io/example/evidence@${DIGEST}" \
+  --catalog partner-x --policy policy.yaml \
+  --catalog-digest "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"  # replace with the catalog's content digest
+```
+
+The command
+pulls the bundle by digest and applies the [admission rule](#admission-rule)
+except the recipe match, because there is no resolved recipe: the entry's
+`recipeDigest` comes from the bundle, which must therefore be `recipe-evidence`
+v4. It creates a missing index file and leaves the file unchanged on any error.
+Adding an entry the index already lists, identical in every field, succeeds
+without writing.
+Entries are written sorted by `recipeDigest`, `catalog` and `bundle.digest`.
+Concurrent runs against one file are not serialized; the last writer wins, so
+run one at a time.
+
+### Requiring evidence at resolve time
+
+```shell
+aicr recipe --data ./catalog --service partner-cloud --accelerator h100 --intent training \
+  --require-catalog-evidence \
+  --evidence-index evidence-index.yaml \
+  --policy policy.yaml -o recipe.yaml
+```
+
+Before it looks at any evidence, the gate admits the catalog itself:
+
+- **A directory (`--data`, or `spec.recipe.data` in `--config`).** A `dir` rule
+  must pin the directory's standalone content digest, the one
+  `--external-only` records, and name its `metadata.name`. Layered and
+  `--external-only` use are admitted by the same rule. The gate captures the
+  directory again and compares it with what was loaded at startup; any
+  difference is refused with `CONFLICT`.
+- **An OCI catalog (Go SDK only).** The gate's policy must have the same
+  content as the one the `Client` verified the catalog with through
+  `WithTrustPolicy`, and select the same rule. A different policy is refused.
+
+It then verifies the index entries for the recipe's digest and the catalog's
+name in index order. The first entry that passes admits the recipe, and the
+command reports it on stderr:
+
+```text
+catalog evidence: <recipe> admitted by <bundle.oci>@<bundle.digest> (signer <identity>, <class>)
+```
+
+`<recipe>` is the resolved recipe's name. When the rule's `evidence` block sets
+`registries.evidence`, an entry whose `bundle.oci` is under none of those
+prefixes is refused before the registry is contacted.
+
+Currency is decided by the recipe digest alone. A change to the resolved
+recipe, whether from other criteria or a profile, an edited catalog, or another
+`aicr` release, gives a digest with no entry, so the evidence has to be
+produced again.
+
+A refusal writes no recipe. Every refusal names what to change:
+
+| Condition | Error code | Exit code |
+|-----------|------------|-----------|
+| No rule admits the catalog, or the rule has no `evidence` block | `UNAUTHORIZED` | 4 |
+| No entry for the recipe digest and catalog | `UNAUTHORIZED` | 4 |
+| No entry passes, and at least one was refused | `UNAUTHORIZED` | 4 |
+| No entry could be checked, such as a bundle that cannot be fetched | The first entry's code, such as `NOT_FOUND`, `UNAVAILABLE` or `TIMEOUT` | 3, 6 or 5 |
+| No entry could be checked because the `--trust-root` file does not load | `INVALID_REQUEST` | 2 |
+| The `--data` directory changed after it was loaded | `CONFLICT` | 2 |
+| A flag combination, an index or policy that does not load, or a source the gate does not cover (the embedded catalog or `--with`) | `INVALID_REQUEST` | 2 |
+
+A whole gate or `index add` call is limited to 10 minutes, and each entry's
+verification to 5.
+
+### Admission rule
+
+An entry passes only when the verifier's recomputed outcome, not the
+predicate's own report, shows all of the following. The signature must also
+satisfy the rule's `evidence` block.
+
+1. The predicate schema is `1.2.0` or later.
+2. The bundle is signed and verifies with exit `0`. Recorded phase failures
+   (exit `1`), an unsigned bundle and any refusal fail.
+3. The run verdict is `demonstrated`.
+4. No check is `withheld`.
+5. Every validation phase the recipe declares (`deployment`, `conformance`,
+   `performance`) is present, as `demonstrated` or `observed`. `scale` and
+   readiness are not counted. A recipe that declares no phases is refused.
+6. The bundle's recipe digest equals the resolved recipe's v4 digest.
+   `evidence index add` skips this check only.
+
+### Third-party catalog end to end
+
+1. **Partner:** publish and sign the catalog; see
+   [Publishing a signed catalog](#publishing-a-signed-catalog). For offline
+   signing use `-tlog=false`, described there.
+2. **Consumer:** verify it by digest with
+   `aicr recipe verify-catalog --ref --policy`, which prints the content
+   digest. The policy needs an `oci` rule with a `catalog.signers` block.
+3. **Consumer:** pull the same `repo@sha256:<manifest digest>` that was passed
+   to `--ref` into a directory (for example with `oras pull`), and add a `dir`
+   rule that pins the content digest step 2 printed and carries the `evidence`
+   block.
+4. **Partner:** resolve a recipe from the catalog with `--data`, validate it
+   with `aicr validate --emit-attestation`, and sign and push the bundle (see
+   [Publishing Recipe Evidence](../contributor/evidence-publishing.md)).
+5. **Partner:** list the bundle with `aicr evidence index add`, and publish the
+   index file to consumers. The command needs the partner's own policy with an
+   `evidence` block for the catalog; see [Adding an entry](#adding-an-entry).
+6. **Consumer:** resolve with `--require-catalog-evidence`.
+
+[`demos/third-party-catalog.md`](https://github.com/NVIDIA/aicr/blob/main/demos/third-party-catalog.md)
+and its script,
+[`demos/third-party-catalog-demo.sh`](https://github.com/NVIDIA/aicr/blob/main/demos/third-party-catalog-demo.sh),
+run this flow on one Linux machine with a local KMS and registry. The same flow
+runs in CI; see the
+[suite README](https://github.com/NVIDIA/aicr/blob/main/tests/chainsaw/signing/catalog-evidence-kms-ministack/README.md).
 
 ## Per-Source Pointer Layout and the Signer Allowlist
 
@@ -508,9 +1103,12 @@ aicr evidence verify "recipes/evidence/${RECIPE}/${SRC}/${DIGEST}.yaml" --format
 ```
 
 `aicr evidence verify` exits `0` when every check passes, `2` when the
-bundle is invalid or recorded validator results show failures, `5` when
+bundle is invalid, recorded validator results show failures, or, with
+[`--strict-results`](cli-reference.md#aicr-evidence-verify), the recomputed
+results fail strict results, `5` when
 verification could not complete because the bundle was not readable (a dead
-mount or an unreachable registry), and `9` when the run was aborted by the
+mount or an unreachable registry) or the results recount did not finish before
+the deadline, and `9` when the run was aborted by the
 operator. The last two are deliberately distinct process codes: nothing was
 proven about the bundle in either case, so a gate must not reject the artifact.
 Retry the `5` case; a `9` means someone stopped the run on purpose. The JSON

@@ -34,7 +34,7 @@
 # to scan: each published platform a recipe needs, scanned once however many
 # recipes deploy it. An image whose platforms were not listed is planned at each
 # required platform. An image without a digest is not planned: its report says
-# why.
+# why. Nor is a node-provided image: its report needs no scan.
 #
 # scan runs grype over every line whose index modulo shards is shard, pinning
 # the image index digest and the platform, and records a failed scan in
@@ -96,7 +96,7 @@ plan() {
         jq -c --arg recipe "$(basename "${f}" .json)" '
             def satisfies($p; $want): $p == $want or ($p | startswith($want + "/"));
             .images[]?
-            | select((.digest // "") != "")
+            | select((.digest // "") != "" and .nodeProvided != true)
             | (.reference | sub("@.*$"; "") | sub(":[^/:]+$"; "")) as $repo
             | . as $img
             | if .platforms == null then

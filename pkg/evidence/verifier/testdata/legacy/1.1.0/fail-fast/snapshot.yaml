@@ -1,0 +1,17 @@
+apiVersion: aicr.run/v1
+kind: Snapshot
+measurements:
+  - subtypes:
+      - data:
+          version: v1.37.0
+        subtype: server
+    type: K8s
+  - subtypes:
+      - data:
+          ID: ubuntu
+          VERSION_ID: "24.04"
+        subtype: release
+    type: OS
+metadata:
+  timestamp: "2026-01-01T00:00:00Z"
+  version: 0.0.0-baseline

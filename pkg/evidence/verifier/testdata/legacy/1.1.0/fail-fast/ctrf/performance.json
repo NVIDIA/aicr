@@ -1,0 +1,171 @@
+{
+  "reportFormat": "CTRF",
+  "specVersion": "0.0.1",
+  "timestamp": "2026-01-01T00:00:00Z",
+  "generatedBy": "aicr",
+  "results": {
+    "tool": {
+      "name": "aicr",
+      "version": "0.0.0-baseline"
+    },
+    "summary": {
+      "tests": 3,
+      "passed": 0,
+      "failed": 0,
+      "skipped": 3,
+      "pending": 0,
+      "other": 0,
+      "start": 1767225600000,
+      "stop": 1767225600000
+    },
+    "tests": [
+      {
+        "name": "nccl-all-reduce-bw",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "extra": {
+          "skipReason": "fail-fast"
+        }
+      },
+      {
+        "name": "nccl-cre-all-reduce-bw",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "extra": {
+          "skipReason": "fail-fast"
+        }
+      },
+      {
+        "name": "cre-training-goodput",
+        "status": "skipped",
+        "duration": 0,
+        "suite": [
+          "performance"
+        ],
+        "extra": {
+          "skipReason": "fail-fast"
+        }
+      }
+    ],
+    "environment": {
+      "extra": {
+        "outcome": {
+          "resultVocabulary": 1,
+          "verdict": "failed",
+          "phases": [
+            {
+              "phase": "deployment",
+              "state": "failed",
+              "checks": [
+                {
+                  "name": "operator-health",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "expected-resources",
+                  "result": "failed"
+                },
+                {
+                  "name": "gpu-operator-version",
+                  "result": "demonstrated"
+                },
+                {
+                  "name": "check-nvidia-smi",
+                  "result": "demonstrated"
+                }
+              ]
+            },
+            {
+              "phase": "conformance",
+              "state": "incomplete",
+              "checks": [
+                {
+                  "name": "platform-health",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "gpu-operator-health",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "dra-support",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "accelerator-metrics",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "ai-service-metrics",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "gang-scheduling",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "pod-autoscaling",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "cluster-autoscaling",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "secure-accelerator-access",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "driver-runtime-management",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "robust-controller",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                }
+              ]
+            },
+            {
+              "phase": "performance",
+              "state": "incomplete",
+              "checks": [
+                {
+                  "name": "nccl-all-reduce-bw",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "nccl-cre-all-reduce-bw",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                },
+                {
+                  "name": "cre-training-goodput",
+                  "result": "not-run",
+                  "reason": "fail-fast"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

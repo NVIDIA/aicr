@@ -13,8 +13,7 @@
 // limitations under the License.
 
 // Package boundedio puts blocking local-filesystem work behind a cancellation
-// boundary so the evidence publish/sign/verify paths cannot hang indefinitely
-// on a dead NFS/FUSE mount.
+// boundary so callers cannot hang indefinitely on a dead NFS/FUSE mount.
 //
 // Why a goroutine and not a context: a context deadline bounds *observation*,
 // not the syscall. os.Stat, os.Open, and the ReadDir calls inside

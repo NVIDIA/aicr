@@ -423,6 +423,15 @@ func TestTopologyTimeoutGreaterThanK8s(t *testing.T) {
 	}
 }
 
+// The first entry of an evidence index gets its whole per-entry budget within
+// the call's bound.
+func TestCatalogEvidenceTimeoutExceedsEntryTimeout(t *testing.T) {
+	if CatalogEvidenceTimeout <= VerifyOperationTimeout {
+		t.Errorf("CatalogEvidenceTimeout (%v) should exceed VerifyOperationTimeout (%v)",
+			CatalogEvidenceTimeout, VerifyOperationTimeout)
+	}
+}
+
 func TestOCIPhaseBudgetConstants(t *testing.T) {
 	tests := []struct {
 		name string
@@ -493,9 +502,15 @@ func TestOCIRecipeResourceLimitInvariants(t *testing.T) {
 	if MaxOCIRecipeManifestBytes <= 0 || MaxOCIRecipeLayerBytes <= 0 ||
 		MaxOCIRecipeDownloadBytes <= 0 || MaxOCIRecipeRetryTrafficBytes <= 0 ||
 		MaxOCIRecipeExtractedBytes <= 0 || MaxOCIRecipeFileBytes <= 0 ||
-		MaxOCIRecipeFiles <= 0 {
+		MaxOCIRecipeFiles <= 0 || MaxOCIRecipeReferrers <= 0 || MaxOCIRecipeReferrerBytes <= 0 {
 
 		t.Fatal("all OCI recipe resource limits must be positive")
+	}
+	if MaxOCIRecipeReferrerBytes < MaxSigstoreBundleSize+MaxOCIRecipeManifestBytes ||
+		MaxOCIRecipeReferrerBytes > MaxOCIRecipeDownloadBytes {
+
+		t.Fatal("OCI recipe referrer limit must hold one largest Sigstore bundle and its manifest, " +
+			"and must not exceed the artifact's own download limit")
 	}
 	if MaxOCIRecipeLayerBytes > MaxOCIRecipeDownloadBytes {
 		t.Fatal("single-layer limit exceeds total-download limit")

@@ -117,3 +117,25 @@ func TestVerdictError_NoVerdictNeverSharesInvalidExit(t *testing.T) {
 		}
 	}
 }
+
+// TestVerdictErrorIncompleteUsesCauseHint pins that the verdict-3 message says
+// what the verifier found, not that the bundle was unreadable in every case.
+func TestVerdictErrorIncompleteUsesCauseHint(t *testing.T) {
+	tests := []struct {
+		name  string
+		cause *verifier.FailureCause
+		want  string
+	}{
+		{"hint", &verifier.FailureCause{Class: verifier.CauseTransient, Hint: "the results recount did not finish"},
+			"bundle verification could not complete: the results recount did not finish"},
+		{"no cause", nil, "bundle verification could not complete; no verdict was reached"},
+		{"no hint", &verifier.FailureCause{Class: verifier.CauseTransient},
+			"bundle verification could not complete; no verdict was reached"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := verdictError(&verifier.VerifyResult{Exit: verifier.ExitIncomplete, FailureCause: tt.cause})
+			errorstest.WantError(t, err, errors.ErrCodeTimeout, tt.want)
+		})
+	}
+}

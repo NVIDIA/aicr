@@ -399,8 +399,9 @@ func (a *Assessor) Assess(ctx context.Context, rec *recipe.RecipeResult) (*Asses
 // matchScans attaches each scan to every image whose digest it records,
 // whether the index's or one of its platform manifests'. A scan matching none
 // is attached to the images without a digest whose reference it was given,
-// which then take the digest the scan records. It returns the scans that match
-// no image, without their findings.
+// which then take the digest the scan records. A node-provided image matches by
+// digest only: nothing else ties a scan to the node's copy. It returns the scans
+// that match no image, without their findings.
 func matchScans(images []Image, scans []*Scan) []Scan {
 	var unmatched []Scan
 	for _, s := range scans {
@@ -414,7 +415,7 @@ func matchScans(images []Image, scans []*Scan) []Scan {
 		}
 		if !matched {
 			for i := range images {
-				if images[i].Digest != "" || !sameReference(images[i].Reference, s.Reference) {
+				if images[i].NodeProvided || images[i].Digest != "" || !sameReference(images[i].Reference, s.Reference) {
 					continue
 				}
 				images[i].Scans = append(images[i].Scans, matchedScan(s, MatchedByReference))

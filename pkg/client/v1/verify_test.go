@@ -24,6 +24,9 @@ import (
 
 	"aicr.run/pkg/bundler/checksum"
 	aicr "aicr.run/pkg/client/v1"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/validator/ctrf"
 )
 
 // newVerifyClient returns an embedded-source Client for verification tests.
@@ -363,6 +366,120 @@ func TestVerifyEvidence_ForwardsSignerOptions(t *testing.T) {
 	}
 }
 
+func TestVerifyEvidenceStrictResults(t *testing.T) {
+	t.Parallel()
+
+	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()), aicr.WithVersion("v-test"))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	rec, err := client.ResolveRecipe(t.Context(), aicr.RecipeRequest{
+		Service: "eks", Accelerator: "h100", OS: "ubuntu", Intent: "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipe: %v", err)
+	}
+	dir := t.TempDir()
+	results := []*aicr.PhaseResult{
+		{Phase: aicr.PhaseDeployment, Report: &ctrf.Report{}},
+		{Phase: aicr.PhaseConformance, Report: &ctrf.Report{}},
+	}
+	if err := client.EmitRecipeEvidence(t.Context(), rec, &aicr.Snapshot{}, results,
+		aicr.EvidenceOptions{OutDir: dir}); err != nil {
+		t.Fatalf("EmitRecipeEvidence: %v", err)
+	}
+
+	tests := []struct {
+		name     string
+		strict   bool
+		wantExit int
+	}{
+		{name: "lenient", wantExit: aicr.EvidenceExitValidPassed},
+		{name: "strict", strict: true, wantExit: aicr.EvidenceExitValidPhaseFailures},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := client.VerifyEvidence(t.Context(), aicr.EvidenceVerifyOptions{
+				Input: filepath.Join(dir, "summary-bundle"), StrictResults: tt.strict,
+			})
+			if err != nil {
+				t.Fatalf("VerifyEvidence: %v", err)
+			}
+			if got.Exit != tt.wantExit || got.StrictResults != tt.strict || len(got.StrictFindings) == 0 {
+				t.Errorf("Exit = %d, StrictResults = %v, StrictFindings = %q, want %d, %v and some",
+					got.Exit, got.StrictResults, got.StrictFindings, tt.wantExit, tt.strict)
+			}
+		})
+	}
+}
+
+// trustPolicyYAML admits only AICR's own UAT workflow, so no test bundle
+// passes it.
+const trustPolicyYAML = `kind: EvidenceTrustPolicy
+apiVersion: aicr.run/v1beta1
+metadata: {name: test-policy}
+spec:
+  catalogs:
+    - match: {name: nvidia, source: embedded}
+      evidence:
+        signers:
+          - class: first-party
+            firstParty: {workflows: [uat-aws], branches: ["*"]}
+`
+
+func TestVerifyEvidencePolicy(t *testing.T) {
+	t.Parallel()
+
+	client := newVerifyClient(t)
+	rec, err := client.ResolveRecipe(t.Context(), aicr.RecipeRequest{
+		Service: "eks", Accelerator: "h100", OS: "ubuntu", Intent: "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipe: %v", err)
+	}
+	dir := t.TempDir()
+	results := []*aicr.PhaseResult{{Phase: aicr.PhaseDeployment, Report: &ctrf.Report{}}}
+	if err := client.EmitRecipeEvidence(t.Context(), rec, &aicr.Snapshot{}, results,
+		aicr.EvidenceOptions{OutDir: dir}); err != nil {
+		t.Fatalf("EmitRecipeEvidence: %v", err)
+	}
+	bundle := filepath.Join(dir, "summary-bundle")
+	policy := filepath.Join(t.TempDir(), "policy.yaml")
+	if err := os.WriteFile(policy, []byte(trustPolicyYAML), 0o600); err != nil {
+		t.Fatalf("write policy: %v", err)
+	}
+
+	t.Run("missing policy file", func(t *testing.T) {
+		t.Parallel()
+		got, err := client.VerifyEvidence(t.Context(), aicr.EvidenceVerifyOptions{
+			Input: bundle, Policy: filepath.Join(t.TempDir(), "absent.yaml"),
+		})
+		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+		if got != nil {
+			t.Errorf("result = %+v, want nil", got)
+		}
+	})
+
+	t.Run("unsigned bundle is refused", func(t *testing.T) {
+		t.Parallel()
+		got, err := client.VerifyEvidence(t.Context(), aicr.EvidenceVerifyOptions{Input: bundle, Policy: policy})
+		if err != nil {
+			t.Fatalf("VerifyEvidence: %v", err)
+		}
+		if got.Exit != aicr.EvidenceExitInvalid {
+			t.Errorf("Exit = %d, want %d", got.Exit, aicr.EvidenceExitInvalid)
+		}
+		if got.Trust == nil || got.Trust.Source != "policy" {
+			t.Errorf("Trust = %+v, want source policy", got.Trust)
+		}
+		if got.FailureCause == nil || got.FailureCause.Class != "policy" {
+			t.Errorf("FailureCause = %+v, want class policy", got.FailureCause)
+		}
+	})
+}
+
 // TestRecipeDigest_IsDeterministicHex verifies the digest is produced against
 // the Client's own catalog and is stable across calls — the property a CI
 // drift gate depends on.
@@ -586,5 +703,8 @@ func TestEvidenceExitConstants(t *testing.T) {
 	}
 	if aicr.EvidenceCauseCanceled != "canceled" {
 		t.Errorf("EvidenceCauseCanceled = %q, want canceled", aicr.EvidenceCauseCanceled)
+	}
+	if aicr.EvidenceCausePolicy != "policy" {
+		t.Errorf("EvidenceCausePolicy = %q, want policy", aicr.EvidenceCausePolicy)
 	}
 }

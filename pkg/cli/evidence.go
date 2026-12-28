@@ -25,18 +25,20 @@ func evidenceCmd() *cli.Command {
 	return &cli.Command{
 		Name:     "evidence",
 		Category: functionalCategoryName,
-		Usage:    "Manage recipe evidence bundles: digest, publish, sign, verify.",
+		Usage:    "Manage recipe evidence bundles: digest, index, publish, sign, verify.",
 		Description: `Operations on recipe-evidence bundles (v4 for new evidence;
 v1 through v3 stay verifiable).
 
 Bundles are produced by ` + "`aicr validate --emit-attestation`" + ` and consumed
 by maintainers and CI to verify a recipe contribution without re-running
 the validators against hardware they may not have access to. Most
-subcommands are offline; ` + "`publish`" + ` reaches the OCI registry and Sigstore.
+subcommands are offline; ` + "`publish`" + ` reaches the OCI registry and Sigstore,
+and ` + "`index add`" + ` pulls the bundle it adds.
 
 Subcommands:
 
   digest   Print the canonical digest of a resolved recipe.
+  index    Maintain an EvidenceIndex of bundles for an external catalog.
   publish  Sign and push an already-emitted bundle, then write its pointer.
   sign     Sign an already-pushed, unsigned bundle and patch its pointer.
   verify   Verify a bundle's integrity claims.
@@ -44,6 +46,7 @@ Subcommands:
 See docs/design/007-recipe-evidence.md for the trust model.`,
 		Commands: []*cli.Command{
 			evidenceDigestCmd(),
+			evidenceIndexCmd(),
 			evidencePublishCmd(),
 			evidenceSignCmd(),
 			evidenceVerifyCmd(),

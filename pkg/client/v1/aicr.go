@@ -29,6 +29,10 @@
 //   - RequirePublishedEvidence — reject a resolved recipe that has no
 //     committed evidence pointer. Callers decide whether to invoke it;
 //     ResolveRecipe does not.
+//   - RequireCatalogEvidence — reject a recipe resolved from a third-party
+//     catalog unless an EvidenceIndex lists evidence for it that verifies
+//     under a trust policy. Like RequirePublishedEvidence, it is the
+//     caller's to invoke.
 //   - BundleComponents — resolve Helm values and stitched manifests for
 //     each component in a *RecipeResult.
 //   - CollectSnapshot — deploy the snapshotter Job and retrieve a *Snapshot.
@@ -62,10 +66,14 @@
 //     chain, from a pointer file, an OCI reference, or a directory.
 //   - VerifyCatalog / SignCatalog — check or produce the Sigstore signature
 //     over this Client's recipe catalog.
+//   - VerifyCatalogArtifact — check an OCI or directory catalog against the
+//     catalog rules of a trust policy without loading it.
 //   - RecipeDigest — the canonical recipe digest an evidence predicate
 //     records, for CI gates detecting stale evidence.
 //   - EmitRecipeEvidence / PublishEvidence — build, then sign and push, a
 //     recipe-evidence bundle.
+//   - AddCatalogEvidence — verify a third-party catalog's evidence bundle
+//     under a trust policy and add it to an EvidenceIndex.
 //   - RenderCNCFEvidence writes CNCF AI Conformance evidence markdown from a
 //     CTRF report. CollectCNCFEvidence collects behavioral submission
 //     evidence from a live cluster.
@@ -77,12 +85,16 @@
 // PhaseResult, AllowLists) are facade-owned structs translated to and from the
 // upstream pkg/* shapes, so internal field renames don't churn external callers.
 //
-// Seven types remain deliberate transparent aliases: BundleConfig,
-// BundleAttester, BundleArtifact, OIDCResolveOptions, CriteriaRegistry,
-// BundleVerifyReport, and EvidenceVerification.
+// Seventeen types remain deliberate transparent aliases: ArtifactOptions,
+// BundleConfig, BundleAttester, BundleArtifact, OIDCResolveOptions,
+// CriteriaRegistry, CatalogIdentity, CatalogArtifactVerification,
+// BundleVerifyReport, EvidenceVerification, CatalogEvidenceVerification,
+// CatalogEvidenceEntry, UpgradeReport, CNCFRequirementAggregate,
+// RecipeSummary, ImageAssessment, and ImageScan.
 // They preserve direct interoperability with the configuration builders,
-// attestation implementations, bundle results, and provider-scoped criteria
-// registry used elsewhere in AICR. The API compatibility gate compares their
+// attestation implementations, bundle results, provider-scoped criteria
+// registry, and the records and reports that other AICR packages and tools
+// read and write. The API compatibility gate compares their
 // repository-local reachable type closure without freezing unrelated exports
 // in the evolving target packages.
 //
@@ -167,6 +179,7 @@ import (
 
 	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/bundler"
+	"aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/bundler/bundleinfo"
 	bundlerconfig "aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/drainscope"
@@ -175,12 +188,16 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/evidence/catalogevidence"
+	"aicr.run/pkg/evidence/catalogindex"
+	evverifier "aicr.run/pkg/evidence/verifier"
 	"aicr.run/pkg/fingerprint"
 	"aicr.run/pkg/inventory"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/ocisource"
 	"aicr.run/pkg/snapshotter"
+	"aicr.run/pkg/trustpolicy"
 	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/sweep"
 	validatorv1 "aicr.run/pkg/validator/v1"
@@ -241,6 +258,8 @@ type Client struct {
 	// provider opened, whatever the working directory is later. Nil for any
 	// other source.
 	catalogDir os.FileInfo
+	// catalogPath is that directory's absolute path at construction.
+	catalogPath string
 
 	// version is threaded into the Builder via recipe.WithVersion so
 	// resolved recipes carry it in Metadata.Version. Set by WithVersion;
@@ -280,6 +299,18 @@ type Client struct {
 	// Options are recorded independently of source so their order is
 	// irrelevant; NewClient rejects them when the final source is not OCI.
 	ociSource ociSourceConfig
+
+	// trustPolicyPath is the WithTrustPolicy path, nil when the option is not
+	// given.
+	trustPolicyPath *string
+
+	// trustPolicyDigest is the ContentDigest of the policy WithTrustPolicy
+	// loaded, empty when the option is not given.
+	trustPolicyDigest string
+
+	// catalogArtifact is an OCISource's provider, which keeps the record of
+	// its catalog check. Nil for any other source.
+	catalogArtifact catalogArtifactRecorder
 
 	// inflight tracks in-flight cache-using operations so Close
 	// can drain them before evicting the per-Client metadata-store
@@ -334,6 +365,22 @@ type clientDependencies struct {
 	// observable only from a live apiserver.
 	sweepPlan  func(context.Context, kubernetes.Interface, dynamic.Interface, sweep.Options) (*sweep.Report, error)
 	sweepApply func(context.Context, kubernetes.Interface, dynamic.Interface, *sweep.Report) error
+
+	// stageCatalog and catalogTrustedRoot are what VerifyCatalogArtifact
+	// pulls a catalog with and checks its signatures against; a nil trust
+	// root is the public-good one. They are seams because a registry and a
+	// Sigstore trust root that sign test catalogs are otherwise out of reach.
+	stageCatalog       func(context.Context, oci.RecipePullOptions) (stagedCatalogArtifact, error)
+	catalogTrustedRoot attestation.TrustedRootSource
+
+	// requireCatalogEvidence and verifyCatalogEvidence are the checks
+	// RequireCatalogEvidence and AddCatalogEvidence run on indexed evidence.
+	// They are seams because the evidence bundles they pull are otherwise out
+	// of reach of unit tests.
+	requireCatalogEvidence func(context.Context, []byte, catalogevidence.Catalog,
+		catalogevidence.Options) (*catalogevidence.Verification, error)
+	verifyCatalogEvidence func(context.Context, catalogindex.Entry, string, catalogevidence.Catalog,
+		catalogevidence.Options) (*evverifier.VerifyResult, error)
 }
 
 func defaultClientDependencies() clientDependencies {
@@ -346,12 +393,15 @@ func defaultClientDependencies() clientDependencies {
 
 			return ocisource.New(ctx, embedded, config)
 		},
-		deployAndCollect: snapshotter.DeployAndCollect,
-		readInventory:    inventory.Read,
-		scanAtRisk:       inventory.ScanAtRisk,
-		scanCRDOwners:    inventory.ScanCRDOwners,
-		sweepPlan:        sweep.Plan,
-		sweepApply:       sweep.Execute,
+		deployAndCollect:       snapshotter.DeployAndCollect,
+		readInventory:          inventory.Read,
+		scanAtRisk:             inventory.ScanAtRisk,
+		scanCRDOwners:          inventory.ScanCRDOwners,
+		sweepPlan:              sweep.Plan,
+		sweepApply:             sweep.Execute,
+		stageCatalog:           stageCatalogArtifact,
+		requireCatalogEvidence: catalogevidence.Require,
+		verifyCatalogEvidence:  catalogevidence.VerifyEntry,
 	}
 }
 
@@ -424,13 +474,10 @@ func newClientWithContextAndDependencies(
 		return nil, err
 	}
 
-	if c.source.kind == sourceKindFilesystem {
-		// A directory that cannot be read is reported by the provider.
-		if info, statErr := os.Stat(c.source.path); statErr == nil {
-			c.catalogDir = info
-		}
+	if err := c.recordCatalogDir(); err != nil {
+		return nil, err
 	}
-	dp, err := buildDataProvider(ctx, c.source, c.ociSource, deps)
+	dp, err := c.buildSource(ctx, deps)
 	if err != nil {
 		return nil, err
 	}
@@ -529,6 +576,26 @@ func newClientWithContextAndDependencies(
 	)
 
 	return c, nil
+}
+
+// recordCatalogDir records a filesystem source's directory at construction: its
+// identity, and its absolute path, so a later change of working directory moves
+// neither CheckOutputPath nor the catalog evidence gate's re-capture.
+func (c *Client) recordCatalogDir() error {
+	if c.source.kind != sourceKindFilesystem {
+		return nil
+	}
+	// A directory that cannot be read is reported by the provider.
+	if info, statErr := os.Stat(c.source.path); statErr == nil {
+		c.catalogDir = info
+	}
+	abs, err := filepath.Abs(c.source.path)
+	if err != nil {
+		return errors.Wrap(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("resolve catalog directory %q", c.source.path), err)
+	}
+	c.catalogPath = abs
+	return nil
 }
 
 // validateSourceConfiguration validates the order-independent combination of
@@ -1708,12 +1775,14 @@ func (c *Client) ResolveRecipeFromSnapshotWithOptions(
 // FilesystemSource: layered provider over the embedded data and the
 // external directory.
 //
-// OCISource: digest-authorized and materialized into an owned private
-// workspace before the provider is returned.
+// OCISource: staged, digest-authorized, signature-checked (enforced under
+// policy, when it is non-nil), materialized into an owned private workspace
+// and validated before the provider is returned. Other sources ignore policy.
 func buildDataProvider(
 	ctx context.Context,
 	s recipeSource,
 	sourceConfig ociSourceConfig,
+	policy *trustpolicy.Policy,
 	deps clientDependencies,
 ) (recipe.DataProvider, error) {
 
@@ -1737,7 +1806,7 @@ func buildDataProvider(
 	case sourceKindComposed:
 		return buildComposedDataProvider(ctx, s)
 	case sourceKindOCI:
-		return buildOCIDataProvider(ctx, s, sourceConfig, deps)
+		return buildOCIDataProvider(ctx, s, sourceConfig, policy, deps)
 	default:
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "unknown recipe source kind")
 	}
@@ -1829,6 +1898,7 @@ func buildOCIDataProvider(
 	ctx context.Context,
 	s recipeSource,
 	sourceConfig ociSourceConfig,
+	policy *trustpolicy.Policy,
 	deps clientDependencies,
 ) (recipe.DataProvider, error) {
 
@@ -1841,6 +1911,8 @@ func buildOCIDataProvider(
 			Repository: s.registry,
 			Selector:   s.selector,
 		},
+		Policy:    policy,
+		Reference: s.registry + "@" + s.selector,
 	}
 	if sourceConfig.tempDir != nil {
 		config.PullOptions.TempDir = *sourceConfig.tempDir

@@ -12,6 +12,8 @@ command aicr bundle  aliases= hidden=false
 command aicr diff  aliases= hidden=false
 command aicr evidence  aliases= hidden=false
 command aicr evidence digest  aliases= hidden=false
+command aicr evidence index  aliases= hidden=false
+command aicr evidence index add  aliases= hidden=false
 command aicr evidence publish  aliases= hidden=false
 command aicr evidence sign  aliases= hidden=false
 command aicr evidence verify  aliases= hidden=false
@@ -111,9 +113,18 @@ flag    aicr diff  --format,-t  type=string default="yaml" required=false hidden
 flag    aicr diff  --kubeconfig,-k  type=string default= required=false hidden=false env=
 flag    aicr diff  --output,-o  type=string default= required=false hidden=false env=
 flag    aicr diff  --target  type=string default= required=false hidden=false env=
+flag    aicr evidence digest  --data  type=string default= required=false hidden=false env=
+flag    aicr evidence digest  --external-only  type=bool default=false required=false hidden=false env=
 flag    aicr evidence digest  --kubeconfig,-k  type=string default= required=false hidden=false env=
 flag    aicr evidence digest  --profile  type=string default= required=false hidden=false env=
 flag    aicr evidence digest  --recipe,-r  type=string default= required=true hidden=false env=
+flag    aicr evidence index add  --bundle  type=string default= required=false hidden=false env=
+flag    aicr evidence index add  --catalog  type=string default= required=false hidden=false env=
+flag    aicr evidence index add  --catalog-digest  type=string default= required=false hidden=false env=
+flag    aicr evidence index add  --index  type=string default= required=false hidden=false env=
+flag    aicr evidence index add  --name  type=string default= required=false hidden=false env=
+flag    aicr evidence index add  --policy  type=string default= required=false hidden=false env=
+flag    aicr evidence index add  --trust-root  type=string default= required=false hidden=false env=
 flag    aicr evidence publish  --fulcio-url  type=string default= required=false hidden=false env=
 flag    aicr evidence publish  --identity-token  type=string default= required=false hidden=false env=COSIGN_IDENTITY_TOKEN
 flag    aicr evidence publish  --insecure-tls  type=bool default=false required=false hidden=false env=
@@ -145,8 +156,10 @@ flag    aicr evidence verify  --format,-t  type=string default="text" required=f
 flag    aicr evidence verify  --insecure-ignore-tlog  type=bool default=false required=false hidden=false env=
 flag    aicr evidence verify  --key  type=string default= required=false hidden=false env=
 flag    aicr evidence verify  --output,-o  type=string default= required=false hidden=false env=
+flag    aicr evidence verify  --policy  type=string default= required=false hidden=false env=
 flag    aicr evidence verify  --registry-insecure-tls  type=bool default=false required=false hidden=false env=
 flag    aicr evidence verify  --registry-plain-http  type=bool default=false required=false hidden=false env=
+flag    aicr evidence verify  --strict-results  type=bool default=false required=false hidden=false env=
 flag    aicr evidence verify  --trust-root  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --accelerator,--gpu  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --config  type=string default= required=false hidden=false env=
@@ -199,6 +212,7 @@ flag    aicr recipe  --accelerator,--gpu  type=string default= required=false hi
 flag    aicr recipe  --config  type=string default= required=false hidden=false env=
 flag    aicr recipe  --criteria-strict  type=bool default=false required=false hidden=false env=
 flag    aicr recipe  --data  type=string default= required=false hidden=false env=
+flag    aicr recipe  --evidence-index  type=string default= required=false hidden=false env=
 flag    aicr recipe  --external-only  type=bool default=false required=false hidden=false env=
 flag    aicr recipe  --format,-t  type=string default="yaml" required=false hidden=false env=
 flag    aicr recipe  --gke-tcpxo-interfaces  type=string default= required=false hidden=false env=
@@ -210,12 +224,15 @@ flag    aicr recipe  --nodes  type=int default=0 required=false hidden=false env
 flag    aicr recipe  --os  type=string default= required=false hidden=false env=
 flag    aicr recipe  --output,-o  type=string default= required=false hidden=false env=
 flag    aicr recipe  --platform  type=string default= required=false hidden=false env=
+flag    aicr recipe  --policy  type=string default= required=false hidden=false env=
 flag    aicr recipe  --profile  type=string default= required=false hidden=false env=
+flag    aicr recipe  --require-catalog-evidence  type=bool default=false required=false hidden=false env=
 flag    aicr recipe  --require-evidence  type=bool default=false required=false hidden=false env=
 flag    aicr recipe  --runtime-inventory  type=string default= required=false hidden=false env=
 flag    aicr recipe  --service  type=string default= required=false hidden=false env=
 flag    aicr recipe  --slurm-accounting-mode  type=string default= required=false hidden=false env=
 flag    aicr recipe  --snapshot,-s  type=string default= required=false hidden=false env=
+flag    aicr recipe  --trust-root  type=string default= required=false hidden=false env=
 flag    aicr recipe  --with  type= default= required=false hidden=false env=
 flag    aicr recipe list  --accelerator,--gpu  type=string default= required=false hidden=false env=
 flag    aicr recipe list  --config  type=string default= required=false hidden=false env=
@@ -236,7 +253,11 @@ flag    aicr recipe validate  --config  type=string default= required=false hidd
 flag    aicr recipe validate  --data  type=string default= required=false hidden=false env=
 flag    aicr recipe validate  --external-only  type=bool default=false required=false hidden=false env=
 flag    aicr recipe validate  --format  type=string default="text" required=false hidden=false env=
+flag    aicr recipe verify-catalog  --dir  type=string default= required=false hidden=false env=
 flag    aicr recipe verify-catalog  --identity-pattern  type=string default= required=false hidden=false env=AICR_CATALOG_IDENTITY_PATTERN
+flag    aicr recipe verify-catalog  --policy  type=string default= required=false hidden=false env=
+flag    aicr recipe verify-catalog  --ref  type=string default= required=false hidden=false env=
+flag    aicr recipe verify-catalog  --report  type=string default= required=false hidden=false env=
 flag    aicr skill  --agent  type=string default= required=true hidden=false env=
 flag    aicr skill  --force  type=bool default=false required=false hidden=false env=
 flag    aicr skill  --stdout  type=bool default=false required=false hidden=false env=

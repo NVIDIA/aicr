@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -209,38 +208,32 @@ func readHTTP(ctx context.Context, url string) ([]byte, error) {
 // decodeStrict parses raw bytes into target using strict semantics: unknown
 // fields cause an error and only a single document is accepted. Both YAML
 // and JSON inputs are supported.
-//
-// The trailing-data check uses a second Decode + io.EOF rather than
-// json.Decoder.More() — More() returns false for some malformed trailing
-// tokens (e.g. a stray "]"), letting garbage through.
 func decodeStrict(data []byte, format sourceFormat, target any) error {
 	switch format {
 	case formatJSON:
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(target); err != nil {
+		switch found, err := fileformat.DecodeOne(dec, target, new(any)); found {
+		case fileformat.NoDocument, fileformat.BadDocument:
 			return err
-		}
-		var extra any
-		if err := dec.Decode(&extra); !stderrors.Is(err, io.EOF) {
-			if err == nil {
-				return errors.New(errors.ErrCodeInvalidRequest, "unexpected trailing data after JSON document")
-			}
+		case fileformat.ExtraDocument:
+			return errors.New(errors.ErrCodeInvalidRequest, "unexpected trailing data after JSON document")
+		case fileformat.BadExtraDocument:
 			return errors.Wrap(errors.ErrCodeInvalidRequest, "trailing JSON data is not valid", err)
+		case fileformat.OneDocument:
 		}
 		return nil
 	case formatYAML:
 		dec := yaml.NewDecoder(bytes.NewReader(data))
 		dec.KnownFields(true)
-		if err := dec.Decode(target); err != nil {
+		switch found, err := fileformat.DecodeOne(dec, target, new(any)); found {
+		case fileformat.NoDocument, fileformat.BadDocument:
 			return err
-		}
-		var extra any
-		if err := dec.Decode(&extra); !stderrors.Is(err, io.EOF) {
-			if err == nil {
-				return errors.New(errors.ErrCodeInvalidRequest, "unexpected trailing YAML document; AICRConfig accepts a single document")
-			}
+		case fileformat.ExtraDocument:
+			return errors.New(errors.ErrCodeInvalidRequest, "unexpected trailing YAML document; AICRConfig accepts a single document")
+		case fileformat.BadExtraDocument:
 			return errors.Wrap(errors.ErrCodeInvalidRequest, "trailing YAML data is not valid", err)
+		case fileformat.OneDocument:
 		}
 		return nil
 	default:

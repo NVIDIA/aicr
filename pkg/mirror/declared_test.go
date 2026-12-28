@@ -15,9 +15,11 @@
 package mirror
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -446,14 +448,15 @@ func TestDeclaredImages(t *testing.T) {
 			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
 			file:     manifestsFixture,
 			wantCode: errors.ErrCodeInvalidRequest,
-			wantMsg:  `component "op" has manifests entries in images.yaml, which mirror list does not read yet`,
+			wantMsg: `declared images of component "op": manifests entries do not apply to a component that ` +
+				`deploys chart oci://example.com/charts op@1.0.0`,
 		},
 		{
 			name: "manifests entries on a kustomize ref",
 			ref: recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeKustomize,
 				Source: "https://github.com/example/op", Path: "deploy", Tag: "v1.0.0"},
 			file:     manifestsFixture,
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "has manifests entries",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "does not support a Kustomize source",
 		},
 		{
 			name:     "enabledBy on a Helm ref",
@@ -475,13 +478,6 @@ func TestDeclaredImages(t *testing.T) {
 				Source: "https://github.com/example/op", Path: "deploy", Tag: "v1.0.0"},
 			file:     gatedFixture,
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "with enabledBy",
-		},
-		{
-			name: "manifests entries on a manifest-only ref",
-			ref: recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm,
-				ManifestFiles: []string{"components/op/manifests/operator.yaml"}},
-			file:     manifestsFixture,
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "has manifests entries",
 		},
 		{
 			name:      "read failure warns and declares nothing",
@@ -527,7 +523,11 @@ func TestDeclaredImages(t *testing.T) {
 				renders = append(renders, []byte(r))
 			}
 
-			got, err := declaredImages(ctx, dp, tt.ref, renders, ci)
+			d, readErr, err := readDeclaredImages(ctx, dp, tt.ref.Name)
+			var got []string
+			if err == nil {
+				got, err = declaredImages(tt.ref, d, readErr, nil, renders, ci)
+			}
 			if tt.wantCode != "" {
 				errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
 				return
@@ -688,7 +688,7 @@ func TestDiscover_DeclaredImages(t *testing.T) {
 			name:     "manifests entries on a Helm component fail discovery",
 			version:  "1.0.0",
 			file:     manifestsFixture,
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "has manifests entries",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "manifests entries do not apply to a component that deploys chart",
 		},
 		{
 			name:     "enabledBy on a Helm component fails discovery",
@@ -759,6 +759,124 @@ func TestDiscover_DeclaredImages(t *testing.T) {
 				if !strings.Contains(warnings[i], w) {
 					t.Errorf("warning %d = %q, want it to contain %q", i, warnings[i], w)
 				}
+			}
+		})
+	}
+}
+
+func TestDiscover_ManifestsEntries(t *testing.T) {
+	const (
+		manifestPath = "components/op/manifests/operator.yaml"
+		prePath      = "components/op/manifests/pre.yaml"
+		operator1    = "example.com/op/operator:1.0.0"
+		configMap    = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: op\n"
+	)
+	deployment := func(image string) string {
+		return "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: op\nspec:\n  template:\n    spec:\n" +
+			"      containers:\n      - name: op\n        image: " + image + "\n"
+	}
+	twoEntries := manifestsFixture + `  - operatorImage: example.com/op/operator:2.0.0
+    launched:
+      - image: example.com/op/initc:2.0.0
+        source: INIT_IMAGE env of the operator
+`
+	tests := []struct {
+		name     string
+		file     string // images.yaml content, manifestsFixture when empty
+		manifest string // content of manifestPath
+		pre      string // content of prePath, a pre-manifest, absent when empty
+		override string // a --set override
+		refPath  string // the manifest path the ref names, manifestPath when empty
+		readFail bool   // the read of manifestPath fails
+		want     []string
+		// wantRenderOnly holds the images with a manifest use that names no
+		// document, which only the render found.
+		wantRenderOnly []string
+		wantMsg        string           // substring of the error, none when empty
+		wantCode       errors.ErrorCode // of that error, ErrCodeInvalidRequest when empty
+	}{
+		{name: "entry for the operator the manifests run", manifest: deployment(operator1),
+			want: []string{"example.com/op/initc:1.0.0", operator1}},
+		{name: "values that change the operator image choose its entry", file: twoEntries,
+			manifest: deployment("'{{ .Values.op.image }}'"), override: "op:image=example.com/op/operator:2.0.0",
+			want:           []string{"example.com/op/initc:2.0.0", "example.com/op/operator:2.0.0"},
+			wantRenderOnly: []string{"example.com/op/operator:2.0.0"}},
+		{name: "manifests that run no container", manifest: configMap},
+		{name: "manifest path that is not clean", manifest: deployment(operator1),
+			refPath: "components/op/manifests/./operator.yaml", want: []string{"example.com/op/initc:1.0.0", operator1}},
+		{name: "template on a launched image", manifest: deployment(operator1),
+			file: strings.Replace(manifestsFixture, "        source:",
+				"        template: '{{env \"INIT_IMAGE\"}}'\n        source:", 1),
+			wantMsg: "has a template, which nothing resolves for a manifests entry"},
+		{name: "manifest that does not read", manifest: deployment(operator1), readFail: true,
+			wantMsg: "its manifest " + manifestPath + " does not read", wantCode: errors.ErrCodeUnavailable},
+		{name: "pre-manifest that runs another operator as Flux renders it", manifest: configMap,
+			pre:     deployment("example.com/{{ .Chart.Name }}/operator:1.0.0"),
+			wantMsg: "differ when rendered as Flux renders it, in the op-pre chart"},
+		{name: "component the mirror list does not deploy", manifest: deployment("example.com/other/operator:1.0.0"),
+			override: "op:enabled=false"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			file := cmp.Or(tt.file, manifestsFixture)
+			dp := &inMemoryDataProvider{files: map[string][]byte{
+				declaredPath:    []byte(file),
+				manifestPath:    []byte(tt.manifest),
+				"registry.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents: []\n"),
+			}}
+			refPath := cmp.Or(tt.refPath, manifestPath)
+			dp.files[refPath] = []byte(tt.manifest)
+			ref := recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm, Namespace: "op-system",
+				ManifestFiles: []string{refPath}, Overrides: map[string]any{"image": operator1}}
+			if tt.pre != "" {
+				ref.PreManifestFiles = []string{prePath}
+				dp.files[prePath] = []byte(tt.pre)
+			}
+			if tt.readFail {
+				files := dp.files
+				dp.readFile = func(ctx context.Context, p string) ([]byte, error) {
+					if p == manifestPath {
+						return nil, errors.New(errors.ErrCodeUnavailable, "mount stalled")
+					}
+					return (&inMemoryDataProvider{files: files}).ReadFile(ctx, p)
+				}
+			}
+			rec := &recipe.RecipeResult{
+				APIVersion:    recipe.RecipeResultAPIVersion,
+				ComponentRefs: []recipe.ComponentRef{ref},
+			}
+			rec.BindDataProvider(dp)
+			var opts []Option
+			if tt.override != "" {
+				opts = append(opts, WithValueOverrides([]config.ComponentPath{mustParseOverride(t, tt.override)}))
+			}
+
+			got, err := NewLister(opts...).Discover(context.Background(), rec)
+			if tt.wantMsg != "" {
+				code := cmp.Or(tt.wantCode, errors.ErrCodeInvalidRequest)
+				errorstest.WantError(t, err, code, tt.wantMsg)
+				errorstest.WantError(t, err, code, `component "op"`)
+				return
+			}
+			if err != nil {
+				t.Fatalf("Discover() error = %v", err)
+			}
+			if !slices.Equal(got.Images, tt.want) {
+				t.Errorf("images = %v, want %v", got.Images, tt.want)
+			}
+			var renderOnly []string
+			for _, c := range got.Components {
+				if len(c.Warnings) > 0 {
+					t.Errorf("warnings = %v, want none", c.Warnings)
+				}
+				for _, img := range slices.Sorted(maps.Keys(c.Uses)) {
+					if slices.Contains(c.Uses[img], ImageUse{Source: SourceManifest}) {
+						renderOnly = append(renderOnly, img)
+					}
+				}
+			}
+			if !slices.Equal(renderOnly, tt.wantRenderOnly) {
+				t.Errorf("images with a manifest use that names no document = %v, want %v", renderOnly, tt.wantRenderOnly)
 			}
 		})
 	}

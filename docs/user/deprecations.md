@@ -547,6 +547,35 @@ fails because the readiness Test reads a group nothing covers.
 
 See [API groups the gate reads](../integrator/recipe-development.md#api-groups-the-gate-reads).
 
+### YAML aliases that lead to more than 100,000 nodes in a chart render or manifest
+
+**Surface:** CLI, Go SDK (`pkg/client/v1`) ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+`aicr mirror list` and `aicr assess`, and `Client.MirrorInventory` and
+`Client.Assess` in the Go SDK, find images by walking each chart render and
+manifest, following every YAML alias into the node it refers to. Aliases
+nested in aliases make that walk take time exponential in the size of the
+document, so it is limited to 100,000 nodes reached through aliases in one
+chart render or manifest file, counted across all of its YAML documents and
+the YAML embedded in its string values. No chart AICR ships comes close.
+
+Through v1.x, a chart render or manifest past that limit is still read in
+full. The command logs a warning that names the component, and the manifest
+when it is one, and warns once per process that v2.0.0 rejects it. Go SDK
+callers see both warnings through `slog`. No identifier is deprecated, so
+`staticcheck` reports nothing. From v2.0.0 the command fails with an
+`INVALID_REQUEST` error instead. An alias inside the node it refers to is not
+part of this change. In a manifest file, or in YAML embedded in a string value,
+it crashed the command before, and now fails it. In a chart template,
+`helm template` refuses the render, so the component's chart images are left
+out with a render warning, as before.
+
+**What to do.** Write out the content a repeated alias stands for. Splitting
+a chart render or manifest file into more YAML documents does not help, since
+the limit counts all of them. A manifest can instead be split into separate
+files listed in the component's `manifestFiles`, each counted on its own.
+
 ### `upgrade-check --operator-namespace` and `UpgradeCheckRequest.OperatorNamespace`
 
 **Surface:** CLI, Go SDK (`pkg/client/v1`) ·
@@ -611,12 +640,44 @@ this aligns the permissive path with the strict ones, so it has no notice
 window. In v1.5 the `helm`, `helmfile`, `terraform`, `fleet` and
 `argocd-helm` deployers reject `--dynamic` on every manifest-only component,
 `argocd` rejects every `--dynamic` declaration, and `aicr mirror list` fails
-on an `images.yaml` with `manifests` entries.
+on an `images.yaml` with `manifests` entries, which it reads from v1.6.
 
 **What to do.** Set the value at bundle time instead, with `--set`,
 `--set-json`, or the node scheduling flags such as `--system-node-selector`
 and `--system-node-toleration`. See
 [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
+
+### NCCL checks on GPU nodes with mixed or partial `nvidia.com/gpu.product` labels
+
+**Surface:** CLI, config file, Go SDK ·
+**Deprecated in:** v1.6 ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+From v1.6.0, the NCCL all-reduce checks of `aicr validate --phase performance`
+on OKE, AKS, NVKE, Mistral and generic clusters fail with `INVALID_REQUEST`
+when no node selector is set and the target GPU nodes carry different
+`nvidia.com/gpu.product` values, or only some of them carry one. The error
+names the products. The same applies to a config file with no
+`spec.validate.agent.nodeSelector`, and to a Go SDK run with no
+`WithValidationNodeSelector`. A benchmark runtime the recipe supplies or ships
+keeps its own worker placement, so the check does not apply to it.
+
+These runs used to give their workers no node selector. When the accelerator
+filter had set GPU nodes of another product aside, the workers could schedule
+on them, so the result measured nodes the check had not counted, or the run
+stalled. Otherwise the result mixed products, or nodes whose product the check
+could not see, into one number. This ships without a notice window because
+neither result showed the bandwidth of one known product. GKE already failed
+the same way on `cloud.google.com/gke-accelerator`.
+
+A run with a node selector no longer checks either label on any service: the
+selector already decides both the count and the placement. On GKE this
+accepts runs that used to fail.
+
+**What to do.** Set a node selector to choose the nodes: `--node-selector`,
+for example `--node-selector nvidia.com/gpu.product=NVIDIA-H100-80GB-HBM3`,
+`spec.validate.agent.nodeSelector`, or `WithValidationNodeSelector`. See
+[Where the NCCL workers run](validation.md#where-the-nccl-workers-run).
 
 ### `aicr validate` passing runs that strict results would fail
 
@@ -639,6 +700,69 @@ and stay on today's rule in v2.0.0.
 `spec.validate.execution.strictResults: true`) to adopt the new rule now. To
 keep today's rule, including after v2.0.0, pass `--strict-results=false` (or set
 `strictResults: false`), which also silences the warning.
+
+### `aicr evidence verify` verdicts that strict results would change
+
+**Surface:** `aicr evidence verify` verdict and exit code ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+By default `aicr evidence verify` gives verdict `0` to a valid bundle that
+records no `failed` or `other` result, even if the results recomputed from its
+reports show checks that were withheld, never ran or all skipped themselves, a
+crash recorded as a skip, an unexpected result, a declared check with no result,
+or no requested phase at all. From v2.0.0,
+[strict results](cli-reference.md#aicr-evidence-verify) are the default, and
+such a bundle gets verdict `1` (process exit `2`). Evidence produced before
+predicate schema `1.2.0` is judged the same way, from its recomputed results.
+When its recipe or a report cannot be decoded, which today is only a warning,
+it has the finding `outcome could not be recomputed` instead, so it too moves
+from verdict `0` to verdict `1`.
+
+Through v1.x, a bundle that gets verdict `0` but would fail strict results logs
+a warning on stderr naming each finding.
+
+Unlike [`aicr validate`](#aicr-validate-passing-runs-that-strict-results-would-fail),
+there is no exemption for evidence from a `--fail-on-error=false` run: verify
+judges what the evidence demonstrates, not how its run exited.
+
+**What to do.** Pass `--strict-results` to adopt the new rule now. To keep
+today's rule, including after v2.0.0, pass `--strict-results=false`, which also
+silences the warning.
+
+### `OCISource` loading a catalog no trust rule admits
+
+**Surface:** Go SDK (`pkg/client/v1`) ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+A `Client` built with `OCISource` now checks who signed the catalog before it
+extracts it. Without `WithTrustPolicy`, the only rule is the built-in `nvidia`
+rule, which admits only catalogs AICR's release workflow signed. A catalog it
+does not admit still loads, as it has since `OCISource` shipped: one with no
+catalog signature, one signed by anyone else, or one whose signatures could not
+be checked, for example because the registry's referrers could not be read.
+
+Through v1.x, construction logs a warning once through `slog`, and
+`Client.CatalogArtifactVerification()` returns the record with `Admitted` set
+to `false` and the warnings. The two main warnings are, with `<ref>` the
+repository and digest passed to `OCISource`:
+
+```text
+catalog <ref> is not signed by AICR's release workflow; v2.0.0 refuses it. Pass aicr.WithTrustPolicy with a catalog rule that admits its signer.
+catalog <ref> could not be checked: <cause>; v2.0.0 refuses an unverified catalog. Pass aicr.WithTrustPolicy with a catalog rule that admits its signer.
+```
+
+Other warnings can appear with them or in their place, such as one for a
+catalog AICR's release workflow signed whose `metadata.name` is not `nvidia`.
+
+From v2.0.0, `NewClient` and `NewClientContext` refuse a catalog the check
+does not admit. A `Client` built with `WithTrustPolicy` already does, and is
+unaffected. No identifier is deprecated, so `staticcheck` reports nothing.
+
+**What to do.** Pass `aicr.WithTrustPolicy` with an `oci` catalog rule that
+admits the catalog's publisher, or use the official catalog, signed by AICR's
+release workflow. See
+[Catalog rules](artifact-verification.md#catalog-rules) and
+[Who published an OCI catalog](../integrator/go-library.md#who-published-an-oci-catalog).
 
 ## Removed
 

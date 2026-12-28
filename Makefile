@@ -396,7 +396,7 @@ test-shard:
 	$(MAKE) --no-print-directory test-packages > "$(TEST_RESULTS)/all-packages.txt"; \
 	python3 tools/ci-tests/suite.py manifest "$(TEST_RESULTS)/all-packages.txt" "$(TEST_RESULTS)"; \
 	export KUBEBUILDER_ASSETS; \
-	KUBEBUILDER_ASSETS=$$(setup-envtest use -p path); \
+	KUBEBUILDER_ASSETS=$$(setup-envtest use -i -p path); \
 	AICR_CRITERIA_STRICT=1 \
 	$(GO_TEST_COMMAND) -json -coverprofile="$(TEST_RESULTS)/$(SHARD)/coverage.full.out" \
 	$$(cat "$(TEST_RESULTS)/$(SHARD)/packages.txt") \
@@ -1123,6 +1123,10 @@ validate-performance: ## Recipe performance phase on the current kubecontext (RE
 .PHONY: python-licenses
 python-licenses: ## Refreshes the committed Python license section for the aiperf-bench image (needs network)
 	@python3 tools/generate-python-licenses
+
+.PHONY: vendor-cncf-validator
+vendor-cncf-validator: ## Re-vendors the CNCF AI Conformance validator at the revision pinned in pkg/evidence/cncf/upstreamvalidator/provenance.go (needs network)
+	@./tools/vendor-cncf-validator
 
 .PHONY: notices
 notices: ## Generates THIRD_PARTY_NOTICES.md aggregating every dependency's license
