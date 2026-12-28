@@ -27,7 +27,7 @@ runs:
   using: 'composite'
   steps:
     - name: Setup Docker Buildx
-      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      uses: ./.github/actions/setup-buildx
 
     - name: Create and push manifests
       shell: bash
