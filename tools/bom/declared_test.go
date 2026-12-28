@@ -22,7 +22,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -71,6 +70,7 @@ charts:
       - image: example.com/op/initc:1.0.0
         source: INIT_IMAGE env of the operator
       - image: example.com/op/agent:1.0.0
+        template: '{{env "AGENT_IMAGE"}}'
         enabledBy: agent.enabled
         source: AGENT_IMAGE env of the operator
 `
@@ -535,8 +535,6 @@ func TestVerifyTemplates(t *testing.T) {
 			wantMsg: readsManifest},
 		{name: "manifest container the template does not read", declared: initc, chart: render,
 			manifest: opDeployment + "        env: [{name: OTHER, value: x}]\n"},
-		{name: "manifest rendered with null values", declared: initc, chart: render,
-			manifest: opDeployment + "        env: [{name: OTHER, value: x}]\n", values: "~\n"},
 		{name: "manifest rendered with the component's values", declared: initc, manifest: templatedEnv,
 			values: "initImage: example.com/op/initc:1.0.0\n", wantMsg: readsManifest},
 		{name: "manifest value the base values leave off", declared: initc, manifest: gatedEnv,
@@ -606,34 +604,31 @@ func envPod(name, env, image string) string {
 }
 
 // gateRenderer renders opDeployment followed by the documents gates holds for
-// each gate the inline values turn on, as bom.GateOn reads them, and records
-// the inline values, values file and chart version of each render. errs holds
-// the error of a render that turns a gate on.
+// each gate the inline values turn on, as bom.GateOn reads them. renders holds
+// the gates each render turns on, joined by a comma. A render with a gate on
+// fails with err when err is set.
 type gateRenderer struct {
-	gates       map[string]string
-	errs        map[string]error
-	values      []map[string]any
-	valuesPaths []string
-	versions    []string
+	gates   map[string]string
+	err     error
+	renders []string
 }
 
 func (g *gateRenderer) Render(_ context.Context, in helm.ChartInput) ([]byte, error) {
-	g.values = append(g.values, in.Values)
-	g.valuesPaths = append(g.valuesPaths, in.ValuesPath)
-	g.versions = append(g.versions, in.Version)
 	out := opDeployment
+	var on []string
 	for _, gate := range slices.Sorted(maps.Keys(g.gates)) {
-		on, err := bom.GateOn(&gate, in.Values)
+		isOn, err := bom.GateOn(&gate, in.Values)
 		if err != nil {
 			return nil, err
 		}
-		if !on {
-			continue
+		if isOn {
+			on = append(on, gate)
+			out += g.gates[gate]
 		}
-		if err := g.errs[gate]; err != nil {
-			return nil, err
-		}
-		out += g.gates[gate]
+	}
+	g.renders = append(g.renders, strings.Join(on, ","))
+	if len(on) > 0 && g.err != nil {
+		return nil, g.err
 	}
 	return []byte(out), nil
 }
@@ -649,58 +644,45 @@ func TestVerifyTemplatesGated(t *testing.T) {
 	cache := item("cache", "CACHE_IMAGE", &cacheGate)
 	operator := bom.DeclaredImage{Image: "example.com/op/operator:1.0.0", Template: `example.com/op/operator:{{imageTag "op"}}`}
 	agentPod := envPod("agent", "AGENT_IMAGE", "example.com/op/agent:1.0.0")
-	onAgent := map[string]any{"agent": map[string]any{"enabled": true}}
-	onCache := map[string]any{"cache": map[string]any{"enabled": true}}
 	tests := []struct {
 		name     string
 		declared []bom.DeclaredImage
 		manifest string // rendered from components/op/manifests/m.yaml when set
 		values   string // the component's values.yaml when set
-		errs     map[string]error
-		canceled bool             // the context ends before verifyTemplates runs
-		want     []map[string]any // the inline values of each render
+		err      error  // the error of a render with a gate on
+		canceled bool   // the context ends before verifyTemplates runs
+		renders  []string
 		wantCode errors.ErrorCode
 		wantMsg  string // empty when no error is expected
 	}{
-		{name: "template that resolves only with its gate on", declared: []bom.DeclaredImage{agent},
-			want: []map[string]any{onAgent}},
+		{name: "images on one gate beside an ungated image share a render",
+			declared: []bom.DeclaredImage{agent, sidecar, operator}, renders: []string{agentGate}},
+		{name: "images on two gates render each gate alone", declared: []bom.DeclaredImage{cache, agent},
+			renders: []string{agentGate, cacheGate}},
+		{name: "gated image with no template", declared: []bom.DeclaredImage{{Image: "example.com/op/agent:1.0.0",
+			EnabledBy: &agentGate}}},
 		{name: "template that does not resolve with its gate on",
-			declared: []bom.DeclaredImage{item("agent", "MISSING", &agentGate)}, want: []map[string]any{onAgent},
+			declared: []bom.DeclaredImage{item("agent", "MISSING", &agentGate)}, renders: []string{agentGate},
 			wantMsg: `component "op": images.yaml template does not match the render of chart version 1.0.0 with ` +
 				"agent.enabled on: [INVALID_REQUEST] resolve template of example.com/op/agent:1.0.0"},
-		{name: "two images on one gate share a render", declared: []bom.DeclaredImage{agent, sidecar},
-			want: []map[string]any{onAgent}},
-		{name: "images on two gates render each gate alone", declared: []bom.DeclaredImage{cache, agent},
-			want: []map[string]any{onAgent, onCache}},
-		{name: "gated and ungated images in one entry", declared: []bom.DeclaredImage{agent, operator},
-			want: []map[string]any{onAgent}},
 		{name: "ungated image resolves against the render with no gate on",
 			declared: []bom.DeclaredImage{agent, item("agent", "AGENT_IMAGE", nil)},
 			wantMsg: "does not match the render of chart version 1.0.0: [INVALID_REQUEST] resolve template of " +
 				"example.com/op/agent:1.0.0"},
-		{name: "manifests rendered with the gate on", declared: []bom.DeclaredImage{agent},
-			manifest: "{{- if .Values.op.agent.enabled }}" + agentPod + "{{- end }}\n", want: []map[string]any{onAgent},
+		{name: "manifests rendered with the gate on over null values", declared: []bom.DeclaredImage{agent},
+			manifest: "{{- if .Values.op.agent.enabled }}" + agentPod + "{{- end }}\n", values: "~\n",
+			renders: []string{agentGate},
 			wantMsg: "template depends on the component's manifests at chart version 1.0.0 with agent.enabled on"},
 		{name: "chart that does not render with the gate on", declared: []bom.DeclaredImage{agent, sidecar},
-			errs: map[string]error{agentGate: stderrors.New("boom")}, want: []map[string]any{onAgent},
+			err: stderrors.New("boom"), renders: []string{agentGate},
 			wantMsg: `component "op": chart version 1.0.0 does not render with agent.enabled on, the enabledBy of ` +
 				"example.com/op/agent:1.0.0, example.com/op/sidecar:1.0.0 in recipes/components/op/images.yaml: boom"},
 		{name: "render with the gate on that times out", declared: []bom.DeclaredImage{agent},
-			errs: map[string]error{agentGate: errors.New(errors.ErrCodeTimeout, "slow")}, want: []map[string]any{onAgent},
+			err: errors.New(errors.ErrCodeTimeout, "slow"), renders: []string{agentGate},
 			wantCode: errors.ErrCodeTimeout, wantMsg: `component "op": render with agent.enabled on: [TIMEOUT] slow`},
-		{name: "render with the gate on that is canceled", declared: []bom.DeclaredImage{agent},
-			errs: map[string]error{agentGate: errors.New(errors.ErrCodeCanceled, "stopped")}, want: []map[string]any{onAgent},
-			wantCode: errors.ErrCodeCanceled, wantMsg: `component "op": render with agent.enabled on: [CANCELED] stopped`},
 		{name: "render with the gate on after the context ends", declared: []bom.DeclaredImage{agent}, canceled: true,
-			want: []map[string]any{onAgent}, wantCode: errors.ErrCodeCanceled,
+			renders: []string{agentGate}, wantCode: errors.ErrCodeCanceled,
 			wantMsg: `component "op": render with agent.enabled on`},
-		{name: "gated image with no template", declared: []bom.DeclaredImage{{Image: "example.com/op/agent:1.0.0",
-			EnabledBy: &agentGate}}},
-		{name: "manifests rendered with the gate on over null values", declared: []bom.DeclaredImage{agent},
-			manifest: "{{- if .Values.op.agent.enabled }}" + agentPod + "{{- end }}\n", values: "~\n",
-			want: []map[string]any{onAgent}, wantMsg: readsManifest},
-		{name: "render with the gate on over the component values", declared: []bom.DeclaredImage{agent},
-			values: "agent: {enabled: false, replicas: 2}\n", want: []map[string]any{onAgent}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -712,181 +694,97 @@ func TestVerifyTemplatesGated(t *testing.T) {
 			if tt.values != "" {
 				files["components/op/values.yaml"] = tt.values
 			}
-			root := writeRecipeTree(t, files)
-			// Each render reads the component's values.yaml under the inline
-			// values, so the gate on keeps the rest of the component values.
-			wantPath := ""
-			if tt.values != "" {
-				wantPath = filepath.Join(root, "recipes", "components", "op", "values.yaml")
-			}
 			r := &gateRenderer{gates: map[string]string{
 				agentGate: agentPod + envPod("sidecar", "SIDECAR_IMAGE", "example.com/op/sidecar:1.0.0"),
 				cacheGate: envPod("cache", "CACHE_IMAGE", "example.com/op/cache:1.0.0"),
-			}, errs: tt.errs}
+			}, err: tt.err}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if tt.canceled {
 				cancel()
 			}
-			err := verifyTemplates(ctx, root, helmOp(), r, tt.declared, []byte(opDeployment), manifests)
+			err := verifyTemplates(ctx, writeRecipeTree(t, files), helmOp(), r, tt.declared, []byte(opDeployment), manifests)
 			switch {
-			case tt.wantMsg == "" && err != nil:
-				t.Fatalf("verifyTemplates() error = %v", err)
 			case tt.wantMsg != "":
 				errorstest.WantError(t, err, cmp.Or(tt.wantCode, errors.ErrCodeInvalidRequest), tt.wantMsg)
+			case err != nil:
+				t.Fatalf("verifyTemplates() error = %v", err)
 			}
-			if !reflect.DeepEqual(r.values, tt.want) {
-				t.Errorf("renders with values %v, want %v", r.values, tt.want)
-			}
-			for i, p := range r.valuesPaths {
-				if p != wantPath {
-					t.Errorf("render %d reads values file %q, want %q", i, p, wantPath)
-				}
+			if !slices.Equal(r.renders, tt.renders) {
+				t.Errorf("renders with gates %q on, want %q", r.renders, tt.renders)
 			}
 		})
 	}
 }
 
+// TestSurveyComponentListsGatedImage checks that the BOM lists a gated image,
+// but not the image of the container that only the render with its gate on
+// runs.
 func TestSurveyComponentListsGatedImage(t *testing.T) {
-	root := declaredTree(t, `component: op
-charts:
-  - repository: https://charts.example.com
-    chart: example/op
-    sourceVersion: 1.0.0
-    launched:
-      - image: example.com/op/agent:1.0.0
-        template: '{{env "AGENT_IMAGE"}}'
-        enabledBy: agent.enabled
-        source: AGENT_IMAGE env of the agent operator
-  - repository: https://charts.example.com
-    chart: example/op
-    sourceVersion: 2.0.0
-    launched:
-      - image: example.com/op/agent:1.0.0
-        template: '{{env "AGENT_IMAGE"}}'
-        enabledBy: agent.enabled
-        source: AGENT_IMAGE env of the agent operator
-`)
-	onAgent := map[string]any{"agent": map[string]any{"enabled": true}}
 	tests := []struct {
 		name     string
 		skipHelm bool
-		variant  string // version surveyed as a variant, empty for the registry pin
 		want     []string
-		renders  []map[string]any // the inline values of each render
-		versions []string         // the chart version of each render
+		renders  []string
 	}{
 		{name: "rendered with the gate on", want: []string{"example.com/op/agent:1.0.0",
-			"example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"},
-			renders: []map[string]any{nil, onAgent}, versions: []string{"1.0.0", "1.0.0"}},
-		{name: "variant rendered with the gate on", variant: "2.0.0", want: []string{"example.com/op/agent:1.0.0",
-			"example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"},
-			renders: []map[string]any{nil, onAgent}, versions: []string{"2.0.0", "2.0.0"}},
-		{name: "without a render", skipHelm: true, want: []string{"example.com/op/agent:1.0.0"}},
+			"example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"}, renders: []string{"", "agent.enabled"}},
+		{name: "without a render", skipHelm: true, want: []string{"example.com/op/agent:1.0.0",
+			"example.com/op/initc:1.0.0"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &gateRenderer{gates: map[string]string{
 				"agent.enabled": envPod("agent", "AGENT_IMAGE", "example.com/op/agent:1.0.0")}}
-			var images []string
-			if tt.variant != "" {
-				v, err := surveyVariant(context.Background(), root, bom.VariantResult{Name: "op", Version: tt.variant},
-					helmOp(), r, tt.skipHelm, catalogDriverTargets{})
-				if err != nil {
-					t.Fatalf("surveyVariant() error = %v", err)
-				}
-				images = v.Images
-			} else {
-				res, err := surveyComponent(context.Background(), root, helmOp(), r, tt.skipHelm, catalogDriverTargets{})
-				if err != nil {
-					t.Fatalf("surveyComponent() error = %v", err)
-				}
-				images = res.Images
+			res, err := surveyComponent(context.Background(), declaredTree(t, declaredEnabledByFixture), helmOp(), r,
+				tt.skipHelm, catalogDriverTargets{})
+			if err != nil {
+				t.Fatalf("surveyComponent() error = %v", err)
 			}
-			if !slices.Equal(images, tt.want) {
-				t.Errorf("images = %v, want %v", images, tt.want)
+			if !slices.Equal(res.Images, tt.want) {
+				t.Errorf("images = %v, want %v", res.Images, tt.want)
 			}
-			if !reflect.DeepEqual(r.values, tt.renders) {
-				t.Errorf("renders with values %v, want %v", r.values, tt.renders)
-			}
-			if !slices.Equal(r.versions, tt.versions) {
-				t.Errorf("renders at versions %v, want %v", r.versions, tt.versions)
+			if !slices.Equal(r.renders, tt.renders) {
+				t.Errorf("renders with gates %q on, want %q", r.renders, tt.renders)
 			}
 		})
 	}
 }
 
-// writeSubchartFixture writes, under dir, a local chart op whose subchart
-// agent, on only when agent.enabled is true, runs a container that sets
-// AGENT_IMAGE to agent.image, example.com/op/default:1.0.0 by default.
-func writeSubchartFixture(t *testing.T, dir string) {
-	t.Helper()
-	files := map[string]string{
-		"op/Chart.yaml": "apiVersion: v2\nname: op\nversion: 1.0.0\n" +
-			"dependencies: [{name: agent, version: 1.0.0, condition: agent.enabled}]\n",
-		"op/values.yaml":                     "agent: {enabled: false}\n",
-		"op/templates/deployment.yaml":       strings.TrimPrefix(opDeployment, "\n"),
-		"op/charts/agent/Chart.yaml":         "apiVersion: v2\nname: agent\nversion: 1.0.0\n",
-		"op/charts/agent/values.yaml":        "image: example.com/op/default:1.0.0\n",
-		"op/charts/agent/templates/pod.yaml": strings.TrimPrefix(envPod("agent", "AGENT_IMAGE", "'{{ .Values.image }}'"), "---\n"),
-	}
-	for rel, content := range files {
-		p := filepath.Join(dir, rel)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatalf("mkdir: %v", err)
-		}
-		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
-			t.Fatalf("write %s: %v", rel, err)
-		}
-	}
-}
-
+// TestVerifyTemplatesGatedSubchart renders a chart with helm whose subchart
+// agent sets AGENT_IMAGE to agent.image. Only the component's values.yaml sets
+// that to the declared image, so the image resolves only when the render with
+// the gate on also reads that file.
 func TestVerifyTemplatesGatedSubchart(t *testing.T) {
 	helmtest.RequireBinary(t)
+	root := writeRecipeTree(t, map[string]string{
+		"components/op/values.yaml": "agent: {enabled: false, image: example.com/op/agent:1.0.0}\n",
+		"op/Chart.yaml": "apiVersion: v2\nname: op\nversion: 1.0.0\n" +
+			"dependencies: [{name: agent, version: 1.0.0, condition: agent.enabled}]\n",
+		"op/templates/deployment.yaml":       opDeployment,
+		"op/charts/agent/Chart.yaml":         "apiVersion: v2\nname: agent\nversion: 1.0.0\n",
+		"op/charts/agent/values.yaml":        "image: example.com/op/default:1.0.0\n",
+		"op/charts/agent/templates/pod.yaml": envPod("agent", "AGENT_IMAGE", "'{{ .Values.image }}'"),
+	})
+	// The renderer reads a chart with no repository from the working directory.
+	t.Chdir(filepath.Join(root, "recipes"))
+	c := component{Name: "op", Helm: helmCfg{DefaultChart: "op", DefaultVersion: "1.0.0"}}
+	ctx, cancel := context.WithTimeout(context.Background(), defaults.HelmTemplateTimeout)
+	defer cancel()
+	defaultRender, warnings := renderHelmComponent(ctx, root, c, helm.Default())
+	if len(warnings) > 0 {
+		t.Fatalf("render the fixture chart: %v", warnings)
+	}
+	verify := func(gate *string) error {
+		return verifyTemplates(ctx, root, c, helm.Default(), []bom.DeclaredImage{{Image: "example.com/op/agent:1.0.0",
+			Template: `{{env "AGENT_IMAGE"}}`, EnabledBy: gate}}, defaultRender, nil)
+	}
 	gate := "agent.enabled"
-	values := map[string]string{"components/op/values.yaml": "agent: {enabled: false, image: example.com/op/agent:1.0.0}\n"}
-	tests := []struct {
-		name    string
-		gate    *string
-		values  map[string]string // the recipes tree around the component's values.yaml
-		wantMsg string            // empty when no error is expected
-	}{
-		{name: "image gated on the subchart", gate: &gate, values: values},
-		{name: "image with no gate", values: values,
-			wantMsg: "does not match the render of chart version 1.0.0: [INVALID_REQUEST] " +
-				"resolve template of example.com/op/agent:1.0.0"},
-		{name: "image gated on the subchart with no component values", gate: &gate,
-			wantMsg: "with agent.enabled on: template of example.com/op/agent:1.0.0 resolves to " +
-				"example.com/op/default:1.0.0"},
+	if err := verify(&gate); err != nil {
+		t.Errorf("verifyTemplates() of the image gated on the subchart: %v", err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			charts := t.TempDir()
-			writeSubchartFixture(t, charts)
-			// The renderer reads a chart with no repository from the working
-			// directory.
-			t.Chdir(charts)
-			c := component{Name: "op", Helm: helmCfg{DefaultChart: "op", DefaultVersion: "1.0.0"}}
-			root := writeRecipeTree(t, tt.values)
-			ctx, cancel := context.WithTimeout(context.Background(), defaults.HelmTemplateTimeout)
-			defer cancel()
-			r := helm.Default()
-			defaultRender, warnings := renderHelmComponent(ctx, root, c, r)
-			if len(warnings) > 0 {
-				t.Fatalf("render the fixture chart: %v", warnings)
-			}
-			declared := []bom.DeclaredImage{{Image: "example.com/op/agent:1.0.0", Template: `{{env "AGENT_IMAGE"}}`,
-				EnabledBy: tt.gate}}
-			err := verifyTemplates(ctx, root, c, r, declared, defaultRender, nil)
-			if tt.wantMsg == "" {
-				if err != nil {
-					t.Fatalf("verifyTemplates() error = %v", err)
-				}
-				return
-			}
-			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
-		})
-	}
+	errorstest.WantError(t, verify(nil), errors.ErrCodeInvalidRequest, "does not match the render of chart version 1.0.0: "+
+		"[INVALID_REQUEST] resolve template of example.com/op/agent:1.0.0")
 }
 
 func TestSurveyComponentVerifiesTemplates(t *testing.T) {

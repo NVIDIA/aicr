@@ -160,8 +160,8 @@ func renderedEnabledBy(name string, d *bom.DeclaredImages) error {
 // images fail, taking images with no gate first and then gates in sorted
 // order. It returns an ErrCodeInvalidRequest error naming the gate and its
 // images when the chart does not render with the gate on, and an error when
-// ctx ends or a render times out or is canceled. It also returns the errors of
-// loadBaseValues and pkgcomponent.ApplyTypedOverrides.
+// ctx ends or a render times out. It also returns the errors of loadBaseValues
+// and pkgcomponent.ApplyTypedOverrides.
 func verifyTemplates(ctx context.Context, repoRoot string, c component, r helm.Renderer,
 	declared []bom.DeclaredImage, chartRender []byte, manifests map[string][]byte) error {
 
@@ -175,32 +175,31 @@ func verifyTemplates(ctx context.Context, repoRoot string, c component, r helm.R
 	}
 	for _, gate := range slices.Sorted(maps.Keys(byGate)) {
 		templated := byGate[gate]
-		on := bom.GateValues(templated[0].EnabledBy)
 		render := chartRender
 		if gate != "" {
 			var err error
-			if render, err = gatedRender(ctx, repoRoot, c, r, on, gate, templated); err != nil {
+			if render, err = gatedRender(ctx, repoRoot, c, r, gate, templated); err != nil {
 				return err
 			}
 		}
-		if err := checkTemplates(repoRoot, c, templated, render, manifests, on, gate); err != nil {
+		if err := checkTemplates(repoRoot, c, templated, render, manifests, gate); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// gatedRender returns the chart r renders for c with on, the dotted paths that
-// turn gate on, over c's values.yaml. It returns an ErrCodeInvalidRequest
-// error naming gate and templated, the images it turns on, when the chart does
-// not render that way, and an ErrCodeTimeout or ErrCodeCanceled error naming
-// c and gate when ctx ends or the render times out or is canceled. It also
-// returns the errors of pkgcomponent.ApplyTypedOverrides.
-func gatedRender(ctx context.Context, repoRoot string, c component, r helm.Renderer, on map[string]any,
-	gate string, templated []bom.DeclaredImage) ([]byte, error) {
+// gatedRender returns the chart r renders for c with gate on over c's
+// values.yaml. It returns an ErrCodeInvalidRequest error naming gate and
+// templated, the images it turns on, when the chart does not render that way,
+// and an ErrCodeTimeout or ErrCodeCanceled error naming c and gate when ctx
+// ends or the render times out. It also returns the errors of
+// pkgcomponent.ApplyTypedOverrides.
+func gatedRender(ctx context.Context, repoRoot string, c component, r helm.Renderer, gate string,
+	templated []bom.DeclaredImage) ([]byte, error) {
 
 	values := map[string]any{}
-	if err := pkgcomponent.ApplyTypedOverrides(values, on); err != nil {
+	if err := pkgcomponent.ApplyTypedOverrides(values, bom.GateValues(&gate)); err != nil {
 		return nil, err
 	}
 	in, warnings := helmChartInput(repoRoot, c, values)
@@ -210,9 +209,7 @@ func gatedRender(ctx context.Context, repoRoot string, c component, r helm.Rende
 	case ctx.Err() != nil:
 		return nil, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, msg)
 	case stderrors.Is(err, errors.New(errors.ErrCodeTimeout, "")):
-		return nil, errors.WrapWithContext(errors.ErrCodeTimeout, msg, err, map[string]any{componentContextKey: c.Name})
-	case stderrors.Is(err, errors.New(errors.ErrCodeCanceled, "")):
-		return nil, errors.WrapWithContext(errors.ErrCodeCanceled, msg, err, map[string]any{componentContextKey: c.Name})
+		return nil, errors.Wrap(errors.ErrCodeTimeout, msg, err)
 	case err != nil:
 		warnings = append(warnings, err.Error())
 	}
@@ -231,15 +228,15 @@ func gatedRender(ctx context.Context, repoRoot string, c component, r helm.Rende
 
 // checkTemplates checks that each image in templated resolves to its image in
 // chartRender plus manifests, the contents of c's manifests keyed by path, each
-// rendered with c's values.yaml and on, the dotted paths that turn gate on, as
-// the local-format deployers render it. gate and on are empty for images with
-// no enabledBy. It returns an ErrCodeInvalidRequest error naming every manifest
-// that does not render. When they all render, the error carries the decode
-// error of a render that is not YAML, or names every image that does not
-// resolve to its image or that reads a value from a manifest. It also returns
-// the errors of loadBaseValues and pkgcomponent.ApplyTypedOverrides.
+// rendered with c's values.yaml and gate on as the local-format deployers
+// render it. gate is empty for images with no enabledBy. It returns an
+// ErrCodeInvalidRequest error naming every manifest that does not render. When
+// they all render, the error carries the decode error of a render that is not
+// YAML, or names every image that does not resolve to its image or that reads a
+// value from a manifest. It also returns the errors of loadBaseValues and
+// pkgcomponent.ApplyTypedOverrides.
 func checkTemplates(repoRoot string, c component, templated []bom.DeclaredImage, chartRender []byte,
-	manifests map[string][]byte, on map[string]any, gate string) error {
+	manifests map[string][]byte, gate string) error {
 
 	renders := [][]byte{chartRender}
 	var problems []string
@@ -248,7 +245,7 @@ func checkTemplates(repoRoot string, c component, templated []bom.DeclaredImage,
 		if err != nil {
 			return err
 		}
-		if err = pkgcomponent.ApplyTypedOverrides(input.Values, on); err != nil {
+		if err = pkgcomponent.ApplyTypedOverrides(input.Values, bom.GateValues(&gate)); err != nil {
 			return err
 		}
 		for _, p := range slices.Sorted(maps.Keys(manifests)) {

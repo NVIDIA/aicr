@@ -839,16 +839,12 @@ manifests:
 			surveyed: map[chartPin][]string{previous: {"overlay-b"}},
 			want: []string{`component "op" gates rendered image example.com/op/cache:0.9.0 with enabledBy in ` +
 				`recipes/components/op/images.yaml, which the rendered pin check of make bom-docs does not read yet`}},
-		{name: "enabledBy on a launched image of a component whose pins all have an entry", gatedLaunched: true,
-			deployed: map[chartPin][]string{current: {"the registry"}},
-			surveyed: map[chartPin][]string{previous: {"overlay-b"}},
-			want: []string{`component "op" gates image example.com/op/agent:0.9.0 with enabledBy in ` +
-				"recipes/components/op/images.yaml, which aicr mirror list does not read yet, so it fails for every " +
-				"recipe that deploys the component"}},
 		{name: "enabledBy on a launched image beside a pin with no entry", gatedLaunched: true,
 			deployed: map[chartPin][]string{current: {"the registry"}, bumped: {"leaf recipe c"}},
 			surveyed: map[chartPin][]string{previous: {"overlay-b"}},
-			want:     []string{"aicr mirror list does not read yet", "deployed by leaf recipe c"}},
+			want: []string{`component "op" gates image example.com/op/agent:0.9.0 with enabledBy in ` +
+				"recipes/components/op/images.yaml, which aicr mirror list does not read yet, so it fails for every " +
+				"recipe that deploys the component", "deployed by leaf recipe c"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
