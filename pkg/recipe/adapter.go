@@ -16,6 +16,7 @@
 package recipe
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	stderrors "errors"
@@ -23,7 +24,9 @@ import (
 	"io/fs"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/serializer"
 	"aicr.run/recipes"
 	"gopkg.in/yaml.v3"
@@ -321,6 +324,44 @@ func BaseValuesFile(componentName string) string {
 	return fmt.Sprintf("components/%s/values.yaml", componentName)
 }
 
+const multiDocumentValuesRemovedIn = "v2.0.0"
+
+// multiDocumentValuesNotice announces that a values file at path that holds
+// more than one YAML document is refused from v2.0.0. Its Subject names path
+// as providers clean it, so each such file is warned about once however a
+// reference spells it.
+func multiDocumentValuesNotice(path string) deprecation.Notice {
+	return deprecation.Notice{
+		Subject:     fmt.Sprintf("reading only the first YAML document of values file %q", cleanManifestPath(path)),
+		Replacement: "one YAML document per values file",
+		RemovedIn:   multiDocumentValuesRemovedIn,
+		Anchor:      "values-files-with-more-than-one-yaml-document",
+	}
+}
+
+// ParseValuesFile returns the values set by data, the content of the
+// component values file at path. For an empty file, a file of comments only or
+// a null document it returns a non-nil empty map. It returns an
+// ErrCodeInternal error naming path when the first YAML document does not
+// decode as a mapping, the code the Go SDK documents for a values failure.
+// When data holds more than one document, counting an empty one after a
+// trailing marker or one that does not parse, it returns the first document's
+// values and warns that the file is refused from v2.0.0.
+func ParseValuesFile(path string, data []byte) (map[string]any, error) {
+	var values map[string]any
+	switch found, err := fileformat.DecodeOne(yaml.NewDecoder(bytes.NewReader(data)), &values, new(any)); found {
+	case fileformat.BadDocument:
+		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to parse values file %q", path), err)
+	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
+		warnDeprecated(multiDocumentValuesNotice(path))
+	case fileformat.NoDocument, fileformat.OneDocument:
+	}
+	if values == nil {
+		values = map[string]any{}
+	}
+	return values, nil
+}
+
 // resolveComponentValues merges a ComponentRef's values in precedence order
 // (base values.yaml → ValuesFile → inline Overrides). A nil provider falls back
 // to the embedded-data singleton. Shared by RecipeResult.GetValuesForComponent
@@ -348,13 +389,14 @@ func resolveComponentValues(ctx context.Context, provider DataProvider, ref *Com
 		if isOverlay {
 			// Load base values first
 			baseData, err := provider.ReadFile(ctx, baseValuesFile)
-			if err != nil {
-				// If base file doesn't exist, that's okay - just use overlay
-				result = make(map[string]any)
-			} else {
-				err = yaml.Unmarshal(baseData, &result)
-				if err != nil {
-					return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to parse base values file %q", baseValuesFile), err)
+			switch {
+			case isNotFoundReadError(err):
+				// A component need not have base values, so the overlay stands alone.
+			case err != nil:
+				return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, fmt.Sprintf("failed to read base values file %q", baseValuesFile))
+			default:
+				if result, err = ParseValuesFile(baseValuesFile, baseData); err != nil {
+					return nil, err
 				}
 			}
 
@@ -364,9 +406,9 @@ func resolveComponentValues(ctx context.Context, provider DataProvider, ref *Com
 				return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, fmt.Sprintf("failed to read overlay values file %q", ref.ValuesFile))
 			}
 
-			var overlayValues map[string]any
-			if err := yaml.Unmarshal(overlayData, &overlayValues); err != nil {
-				return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to parse overlay values file %q", ref.ValuesFile), err)
+			overlayValues, err := ParseValuesFile(ref.ValuesFile, overlayData)
+			if err != nil {
+				return nil, err
 			}
 
 			// Merge overlay into base (overlay takes precedence over base)
@@ -378,8 +420,8 @@ func resolveComponentValues(ctx context.Context, provider DataProvider, ref *Com
 				return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, fmt.Sprintf("failed to read values file %q", ref.ValuesFile))
 			}
 
-			if err := yaml.Unmarshal(data, &result); err != nil {
-				return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to parse values file %q", ref.ValuesFile), err)
+			if result, err = ParseValuesFile(ref.ValuesFile, data); err != nil {
+				return nil, err
 			}
 		}
 	}
