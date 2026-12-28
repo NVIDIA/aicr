@@ -17,9 +17,7 @@ package artifact
 import (
 	"bytes"
 	"encoding/json"
-	stderrors "errors"
 	"fmt"
-	"io"
 	"net/url"
 	"path"
 	"reflect"
@@ -112,12 +110,12 @@ func decode(data []byte, dst any) error {
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	var node yaml.Node
-	if err := decoder.Decode(&node); err != nil {
+	switch found, err := fileformat.DecodeOne(decoder, &node, new(yaml.Node)); found {
+	case fileformat.NoDocument, fileformat.BadDocument:
 		return errors.Wrap(errors.ErrCodeInvalidRequest, "invalid artifact document", err)
-	}
-	var extra yaml.Node
-	if err := decoder.Decode(&extra); !stderrors.Is(err, io.EOF) {
+	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
 		return invalid("expected exactly one document")
+	case fileformat.OneDocument:
 	}
 	if len(node.Content) != 1 || node.Content[0].Kind != yaml.MappingNode {
 		return invalid("document must be an object")

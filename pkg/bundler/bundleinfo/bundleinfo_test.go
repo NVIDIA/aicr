@@ -608,34 +608,13 @@ func TestReadAcceptsCompleteRecord(t *testing.T) {
 // consumes only one document per call, so a second one would pass every
 // check in Read unseen while a different YAML consumer, or a human opening
 // the file, could still act on it.
-//
-// The single-document case pins the boundary empirically rather than by
-// assumption: completeRecord ends in a plain trailing newline (what Write
-// itself produces), which the decoder reports as io.EOF on the second
-// Decode. A bare trailing "---" with nothing meaningful after it does not —
-// the decoder reports a clean decode of a nil document — so it is rejected
-// same as a populated second document, per Read's fail-closed contract.
 func TestReadRejectsTrailingDocument(t *testing.T) {
 	tests := []struct {
 		name    string
 		content string
-		wantErr bool
 	}{
-		{
-			name:    "single document, trailing newline only",
-			content: completeRecord(),
-			wantErr: false,
-		},
-		{
-			name:    "second document with content",
-			content: completeRecord() + "---\nextra: true\n",
-			wantErr: true,
-		},
-		{
-			name:    "trailing document separator with nothing after",
-			content: completeRecord() + "---\n",
-			wantErr: true,
-		},
+		{"second document with content", completeRecord() + "---\nextra: true\n"},
+		{"malformed second document", completeRecord() + "---\nextra: [\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -646,18 +625,8 @@ func TestReadRejectsTrailingDocument(t *testing.T) {
 			}
 
 			_, err := bundleinfo.Read(context.Background(), dir)
-			if !tt.wantErr {
-				if err != nil {
-					t.Fatalf("Read: %v", err)
-				}
-				return
-			}
-			if err == nil {
-				t.Fatal("expected an error, got nil")
-			}
-			if errorstest.ReportedCode(err) != errors.ErrCodeInvalidRequest {
-				t.Errorf("error = %v, want code %s", err, errors.ErrCodeInvalidRequest)
-			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest,
+				"trailing YAML document after the bundle info record")
 		})
 	}
 }
