@@ -890,7 +890,7 @@ func walkMappingValues(n *yaml.Node, x *extraction) error {
 	depth := len(x.path)
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k := n.Content[i]
-		if holdsAlias(k) {
+		if x.withSites && holdsAlias(k) {
 			x.dropSites(k)
 		}
 		if x.withSites {

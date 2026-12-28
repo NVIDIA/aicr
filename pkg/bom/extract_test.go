@@ -2434,6 +2434,7 @@ func TestExtractImageSitesFromYAML_SharedNodes(t *testing.T) {
 		{"inline merge key", "c:\n  <<: {image: example.com/a:1}\n", "line 2" + refused, []string{a}},
 		{"alias in a subtree without an image", "image: example.com/a:1\nlabels: &l {app: x}\nselector: *l\n",
 			"line 3" + refused, []string{a}},
+		{"first of two aliases", "a: &x v\nb: *x\nimage: example.com/a:1\nc: *x\n", "line 2" + refused, []string{a}},
 		{"alias as args", "image: example.com/a:1\nflags: &f [--w=example.com/w:1]\nargs: *f\n",
 			"line 3" + refused, []string{a, w}},
 		{"alias two levels down in embedded YAML",
@@ -2658,6 +2659,20 @@ files:
 				Images: []string{"example.com/a:1"},
 				Lists:  []string{"Custom:files", "Custom:files[0]|document:containers"},
 			}},
+		},
+		{
+			name: "two lists in embedded YAML under several indexes",
+			doc:  `a: [[["x: [{image: example.com/a:1}]\ny: [{image: example.com/b:1}]"]]]`,
+			want: map[string]ImageSite{
+				"document:a[0][0][0]|document:x[0].image": {
+					Images: []string{"example.com/a:1"},
+					Lists:  []string{"document:a", "document:a[0]", "document:a[0][0]", "document:a[0][0][0]|document:x"},
+				},
+				"document:a[0][0][0]|document:y[0].image": {
+					Images: []string{"example.com/b:1"},
+					Lists:  []string{"document:a", "document:a[0]", "document:a[0][0]", "document:a[0][0][0]|document:y"},
+				},
+			},
 		},
 		{
 			name: "embedded object with its own identity",
