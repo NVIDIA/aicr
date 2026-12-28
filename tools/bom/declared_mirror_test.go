@@ -16,6 +16,8 @@ package main
 
 import (
 	"cmp"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -50,12 +52,8 @@ func TestMirrorListAndBOMChooseTheSameEntries(t *testing.T) {
 		config: "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: op\n",
 		values: "image: example.com/op/operator:v2\n",
 	}
-	contents := map[string][]byte{}
-	for p, data := range files {
-		contents[p] = []byte(data)
-	}
-	dp := providertest.NewMap(contents)
 	root := writeRecipeTree(t, files)
+	dp := providertest.New(os.DirFS(filepath.Join(root, "recipes")))
 	c := component{Name: "op", Helm: helmCfg{DefaultNamespace: "op-system"}}
 	d, _, err := loadDeclaredImages(root, "op")
 	if err != nil {

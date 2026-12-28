@@ -25,7 +25,6 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
-	"reflect"
 	"slices"
 	"strings"
 	"text/template"
@@ -242,50 +241,14 @@ func IsFail(err error) bool {
 	return ok
 }
 
-// sprigDefault returns def when no value is given or the value is empty by
-// the rule of Sprig's default, which Helm uses: nil, false, zero, or an empty
-// string, list or map.
-func sprigDefault(def any, given ...any) any {
-	if len(given) == 0 || sprigEmpty(given[0]) {
-		return def
-	}
-	return given[0]
-}
-
-// sprigNindent is Sprig's nindent, which Helm's engine renders with.
-var sprigNindent = sprig.TxtFuncMap()["nindent"]
+// sprigFuncs holds Sprig's functions, which Helm's engine renders with.
+var sprigFuncs = sprig.TxtFuncMap()
 
 // helmToYaml is Helm's toYaml, which renders a value that does not marshal
 // as an empty string.
 func helmToYaml(v any) string {
 	out, _ := sigsyaml.Marshal(v)
 	return strings.TrimSuffix(string(out), "\n")
-}
-
-// sprigEmpty mirrors Sprig's empty.
-func sprigEmpty(v any) bool {
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Invalid:
-		return true
-	case reflect.Array, reflect.Slice, reflect.Map, reflect.String:
-		return rv.Len() == 0
-	case reflect.Bool:
-		return !rv.Bool()
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return rv.Int() == 0
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return rv.Uint() == 0
-	case reflect.Float32, reflect.Float64:
-		return rv.Float() == 0
-	case reflect.Complex64, reflect.Complex128:
-		return rv.Complex() == 0
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Pointer, reflect.UnsafePointer:
-		return rv.IsNil()
-	case reflect.Struct:
-		// Never empty, as in Sprig.
-	}
-	return false
 }
 
 // helmFuncMap returns Helm-compatible template functions for manifest
@@ -358,10 +321,10 @@ func helmFuncMap(input RenderInput) template.FuncMap {
 		},
 	}
 	if input.SprigDefault {
-		funcs["default"] = sprigDefault
+		funcs["default"] = sprigFuncs["default"]
 	}
 	if input.SprigNindent {
-		funcs["nindent"] = sprigNindent
+		funcs["nindent"] = sprigFuncs["nindent"]
 	}
 	if input.HelmToYaml {
 		funcs["toYaml"] = helmToYaml

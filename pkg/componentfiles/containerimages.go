@@ -71,11 +71,9 @@ func ContainerImages(name string, input manifest.RenderInput, files map[string][
 			"aicr bundle --flux-namespace sets, and a template could pick another operator image there. Set "+
 			"the registry entry's defaultNamespace or the leaf recipe's namespace", name))
 	}
-	for _, p := range sets.List(primary.Union(pre)) {
-		if _, ok := files[p]; !ok {
-			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("component %q: a deployment of "+
-				"its manifests names %s, which is not among its manifest files", name, p))
-		}
+	if missing := sets.List(primary.Union(pre).Difference(sets.KeySet(files))); len(missing) > 0 {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("component %q: a deployment of "+
+			"its manifests names %s, which is not among its manifest files", name, missing[0]))
 	}
 	for _, p := range slices.Sorted(maps.Keys(files)) {
 		if !fs.ValidPath(p) {
