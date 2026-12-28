@@ -351,14 +351,17 @@ alias from the registry (e.g., `gpuoperator` for `gpu-operator`).
 `--set <component>:enabled=false` drops the component and every image its
 `images.yaml` declares. For a component with no chart or Kustomize source, an
 override that changes the operator image its manifests run also changes which
-entry's images are listed. `mirror list` takes no `--set-json` or `--set-file`,
-so when the list or object value `aicr bundle` gets through one of those changes
-that operator image, the list names the operator the recipe's values choose.
-Check that the listed operator image is the one your bundle deploys. When it is
-not, add the operator image your bundle deploys and the `launched` images of its
-entry in `images.yaml` yourself. Apart from that, an override changes a declared
-image only when the image's entry in `images.yaml` has a `template`. An image
-with a template is listed at the reference the template resolves to in the chart
+entry's images are listed. `--set` is the only value override `mirror list`
+takes. `aicr bundle` also changes component values through `--set-json`,
+`--set-file` and flags such as `--system-node-selector`, `--nodes` and
+`--storage-class`, and `--dynamic` leaves a value to be set at install time.
+When one of those changes that operator image, the list still names the operator
+the recipe's values and `--set` choose. Before you copy the images, check that
+the listed operator image is the one your deployment runs. When it is not, add
+the operator image it runs and the `launched` images of that image's entry in
+`images.yaml` yourself. Apart from that, an override changes a declared image
+only when the image's entry in `images.yaml` has a `template`. An image with a
+template is listed at the reference the template resolves to in the chart
 render, so it follows an override that points the operator at another registry
 or tag. An image with no template is listed at the reference the file names
 whatever the override, and so is an image whose template does not resolve, with
