@@ -325,3 +325,58 @@ func TestLoadValidationInputReadsEarlierAcceleratorAsCurrent(t *testing.T) {
 		})
 	}
 }
+
+// The scale phase runs without a snapshot, which the caller declares by
+// setting AICR_SNAPSHOT_PATH to the empty string. Only that spelling means
+// it: an unset variable is a check running outside a Job, which still wants
+// the mounted default and must not silently lose the snapshot.
+func TestLoadSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "snapshot.yaml")
+	if err := os.WriteFile(good, []byte("apiVersion: aicr.run/v1\nkind: Snapshot\n"), 0o600); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		set     bool
+		path    string
+		wantNil bool
+		wantErr bool
+	}{
+		{name: "declared absent", set: true, path: "", wantNil: true},
+		{name: "a readable snapshot", set: true, path: good},
+		{name: "a path that does not exist", set: true, path: filepath.Join(dir, "missing.yaml"), wantErr: true},
+		{name: "unset falls back to the mount, which is absent here", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.set {
+				t.Setenv(snapshotPathEnv, tt.path)
+			} else {
+				// t.Setenv cannot unset; restore whatever the environment held.
+				prev, had := os.LookupEnv(snapshotPathEnv)
+				t.Cleanup(func() {
+					if had {
+						_ = os.Setenv(snapshotPathEnv, prev)
+						return
+					}
+					_ = os.Unsetenv(snapshotPathEnv)
+				})
+				if err := os.Unsetenv(snapshotPathEnv); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+			}
+			snap, err := loadSnapshot()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("loadSnapshot error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if (snap == nil) != tt.wantNil {
+				t.Errorf("snapshot nil = %v, want %v", snap == nil, tt.wantNil)
+			}
+		})
+	}
+}

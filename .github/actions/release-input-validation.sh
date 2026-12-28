@@ -29,6 +29,7 @@ require_release_image() {
       ghcr.io/nvidia/aicr-validators/deployment | \
       ghcr.io/nvidia/aicr-validators/performance | \
       ghcr.io/nvidia/aicr-validators/conformance | \
+      ghcr.io/nvidia/aicr-validators/scale | \
       ghcr.io/nvidia/aicr-validators/aiperf-bench | \
       ghcr.io/nvidia/aicr-gate) ;;
     *)
