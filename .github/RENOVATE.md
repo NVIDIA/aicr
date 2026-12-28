@@ -31,6 +31,7 @@ Policy choices (schedule, cooldown, auto-merge scope, group consolidation) are d
 | `recipes/registry.yaml` (35 chart pins) | custom regex manager (`# renovate:` annotations) — **report-only**, see [Registry drift report](#registry-drift-report) |
 | `.settings.yaml` (39 tool entries) | custom regex manager (`# renovate:` annotations) |
 | `.settings.yaml` `nvkind` SHA | dedicated git-refs digest customManager (`# renovate-digest:`) |
+| `.settings.yaml` `buildkit_image` | dedicated tag-and-digest customManager (`# renovate-image:`); own `buildkit` PR, never auto-merged |
 | `.settings.yaml` `chainsaw_checksums` | `postUpgradeTasks` → `tools/update-chainsaw-checksums` |
 | `.settings.yaml` `helmfile_checksums` | `postUpgradeTasks` → `tools/update-helmfile-checksums` |
 | `.settings.yaml` `helm_diff_checksums` | `postUpgradeTasks` → `tools/update-helm-diff-checksums` |
@@ -68,6 +69,15 @@ some_list:
 `depType` must come immediately after `depName` (the regex captures it as the next whitespace-separated token). Block scalars (`|` / `>`) and unquoted values are not supported — keep version pins as quoted scalars.
 
 Optional metadata (`extractVersion`, `versioning`, `packageNames`, `registryUrls`) belongs in `renovate.json5`'s `packageRules` keyed off `matchDepNames`, not in the annotation comment.
+
+### Tracking an image by tag and digest
+
+For an image pinned as `repo:tag@sha256:...`, use the distinct `# renovate-image:` prefix, which moves the tag and digest together:
+
+```yaml
+# renovate-image: datasource=docker depName=example/image depType=build_tools
+my_image: 'example/image:v1.2.3@sha256:<64-hex index digest>'
+```
 
 ### Tracking a git-refs SHA
 

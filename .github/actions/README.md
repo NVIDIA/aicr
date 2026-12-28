@@ -185,7 +185,8 @@ pull-through mirror from `build.dockerhub_mirror` as both `dockerhub_mirror`
 [`load-versions/action.yml`](load-versions/action.yml) for the authoritative set.
 **Failure**: fails the calling job when `build.dockerhub_mirror` is missing or is
 not an `https://` host URL without a path, rather than letting mirror consumers
-fall back to anonymous Docker Hub pulls.
+fall back to anonymous Docker Hub pulls. It also fails when
+`build_tools.buildkit_image` is not a version tag with a digest.
 
 **Example**:
 ```yaml
@@ -231,6 +232,23 @@ fall back to anonymous Docker Hub pulls.
     install_ko: 'true'
     install_crane: 'true'
     crane_version: 'v0.21.0'
+```
+
+#### `setup-buildx/`
+**Purpose**: Set up Docker Buildx with the BuildKit daemon image pinned by digest
+in `build_tools.buildkit_image`
+**When to use**: Every buildx setup. Workflows do not call
+`docker/setup-buildx-action` directly: its default daemon image is a mutable tag
+(`TestBuildxSetupsPinBuildKit` enforces this)
+**Input**: `dockerhub_mirror: 'true'` pulls the daemon image and `docker.io` base
+images through `build.dockerhub_mirror` (default `'false'`)
+**Requires**: a prior checkout
+
+**Example**:
+```yaml
+- uses: ./.github/actions/setup-buildx
+  with:
+    dockerhub_mirror: 'true'
 ```
 
 #### `release-go-env/`
