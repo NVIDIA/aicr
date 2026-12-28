@@ -111,22 +111,22 @@ transitions:
               Skip this step where the policy has no secondaryNetwork.multus.
               Once kube-multus-ds has finished rolling out on every node, find
               the pods that request secondary networks (the
-              k8s.v1.cni.cncf.io/networks annotation), started during the
-              rollout (status.startTime), whatever their creation time, are
-              still Pending or Running, and whose
+              k8s.v1.cni.cncf.io/networks annotation), are still Pending or
+              Running, whatever their creation or start time, and whose
               k8s.v1.cni.cncf.io/network-status annotation has no entry for a
               network they request. Leave Succeeded and Failed pods alone:
               re-creating one re-runs work that has already finished; review
-              its result instead. Delete each one that a controller
-              owns (metadata.ownerReferences), so the controller recreates it.
-              For a pod with no owner, save it first (kubectl get pod -o yaml,
+              its result instead. Delete each one that a controller owns
+              (metadata.ownerReferences), so the controller recreates it. For a
+              pod with no owner, save it first (kubectl get pod -o yaml,
               without status, uid, resourceVersion and nodeName), delete it,
               and re-create it from the saved manifest.
             reason: >-
               A pod admitted to a node while that node's multus pod was being
               replaced can start without its secondary networks and keeps
               running that way; nothing re-attaches it, and nothing recreates a
-              deleted pod that no controller owns.
+              deleted pod that no controller owns. status.startTime is no
+              filter: kubelet sets it before the sandbox exists.
           - id: verify
             description: >-
               kubectl get nicclusterpolicy nic-cluster-policy reports ready and
@@ -205,22 +205,22 @@ transitions:
               Skip this step where the policy has no secondaryNetwork.multus.
               Once kube-multus-ds has finished rolling out on every node, find
               the pods that request secondary networks (the
-              k8s.v1.cni.cncf.io/networks annotation), started during the
-              rollout (status.startTime), whatever their creation time, are
-              still Pending or Running, and whose
+              k8s.v1.cni.cncf.io/networks annotation), are still Pending or
+              Running, whatever their creation or start time, and whose
               k8s.v1.cni.cncf.io/network-status annotation has no entry for a
               network they request. Leave Succeeded and Failed pods alone:
               re-creating one re-runs work that has already finished; review
-              its result instead. Delete each one that a controller
-              owns (metadata.ownerReferences), so the controller recreates it.
-              For a pod with no owner, save it first (kubectl get pod -o yaml,
+              its result instead. Delete each one that a controller owns
+              (metadata.ownerReferences), so the controller recreates it. For a
+              pod with no owner, save it first (kubectl get pod -o yaml,
               without status, uid, resourceVersion and nodeName), delete it,
               and re-create it from the saved manifest.
             reason: >-
               A pod admitted to a node while that node's multus pod was being
               replaced can start without its secondary networks and keeps
               running that way; nothing re-attaches it, and nothing recreates a
-              deleted pod that no controller owns.
+              deleted pod that no controller owns. status.startTime is no
+              filter: kubelet sets it before the sandbox exists.
           - id: verify
             description: >-
               kubectl get nicclusterpolicy nic-cluster-policy reports ready and
@@ -300,22 +300,22 @@ transitions:
               Skip this step where the policy has no secondaryNetwork.multus.
               Once kube-multus-ds has finished rolling out on every node, find
               the pods that request secondary networks (the
-              k8s.v1.cni.cncf.io/networks annotation), started during the
-              rollout (status.startTime), whatever their creation time, are
-              still Pending or Running, and whose
+              k8s.v1.cni.cncf.io/networks annotation), are still Pending or
+              Running, whatever their creation or start time, and whose
               k8s.v1.cni.cncf.io/network-status annotation has no entry for a
               network they request. Leave Succeeded and Failed pods alone:
               re-creating one re-runs work that has already finished; review
-              its result instead. Delete each one that a controller
-              owns (metadata.ownerReferences), so the controller recreates it.
-              For a pod with no owner, save it first (kubectl get pod -o yaml,
+              its result instead. Delete each one that a controller owns
+              (metadata.ownerReferences), so the controller recreates it. For a
+              pod with no owner, save it first (kubectl get pod -o yaml,
               without status, uid, resourceVersion and nodeName), delete it,
               and re-create it from the saved manifest.
             reason: >-
               A pod admitted to a node while that node's multus pod was being
               replaced can start without its secondary networks and keeps
               running that way; nothing re-attaches it, and nothing recreates a
-              deleted pod that no controller owns.
+              deleted pod that no controller owns. status.startTime is no
+              filter: kubelet sets it before the sandbox exists.
           - id: verify
             description: >-
               kubectl get nicclusterpolicy nic-cluster-policy reports ready and
@@ -392,22 +392,22 @@ transitions:
               Skip this step where the policy has no secondaryNetwork.multus.
               Once kube-multus-ds has finished rolling out on every node, find
               the pods that request secondary networks (the
-              k8s.v1.cni.cncf.io/networks annotation), started during the
-              rollout (status.startTime), whatever their creation time, are
-              still Pending or Running, and whose
+              k8s.v1.cni.cncf.io/networks annotation), are still Pending or
+              Running, whatever their creation or start time, and whose
               k8s.v1.cni.cncf.io/network-status annotation has no entry for a
               network they request. Leave Succeeded and Failed pods alone:
               re-creating one re-runs work that has already finished; review
-              its result instead. Delete each one that a controller
-              owns (metadata.ownerReferences), so the controller recreates it.
-              For a pod with no owner, save it first (kubectl get pod -o yaml,
+              its result instead. Delete each one that a controller owns
+              (metadata.ownerReferences), so the controller recreates it. For a
+              pod with no owner, save it first (kubectl get pod -o yaml,
               without status, uid, resourceVersion and nodeName), delete it,
               and re-create it from the saved manifest.
             reason: >-
               A pod admitted to a node while that node's multus pod was being
               replaced can start without its secondary networks and keeps
               running that way; nothing re-attaches it, and nothing recreates a
-              deleted pod that no controller owns.
+              deleted pod that no controller owns. status.startTime is no
+              filter: kubelet sets it before the sandbox exists.
           - id: verify
             description: >-
               kubectl get nicclusterpolicy nic-cluster-policy reports ready and
@@ -504,22 +504,22 @@ transitions:
               Skip this step where the policy has no secondaryNetwork.multus.
               Once kube-multus-ds has finished rolling out on every node, find
               the pods that request secondary networks (the
-              k8s.v1.cni.cncf.io/networks annotation), started during the
-              rollout (status.startTime), whatever their creation time, are
-              still Pending or Running, and whose
+              k8s.v1.cni.cncf.io/networks annotation), are still Pending or
+              Running, whatever their creation or start time, and whose
               k8s.v1.cni.cncf.io/network-status annotation has no entry for a
               network they request. Leave Succeeded and Failed pods alone:
               re-creating one re-runs work that has already finished; review
-              its result instead. Delete each one that a controller
-              owns (metadata.ownerReferences), so the controller recreates it.
-              For a pod with no owner, save it first (kubectl get pod -o yaml,
+              its result instead. Delete each one that a controller owns
+              (metadata.ownerReferences), so the controller recreates it. For a
+              pod with no owner, save it first (kubectl get pod -o yaml,
               without status, uid, resourceVersion and nodeName), delete it,
               and re-create it from the saved manifest.
             reason: >-
               A pod admitted to a node while that node's multus pod was being
               replaced can start without its secondary networks and keeps
               running that way; nothing re-attaches it, and nothing recreates a
-              deleted pod that no controller owns.
+              deleted pod that no controller owns. status.startTime is no
+              filter: kubelet sets it before the sandbox exists.
           - id: verify
             description: >-
               kubectl get nicclusterpolicy nic-cluster-policy reports ready and
@@ -540,6 +540,8 @@ transitions:
       - https://github.com/Mellanox/network-operator/releases/tag/v26.10.1
       - https://github.com/Mellanox/network-operator/blob/v26.10.1/manifests/state-multus-cni/0050-multus-ds.yml
       - https://github.com/k8snetworkplumbingwg/multus-cni/blob/v4.3.2/pkg/server/config/manager.go
+      - https://github.com/Mellanox/network-operator/blob/v26.10.1/manifests/state-ofed-driver/0050_ofed-driver-ds.yaml
+      - https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/release-notes.html#v26-7-2-known-issues
   # Manual rather than safe: the in-place path has not been run live. A run
   # covering the AICR NicClusterPolicy and DOCA driver pins can flip this to
   # safe with that run in verifiedBy.
