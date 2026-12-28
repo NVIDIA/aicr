@@ -28,6 +28,9 @@ outputs:
   crane:
     description: 'Crane version'
     value: ${{ steps.versions.outputs.crane }}
+  buildkit_image:
+    description: 'BuildKit daemon image as repository:tag@digest, without a registry host (setup-buildx reads it)'
+    value: ${{ steps.versions.outputs.buildkit_image }}
   dockerhub_mirror:
     description: 'Docker Hub pull-through mirror URL (build.dockerhub_mirror), for dockerd registry-mirrors'
     value: ${{ steps.versions.outputs.dockerhub_mirror }}
@@ -216,6 +219,9 @@ runs:
         echo "goreleaser=$(yq eval '.build_tools.goreleaser' .settings.yaml)" >> $GITHUB_OUTPUT
         echo "ko=$(yq eval '.build_tools.ko' .settings.yaml)" >> $GITHUB_OUTPUT
         echo "crane=$(yq eval '.build_tools.crane' .settings.yaml)" >> $GITHUB_OUTPUT
+        # Not validated here: setup-buildx, its only consumer, rejects an unpinned
+        # value, so a bad pin cannot stop jobs that never start BuildKit.
+        echo "buildkit_image=$(yq eval '.build_tools.buildkit_image' .settings.yaml)" >> $GITHUB_OUTPUT
 
         # Build configuration. Validated, unlike the pins around it: a missing
         # key reads as "null", and a mirror consumer handed that would fall
@@ -307,6 +313,7 @@ runs:
         LOADED_GORELEASER: ${{ steps.versions.outputs.goreleaser }}
         LOADED_KO: ${{ steps.versions.outputs.ko }}
         LOADED_CRANE: ${{ steps.versions.outputs.crane }}
+        LOADED_BUILDKIT_IMAGE: ${{ steps.versions.outputs.buildkit_image }}
         LOADED_DOCKERHUB_MIRROR: ${{ steps.versions.outputs.dockerhub_mirror }}
         LOADED_GOLANGCI_LINT: ${{ steps.versions.outputs.golangci_lint }}
         LOADED_APIDIFF: ${{ steps.versions.outputs.apidiff }}
@@ -357,6 +364,7 @@ runs:
         echo "  goreleaser: ${LOADED_GORELEASER}"
         echo "  ko: ${LOADED_KO}"
         echo "  crane: ${LOADED_CRANE}"
+        echo "  buildkit_image: ${LOADED_BUILDKIT_IMAGE}"
         echo "  dockerhub_mirror: ${LOADED_DOCKERHUB_MIRROR}"
         echo "  golangci_lint: ${LOADED_GOLANGCI_LINT}"
         echo "  apidiff: ${LOADED_APIDIFF}"
