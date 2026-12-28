@@ -17,6 +17,7 @@ package main
 import (
 	"cmp"
 	"context"
+	stderrors "errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -103,7 +104,7 @@ func creTeardownEvidence(
 		// CRE keeps its job label off the MPI launcher, so that pod is found by
 		// its JobSet.
 		byJobSet, err := listCREPods(evidenceCtx, clientset, namespace, jobSetListOptions(jobSetNames))
-		podsErr = cmp.Or(podsErr, err)
+		podsErr = stderrors.Join(podsErr, err)
 		for _, pod := range byJobSet {
 			if !slices.ContainsFunc(pods, func(o creEvidenceObject) bool { return o.GetName() == pod.GetName() }) {
 				pods = append(pods, pod)

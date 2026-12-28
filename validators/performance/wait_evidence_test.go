@@ -580,6 +580,23 @@ func TestCRETeardownEvidencePartialList(t *testing.T) {
 	}, []string{"JobSet: none"})
 }
 
+// One pod list being partial must not hide that the other failed.
+func TestCRETeardownEvidenceKeepsBothPodListErrors(t *testing.T) {
+	dyn, client := creStrandedWorkload()
+	client.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if strings.Contains(action.(k8stesting.ListAction).GetListRestrictions().Labels.String(), jobSetNameKey) {
+			return true, nil, stderrors.New("denied by test")
+		}
+		return true, &v1.PodList{ListMeta: metav1.ListMeta{Continue: "more"}, Items: []v1.Pod{{
+			ObjectMeta: metav1.ObjectMeta{Name: "node-0-0", Labels: map[string]string{creLabelJob: "job-ours"}},
+		}}}, nil
+	})
+	evidence := creTeardownEvidence(t.Context(), dyn, client, creTestNamespace, []string{"job-ours"})
+	wantEvidence(t, strings.Join(evidence.lines, "\n"), []string{
+		"Pod: not fully read:", "only the first 200 objects", "denied by test", "Pod/node-0-0 ",
+	}, nil)
+}
+
 // With the TrainJob and its JobSet already gone, a worker pod's label is what
 // leads to the Jobs and the launcher.
 func TestCRETeardownEvidenceWithoutOwners(t *testing.T) {
