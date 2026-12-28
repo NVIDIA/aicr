@@ -68,8 +68,11 @@ transitions:
       no LimitRange with max.memory below that. A jump to v0.21.0 or later
       also drains kube-system: confirm kubectl get pdb -n kube-system shows
       ALLOWED DISRUPTIONS of at least 1 for workloads on nodes the operator
-      interrupts. A jump to v0.22.0 also rejects a dependsOn cycle: confirm
-      that no Skyhook you added yourself has one.
+      interrupts. A jump to v0.22.0 also rejects the mirror of a Skyhook
+      with a dependsOn cycle at admission, so that Skyhook never gets a
+      NodeWright: check every Skyhook you added yourself, paused and
+      disabled ones included, and fix any cycle into a DAG before
+      upgrading, while the legacy kind is still editable.
     reversible: false
     affectedResources:
       - group: skyhook.nvidia.com
@@ -274,6 +277,7 @@ transitions:
       - https://github.com/NVIDIA/nodewright/blob/main/docs/getting-started/migration.md
       - https://github.com/NVIDIA/nodewright/blob/main/docs/getting-started/migration.md#prerequisite-all-skyhooks-must-be-complete
       - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#nodewright-operator-v0180-renames-skyhook-to-nodewright
+      - https://github.com/NVIDIA/nodewright/blob/main/docs/user-guide/custom-resource.md#recovering-an-existing-dependency-cycle
       - https://github.com/NVIDIA/aicr/issues/2593
       - https://github.com/NVIDIA/aicr/issues/2594
 
@@ -401,8 +405,9 @@ transitions:
       the v7.0.0 agent, and add a packagePolicy block that is off by default
       and renders nothing while off. AICR's tuning CRs declare acyclic
       dependsOn chains, and no AICR deployer upgrades with --reuse-values.
-      Upstream release notes operator/v0.22.0 and chart/v0.22.0 for the
-      behavior changes.
+      The KWOK Tier 1 and Tier 2 lanes on NVIDIA/aicr#4057 installed v0.22.0
+      and passed scheduling validation. Upstream release notes
+      operator/v0.22.0 and chart/v0.22.0 for the behavior changes.
     summary: >-
       The admission webhook now rejects a NodeWright create or package edit
       that leaves a dependsOn cycle, and an existing cyclic NodeWright
