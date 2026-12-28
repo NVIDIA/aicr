@@ -19,10 +19,8 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -31,8 +29,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 
 	"aicr.run/pkg/bom"
-	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/component"
 	"aicr.run/pkg/componentfiles"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
@@ -54,10 +50,34 @@ func WithVersion(v string) Option {
 	return func(l *Lister) { l.version = v }
 }
 
-// WithValueOverrides sets component value overrides that affect which
-// images appear in rendered charts.
-func WithValueOverrides(overrides []config.ComponentPath) Option {
-	return func(l *Lister) { l.valueOverrides = overrides }
+// ValueResolver resolves the values components render with. Its methods must be
+// safe for concurrent use.
+type ValueResolver interface {
+	// ComponentValues returns the values of rec's component called name, with
+	// every value override applied.
+	ComponentValues(ctx context.Context, rec *recipe.RecipeResult, name string) (map[string]any, error)
+	// EnabledOverride returns the override of the component's enabled toggle
+	// and whether there is one. provider holds the component registry. A
+	// resolver with overrides must return an error when that registry does not
+	// load, or an override under a registry alias is silently lost.
+	EnabledOverride(componentName string, provider recipe.DataProvider) (enabled, set bool, err error)
+}
+
+// recipeValues is the ValueResolver that applies no override.
+type recipeValues struct{}
+
+func (recipeValues) ComponentValues(ctx context.Context, rec *recipe.RecipeResult, name string) (map[string]any, error) {
+	return rec.GetValuesForComponentWithContext(ctx, name)
+}
+
+func (recipeValues) EnabledOverride(string, recipe.DataProvider) (enabled, set bool, err error) {
+	return false, false, nil
+}
+
+// WithValueResolver sets the resolver of the values components render with.
+// The default is the recipe's own values.
+func WithValueResolver(r ValueResolver) Option {
+	return func(l *Lister) { l.valueResolver = r }
 }
 
 // WithHelmRenderer sets a custom renderer (used in tests to inject
@@ -68,10 +88,10 @@ func WithHelmRenderer(r helm.Renderer) Option {
 
 // Lister discovers container images and Helm charts from a recipe.
 type Lister struct {
-	version        string
-	kubeVersion    string
-	valueOverrides []config.ComponentPath
-	helmRenderer   helm.Renderer
+	version       string
+	kubeVersion   string
+	valueResolver ValueResolver
+	helmRenderer  helm.Renderer
 }
 
 // WithKubeVersion sets the Kubernetes version passed to `helm template
@@ -92,6 +112,9 @@ func NewLister(opts ...Option) *Lister {
 	if l.helmRenderer == nil {
 		l.helmRenderer = helm.Default()
 	}
+	if l.valueResolver == nil {
+		l.valueResolver = recipeValues{}
+	}
 	return l
 }
 
@@ -108,15 +131,14 @@ type componentResult struct {
 // two boundaries cannot disagree about alias precedence or overlapping paths.
 type mirrorCandidate struct {
 	refs          []recipe.ComponentRef
-	overrides     map[string]map[string]string
+	resolver      ValueResolver
 	profileValues map[string]map[string]any
 }
 
 // componentValues returns the named component's profile values, which were
-// already overridden and lock-validated, or else its recipe values with the
-// mirror's value overrides applied. It returns an ErrCodeInternal error when
-// the values do not load, and an ErrCodeInvalidRequest error when an override
-// does not apply.
+// already overridden and lock-validated, or else the values the resolver
+// returns. It returns an ErrCodeInternal error when the values do not load, and
+// an ErrCodeInvalidRequest error when an override does not apply.
 func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.RecipeResult, name string) (map[string]any, error) {
 	if values, ok := c.profileValues[name]; ok {
 		return values, nil
@@ -125,22 +147,16 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 	// blocks, such as a values file on a stalled network mount, would
 	// otherwise hang discovery indefinitely.
 	valCtx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
-	values, err := rec.GetValuesForComponentWithContext(valCtx, name)
+	values, err := c.resolver.ComponentValues(valCtx, rec, name)
 	cancel()
 	// A values-load failure is deterministic and structural (a missing or
 	// unreadable values file, or a provider-binding problem), not something a
 	// retry fixes. Warning and continuing would skip rendering, so the
 	// component would contribute zero images while Discover still succeeds,
-	// and an air-gap relocation would omit them. Fail closed, matching the
-	// bundler.
+	// and an air-gap relocation would omit them. Fail closed.
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 			fmt.Sprintf("failed to load values for component %q", name))
-	}
-	if err := component.ApplyMapOverrides(values, c.overrides[name]); err != nil {
-		return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
-			"failed to apply mirror value overrides", err,
-			map[string]any{logKeyComponent: name})
 	}
 	return values, nil
 }
@@ -196,9 +212,7 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 	}
 	rec = &validated
 
-	// Build override lookup: component → path → value.
-	overrideLookup := buildOverrideLookup(l.valueOverrides)
-	candidate, err := prepareMirrorCandidate(ctx, rec, overrideLookup)
+	candidate, err := prepareMirrorCandidate(ctx, rec, l.valueResolver)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +305,7 @@ type ComponentDiscovery struct {
 // DataProvider. componentValues returns the values to render compRef's chart
 // or manifests with, and is called only when compRef is a Helm component with
 // an external chart, or deploys neither a chart nor a Kustomize source and has
-// an images.yaml with manifests entries. The Lister's value overrides do not
+// an images.yaml with manifests entries. The Lister's value resolver does not
 // apply here, so those values must already carry any override. driverTarget
 // and driverNotes are the ones DriverTargetForRecipe returns for rec.
 //
@@ -600,95 +614,31 @@ func warnPastAliasLimit(ctx context.Context, attrs ...any) bom.ExtractOption {
 	})
 }
 
-// buildOverrideLookup converts a slice of ComponentPath overrides into
-// a nested map keyed by component name → path → value.
-func buildOverrideLookup(overrides []config.ComponentPath) map[string]map[string]string {
-	lookup := make(map[string]map[string]string)
-	for _, cp := range overrides {
-		if !cp.HasValue() {
-			continue
-		}
-		if lookup[cp.Component] == nil {
-			lookup[cp.Component] = make(map[string]string)
-		}
-		lookup[cp.Component][cp.Path] = *cp.Value
-	}
-	return lookup
-}
-
-// effectiveOverridesForComponent resolves overrides supplied under the
-// canonical component name and every registry alias. It matches bundler
-// precedence: the canonical name wins a same-path collision, followed by
-// aliases in registry order. A registry failure is fatal whenever overrides
-// are present: otherwise a valid registry-only alias could be silently
-// discarded and mirror would inventory a different candidate than requested.
-func effectiveOverridesForComponent(
-	lookup map[string]map[string]string,
-	ref recipe.ComponentRef,
-	provider recipe.DataProvider,
-) (map[string]string, error) {
-
-	keys := []string{ref.Name}
-	registry, err := recipe.GetComponentRegistryFor(provider)
-	if err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
-			"failed to resolve component aliases for mirror overrides")
-	}
-	if registry != nil {
-		if cfg := registry.Get(ref.Name); cfg != nil {
-			keys = append(keys, cfg.ValueOverrideKeys...)
-		}
-	}
-	merged := make(map[string]string)
-	for _, key := range slices.Backward(keys) {
-		if overrides, ok := lookup[key]; ok {
-			maps.Copy(merged, overrides)
-		}
-	}
-	return merged, nil
-}
-
 func prepareMirrorCandidate(
 	ctx context.Context,
 	rec *recipe.RecipeResult,
-	overrideLookup map[string]map[string]string,
+	resolver ValueResolver,
 ) (*mirrorCandidate, error) {
 
 	candidate := &mirrorCandidate{
 		refs:          make([]recipe.ComponentRef, 0, len(rec.ComponentRefs)),
-		overrides:     make(map[string]map[string]string, len(rec.ComponentRefs)),
+		resolver:      resolver,
 		profileValues: make(map[string]map[string]any),
 	}
 	// The effective lock set includes the recomputed #1327 closure when
 	// the profile owns advertisement, so mirror preparation hydrates and
 	// guards closure-locked components exactly like declared ones.
 	owned := rec.EffectiveLockSet()
-	if notice, deprecated := recipe.DeprecatedTunedOverride(overrideLookup, rec.DataProvider()); deprecated {
-		warnDeprecated(notice)
-	}
 	for _, ref := range rec.ComponentRefs {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, errors.Wrap(
 				errors.ErrCodeTimeout, "mirror candidate preparation canceled", ctxErr)
 		}
-		var overrides map[string]string
-		if len(overrideLookup) > 0 {
-			var err error
-			overrides, err = effectiveOverridesForComponent(
-				overrideLookup, ref, rec.DataProvider(),
-			)
-			if err != nil {
-				return nil, err
-			}
+		enabled, set, err := resolver.EnabledOverride(ref.Name, rec.DataProvider())
+		if err != nil {
+			return nil, err
 		}
-		if raw, exists := overrides[config.ComponentEnabledKey]; exists {
-			enabled, parseErr := strconv.ParseBool(raw)
-			if parseErr != nil {
-				return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
-					"invalid --set enabled value", parseErr,
-					map[string]any{logKeyComponent: ref.Name, "value": raw})
-			}
-			delete(overrides, config.ComponentEnabledKey)
+		if set {
 			if enabled && !ref.IsEnabled() {
 				return nil, errors.New(errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("component %q is disabled by the recipe and cannot be re-enabled with --set",
@@ -703,7 +653,6 @@ func prepareMirrorCandidate(
 		}
 
 		candidate.refs = append(candidate.refs, ref)
-		candidate.overrides[ref.Name] = overrides
 		if _, profileOwned := owned[ref.Name]; !profileOwned && rec.Metadata.Artifacts == nil {
 			continue
 		}

@@ -121,7 +121,8 @@ const errCtxKeyComponent = "component"
 //
 // DefaultBundler is safe for concurrent use by Make calls whose output
 // directories do not overlap and that do not share an Attester. Neither
-// directory may be the other or lie inside it.
+// directory may be the other or lie inside it. ComponentValues and
+// EnabledOverride are safe for concurrent use.
 type DefaultBundler struct {
 	// Config provides bundler-specific configuration including value overrides.
 	Config *config.Config
@@ -1937,140 +1938,13 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 			return nil, errors.Wrap(errors.ErrCodeTimeout, "context cancelled during component value extraction", err)
 		}
 
-		// Get base values from recipe
-		values, err := recipeResult.GetValuesForComponentWithContext(ctx, ref.Name)
-		if err != nil {
-			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
-				fmt.Sprintf("failed to resolve values for component %q", ref.Name))
-		}
-
-		plan, err := b.planSizing(ctx, recipeResult, &ref, values)
+		resolved, err := b.resolveComponentValues(ctx, recipeResult, ref)
 		if err != nil {
 			return nil, err
 		}
+		values := resolved.values
 
-		// Apply user value overrides from --set flags.
-		// Strip "enabled" key — it controls component inclusion, not Helm chart values.
-		setOverrides := b.getValueOverridesForComponent(ref.Name, provider)
-		if len(setOverrides) > 0 {
-			if _, has := setOverrides["enabled"]; has {
-				filtered := make(map[string]string, len(setOverrides)-1)
-				for k, v := range setOverrides {
-					if k == "enabled" {
-						continue
-					}
-					filtered[k] = v
-				}
-				setOverrides = filtered
-			}
-			// dynamo-platform:a4xStorageClass.create is an AICR bundling
-			// toggle (see collectComponentManifestsByPhase), not a real
-			// ai-dynamo chart value. Strip it before it reaches Helm.
-			if ref.Name == dynamoPlatformComponentName {
-				if _, has := setOverrides[dynamoA4xStorageClassCreateOverridePath]; has {
-					filtered := make(map[string]string, len(setOverrides)-1)
-					for k, v := range setOverrides {
-						if k == dynamoA4xStorageClassCreateOverridePath {
-							continue
-						}
-						filtered[k] = v
-					}
-					setOverrides = filtered
-				}
-			}
-			if applyErr := component.ApplyMapOverrides(values, setOverrides); applyErr != nil {
-				// User-supplied --set overrides must produce the values the
-				// user asked for; silently dropping them ships a bundle
-				// that doesn't reflect the CLI inputs. Fail loudly so the
-				// user can correct the typo or invalid path.
-				return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
-					"failed to apply --set value overrides",
-					applyErr,
-					map[string]any{errCtxKeyComponent: ref.Name})
-			}
-		}
-
-		// Compute the set of scheduling paths the user explicitly populated
-		// (recipe overlay's inline overrides + CLI --set). These take
-		// precedence over CLI/config defaults inside
-		// applyNodeSchedulingOverrides. Component default valuesFile values
-		// are intentionally excluded — see authoritativeSchedulingPaths godoc.
-		policy := b.computeSchedulingPathPolicy(&ref, provider, setOverrides)
-
-		// Paths declared via --dynamic must not have scheduling values baked in.
-		// Merging them into optOut causes applyNodeSchedulingOverrides to skip
-		// injection for those paths; the path will be absent from values entirely
-		// so operators can supply the toleration at install time without
-		// rebuilding the bundle. See #1371.
-		if dynPaths := b.dynamicPathSetFor(ref.Name, provider); len(dynPaths) > 0 {
-			// A requireNodeSelector path left --dynamic would otherwise
-			// pass validateRequiredNodeSelectors for the wrong reason.
-			// That check treats an opted-out path as satisfied, but a
-			// dynamic path is not opted out. It is deferred to an
-			// install-time value the bundle cannot verify. Reject it
-			// here, before it reaches optOut.
-			if err := b.rejectDynamicRequiredNodeSelectorPaths(ref.Name, provider, dynPaths); err != nil {
-				return nil, err
-			}
-			for path := range dynPaths {
-				policy.optOut[path] = struct{}{}
-			}
-		}
-
-		// Apply node selectors, tolerations, workload selector, and taints based on component type
-		b.applyNodeSchedulingOverrides(ref.Name, values, provider, policy)
-		if sharedStorageErr := b.applySharedStorageClassOverride(ref.Name, values, provider); sharedStorageErr != nil {
-			return nil, sharedStorageErr
-		}
-
-		// Apply structured --set-json / --set-file overrides last so they take
-		// precedence over base values, scalar --set, and scheduling injection.
-		// Unlike --set, these carry lists/objects: object values deep-merge into
-		// any existing map at the path, while lists and scalars replace it. This
-		// is the type-safe path for list/object fields like
-		// agentgateway.allowedSourceRanges that --set cannot express. See #1161.
-		if typedOverrides := b.getTypedValueOverridesForComponent(ref.Name, provider); len(typedOverrides) > 0 {
-			// Reject the "enabled" toggle on the typed path here — below the CLI
-			// boundary — so non-CLI/SDK callers that build TypedComponentPath
-			// values directly are guarded too, not just the CLI flag parser.
-			// Routing it through --set-json/--set-file would write a stray
-			// literal `enabled:` into chart values rather than toggle the
-			// component; it is honored only via scalar --set.
-			if _, hasEnabled := typedOverrides[config.ComponentEnabledKey]; hasEnabled {
-				return nil, errors.New(errors.ErrCodeInvalidRequest,
-					fmt.Sprintf("component %q: %q is the enable/disable toggle and must be set with --set "+
-						"(e.g. --set %s:%s=false), not --set-json/--set-file",
-						ref.Name, config.ComponentEnabledKey, ref.Name, config.ComponentEnabledKey))
-			}
-			// a4xStorageClass.create is a bundling-only toggle, not a
-			// real chart value. Reject it here too, rather than letting
-			// it silently write a stray value into Helm values. This
-			// must catch not just an exact-path match but also a parent
-			// path (e.g. a4xStorageClass={"create":false}, which deep-merges
-			// create into chart values the same way) and a child path
-			// (e.g. a4xStorageClass.create.x), since ApplyTypedOverrides
-			// keys its map on the literal path string, not on parsed
-			// segments.
-			if ref.Name == dynamoPlatformComponentName {
-				for path := range typedOverrides {
-					if overridePathsIntersect(path, dynamoA4xStorageClassCreateOverridePath) {
-						return nil, errors.New(errors.ErrCodeInvalidRequest,
-							fmt.Sprintf("component %q: %q is a bundling toggle and must be set with --set "+
-								"(e.g. --set %s:%s=false), not --set-json/--set-file (got typed path %q)",
-								ref.Name, dynamoA4xStorageClassCreateOverridePath,
-								ref.Name, dynamoA4xStorageClassCreateOverridePath, path))
-					}
-				}
-			}
-			if applyErr := component.ApplyTypedOverrides(values, typedOverrides); applyErr != nil {
-				return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
-					"failed to apply --set-json/--set-file value overrides",
-					applyErr,
-					map[string]any{errCtxKeyComponent: ref.Name})
-			}
-		}
-
-		sized, sizeErr := b.finishSizing(plan, &ref, values, provider)
+		sized, sizeErr := b.finishSizing(resolved.plan, &ref, values, provider)
 		if sizeErr != nil {
 			return nil, sizeErr
 		}
@@ -2078,7 +1952,7 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 
 		// Requires every override, including --set-json/--set-file, to have
 		// already been applied; see validateRequiredNodeSelectors.
-		if err := b.validateRequiredNodeSelectors(ref.Name, values, provider, policy); err != nil {
+		if err := b.validateRequiredNodeSelectors(ref.Name, values, provider, resolved.policy); err != nil {
 			return nil, err
 		}
 		if err := b.validateRequiredAndSecretValues(ref.Name, values, provider); err != nil {
@@ -2109,6 +1983,175 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 	}
 
 	return componentValues, nil
+}
+
+// resolvedComponent is one component's resolved values, with the sizing plan
+// and scheduling policy that finishing its bundle checks them against.
+type resolvedComponent struct {
+	values map[string]any
+	plan   sizingPlan
+	policy schedulingPathPolicy
+}
+
+// resolveComponentValues returns ref's recipe values with sizing, every value
+// override and the scheduling and storage settings applied.
+func (b *DefaultBundler) resolveComponentValues(ctx context.Context, recipeResult *recipe.RecipeResult, ref recipe.ComponentRef) (*resolvedComponent, error) {
+	provider := recipeResult.DataProvider()
+
+	// Get base values from recipe
+	values, err := recipeResult.GetValuesForComponentWithContext(ctx, ref.Name)
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+			fmt.Sprintf("failed to resolve values for component %q", ref.Name))
+	}
+
+	plan, err := b.planSizing(ctx, recipeResult, &ref, values)
+	if err != nil {
+		return nil, err
+	}
+
+	// Apply user value overrides from --set flags.
+	// Strip "enabled" key — it controls component inclusion, not Helm chart values.
+	setOverrides := b.getValueOverridesForComponent(ref.Name, provider)
+	if len(setOverrides) > 0 {
+		if _, has := setOverrides["enabled"]; has {
+			filtered := make(map[string]string, len(setOverrides)-1)
+			for k, v := range setOverrides {
+				if k == "enabled" {
+					continue
+				}
+				filtered[k] = v
+			}
+			setOverrides = filtered
+		}
+		// dynamo-platform:a4xStorageClass.create is an AICR bundling
+		// toggle (see collectComponentManifestsByPhase), not a real
+		// ai-dynamo chart value. Strip it before it reaches Helm.
+		if ref.Name == dynamoPlatformComponentName {
+			if _, has := setOverrides[dynamoA4xStorageClassCreateOverridePath]; has {
+				filtered := make(map[string]string, len(setOverrides)-1)
+				for k, v := range setOverrides {
+					if k == dynamoA4xStorageClassCreateOverridePath {
+						continue
+					}
+					filtered[k] = v
+				}
+				setOverrides = filtered
+			}
+		}
+		if applyErr := component.ApplyMapOverrides(values, setOverrides); applyErr != nil {
+			// User-supplied --set overrides must produce the values the
+			// user asked for; silently dropping them ships a bundle
+			// that doesn't reflect the CLI inputs. Fail loudly so the
+			// user can correct the typo or invalid path.
+			return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
+				"failed to apply --set value overrides",
+				applyErr,
+				map[string]any{errCtxKeyComponent: ref.Name})
+		}
+	}
+
+	// Compute the set of scheduling paths the user explicitly populated
+	// (recipe overlay's inline overrides + CLI --set). These take
+	// precedence over CLI/config defaults inside
+	// applyNodeSchedulingOverrides. Component default valuesFile values
+	// are intentionally excluded — see authoritativeSchedulingPaths godoc.
+	policy := b.computeSchedulingPathPolicy(&ref, provider, setOverrides)
+
+	// Paths declared via --dynamic must not have scheduling values baked in.
+	// Merging them into optOut causes applyNodeSchedulingOverrides to skip
+	// injection for those paths; the path will be absent from values entirely
+	// so operators can supply the toleration at install time without
+	// rebuilding the bundle. See #1371.
+	if dynPaths := b.dynamicPathSetFor(ref.Name, provider); len(dynPaths) > 0 {
+		// A requireNodeSelector path left --dynamic would otherwise
+		// pass validateRequiredNodeSelectors for the wrong reason.
+		// That check treats an opted-out path as satisfied, but a
+		// dynamic path is not opted out. It is deferred to an
+		// install-time value the bundle cannot verify. Reject it
+		// here, before it reaches optOut.
+		if err := b.rejectDynamicRequiredNodeSelectorPaths(ref.Name, provider, dynPaths); err != nil {
+			return nil, err
+		}
+		for path := range dynPaths {
+			policy.optOut[path] = struct{}{}
+		}
+	}
+
+	// Apply node selectors, tolerations, workload selector, and taints based on component type
+	b.applyNodeSchedulingOverrides(ref.Name, values, provider, policy)
+	if sharedStorageErr := b.applySharedStorageClassOverride(ref.Name, values, provider); sharedStorageErr != nil {
+		return nil, sharedStorageErr
+	}
+
+	// Apply structured --set-json / --set-file overrides last so they take
+	// precedence over base values, scalar --set, and scheduling injection.
+	// Unlike --set, these carry lists/objects: object values deep-merge into
+	// any existing map at the path, while lists and scalars replace it. This
+	// is the type-safe path for list/object fields like
+	// agentgateway.allowedSourceRanges that --set cannot express. See #1161.
+	if typedOverrides := b.getTypedValueOverridesForComponent(ref.Name, provider); len(typedOverrides) > 0 {
+		// Reject the "enabled" toggle on the typed path here — below the CLI
+		// boundary — so non-CLI/SDK callers that build TypedComponentPath
+		// values directly are guarded too, not just the CLI flag parser.
+		// Routing it through --set-json/--set-file would write a stray
+		// literal `enabled:` into chart values rather than toggle the
+		// component; it is honored only via scalar --set.
+		if _, hasEnabled := typedOverrides[config.ComponentEnabledKey]; hasEnabled {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("component %q: %q is the enable/disable toggle and must be set with --set "+
+					"(e.g. --set %s:%s=false), not --set-json/--set-file",
+					ref.Name, config.ComponentEnabledKey, ref.Name, config.ComponentEnabledKey))
+		}
+		// a4xStorageClass.create is a bundling-only toggle, not a
+		// real chart value. Reject it here too, rather than letting
+		// it silently write a stray value into Helm values. This
+		// must catch not just an exact-path match but also a parent
+		// path (e.g. a4xStorageClass={"create":false}, which deep-merges
+		// create into chart values the same way) and a child path
+		// (e.g. a4xStorageClass.create.x), since ApplyTypedOverrides
+		// keys its map on the literal path string, not on parsed
+		// segments.
+		if ref.Name == dynamoPlatformComponentName {
+			for path := range typedOverrides {
+				if overridePathsIntersect(path, dynamoA4xStorageClassCreateOverridePath) {
+					return nil, errors.New(errors.ErrCodeInvalidRequest,
+						fmt.Sprintf("component %q: %q is a bundling toggle and must be set with --set "+
+							"(e.g. --set %s:%s=false), not --set-json/--set-file (got typed path %q)",
+							ref.Name, dynamoA4xStorageClassCreateOverridePath,
+							ref.Name, dynamoA4xStorageClassCreateOverridePath, path))
+				}
+			}
+		}
+		if applyErr := component.ApplyTypedOverrides(values, typedOverrides); applyErr != nil {
+			return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
+				"failed to apply --set-json/--set-file value overrides",
+				applyErr,
+				map[string]any{errCtxKeyComponent: ref.Name})
+		}
+	}
+
+	return &resolvedComponent{values: values, plan: plan, policy: policy}, nil
+}
+
+// ComponentValues returns the values a bundle of rec resolves for the
+// component called name, with b's value overrides and its sizing, scheduling
+// and storage settings applied. It does not run the checks or apply the
+// generated values that finish a bundle, so it succeeds for a component whose
+// required values are missing. It returns an ErrCodeNotFound error when rec
+// has no such component, an ErrCodeInvalidRequest error when an override or
+// setting does not apply, and the load error when the values or the component
+// registry do not load.
+func (b *DefaultBundler) ComponentValues(ctx context.Context, rec *recipe.RecipeResult, name string) (map[string]any, error) {
+	ref := rec.GetComponentRef(name)
+	if ref == nil {
+		return nil, errors.New(errors.ErrCodeNotFound, fmt.Sprintf("component %q not found in recipe", name))
+	}
+	resolved, err := b.resolveComponentValues(ctx, rec, *ref)
+	if err != nil {
+		return nil, err
+	}
+	return resolved.values, nil
 }
 
 // componentOverrideKeys returns the candidate override-map keys for
@@ -2371,7 +2414,7 @@ func (r *bundleRun) platformEnabledComponents(ctx context.Context, recipeResult 
 	// rejectOverridesForAbsentComponents quotes back to the operator.
 	excludedReasons := make(map[string]string)
 	for _, ref := range recipeResult.ComponentRefs {
-		setEnabled, ok, overrideErr := r.getSetEnabledOverride(ref.Name, recipeResult.DataProvider())
+		setEnabled, ok, overrideErr := r.EnabledOverride(ref.Name, recipeResult.DataProvider())
 		if overrideErr != nil {
 			return nil, nil, overrideErr
 		}
@@ -2515,7 +2558,7 @@ func (b *DefaultBundler) rejectOverridesForAbsentComponents(
 	}
 
 	// expressesDisable resolver — scalar --set ONLY: strconv.ParseBool,
-	// matching getSetEnabledOverride. An unparseable value on a declared
+	// matching EnabledOverride. An unparseable value on a declared
 	// component never reaches here (filterEnabledComponents rejects it
 	// first), and on an undeclared name every path is rejected anyway.
 	// The typed sources get no exemption: "enabled" is valid only on
@@ -2702,15 +2745,11 @@ func (b *DefaultBundler) effectiveGPUOperatorToolkitEnabled(ctx context.Context,
 	return fmt.Sprint(toolkit["enabled"]), nil
 }
 
-// getSetEnabledOverride checks if --set overrides contain an "enabled" key
-// for the given component. Returns (value, true, nil) if found, (false, false, nil)
-// when no override exists, or (_, _, err) if the override value cannot be parsed
-// as a bool. A parse failure is fatal — silently ignoring it would ship a
-// bundle whose enable/disable state doesn't match the operator's intent, which
-// is the canonical misconfigured-artifact scenario the project rule targets.
-// This allows --set awsebscsidriver:enabled=false to disable a component at bundle time.
-// The provider argument scopes the registry lookup to the recipe's bound DataProvider.
-func (b *DefaultBundler) getSetEnabledOverride(componentName string, provider recipe.DataProvider) (bool, bool, error) {
+// EnabledOverride returns the scalar --set override of the component's enabled
+// toggle, supplied under its name or an alias from provider's registry, and
+// whether there is one. It returns an ErrCodeInvalidRequest error when the
+// value is not a boolean.
+func (b *DefaultBundler) EnabledOverride(componentName string, provider recipe.DataProvider) (enabled, set bool, err error) {
 	overrides := b.getValueOverridesForComponent(componentName, provider)
 	if overrides == nil {
 		return false, false, nil
@@ -2899,7 +2938,7 @@ func pathSet(paths []string) map[string]struct{} {
 // a nil provider falls back to the package-global registry via GetComponentRegistryFor.
 //
 // The policy argument carries the per-path opt-out / append classification
-// computed once at the top of extractComponentValues. opt-out paths are
+// computed once by resolveComponentValues. opt-out paths are
 // skipped entirely; append-mode paths receive CLI tolerations appended to
 // whatever the overlay already wrote (so bcm.yaml's BCM-master tolerations
 // coexist with --system-node-toleration); other paths use REPLACE semantics.
@@ -3035,7 +3074,7 @@ func (b *DefaultBundler) applyNodeSchedulingOverrides(componentName string, valu
 // resolved value at one of its non-opted-out node-selector paths is empty
 // or missing.
 //
-// Must run after every override in extractComponentValues, including
+// Must run after every override in resolveComponentValues, including
 // --set-json/--set-file, which can null out a selector that
 // applyNodeSchedulingOverrides already injected.
 func (b *DefaultBundler) validateRequiredNodeSelectors(componentName string, values map[string]any, provider recipe.DataProvider, policy schedulingPathPolicy) error {

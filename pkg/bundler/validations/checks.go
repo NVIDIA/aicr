@@ -787,7 +787,7 @@ func mergeOverridesAcrossKeys[V any](allOverrides map[string]map[string]V, keys 
 // componentDisabled reports whether the component ref is disabled — by
 // the recipe (overrides.enabled=false) or by a bundle-time --set enabled
 // toggle. The toggle is resolved exactly as the bundler's
-// filterEnabledComponents resolves it (getSetEnabledOverride,
+// filterEnabledComponents resolves it (EnabledOverride,
 // pkg/bundler/bundler.go): the enabled overrides supplied under the
 // canonical component name and its registry aliases are merged with the
 // canonical name winning on collision, then parsed with
