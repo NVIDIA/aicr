@@ -206,7 +206,7 @@ func TestRepoURLCredentialRefused(t *testing.T) {
 		{"ssh://zuser:ZFAKESECRET@git.example.com/org/gitops.git", true},
 		{"https://git.example.com/org/gitops.git?token=ZFAKESECRET", true},
 	}
-	const want = "the GitOps repository URL (repo) has a "
+	const want = "the GitOps repository URL (repo) or OCI parent namespace has a "
 	wantRefused := func(t *testing.T, err error) {
 		t.Helper()
 		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, want)
@@ -230,11 +230,15 @@ func TestRepoURLCredentialRefused(t *testing.T) {
 			wantRefused(t, err)
 		})
 	}
-	t.Run("OCI parent namespace", func(t *testing.T) {
-		_, err := New(WithConfig(config.NewConfig(
-			config.WithOCIParentNamespace("oci://zuser:ZFAKESECRET@registry.example.com/org"))))
-		wantRefused(t, err)
-	})
+	for _, ns := range []string{
+		"oci://zuser:ZFAKESECRET@registry.example.com/org",
+		"oci://registry.example.com/org?token=ZFAKESECRET",
+	} {
+		t.Run("OCI parent namespace "+ns, func(t *testing.T) {
+			_, err := New(WithConfig(config.NewConfig(config.WithOCIParentNamespace(ns))))
+			wantRefused(t, err)
+		})
+	}
 }
 
 func TestRunDeployer_ClosedWorld(t *testing.T) {

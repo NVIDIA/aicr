@@ -698,8 +698,8 @@ repository, and in errors and logs that quoted the URL.
 - **The GitOps repository URL.** `aicr bundle --repo`,
   `spec.bundle.deployment.repo`, the `repo` query on `POST /v1/bundle` and
   `BundleOptions.Repo` are rejected when the bundle is made, even with a
-  deployer that does not write the URL. So is an `@` in the OCI parent
-  namespace of an SDK `BundleConfig`, which takes no ssh login.
+  deployer that does not write the URL. So is a `?` or any `@` in the OCI
+  parent namespace of an SDK `BundleConfig`, which takes no ssh login.
 
 Both accept one `@` that ends a plain ssh login, as in `git@host:org/repo` or
 `ssh://git@host/org/repo`. Any other `@` is rejected, including one that holds
@@ -717,7 +717,10 @@ notice window.
   credential through a credential helper. Drop the user name from a copied
   HTTPS clone URL such as `https://user@bitbucket.org/team/repo.git`, and set
   the git ref in `tag` instead of a query. Do the same in an older recipe that
-  you pass to `--inherit-from`.
+  you pass to `--inherit-from` or `aicr upgrade-check`. For an older bundle
+  directory, edit `recipe.yaml` in a copy and pass the copy, since the edited
+  file no longer matches `checksums.txt`. Both commands still read the object
+  names from the copy.
 - For the GitOps repository URL, give Argo CD, Flux or Fleet the repository
   credential in their own configuration, and write an ssh login as
   `ssh://git@host/org/repo`.

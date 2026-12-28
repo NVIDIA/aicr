@@ -192,10 +192,11 @@ func validateConfig(cfg *config.Config) error {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
 			"invalid bundler configuration")
 	}
-	if recipe.URLCarriesCredential(cfg.RepoURL()) || strings.Contains(cfg.OCIParentNamespace(), "@") {
+	if recipe.URLCarriesCredential(cfg.RepoURL()) || strings.ContainsAny(cfg.OCIParentNamespace(), "?@") {
 		return errors.New(errors.ErrCodeInvalidRequest,
-			"the GitOps repository URL (repo) has a \"?\", or an \"@\" that is not a plain ssh login such as "+
-				"ssh://git@host/org/repo, so it is refused and not shown, since it can carry a credential. "+
+			"the GitOps repository URL (repo) or OCI parent namespace has a \"?\", or an \"@\" that is not a "+
+				"plain ssh login such as ssh://git@host/org/repo, so it is refused and not shown, "+
+				"since it can carry a credential. "+
 				"Remove the user name, password and query from the URL, and give the repository credential "+
 				"to Argo CD, Flux or Fleet instead")
 	}
