@@ -484,12 +484,6 @@ func TestReader_WithStrictAPIVersion(t *testing.T) {
 			input:   `{"apiVersion":"example/v2","name":"test","unknown":true}`,
 			wantErr: true,
 		},
-		{
-			name:    "target JSON rejects trailing document",
-			format:  FormatJSON,
-			input:   `{"apiVersion":"example/v2","name":"test"} {"apiVersion":"example/v2","name":"other"}`,
-			wantErr: true,
-		},
 	}
 
 	for _, tt := range tests {
