@@ -26,7 +26,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/fileformat"
+	"aicr.run/pkg/yamlalias"
 )
 
 // extractResult is what each source pass returns. Two problem buckets are kept
@@ -133,12 +135,20 @@ func extractSettings(repoRoot string) extractResult {
 		return extractResult{sourceErrors: []string{fmt.Sprintf(".settings.yaml: %v", err)}}
 	}
 	var root yaml.Node
-	if err := yaml.Unmarshal(data, &root); err != nil {
+	switch found, err := fileformat.DecodeOne(yaml.NewDecoder(bytes.NewReader(data)), &root, new(yaml.Node)); found {
+	case fileformat.NoDocument:
+		return extractResult{}
+	case fileformat.BadDocument:
 		return extractResult{sourceErrors: []string{fmt.Sprintf(".settings.yaml parse: %v", err)}}
+	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
+		// yq, which CI reads the file with, evaluates every document, so a
+		// host in a later document is used while this walk would not see it.
+		return extractResult{sourceErrors: []string{".settings.yaml parse: settings must be a single YAML document"}}
+	case fileformat.OneDocument:
 	}
 	src := rel(repoRoot, path)
 	var recs []Record
-	walkScalars(&root, func(key, val string) {
+	refusal := walkScalars(&root, func(key, val string) {
 		val = strings.TrimSpace(val)
 		switch {
 		case strings.HasPrefix(val, "https://") || strings.HasPrefix(val, "oci://"):
@@ -166,6 +176,9 @@ func extractSettings(repoRoot string) extractResult {
 			})
 		}
 	})
+	if refusal != "" {
+		return extractResult{sourceErrors: []string{".settings.yaml parse: " + refusal}}
+	}
 	return extractResult{records: recs}
 }
 
@@ -196,38 +209,63 @@ func keyNamesImage(key string) bool {
 	return strings.Contains(strings.ToLower(key), "image")
 }
 
-// walkScalars invokes fn(mappingKey, scalarValue) for every scalar leaf that is
-// the value of a mapping key, resolving YAML aliases/anchors and merge keys so
-// an anchored image pin is not missed (F8).
-func walkScalars(n *yaml.Node, fn func(key, val string)) {
+// walkScalars invokes fn(mappingKey, scalarValue) for every scalar value in n,
+// at any depth of lists, with the nearest mapping key enclosing it, or an empty
+// key when none does. It resolves YAML aliases/anchors and merge keys so an
+// anchored image pin is not missed (F8). It returns why it refuses n, or an
+// empty string. It refuses an alias that refers to a node containing it,
+// aliases that step into more than defaults.MaxSettingsAliasedNodes nodes, and
+// a mapping key that is an alias or not a scalar. It may have invoked fn for
+// part of n before it refuses n.
+func walkScalars(n *yaml.Node, fn func(key, val string)) (refusal string) {
+	found, at := yamlalias.New(yamlalias.WithMaxAliasedNodes(defaults.MaxSettingsAliasedNodes)).Check(n)
+	switch found {
+	case yamlalias.Clean:
+		return walkScalarNodes(n, "", fn)
+	case yamlalias.Cycle:
+		return fmt.Sprintf("alias *%s at line %d, column %d refers to a node that contains it", at.Value, at.Line, at.Column)
+	case yamlalias.PastMaxNodes:
+		return fmt.Sprintf("aliases expand to more than %d nodes, passing the limit inside alias *%s at line %d, column %d",
+			defaults.MaxSettingsAliasedNodes, at.Value, at.Line, at.Column)
+	case yamlalias.PastMaxDepth:
+	}
+	return fmt.Sprintf("alias guard reported finding %d, which walkScalars sets no bound for", found)
+}
+
+// walkScalarNodes is walkScalars for a tree the alias guard passed. key is the
+// nearest mapping key enclosing n, through any number of lists, and is empty
+// for a scalar no mapping key encloses.
+func walkScalarNodes(n *yaml.Node, key string, fn func(key, val string)) (refusal string) {
+	n = resolveAlias(n)
 	switch n.Kind {
+	case yaml.ScalarNode:
+		fn(key, n.Value)
+		return ""
 	case yaml.DocumentNode, yaml.SequenceNode:
 		for _, c := range n.Content {
-			walkScalars(c, fn)
+			if refusal = walkScalarNodes(c, key, fn); refusal != "" {
+				return refusal
+			}
 		}
+		return ""
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k := n.Content[i]
-			v := resolveAlias(n.Content[i+1])
-			switch v.Kind {
-			case yaml.ScalarNode:
-				fn(k.Value, v.Value)
-			case yaml.SequenceNode:
-				for _, item := range v.Content {
-					item = resolveAlias(item)
-					if item.Kind == yaml.ScalarNode {
-						fn(k.Value, item.Value)
-					} else {
-						walkScalars(item, fn)
-					}
-				}
-			case yaml.DocumentNode, yaml.MappingNode, yaml.AliasNode:
-				walkScalars(v, fn)
+			if k.Kind != yaml.ScalarNode {
+				// yq reads an alias here as the anchor's name, and yaml.v3 as
+				// the value the alias refers to.
+				return fmt.Sprintf("mapping key at line %d, column %d is an alias or not a scalar", k.Line, k.Column)
+			}
+			if refusal = walkScalarNodes(n.Content[i+1], k.Value, fn); refusal != "" {
+				return refusal
 			}
 		}
-	case yaml.ScalarNode, yaml.AliasNode:
-		// leaf with no enclosing key; nothing to emit
+		return ""
+	case yaml.AliasNode:
 	}
+	// A yaml.v3 parse produces neither an alias with no target nor a node of
+	// another kind.
+	return fmt.Sprintf("node of kind %d at line %d, column %d cannot be read", n.Kind, n.Line, n.Column)
 }
 
 // resolveAlias follows an AliasNode to its anchored target (used for `*anchor`
