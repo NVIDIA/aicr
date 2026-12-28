@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,15 +28,18 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"golang.org/x/sync/errgroup"
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	"aicr.run/pkg/bom"
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/component"
+	"aicr.run/pkg/componentfiles"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/validator/derive"
 )
 
 const logKeyComponent = "component"
@@ -160,17 +164,27 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 // for that version, matches several entries from other repositories, or has
 // charts entries on a component that deploys no external Helm chart is a
 // warning on the component, except that a missing or ambiguous entry is not
-// when no entry lists launched images. A malformed one, one with manifests
-// entries, which discovery does not read yet, or a read that is canceled or
-// times out, is a fatal error.
+// when no entry lists launched images. A malformed one, or a read that is
+// canceled or times out, is a fatal error.
+//
+// A component that deploys neither a chart nor a Kustomize source, and whose
+// images.yaml has manifests entries, contributes the container images its
+// manifests run, rendered with its values as componentfiles.ContainerImages
+// renders them, and the launched images of each entry whose operator image is
+// one of them. A render that runs no container runs no operator, so it adds
+// no launched image. For such a component, no matching entry, a manifest that
+// cannot be read or that ContainerImages refuses, and a templated launched
+// image are fatal errors that name the component, as are manifests entries on
+// a component that deploys a chart or Kustomize source.
 //
 // A component whose values cannot be hydrated is a fatal error, not a warning.
-// The returned MirrorList is a completeness claim — the full set of images an
-// operator relocates into a disconnected registry — and a component that fails
+// The returned MirrorList is a completeness claim, the full set of images an
+// operator relocates into a disconnected registry, and a component that fails
 // to hydrate renders nothing, so it would contribute zero images to an
 // otherwise successful result. Transient, per-component conditions (a failed
-// helm template, an unreadable manifest) remain warnings on the affected
-// ComponentImages. Deterministic value-resolution failures do not.
+// helm template, an unreadable manifest of a component with no manifests
+// entries) remain warnings on the affected ComponentImages. Deterministic
+// value-resolution failures do not.
 func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*MirrorList, error) {
 	if rec == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "recipe is required")
@@ -275,10 +289,11 @@ type ComponentDiscovery struct {
 // chart render it read them from, as Discover lists them for that component.
 // It reads compRef's manifest files and images.yaml through rec's
 // DataProvider. componentValues returns the values to render compRef's chart
-// with, and is called only when compRef is a Helm component with an external
-// chart. The Lister's value overrides do not apply here, so those values must
-// already carry any override. driverTarget and driverNotes are the ones
-// DriverTargetForRecipe returns for rec.
+// or manifests with, and is called only when compRef is a Helm component with
+// an external chart, or deploys neither a chart nor a Kustomize source and has
+// an images.yaml with manifests entries. The Lister's value overrides do not
+// apply here, so those values must already carry any override. driverTarget
+// and driverNotes are the ones DriverTargetForRecipe returns for rec.
 //
 // rec must have passed PrepareAndValidateWithContext, compRef must be an
 // enabled component of rec, and the values componentValues returns must have
@@ -390,18 +405,52 @@ func (l *Lister) DiscoverComponent(
 		return nil, gctx.Err()
 	}
 	dp := rec.DataProvider()
+	declaredFile, declaredReadErr, fileErr := readDeclaredImages(gctx, dp, compRef.Name)
+	if fileErr != nil {
+		return nil, fileErr
+	}
+	// The container images a manifest-only component's rendered manifests run
+	// choose its manifests entries. For such a component every file must
+	// read, and each is kept with its role for that render.
+	keyed := declaredFile != nil && len(declaredFile.Manifests) > 0 && deployedType(compRef) == bom.TypeManifest
+	files, roles := map[string][]byte{}, []sets.Set[string]{sets.New[string](), sets.New[string]()}
 	manifestSets := [][]string{
 		compRef.ManifestFiles,
 		compRef.PreManifestFiles,
 	}
-	for _, paths := range manifestSets {
+	for i, paths := range manifestSets {
 		for _, mPath := range paths {
 			if err := gctx.Err(); err != nil {
 				return nil, err
 			}
+			content, readErr := recipe.GetManifestContentWithContext(gctx, dp, mPath)
+			if readErr != nil {
+				if gctx.Err() != nil {
+					return nil, gctx.Err()
+				}
+				if keyed {
+					code := errors.ErrCodeInternal
+					if se, ok := stderrors.AsType[*errors.StructuredError](readErr); ok {
+						code = se.Code
+					}
+					return nil, errors.Wrap(code, fmt.Sprintf(
+						"component %q has manifests entries in %s, and its manifest %s does not read",
+						compRef.Name, bom.DeclaredImagesFile, mPath), readErr)
+				}
+				slog.Warn("failed to read manifest",
+					logKeyComponent, compRef.Name, "path", mPath, "error", readErr)
+				ci.Warnings = append(ci.Warnings,
+					fmt.Sprintf("manifest read failed %s: %v", mPath, readErr))
+				continue
+			}
+			if keyed {
+				key := path.Clean(mPath)
+				files[key] = content
+				roles[i].Insert(key)
+			}
 			var manifestErr error
 			allImages, manifestErr = extractManifestImages(
-				gctx, dp, allImages, &ci, compRef.Name, mPath, driverTarget, driverNotes,
+				gctx, content, allImages, &ci, compRef.Name, mPath, driverTarget, driverNotes,
 			)
 			if manifestErr != nil {
 				return nil, manifestErr
@@ -409,7 +458,27 @@ func (l *Lister) DiscoverComponent(
 		}
 	}
 
-	declared, declaredErr := declaredImages(gctx, dp, compRef, renders, &ci)
+	var manifestImages []string
+	if keyed {
+		values, valErr := componentValues(gctx)
+		if valErr != nil {
+			return nil, valErr
+		}
+		var imagesErr error
+		manifestImages, imagesErr = componentfiles.ContainerImages(compRef.Name,
+			derive.ComponentRenderInput(compRef, values), files, roles[0], roles[1])
+		if imagesErr != nil {
+			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"component %q has manifests entries in %s, and the container images its manifests run do not read",
+				compRef.Name, bom.DeclaredImagesFile), imagesErr)
+		}
+		// An image the scan of the files as written found keeps only the uses
+		// it recorded, which name its document and pull policy.
+		ci.addUses(SourceManifest, slices.DeleteFunc(slices.Clone(manifestImages),
+			func(i string) bool { return len(ci.Uses[i]) > 0 }), nil)
+		allImages = append(allImages, manifestImages...)
+	}
+	declared, declaredErr := declaredImages(compRef, declaredFile, declaredReadErr, manifestImages, renders, &ci)
 	if declaredErr != nil {
 		return nil, declaredErr
 	}
@@ -441,17 +510,15 @@ func (l *Lister) DiscoverComponent(
 	}, nil
 }
 
-// extractManifestImages reads a manifest file from the supplied DataProvider
-// and appends extracted images to the accumulator. Read and general parse
-// failures are recorded as warnings, as are driver images whose tag cannot be
-// resolved for the recipe's node OS. An invalid structured image descriptor or
-// a YAML alias inside the node it refers to is returned as an error so discovery
-// cannot succeed with a known-incomplete image set. A nil provider falls back
-// to the package-global embedded provider inside
-// recipe.GetManifestContentWithContext.
+// extractManifestImages appends the images extracted from content, the
+// manifest file at mPath, to the accumulator. General parse failures are
+// recorded as warnings, as are driver images whose tag cannot be resolved for
+// the recipe's node OS. An invalid structured image descriptor or a YAML alias
+// inside the node it refers to is returned as an error so discovery cannot
+// succeed with a known-incomplete image set.
 func extractManifestImages(
 	ctx context.Context,
-	dp recipe.DataProvider,
+	content []byte,
 	acc []string,
 	ci *ComponentImages,
 	compName, mPath string,
@@ -459,17 +526,6 @@ func extractManifestImages(
 	driverNotes []string,
 ) ([]string, error) {
 
-	content, readErr := recipe.GetManifestContentWithContext(ctx, dp, mPath)
-	if readErr != nil {
-		if ctx.Err() != nil {
-			return acc, ctx.Err()
-		}
-		slog.Warn("failed to read manifest",
-			logKeyComponent, compName, "path", mPath, "error", readErr)
-		ci.Warnings = append(ci.Warnings,
-			fmt.Sprintf("manifest read failed %s: %v", mPath, readErr))
-		return acc, nil
-	}
 	set, extractErr := bom.ExtractImageSetFromYAML(content,
 		warnPastAliasLimit(ctx, logKeyComponent, compName, "path", mPath))
 	if extractErr != nil {
@@ -489,7 +545,8 @@ func extractManifestImages(
 				map[string]any{"component": compName, "manifest": mPath},
 			)
 		}
-		slog.Warn("manifest image extraction failed",
+		// The warning's record carries ctx, discovery's context.
+		slog.WarnContext(ctx, "manifest image extraction failed",
 			"component", compName, "path", mPath, "error", extractErr)
 		ci.Warnings = append(ci.Warnings,
 			fmt.Sprintf("manifest image extraction failed %s: %v", mPath, extractErr))

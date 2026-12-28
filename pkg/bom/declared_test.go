@@ -590,6 +590,39 @@ manifests:
         source: HELPER_INIT_IMAGE env
 `
 
+func TestDeclaredImagesTemplatedManifestImage(t *testing.T) {
+	helperTemplate := strings.Replace(declaredManifests, "        source: HELPER_INIT_IMAGE env",
+		"        template: '{{env \"HELPER_INIT_IMAGE\"}}'\n        source: HELPER_INIT_IMAGE env", 1)
+	tests := []struct {
+		name         string
+		file         string
+		wantImage    string
+		wantOperator string
+		wantOK       bool
+	}{
+		{name: "no template", file: declaredManifests},
+		{name: "template on a charts entry", file: `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", template: "{{env \"A\"}}", source: s}]}
+`},
+		{name: "template on a later manifests entry", file: helperTemplate, wantImage: "example.com/c/helper-init:v1",
+			wantOperator: "example.com/c/helper:v1", wantOK: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d, err := ParseDeclaredImages("c", []byte(tt.file))
+			if err != nil {
+				t.Fatalf("ParseDeclaredImages() error = %v", err)
+			}
+			image, operator, ok := d.TemplatedManifestImage()
+			if image != tt.wantImage || operator != tt.wantOperator || ok != tt.wantOK {
+				t.Errorf("TemplatedManifestImage() = %q, %q, %v, want %q, %q, %v",
+					image, operator, ok, tt.wantImage, tt.wantOperator, tt.wantOK)
+			}
+		})
+	}
+}
+
 func TestDeclaredImagesManifestsFor(t *testing.T) {
 	d, err := ParseDeclaredImages("c", []byte(declaredManifests))
 	if err != nil {
@@ -622,6 +655,18 @@ manifests:
 	if err != nil {
 		t.Fatalf("ParseDeclaredImages() error = %v", err)
 	}
+	twoRegistries := func(first, second string) *DeclaredImages {
+		t.Helper()
+		f, parseErr := ParseDeclaredImages("c", []byte("component: c\nmanifests:\n"+
+			"  - {operatorImage: "+first+", launched: [{image: \"a:1\", source: s}]}\n"+
+			"  - {operatorImage: "+second+", launched: [{image: \"b:1\", source: s}]}\n"))
+		if parseErr != nil {
+			t.Fatalf("ParseDeclaredImages() error = %v", parseErr)
+		}
+		return f
+	}
+	sameTag := twoRegistries("a.example/c/op:v1", "b.example/c/op:v1")
+	runningSecond := twoRegistries("b.example/c/op:v2", "a.example/c/op:v1")
 	op := "example.com/c/op:v1@sha256:" + testDigest
 
 	tests := []struct {
@@ -664,7 +709,20 @@ manifests:
 		{"colon in place of @ before a declared operator's digest beside a match", d,
 			[]string{"example.com/c/helper:sha256:" + testDigest, op}, nil,
 			"no entry for operator image example.com/c/helper:sha256:"},
-		{"file with only chart entries", chartsOnly, []string{op}, nil, "no entry for an operator image"},
+		{"file with only chart entries", chartsOnly, []string{op}, nil,
+			"charts entries do not apply to a component that deploys manifests and no chart"},
+		{"declared operator at another registry under another tag beside a match", d,
+			[]string{"registry.internal/c/helper:v9", op}, nil,
+			"its manifests deploy registry.internal/c/helper:v9, the repository of operator image example.com/c/helper:v1 " +
+				"at another registry"},
+		{"one of two registries declared with the same tag", sameTag,
+			[]string{"a.example/c/op:v1"}, []string{"a.example/c/op:v1"}, ""},
+		{"path at another registry beside the second of two declared registries running", runningSecond,
+			[]string{"a.example/c/op:v1", "mirror.example/c/op:v1"}, []string{"a.example/c/op:v1"}, ""},
+		{"declared tag moved to another registry beside another declared tag", versions,
+			[]string{"registry.internal/c/op:v1", "example.com/c/op:v2"}, nil,
+			"its manifests deploy registry.internal/c/op:v1, the repository of operator image example.com/c/op:v1 " +
+				"at another registry"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -824,7 +882,8 @@ charts:
 			`component "c": no entry for chart oci://example.com/charts c@2.0.0`},
 		{"chart with no entry", d, "https://third.example.com", "missing", "3.0.0", "", "no entry for chart"},
 		{"file with only manifest entries", manifestsOnly, "oci://example.com/charts", "c", "1.0.0", "",
-			`component "c": no entry for chart oci://example.com/charts c@1.0.0`},
+			`component "c": manifests entries do not apply to a component that deploys chart ` +
+				`oci://example.com/charts c@1.0.0. Replace them with charts entries for that chart`},
 		{"entry trailing slash names the same repository", slashed, "oci://slash.example.com", "c", "1.0.0",
 			"oci://slash.example.com/", ""},
 		{"repeated trailing slashes name the same repository", slashed, "oci://slash.example.com//", "c", "1.0.0",

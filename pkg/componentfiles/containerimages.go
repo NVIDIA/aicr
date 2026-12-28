@@ -17,6 +17,7 @@ package componentfiles
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"maps"
 	"path"
 	"regexp"
@@ -48,11 +49,12 @@ import (
 // component key under .Values set to an empty map when input has no values.
 //
 // It returns an ErrCodeInvalidRequest error when:
-//   - a file uses what templateRead looks for, which Flux can render
-//     differently;
+//   - a key of files is not a clean relative path, or primary or pre names a
+//     path that is not a key of files;
+//   - a file calls a named template or printf, or reads data Flux renders differently;
 //   - a file does not render or decode, or its render still holds a template
 //     directive, which the local-format deployers render again at install;
-//   - a file's render mentions helm.sh/hook, as hookMention reports;
+//   - a file's render mentions helm.sh/hook;
 //   - primary or pre is non-empty and input's values do not read as JSON, as
 //     helm-controller reads them;
 //   - primary or pre is non-empty and input names no namespace, since Flux then
@@ -69,7 +71,15 @@ func ContainerImages(name string, input manifest.RenderInput, files map[string][
 			"aicr bundle --flux-namespace sets, and a template could pick another operator image there. Set "+
 			"the registry entry's defaultNamespace or the leaf recipe's namespace", name))
 	}
+	if missing := sets.List(primary.Union(pre).Difference(sets.KeySet(files))); len(missing) > 0 {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("component %q: a deployment of "+
+			"its manifests names %s, which is not among its manifest files", name, missing[0]))
+	}
 	for _, p := range slices.Sorted(maps.Keys(files)) {
+		if !fs.ValidPath(p) {
+			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("component %q: manifest path %s "+
+				"is not a clean relative path", name, p))
+		}
 		if read := templateRead(files[p]); read != "" {
 			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("component %q: %s uses %s in a "+
 				"template action. A component with manifests entries may not call or define a named template, "+
@@ -136,6 +146,8 @@ func fluxRenderInput(input manifest.RenderInput, chart string) (manifest.RenderI
 	input.ChartVersion = "0.0.0-chart-probe"
 	// Helm's default replaces an explicit false or zero with its fallback.
 	input.SprigDefault = true
+	input.SprigNindent = true
+	input.HelmToYaml = true
 	input.HelmMissingKey = true
 	return input, nil
 }
