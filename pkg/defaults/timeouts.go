@@ -1097,13 +1097,69 @@ const (
 	// a nonce, so the only way the GPUs come back is for a subsequent run to
 	// reclaim what it finds.
 	//
-	// The sum of every phase a live run is allowed, so nothing still in
-	// progress can reach this age. That matters because two validators can
-	// share a namespace, and a sweep that is merely "old enough" would delete
-	// a healthy concurrent run's Certification.
+	// The sum of the Certification wait, measurement finalize and teardown a
+	// live run is allowed, so none of these can still be running at this age.
+	// That matters because two validators can share a namespace, and a sweep
+	// that is merely "old enough" would delete a healthy concurrent run's
+	// Certification. The evidence read that can follow (WaitEvidenceTimeout) is
+	// left out: it runs only after teardown has given up, when the run no longer
+	// needs its Certification.
 	CREOrphanReclaimAge = CRECertificationTimeout +
 		CREMeasurementFinalizeTimeout +
 		CRECertificationTeardownTimeout
+)
+
+// Bounds on the cluster state a performance check records when a wait on its
+// workload expires, just before cleanup deletes that state.
+const (
+	// WaitEvidenceTimeout bounds the whole collection. It runs on a context
+	// detached from the check's, which may already have expired, so it is also
+	// the longest it can delay cleanup. SIGTERM ends it early only when the wait
+	// ran on a context derived from the check's, which a CRE check's deferred
+	// teardown does not.
+	WaitEvidenceTimeout = 30 * time.Second
+
+	// WaitEvidenceRequestTimeout bounds one read, so a read that hangs leaves
+	// time for the others.
+	WaitEvidenceRequestTimeout = 10 * time.Second
+)
+
+// Size caps on that evidence. The line caps leave room inside
+// ValidatorMaxStdoutLines, which keeps the last lines of a check's output.
+const (
+	// WaitEvidenceMaxLines and WaitEvidenceMaxBytes cap one whole report.
+	WaitEvidenceMaxLines = 800
+	WaitEvidenceMaxBytes = 160 << 10
+
+	// WaitEvidenceStatusMaxLines and WaitEvidenceStatusMaxBytes cap the status
+	// of the custom resource that was waited on.
+	WaitEvidenceStatusMaxLines = 60
+	WaitEvidenceStatusMaxBytes = 8 << 10
+
+	// WaitEvidenceMaxObjects caps the objects listed per kind.
+	WaitEvidenceMaxObjects = 30
+
+	// WaitEvidenceListLimit is the page size of each List; no further page is
+	// read.
+	WaitEvidenceListLimit = 200
+
+	// WaitEvidenceMaxLogPods caps the pods whose logs are read, and
+	// WaitEvidencePodMaxLines and WaitEvidencePodMaxBytes the output of each.
+	WaitEvidenceMaxLogPods  = 8
+	WaitEvidencePodMaxLines = 85
+	WaitEvidencePodMaxBytes = 16 << 10
+
+	// WaitEvidenceLogTailLines and WaitEvidenceLogTailBytes cap the end of one
+	// container log that is kept, and WaitEvidenceLogReadLimit the bytes read
+	// to find it.
+	WaitEvidenceLogTailLines = 35
+	WaitEvidenceLogTailBytes = 6 << 10
+	WaitEvidenceLogReadLimit = 256 << 10
+
+	// WaitEvidenceErrorMaxBytes caps the evidence repeated in an error message.
+	// It is half of TerminationLogMaxSize, so the causes that follow it in the
+	// message still fit.
+	WaitEvidenceErrorMaxBytes = TerminationLogMaxSize / 2
 )
 
 // Inference performance validation timeouts.

@@ -21,6 +21,7 @@ on:
       - 'pkg/mirror/**'
       - 'pkg/helm/**'
       - 'pkg/bom/**'
+      - 'pkg/bundler/*.go'
       - 'pkg/bundler/config/**'
       - 'pkg/bundler/deployer/localformat/**'
       - 'pkg/cli/**'

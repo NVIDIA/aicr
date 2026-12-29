@@ -218,3 +218,23 @@ func TestIsEmptyValue(t *testing.T) {
 		})
 	}
 }
+
+func TestComponentValues(t *testing.T) {
+	rec := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
+		Name: requiredSecretFixture, Type: recipe.ComponentTypeHelm,
+	}}}
+	rec.BindDataProvider(requiredValuesFixtureProvider(t))
+	b, err := New()
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	_, err = b.extractComponentValues(t.Context(), rec)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "required values not set")
+	values, err := b.ComponentValues(t.Context(), rec, requiredSecretFixture)
+	if err != nil || values == nil {
+		t.Errorf("ComponentValues() = %v, %v, want values with required ones missing", values, err)
+	}
+	_, err = b.ComponentValues(t.Context(), rec, "absent")
+	errorstest.WantError(t, err, errors.ErrCodeNotFound, `component "absent" not found in recipe`)
+}
