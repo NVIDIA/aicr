@@ -1699,7 +1699,7 @@ func TestCheckDriverOwnershipCoherence(t *testing.T) {
 		},
 		{
 			// Canonical name beats registry alias on the enabled toggle,
-			// mirroring the bundler's getSetEnabledOverride merge order.
+			// mirroring the bundler's EnabledOverride merge order.
 			name:         "--set canonical enabled=true beats alias enabled=false → check runs",
 			recipeResult: result(recipe.GPUDriverStateAbsent, aks, gpuOpRef(driverOff())),
 			bundlerConfig: config.NewConfig(config.WithValueOverrides(map[string]map[string]string{

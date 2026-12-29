@@ -126,18 +126,25 @@ func TestBuildKitPinIsRenovateTracked(t *testing.T) {
 	}
 
 	matcher := matchers[0]
-	matches := matcher.FindAllStringSubmatch(string(readFile(t, ".settings.yaml")), -1)
-	if len(matches) != 1 {
-		t.Fatalf("the renovate-image matchString matches .settings.yaml %d times, want 1", len(matches))
-	}
-	group := func(name string) string {
+	groupOf := func(match []string, name string) string {
 		index := matcher.SubexpIndex(name)
 		if index < 0 {
 			t.Fatalf("the renovate-image matchString has no %s group", name)
 		}
-		return matches[0][index]
+		return match[index]
 	}
-	for name, want := range map[string]string{"datasource": "docker", "depName": "moby/buildkit", "depType": "build_tools"} {
+	// Other images may use the same annotation, so only BuildKit's is counted.
+	var matches [][]string
+	for _, match := range matcher.FindAllStringSubmatch(string(readFile(t, ".settings.yaml")), -1) {
+		if groupOf(match, "depName") == "moby/buildkit" {
+			matches = append(matches, match)
+		}
+	}
+	if len(matches) != 1 {
+		t.Fatalf("the renovate-image matchString finds moby/buildkit in .settings.yaml %d times, want 1", len(matches))
+	}
+	group := func(name string) string { return groupOf(matches[0], name) }
+	for name, want := range map[string]string{"datasource": "docker", "depType": "build_tools"} {
 		if got := group(name); got != want {
 			t.Errorf("Renovate reads %s %q, want %q", name, got, want)
 		}
@@ -149,11 +156,23 @@ func TestBuildKitPinIsRenovateTracked(t *testing.T) {
 }
 
 // TestSetupBuildxWiring checks that the script reads the .settings.yaml pin and
-// the caller's input, and that buildx gets what the script resolved.
+// the caller's input, and that buildx gets what the script resolved. The step
+// ids matter as much as the expressions: a reference to a missing id is empty.
+// Without the buildkit id, buildx falls back to its mutable default image;
+// without the versions id, the resolve step fails.
 func TestSetupBuildxWiring(t *testing.T) {
 	t.Parallel()
 
 	steps := sliceValue(t, mapValue(t, loadYAML(t, setupBuildxFile), "runs"), "steps")
+	for name, want := range map[string]string{"Load versions": "versions", "Resolve BuildKit configuration": "buildkit"} {
+		index := stepIndex(steps, name)
+		if index < 0 {
+			t.Fatalf("%s has no step %q", setupBuildxFile, name)
+		}
+		if got := steps[index].(map[string]any)["id"]; got != want {
+			t.Errorf("%s step %q id = %v, want %q", setupBuildxFile, name, got, want)
+		}
+	}
 	for _, tt := range []struct {
 		step, section string
 		want          map[string]string

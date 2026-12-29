@@ -93,8 +93,8 @@ jobs:
     # verify 5 + faultinject 10 = up to 210; a manual training run with
     # nvsentinel_remediation=quarantine takes faultinject to 15, for 200, #2625)
     # + the always()-run Destroy Cluster
-    # teardown (3 attempts, ~10m each = up to ~40m; the whole step took 14m at
-    # most over 2026-12-13..28, but 34m on 2026-11-12).
+    # teardown (3 attempts with 30s backoffs, budgeted at ~40m; the whole step
+    # took 14m at most over 2026-12-13..28, but 34m on 2026-11-12).
     # Only one of train/serve runs per intent, and serve is live on this lane, so
     # the budget counts the larger (serve). The teardown MUST fit
     # in this budget: a job-level timeout cancels pending always() steps, so an

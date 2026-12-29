@@ -1525,8 +1525,8 @@ func TestEmbeddedCatalog_CRETrainingGoodputEntryExists(t *testing.T) {
 
 // TestCRECatalogTimeoutCoversTeardown asserts both CRE checks budget the whole
 // serial path inside their catalog timeout: the Certification wait, the wait
-// for CRE to finalize the measurement, and the teardown that confirms the
-// TrainJobs are gone. The Job's activeDeadlineSeconds is the catalog timeout
+// for CRE to finalize the measurement, the teardown that confirms the TrainJobs
+// are gone, and the evidence read when it cannot. The Job's activeDeadlineSeconds is the catalog timeout
 // plus only ValidatorJobDeadlineHeadroom, so a timeout that merely equals the
 // Certification wait gets the pod killed partway through teardown — the
 // creCleanupFailure guard never reports it and the TrainJobs keep holding GPUs
@@ -1538,7 +1538,8 @@ func TestCRECatalogTimeoutCoversTeardown(t *testing.T) {
 	}
 	required := defaults.CRECertificationTimeout +
 		defaults.CREMeasurementFinalizeTimeout +
-		defaults.CRECertificationTeardownTimeout
+		defaults.CRECertificationTeardownTimeout +
+		defaults.WaitEvidenceTimeout
 
 	seen := 0
 	for _, v := range catalog.Validators {
@@ -1549,7 +1550,7 @@ func TestCRECatalogTimeoutCoversTeardown(t *testing.T) {
 		}
 		seen++
 		if v.Timeout < required {
-			t.Errorf("%s: catalog timeout %v must cover Certification wait + measurement finalize + teardown (%v)",
+			t.Errorf("%s: catalog timeout %v must cover Certification wait + measurement finalize + teardown + evidence (%v)",
 				v.Name, v.Timeout, required)
 		}
 	}

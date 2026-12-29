@@ -2128,10 +2128,11 @@ without waiting for them. An unconfirmed teardown fails the check rather than
 warning, because surviving work still holds the GPUs. Teardown only runs if the
 validator pod lives to run it, so each `Certification` is stamped
 `app.kubernetes.io/managed-by=aicr-validator` and the next run reclaims any
-older than `CREOrphanReclaimAge` — the sum of every phase a live run is allowed,
-which is what keeps the sweep from deleting a concurrent validator's run. The catalog timeout
-budgets that whole serial path — Certification wait, measurement finalize, then
-teardown — because the Job's `activeDeadlineSeconds` is the catalog timeout plus
+older than `CREOrphanReclaimAge` — the sum of the Certification wait, measurement
+finalize and teardown a live run is allowed, which is what keeps the sweep from
+deleting a concurrent validator's run. The catalog timeout budgets that whole
+serial path plus, as its last term, the evidence read that runs only after
+teardown gives up, because the Job's `activeDeadlineSeconds` is the catalog timeout plus
 only `ValidatorJobDeadlineHeadroom`, and a pod killed partway through teardown
 leaves the `TrainJob`s holding GPUs with nothing reporting it.
 
@@ -2432,6 +2433,40 @@ run-to-run TTFT fluctuation (see NVIDIA/aicr#1192):
   ping `/v1/models` and `/v1/chat/completions`). Debug-only — delete the namespace
   manually afterward.
 
+#### Evidence kept when a wait expires
+
+Performance checks delete their own workload on failure, so the state that
+explains a timeout is gone before the debug bundle is collected. Two waits record
+it first:
+
+- **`inference-perf`**, when the `DynamoGraphDeployment` is not ready in time,
+  prints its status, the namespace's pods with phase and restart counts, and,
+  for each not-ready pod, its unmet conditions, container states and the end of
+  the current and previous container logs.
+- **The CRE checks**, when teardown cannot be confirmed, print the `TrainJob`,
+  its `JobSet` and `Job`s, and the remaining pods, launcher included, each with its
+  `deletionTimestamp`, finalizers and owner references. A shorter form is also
+  in the error message.
+
+The output is on the check's stdout, so it lands in `report.json`. The rules
+that keep it from affecting the check, implemented in
+`validators/performance/wait_evidence.go`:
+
+- It never changes the verdict or the error code. A read that is refused or
+  fails is printed in place of its result.
+- It runs on its own context, because the check's may have expired, for at most
+  `WaitEvidenceTimeout` (30s). For `inference-perf`, SIGTERM ends it at once, so
+  the cleanup that follows keeps the termination grace period. The CRE evidence
+  is read after teardown has given up, so it delays no cleanup.
+- Lines, bytes, pods and log tails are capped by the `WaitEvidence*` constants
+  in `pkg/defaults/timeouts.go`.
+- It never prints Secrets, environment variables or pod specs. Container logs
+  are printed as the workload wrote them, except that a line redrawn with
+  carriage returns keeps only its last state. Hugging Face tokens and URL query
+  strings, which carry the credential of a signed URL, are masked everywhere.
+  Nothing else is, so treat the report as sensitive: node names, private IPs and
+  GPU UUIDs can appear.
+
 ### Code walkthrough
 
 ```go
@@ -2539,6 +2574,7 @@ unrecognized value, which keeps a typo'd severity non-silent.
 | `CheckHostMofedWithoutNetworkOperator` | Host-mode MOFED component paired with `network-operator` |
 | `CheckWildcardAcceleratedToleration` | Accelerated-node tolerations carry no wildcard (keyless) entry — on AKS a wildcard deadlocks nodewright interrupt packages ([nodewright#296](https://github.com/NVIDIA/nodewright/issues/296)); wired at `severity: error`; skipped when every manifest the component wires is on the `nodewrightNoInterruptManifests` allowlist (today `toolkit-hardening-aks.yaml` and `toolkit-hardening-oke.yaml`) or the component is disabled via `--set` |
 | `CheckNodewrightRuntimeRequiredTaintKey` | The nodewright runtime-required taint key, from `--workload-gate` or the final effective values, has no DNS prefix and is at most 53 characters. The operator writes the key into the `nodewright.nvidia.com/autoTaint_<key>` annotation, and from v0.20.0 refuses to start on one that cannot form it. A `--dynamic` declaration on the path is rejected, since its install-time value is never checked. Blocking |
+| `CheckNodewrightSetupOS` | On EKS, a recipe whose component deploys `tuning.yaml` pins exactly Ubuntu 24.04, the only release `nvidia-setup` supports there. The bundler cannot see which OS the nodes run, so it is advisory (`severity: warning`, code `NODEWRIGHT_SETUP_OS_UNPINNED`); skipped when the component is disabled |
 | `CheckGB300HostKernelGranule` | GB300 without `nvidia-setup` to pin a kernel (`service: generic`, `mistral` or `oke`, `accelerator: gb300`) applies a tuned profile that sizes hugepages for a 64k-granule ARM64 host kernel. A 4k-granule host still boots — Linux rejects the `hugepagesz=512M` clause and drops its paired `hugepages=` count — so the node just runs without that pool. Advisory only (`severity: info`); skipped when the component is disabled or `tuningEnabled` resolves to false on the final effective values (recipe merge plus scalar `--set` and typed `--set-json`/`--set-file`, under the canonical name and its registry aliases). |
 | `CheckDriverOwnershipCoherence` | GPU driver-ownership coherence on the final effective values (recipe merge + `--set`/`--set-json`/`--set-file` under canonical names and registry aliases): a recipe whose snapshot observed no NVIDIA driver (`metadata.gpuDriverState: absent`) must not bundle with the preinstalled-driver assumption. When GPU Operator manages the driver, `nvidia-dra-driver-gpu.nvidiaDriverRoot` must equal `gpu-operator hostPaths.driverInstallDir`; with a preinstalled driver, the DRA root must avoid the unpopulated operator container root and may intentionally differ from `hostPaths.driverInstallDir` ([#1087](https://github.com/NVIDIA/aicr/issues/1087), [#1757](https://github.com/NVIDIA/aicr/issues/1757)). Wired at `severity: error`. The paths it verifies (`config.DriverOwnershipFamilies`) are also rejected at install time by the `argocd-helm` deployer's `aicr-driver-ownership-lock` template. |
 | `CheckMariaDBOperatorOwnershipCoherence` | MariaDB Operator installation safety for AICR-provided Slurm accounting: `metadata.mariaDBOperatorState` values `crs-detected` and `unknown` block bundling, `api-detected` or omitted evidence warns, and `absent` proceeds silently. Wired at `severity: warning` so warning results remain non-blocking while returned errors still fail the bundle. |

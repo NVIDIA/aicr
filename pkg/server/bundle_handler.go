@@ -495,9 +495,9 @@ func validateBundleQueryParameters(r *http.Request) error {
 //
 // Absent/empty attest means no signing. A present-but-unparseable value is a
 // client error (a typo must not silently ship an unsigned bundle) — mirrors
-// parseTLogUpload / getSetEnabledOverride. The "not configured" rejection is
-// hoisted here so it fails fast: it depends only on the query param and static
-// server config, never on request-body or bundle work.
+// parseTLogUpload and the bundler's EnabledOverride. The "not configured"
+// rejection is hoisted here so it fails fast. It depends only on the query
+// param and static server config, never on request-body or bundle work.
 func (h *bundleHandler) resolveAttestRequest(w http.ResponseWriter, r *http.Request) (attestRequested, handled bool) {
 	if v := r.URL.Query().Get("attest"); v != "" {
 		parsed, perr := strconv.ParseBool(v)

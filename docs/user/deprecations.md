@@ -374,10 +374,12 @@ still found for the renamed recipes, as historical evidence.
 
 `aicr upgrade-check` reads a renamed manifest's earlier and current paths as
 one manifest, so an upgrade across the rename reports no change for it. The
-one exception is when it compares two bundle directories that both hold the
-rendered manifest and the two differ: then your own copy of the file changed
-along with its name, and the manifest list is reported as changed. Comments
-are ignored.
+exception is when it compares two bundle directories that both hold the
+rendered manifest. If the two renderings differ, your own copy of the file
+changed along with its name, and the manifest list is reported as changed.
+Comments are ignored. If a rendering cannot be compared, the report names the
+manifest and the reason. See
+[Renamed manifests `aicr upgrade-check` could not compare](#renamed-manifests-aicr-upgrade-check-could-not-compare).
 
 A file in your `--data` directory at the current path of a renamed manifest
 replaces the stock manifest, as a file at any stock path does. A file still
@@ -385,7 +387,8 @@ at the earlier path keeps replacing it too, with a warning.
 
 A recipe, overlay or mixin that names one of the renamed manifests by both
 its earlier and its current path is rejected: the two are one file now. Keep
-the current path.
+the current path. From v1.6.0 `aicr upgrade-check` rejects one too, with an
+`INVALID_REQUEST` error, as `aicr bundle` already does.
 
 The earlier value is no longer listed in the CLI help, in shell completion, in
 the error for an invalid value, in the OpenAPI enums, or in the generated JSON
@@ -610,6 +613,46 @@ reads the bundle, not the cluster, so it holds only once every one of those
 `--from cluster` pass: a plain delete leaves their workloads running with
 nothing managing them, which `--from cluster` then reports as `added` rather
 than installed, and an Argo CD cascading delete removes the workloads too.
+
+### Renamed manifests `aicr upgrade-check` could not compare
+
+**Surface:** `aicr upgrade-check` exit code, Go SDK (`Client.UpgradeCheck`) ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+When `aicr upgrade-check` compares two bundle directories across the rename of
+a [Vera Rubin manifest](#earlier-vera-rubin-accelerator-value) and both hold a
+rendering of it, it compares the two renderings. It cannot when one cannot be
+read, is not YAML, or is held as more than one file. A rendering cannot be read
+when it, or the `bundle-info.yaml` that locates it, is a symlink, is not a
+regular file, is larger than 1 MiB, or cannot be opened or parsed.
+
+Through v1.x such a manifest counts as unchanged, so the check can exit `0`
+without comparing it. It logs a warning that names the component, the manifest
+and the reason, and warns once per process that this ends in v2.0.0. The report
+names each one above the table, and `--format json` and `--format yaml` carry
+them as `notCompared`. Go SDK callers see both warnings through `slog`, and the
+list in `UpgradeReport.NotCompared`. No identifier is deprecated, so
+`staticcheck` reports nothing.
+
+From v2.0.0 the component's manifest list is reported as changed. The row's
+verdict is `unknown`, unless a transition record already makes it `manual` or
+`blocked`, so by default the run exits non-zero.
+
+**What to do.** Fix what the reason names, or rebuild the bundle it names, then
+re-run the check. Rebuild a deployed bundle only with the release that built
+it. A later release writes the manifest under its current path, so the check
+passes without comparing what you deployed. Or compare the two renderings
+yourself. If they hold the same objects, the rename changes nothing that runs.
+To fail a pipeline on one now, run the check with v1.6.0 or later and check
+that `notCompared` is absent from the JSON report. An earlier release never
+writes `notCompared`, so its absence there shows nothing.
+
+`notCompared` also leaves out a manifest that one side holds no rendering of, so
+its absence does not show that such a manifest was compared. Examples of such a
+side are a `flux` bundle that keeps the manifest as a template, as the stock
+ones do, a recipe file, an omitted `--to`, and a bundle with no
+`bundle-info.yaml`. Such a manifest counts as unchanged with no warning, and
+still does from v2.0.0. Compare the two manifests yourself.
 
 ### Flux `--dynamic` on a manifest-only component with `manifests` entries
 

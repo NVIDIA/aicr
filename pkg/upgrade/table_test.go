@@ -577,6 +577,36 @@ func objectNameReport(t *testing.T) *Report {
 	})
 }
 
+// notComparedReport has two renamed manifests whose renderings could not be
+// compared. One counts as unchanged (kappa-operator), and one is reported as
+// changed (lambda-operator).
+func notComparedReport(t *testing.T) *Report {
+	t.Helper()
+	from := map[string]Identity{
+		"kappa-operator":  {Version: "1.0.0", ManifestFiles: []string{"kappa-new.yaml"}},
+		"lambda-operator": {Version: "2.0.0", PreManifestFiles: []string{"lambda-old.yaml"}},
+	}
+	to := map[string]Identity{
+		"kappa-operator":  {Version: "1.0.0", ManifestFiles: []string{"kappa-new.yaml"}},
+		"lambda-operator": {Version: "2.0.0", PreManifestFiles: []string{"lambda-new.yaml"}},
+	}
+	return NewReport(MatchIdentities(Set{}, from, to), ReportOptions{
+		From: "./bundles-v1.5.0",
+		To:   "./bundles-v1.6.0",
+		NotCompared: []ReportNotCompared{
+			{
+				Component: "kappa-operator", Field: fieldManifestFiles, From: "kappa-old.yaml", To: "kappa-new.yaml",
+				Reason: "the bundle at ./bundles-v1.5.0 holds the manifest as more than one file",
+			},
+			{
+				Component: "lambda-operator", Field: fieldPreManifestFiles, From: "lambda-old.yaml", To: "lambda-new.yaml",
+				Reason: "the rendering at 009-lambda-operator-pre/templates/lambda-old.yaml in the bundle " +
+					"at ./bundles-v1.5.0 holds an alias on line 4 that refers to a node containing it",
+			},
+		},
+	})
+}
+
 func TestWriteTableGolden(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -587,6 +617,7 @@ func TestWriteTableGolden(t *testing.T) {
 		{"identity", "report-identity.golden", identityReport},
 		{"object names", "report-objectnames.golden", objectNameReport},
 		{"replacement", "report-replacement.golden", replacementReport},
+		{"not compared", "report-not-compared.golden", notComparedReport},
 		{"no changes", "report-empty.golden", func(*testing.T) *Report {
 			return NewReport(nil, ReportOptions{From: "a.yaml", To: "b.yaml"})
 		}},
