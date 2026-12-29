@@ -60,6 +60,9 @@ var (
 	// apostrophe is legal in a URL, so it does not end one, and a closing single
 	// quote is lost with the query.
 	urlQuery = regexp.MustCompile(`(/[^\s?"<>]*)\?[^\s"<>]+`)
+
+	// signalContext finds the SIGTERM-only context of a check. Tests replace it.
+	signalContext = validators.SignalContext
 )
 
 // evidenceBuffer collects single-line evidence under a line cap and a byte
@@ -144,13 +147,13 @@ func clipEvidence(s string, maxBytes int) string {
 }
 
 // evidenceContext returns a context for reading evidence after a wait on ctx
-// failed. It outlives ctx's deadline, but ends at once on SIGTERM, when the
-// termination grace belongs to cleanup.
+// failed. It outlives ctx's deadline. If ctx derives from a check's context, it
+// ends at once on SIGTERM, when the termination grace belongs to cleanup.
 func evidenceContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	evidenceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaults.WaitEvidenceTimeout)
 	// A ctx that is not a check's comes back unchanged, so its deadline is told
 	// apart from a cancellation here.
-	signalCtx := validators.SignalContext(ctx)
+	signalCtx := signalContext(ctx)
 	interrupted := func() bool { return stderrors.Is(signalCtx.Err(), context.Canceled) }
 	if interrupted() {
 		cancel()

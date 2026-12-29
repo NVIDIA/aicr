@@ -492,7 +492,8 @@ func deleteCRECertification(ctx context.Context, client dynamic.Interface, names
 // cannot have one that old — the age exceeds the whole serial path it is
 // allowed, Certification wait plus measurement finalize plus teardown — so the
 // bound is what keeps a concurrent validator in the same namespace from having
-// its run deleted out from under it. The cost of waiting that long is bounded
+// its run deleted out from under it. Only the evidence read can come later, once
+// teardown has given up. The cost of waiting that long is bounded
 // too: until the orphan is reclaimed its TrainJobs hold the qualified nodes,
 // and the next run selects those same nodes and fails on its own timeout.
 //

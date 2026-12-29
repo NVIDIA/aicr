@@ -2128,10 +2128,11 @@ without waiting for them. An unconfirmed teardown fails the check rather than
 warning, because surviving work still holds the GPUs. Teardown only runs if the
 validator pod lives to run it, so each `Certification` is stamped
 `app.kubernetes.io/managed-by=aicr-validator` and the next run reclaims any
-older than `CREOrphanReclaimAge` — the sum of every phase a live run is allowed,
-which is what keeps the sweep from deleting a concurrent validator's run. The catalog timeout
-budgets that whole serial path — Certification wait, measurement finalize, then
-teardown — because the Job's `activeDeadlineSeconds` is the catalog timeout plus
+older than `CREOrphanReclaimAge` — the sum of the Certification wait, measurement
+finalize and teardown a live run is allowed, which is what keeps the sweep from
+deleting a concurrent validator's run. The catalog timeout budgets that whole
+serial path plus, as its last term, the evidence read that runs only after
+teardown gives up, because the Job's `activeDeadlineSeconds` is the catalog timeout plus
 only `ValidatorJobDeadlineHeadroom`, and a pod killed partway through teardown
 leaves the `TrainJob`s holding GPUs with nothing reporting it.
 

@@ -1097,10 +1097,13 @@ const (
 	// a nonce, so the only way the GPUs come back is for a subsequent run to
 	// reclaim what it finds.
 	//
-	// The sum of every phase a live run is allowed, so nothing still in
-	// progress can reach this age. That matters because two validators can
-	// share a namespace, and a sweep that is merely "old enough" would delete
-	// a healthy concurrent run's Certification.
+	// The sum of the Certification wait, measurement finalize and teardown a
+	// live run is allowed, so none of these can still be running at this age.
+	// That matters because two validators can share a namespace, and a sweep
+	// that is merely "old enough" would delete a healthy concurrent run's
+	// Certification. The evidence read that can follow (WaitEvidenceTimeout) is
+	// left out: it runs only after teardown has given up, when the run no longer
+	// needs its Certification.
 	CREOrphanReclaimAge = CRECertificationTimeout +
 		CREMeasurementFinalizeTimeout +
 		CRECertificationTeardownTimeout
@@ -1111,7 +1114,9 @@ const (
 const (
 	// WaitEvidenceTimeout bounds the whole collection. It runs on a context
 	// detached from the check's, which may already have expired, so it is also
-	// the longest it can delay cleanup.
+	// the longest it can delay cleanup. SIGTERM ends it early only when the wait
+	// ran on a context derived from the check's, which a CRE check's deferred
+	// teardown does not.
 	WaitEvidenceTimeout = 30 * time.Second
 
 	// WaitEvidenceRequestTimeout bounds one read, so a read that hangs leaves

@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -37,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
@@ -708,4 +710,275 @@ func TestCRETeardownEvidenceWithoutClientset(t *testing.T) {
 	dyn, _ := creStrandedWorkload()
 	evidence := creTeardownEvidence(t.Context(), dyn, nil, creTestNamespace, []string{"job-ours"})
 	wantEvidence(t, strings.Join(evidence.lines, "\n"), []string{"TrainJob/job-ours", "no Kubernetes client"}, nil)
+}
+
+// Tests replace signalContext, so this pins its production value: no other
+// source shows a SIGTERM that comes after the check's deadline.
+func TestEvidenceSignalSource(t *testing.T) {
+	if reflect.ValueOf(signalContext).Pointer() != reflect.ValueOf(validators.SignalContext).Pointer() {
+		t.Error("signalContext is not validators.SignalContext")
+	}
+}
+
+// After the deadline the check's own context reports only DeadlineExceeded.
+func TestEvidenceContextEndsOnSignalAfterDeadline(t *testing.T) {
+	signal, terminate := context.WithCancel(t.Context())
+	defer terminate()
+	original := signalContext
+	signalContext = func(context.Context) context.Context { return signal }
+	defer func() { signalContext = original }()
+
+	expired, cancelExpired := context.WithDeadline(t.Context(), time.Now().Add(-time.Minute))
+	defer cancelExpired()
+	ctx, cancel := evidenceContext(expired)
+	defer cancel()
+	if ctx.Err() != nil {
+		t.Fatalf("context ended before the signal: %v", ctx.Err())
+	}
+	terminate()
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("context survived a signal that came after the deadline")
+	}
+
+	dyn, client := creStrandedWorkload()
+	evidence := creTeardownEvidence(expired, dyn, client, creTestNamespace, []string{"job-ours"})
+	if want := []string{"not read: the check was interrupted"}; !slices.Equal(evidence.lines, want) {
+		t.Errorf("evidence = %q, want %q", evidence.lines, want)
+	}
+	if n := len(client.Actions()) + len(dyn.Actions()); n != 0 {
+		t.Errorf("made %d API calls after the signal, want none", n)
+	}
+}
+
+// Every read is bounded on its own, so one that hangs leaves time for the rest.
+func TestEvidenceBoundsEachRequest(t *testing.T) {
+	const (
+		podList = `{"kind":"PodList","apiVersion":"v1","items":[{"metadata":{"name":"worker","namespace":"ns",` +
+			`"labels":{"` + jobSetNameKey + `":"js"}},"status":{"phase":"Running","containerStatuses":[{"name":"main","state":{"running":{}}}]}}]}`
+	)
+	tests := []struct {
+		name string
+		read func(*validators.Context)
+		want map[string]int
+	}{
+		{"readiness", func(check *validators.Context) {
+			reportInferenceReadyTimeout(check, io.Discard, "ns", errReadyTimeout)
+		}, map[string]int{inferenceDeploymentName: 1, "pods": 1, "log": 1}},
+		{"CRE teardown", func(check *validators.Context) {
+			creTeardownEvidence(check.Ctx, check.DynamicClient, check.Clientset, "ns", []string{"job-ours"})
+		}, map[string]int{"trainjobs": 1, "jobsets": 1, "pods": 2, "jobs": 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := map[string]int{}
+			config := &rest.Config{Host: "http://cluster.invalid", Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				resource := r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:]
+				got[resource]++
+				deadline, ok := r.Context().Deadline()
+				if left := time.Until(deadline); !ok || left > defaults.WaitEvidenceRequestTimeout {
+					t.Errorf("%s read has %v left (deadline set: %v), want at most %v", resource, left, ok, defaults.WaitEvidenceRequestTimeout)
+				}
+				body := map[string]string{
+					"pods":                  podList,
+					"jobs":                  `{"kind":"JobList","apiVersion":"batch/v1","items":[]}`,
+					"log":                   "ok\n",
+					inferenceDeploymentName: `{"kind":"DynamoGraphDeployment","apiVersion":"nvidia.com/v1alpha1","status":{}}`,
+				}[resource]
+				if body == "" {
+					body = `{"kind":"List","apiVersion":"v1","items":[]}`
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+					Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			client, err := kubernetes.NewForConfig(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dyn, err := dynamic.NewForConfig(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tt.read(&validators.Context{Ctx: t.Context(), Clientset: client, DynamicClient: dyn})
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("reads = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPodEvidenceMarksPartialList(t *testing.T) {
+	client := fake.NewClientset()
+	client.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &v1.PodList{ListMeta: metav1.ListMeta{Continue: "more"}, Items: []v1.Pod{*evidencePod("frontend", true, 0)}}, nil
+	})
+	out := newEvidenceBuffer(defaults.WaitEvidenceMaxLines, defaults.WaitEvidenceMaxBytes)
+	addPodEvidence(t.Context(), out, client, evidenceNamespace)
+	if want := "pods: 1 (first page only)"; out.lines[0] != want {
+		t.Errorf("first line = %q, want %q", out.lines[0], want)
+	}
+}
+
+// One pod with many failing containers must not use up the other pods' share.
+func TestPodEvidenceCapsEachPod(t *testing.T) {
+	tests := []struct {
+		name  string
+		width int
+	}{
+		{"line cap", 1},
+		{"byte cap", 600},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			crowded := evidencePod("crowded", false, 5)
+			for i := range 5 {
+				status := *crowded.Status.ContainerStatuses[0].DeepCopy()
+				status.Name = fmt.Sprintf("extra-%d", i)
+				crowded.Status.ContainerStatuses = append(crowded.Status.ContainerStatuses, status)
+			}
+			client := fake.NewClientset(crowded, evidencePod("later", false, 1))
+			serveLogs(client, func(bool) (string, error) {
+				return strings.Repeat(strings.Repeat("x", tt.width)+"\n", 50), nil
+			})
+			out := newEvidenceBuffer(defaults.WaitEvidenceMaxLines, defaults.WaitEvidenceMaxBytes)
+			addPodEvidence(t.Context(), out, client, evidenceNamespace)
+
+			start, end := slices.Index(out.lines, "Pod/crowded:"), slices.Index(out.lines, "Pod/later:")
+			if start < 0 || end < start {
+				t.Fatalf("sections at %d and %d, want the crowded pod's and then the later one's", start, end)
+			}
+			section := out.lines[start:end]
+			if size := len(strings.Join(section, "\n")); len(section) > defaults.WaitEvidencePodMaxLines || size > defaults.WaitEvidencePodMaxBytes {
+				t.Errorf("section has %d lines and %d bytes, caps are %d and %d",
+					len(section), size, defaults.WaitEvidencePodMaxLines, defaults.WaitEvidencePodMaxBytes)
+			}
+			if last := section[len(section)-1]; last != evidenceTruncated {
+				t.Errorf("section ends in %q, want the truncation marker", last)
+			}
+			if later := strings.Join(out.lines[end:], "\n"); !strings.Contains(later, "previous logs of main") {
+				t.Errorf("the later pod's logs are missing:\n%s", later)
+			}
+		})
+	}
+}
+
+func TestPodSectionSelectsWhatFailed(t *testing.T) {
+	running := v1.ContainerState{Running: &v1.ContainerStateRunning{}}
+	exited := func(code int32) v1.ContainerState {
+		return v1.ContainerState{Terminated: &v1.ContainerStateTerminated{ExitCode: code}}
+	}
+	pod := evidencePod("worker", false, 0)
+	pod.Status.Conditions = append(pod.Status.Conditions,
+		v1.PodCondition{Type: v1.PodScheduled, Status: v1.ConditionTrue, Reason: "MetCondition"})
+	pod.Status.InitContainerStatuses = []v1.ContainerStatus{{Name: "init-done", State: exited(0)}}
+	pod.Status.ContainerStatuses = []v1.ContainerStatus{
+		{Name: "sidecar-ready", Ready: true, State: running},
+		{Name: "never-started", State: v1.ContainerState{Waiting: &v1.ContainerStateWaiting{Reason: "PodInitializing"}}},
+		{Name: "starting", State: running},
+		{Name: "failed", State: exited(1)},
+		{Name: "crashing", RestartCount: 3, State: running, LastTerminationState: exited(137)},
+	}
+	client := fake.NewClientset()
+	out := strings.Join(podSection(t.Context(), client, pod).lines, "\n")
+
+	wantEvidence(t, out, []string{
+		"condition Ready=False ContainersNotReady",
+		"container never-started: waiting reason=PodInitializing", "container starting: running", "container failed: terminated",
+		"container crashing: running", "container crashing: previously terminated",
+	}, []string{"MetCondition", "init-done", "sidecar-ready"})
+
+	reads := make([]string, 0, len(client.Actions()))
+	for _, action := range client.Actions() {
+		opts := action.(k8stesting.GenericAction).GetValue().(*v1.PodLogOptions)
+		reads = append(reads, fmt.Sprintf("%s previous=%v", opts.Container, opts.Previous))
+	}
+	want := []string{"starting previous=false", "failed previous=false", "crashing previous=false", "crashing previous=true"}
+	if !slices.Equal(reads, want) {
+		t.Errorf("log reads = %q, want %q", reads, want)
+	}
+}
+
+// A ready pod held in deletion can be what blocks the rest, so it is explained.
+func TestPodEvidenceExplainsDeletingReadyPod(t *testing.T) {
+	deleting := evidencePod("deleting", true, 0)
+	deleting.DeletionTimestamp = ptr.To(metav1.NewTime(time.Date(2026, 12, 1, 2, 3, 4, 0, time.UTC)))
+	deleting.Finalizers = []string{"test/hold"}
+	out := newEvidenceBuffer(defaults.WaitEvidenceMaxLines, defaults.WaitEvidenceMaxBytes)
+	addPodEvidence(t.Context(), out, fake.NewClientset(deleting, evidencePod("a-ready", true, 0)), evidenceNamespace)
+	wantEvidence(t, strings.Join(out.lines, "\n"), []string{
+		"Pod/deleting phase=Running ready=1/1 restarts=0 node=gpu-node deletionTimestamp=2026-12-01T02:03:04Z",
+		"\nPod/deleting:", "container main: running",
+	}, []string{"\nPod/a-ready:"})
+}
+
+func TestPodEvidenceReadsMostRestartedPods(t *testing.T) {
+	const pods = defaults.WaitEvidenceMaxLogPods + 3
+	client := fake.NewClientset()
+	var want []string
+	// Names sort against the restart counts, so name order alone fails.
+	for i := range pods {
+		if err := client.Tracker().Add(evidencePod(fmt.Sprintf("worker-%02d", i), false, int32(i+1))); err != nil {
+			t.Fatal(err)
+		}
+		if i >= pods-defaults.WaitEvidenceMaxLogPods {
+			want = append(want, fmt.Sprintf("Pod/worker-%02d:", i))
+		}
+	}
+	slices.Reverse(want)
+	out := newEvidenceBuffer(defaults.WaitEvidenceMaxLines, defaults.WaitEvidenceMaxBytes)
+	addPodEvidence(t.Context(), out, client, evidenceNamespace)
+
+	var got []string
+	for _, line := range out.lines {
+		if strings.HasPrefix(line, "Pod/") {
+			got = append(got, line)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("sections = %q, want %q", got, want)
+	}
+}
+
+// CRE's label on the JobSet is the only lead once the TrainJob is gone and no
+// worker pod is left.
+func TestCRETeardownEvidenceFollowsLabeledJobSet(t *testing.T) {
+	const jobSet = "orphaned"
+	byJobSet := map[string]string{jobSetNameKey: jobSet}
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), creDynamicListKinds(),
+		creLabeled(jobSetGVR.GroupVersion().String(), "JobSet", jobSet, creLabelJob, "job-ours"),
+		creLabeled(jobSetGVR.GroupVersion().String(), "JobSet", "someone-elses", creLabelJob, "job-theirs"))
+	client := fake.NewClientset(
+		&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "a-live", Namespace: creTestNamespace, Labels: byJobSet}},
+		&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "z-deleting", Namespace: creTestNamespace, Labels: byJobSet,
+			DeletionTimestamp: ptr.To(metav1.Now()), Finalizers: []string{"foregroundDeletion"}}},
+		&v1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "launcher-0-0", Namespace: creTestNamespace, Labels: byJobSet}},
+	)
+	out := strings.Join(creTeardownEvidence(t.Context(), dyn, client, creTestNamespace, []string{"job-ours"}).lines, "\n")
+	wantEvidence(t, out, []string{
+		"TrainJob: none", "JobSet/orphaned ", "Job/z-deleting ", "Job/a-live ", "Pod/launcher-0-0 ",
+	}, []string{"someone-elses"})
+	if strings.Index(out, "Job/z-deleting ") > strings.Index(out, "Job/a-live ") {
+		t.Errorf("the Job being deleted is not listed first:\n%s", out)
+	}
+}
+
+// With no JobSet name to select by, a List could match nothing, so none is sent.
+func TestCRETeardownEvidenceAllGone(t *testing.T) {
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), creDynamicListKinds())
+	client := fake.NewClientset(
+		&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "unrelated", Namespace: creTestNamespace}},
+		&v1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "unrelated", Namespace: creTestNamespace}},
+	)
+	evidence := creTeardownEvidence(t.Context(), dyn, client, creTestNamespace, []string{"job-ours"})
+	if want := []string{"TrainJob: none", "JobSet: none", "Job: none", "Pod: none"}; !slices.Equal(evidence.lines, want) {
+		t.Errorf("evidence = %q, want %q", evidence.lines, want)
+	}
+	lists := make([]string, 0, len(client.Actions()))
+	for _, action := range client.Actions() {
+		lists = append(lists, action.GetVerb()+" "+action.GetResource().Resource)
+	}
+	if want := []string{"list pods"}; !slices.Equal(lists, want) {
+		t.Errorf("reads = %q, want only the List by CRE label", lists)
+	}
 }
