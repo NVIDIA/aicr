@@ -293,10 +293,16 @@ jobs:
           # (leaving the slack to cover only dispatch/watch latency).
           DRIVE_START=$(date +%s)
           SETUP_SLACK_MINUTES=10
-          # Poll budget for finding a dispatched run (gh workflow run returns no
-          # run id): POLL_MAX_ATTEMPTS x POLL_INTERVAL_SECONDS seconds.
+          # Poll budget for finding a dispatched run by title, used only when gh
+          # workflow run prints no run URL: POLL_MAX_ATTEMPTS x
+          # POLL_INTERVAL_SECONDS seconds.
           POLL_MAX_ATTEMPTS=24
           POLL_INTERVAL_SECONDS=5
+          # Consecutive failed status reads, WATCH_RETRY_SECONDS apart, before a
+          # run's outcome is given up as unknown. An hour outlasts the 36 minutes
+          # GitHub once took to start a dispatched run (#4758).
+          WATCH_MAX_READ_FAILURES=60
+          WATCH_RETRY_SECONDS=60
           go build -o ./bin/uat-broker ./tools/uat-broker
 
           # Nightly intents for this reservation (#1276, DC3). The batch runs
@@ -426,7 +432,7 @@ jobs:
           # dispatched run cannot be resolved.
           run_cell() {
             local ver="$1" intent="$2" dispatch_key="$3"
-            local conclusion njobs
+            local conclusion njobs dispatch_out runs status lookup_failures=0 read_failures=0
             # MUST match uat-run.yaml's run-name exactly (now includes intent).
             CELL_TITLE="UAT ${RESERVATION} ${intent} @ ${ver:-main} #${dispatch_key}"
             CELL_RUN_ID=""
@@ -441,28 +447,41 @@ jobs:
             if [[ -n "$IGNORE_FLOOR_LINES" ]]; then
               dispatch_args+=(-f allow_below_compat_floor=true)
             fi
-            gh workflow run uat-run.yaml --repo "$REPO" --ref "$REF" "${dispatch_args[@]}"
+            dispatch_out=$(gh workflow run uat-run.yaml --repo "$REPO" --ref "$REF" "${dispatch_args[@]}")
+            echo "$dispatch_out"
 
-            # Resolve the dispatched run by its run-name — this title MUST match
+            # The URL gh prints names the run even while the run list does not
+            # show it yet (#4758). GitHub may answer a dispatch without run
+            # details, and then gh prints no URL.
+            if [[ "$dispatch_out" =~ /actions/runs/([0-9]+) ]]; then
+              CELL_RUN_ID="${BASH_REMATCH[1]}"
+            fi
+
+            # Otherwise resolve the run by its run-name — this title MUST match
             # uat-run.yaml's `run-name:` (which appends the same dispatch_key).
             # dispatch_key makes the title globally unique, so an exact title
             # match is unambiguous; no createdAt filter (a runner clock running
             # ahead of GitHub's API clock would falsely reject this dispatch).
             for _ in $(seq 1 "$POLL_MAX_ATTEMPTS"); do
-              sleep "$POLL_INTERVAL_SECONDS"
-              CELL_RUN_ID=$(gh run list --repo "$REPO" --workflow uat-run.yaml \
-                --event workflow_dispatch --limit 50 \
-                --json databaseId,displayTitle,createdAt 2>/dev/null \
-                | jq -r --arg t "$CELL_TITLE" \
-                    'map(select(.displayTitle == $t))
-                     | sort_by(.createdAt) | .[-1].databaseId // empty' || true)
               [[ -n "$CELL_RUN_ID" ]] && break
+              sleep "$POLL_INTERVAL_SECONDS"
+              if ! runs=$(gh run list --repo "$REPO" --workflow uat-run.yaml \
+                  --event workflow_dispatch --limit 50 \
+                  --json databaseId,displayTitle,createdAt); then
+                lookup_failures=$((lookup_failures + 1))
+                continue
+              fi
+              CELL_RUN_ID=$(jq -r --arg t "$CELL_TITLE" \
+                'map(select(.displayTitle == $t))
+                 | sort_by(.createdAt) | .[-1].databaseId // empty' <<<"$runs" || true)
             done
             if [[ -z "$CELL_RUN_ID" ]]; then
               # Fail the leg rather than continue: an unwatched run can still
               # hold the reservation's pending slot and let a later (lower-
               # priority) cell supersede it, breaking version ordering.
-              echo "::error::Dispatched ${CELL_TITLE} but could not resolve its run id; stopping this reservation leg to preserve version ordering."
+              echo "::error::Dispatched ${CELL_TITLE} but could not resolve its run id" \
+                "(${lookup_failures} of ${POLL_MAX_ATTEMPTS} run list calls failed; the rest did not show it);" \
+                "stopping this reservation leg to preserve version ordering."
               echo "::endgroup::"
               exit 1
             fi
@@ -477,7 +496,23 @@ jobs:
             # cell. We only need it to BLOCK until the run finishes; the
             # conclusion is read from `gh run view` below, so the live render is
             # redundant. --interval 60 keeps the polling gentle on the API.
-            gh run watch "$CELL_RUN_ID" --repo "$REPO" --interval 60 --exit-status >/dev/null 2>&1 || true
+            # The watch also returns early on an API error, so repeat it until
+            # the run reads completed: dispatching the next cell while this one
+            # is pending would break version ordering.
+            while true; do
+              gh run watch "$CELL_RUN_ID" --repo "$REPO" --interval 60 --exit-status >/dev/null 2>&1 || true
+              if status=$(gh run view "$CELL_RUN_ID" --repo "$REPO" --json status --jq '.status'); then
+                [[ "$status" == "completed" ]] && break
+                read_failures=0
+              else
+                read_failures=$((read_failures + 1))
+                if (( read_failures >= WATCH_MAX_READ_FAILURES )); then
+                  echo "::warning::Could not read the status of run ${CELL_RUN_ID} ${read_failures} times in a row; no longer waiting for it."
+                  break
+                fi
+              fi
+              sleep "$WATCH_RETRY_SECONDS"
+            done
 
             conclusion=$(gh run view "$CELL_RUN_ID" --repo "$REPO" --json conclusion --jq '.conclusion' 2>/dev/null || echo "")
             njobs=$(gh api "repos/${REPO}/actions/runs/${CELL_RUN_ID}/jobs" --jq '.total_count' 2>/dev/null || echo "")
