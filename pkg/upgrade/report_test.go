@@ -495,11 +495,10 @@ func TestReportBlockedRendersStepsOnlyWhenOneRecordDescribesTheJump(t *testing.T
 	}
 }
 
-// TestReportSourceSerializationTags pins every name the source block puts on
-// the wire, for both encoders. A struct tag is invisible to every other test
-// in this package — the table renders none of them and Go code reads the field
-// names — so a typo'd or missing tag ships silently and renames a key a
-// pipeline matches on.
+// TestReportSourceSerializationTags pins every name the source block and the
+// list of manifests not compared put on the wire, for both encoders. The table
+// renders no struct tag and Go code reads the field names, so a typo'd or
+// missing tag would rename a key a pipeline matches on and ship silently.
 func TestReportSourceSerializationTags(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -537,6 +536,12 @@ func TestReportSourceSerializationTags(t *testing.T) {
 		{"passed over source", reflect.TypeOf(ReportPassedOver{}), "Source", "source", "source"},
 		{"passed over name", reflect.TypeOf(ReportPassedOver{}), "Name", "name", "name"},
 		{"passed over namespace", reflect.TypeOf(ReportPassedOver{}), "Namespace", "namespace,omitempty", "namespace,omitempty"},
+		{"report carries not compared", reflect.TypeOf(Report{}), "NotCompared", "notCompared,omitempty", "notCompared,omitempty"},
+		{"not compared component", reflect.TypeOf(ReportNotCompared{}), "Component", "component", "component"},
+		{"not compared field", reflect.TypeOf(ReportNotCompared{}), "Field", "field", "field"},
+		{"not compared from", reflect.TypeOf(ReportNotCompared{}), "From", "from", "from"},
+		{"not compared to", reflect.TypeOf(ReportNotCompared{}), "To", "to", "to"},
+		{"not compared reason", reflect.TypeOf(ReportNotCompared{}), "Reason", "reason", "reason"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

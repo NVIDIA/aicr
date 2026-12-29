@@ -427,7 +427,8 @@ validators:
   # 461.86 GB/s vs >= 300.
   #
   # The timeout covers the Certification wait, the measurement-finalize wait,
-  # and the teardown in series, because the check's own context expires at this
+  # the teardown and, only after teardown gives up, the evidence read in series,
+  # because the check's own context expires at this
   # value and only ValidatorJobDeadlineHeadroom (a bounded cleanup grace, not a
   # work budget) follows — a shorter budget cuts the check off partway through
   # teardown and leaves the TrainJobs holding GPUs.

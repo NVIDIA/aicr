@@ -53,7 +53,7 @@ brew install aicr
 curl -sfL https://get.aicr.run | bash -s --
 
 # Generate a recipe for your environment
-aicr recipe --service eks --accelerator h100 --intent training -o recipe.yaml
+aicr recipe --service eks --accelerator h100 --intent training --os ubuntu -o recipe.yaml
 
 # Create deployment bundles
 aicr bundle --recipe recipe.yaml -o ./bundles
