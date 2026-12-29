@@ -298,9 +298,9 @@ jobs:
           # POLL_INTERVAL_SECONDS seconds.
           POLL_MAX_ATTEMPTS=24
           POLL_INTERVAL_SECONDS=5
-          # Consecutive failed status reads, WATCH_RETRY_SECONDS apart, before a
-          # run's outcome is given up as unknown. An hour outlasts the 36 minutes
-          # GitHub once took to start a dispatched run (#4758).
+          # Consecutive failed status reads, WATCH_RETRY_SECONDS apart, before the
+          # leg stops because a run cannot be confirmed completed. An hour outlasts
+          # the 36 minutes GitHub once took to start a dispatched run (#4758).
           WATCH_MAX_READ_FAILURES=60
           WATCH_RETRY_SECONDS=60
           go build -o ./bin/uat-broker ./tools/uat-broker
@@ -429,7 +429,7 @@ jobs:
           # run_cell <version> <intent> <dispatch_key>: dispatch one uat-run.yaml
           # cell, wait for it, and set CELL_TITLE, CELL_RUN_ID and CELL_OUTCOME
           # (success, superseded, or failed:<conclusion>). Exits the leg when the
-          # dispatched run cannot be resolved.
+          # dispatched run cannot be resolved or confirmed completed.
           run_cell() {
             local ver="$1" intent="$2" dispatch_key="$3"
             local conclusion njobs dispatch_out runs status lookup_failures=0 read_failures=0
@@ -507,8 +507,11 @@ jobs:
               else
                 read_failures=$((read_failures + 1))
                 if (( read_failures >= WATCH_MAX_READ_FAILURES )); then
-                  echo "::warning::Could not read the status of run ${CELL_RUN_ID} ${read_failures} times in a row; no longer waiting for it."
-                  break
+                  # Fail the leg for the same reason as an unresolved run above.
+                  echo "::error::Could not read the status of ${CELL_TITLE} ($(run_url "$CELL_RUN_ID"))" \
+                    "${read_failures} times in a row; stopping this reservation leg to preserve version ordering."
+                  echo "::endgroup::"
+                  exit 1
                 fi
               fi
               sleep "$WATCH_RETRY_SECONDS"

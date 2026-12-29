@@ -314,9 +314,15 @@ echo "waiting for the run:"
 STATUS_SEQ="err pending completed" drive ""
 check "early watch exit: leg passes" "0" "${RC}"
 check "early watch exit: watched until completed" "1001,1001,1001,1002" "$(paste -sd, - <"${WATCHED}")"
-STATUS_SEQ="err" drive "900-1-aws-h100-1=unreadable,900-1-aws-h100-2=unreadable"
+STATUS_SEQ="$(printf 'err %.0s' {1..59})pending err completed" drive ""
+check "scattered read failures: leg passes" "0" "${RC}"
+check "scattered read failures: only consecutive ones count" "62" "$(grep -c '^1001$' "${WATCHED}")"
+STATUS_SEQ="err" drive ""
 check "status never readable: leg fails" "nonzero" "$(nonzero "${RC}")"
 check "status never readable: wait is bounded" "60" "$(grep -c '^1001$' "${WATCHED}")"
+check "status never readable: nothing more dispatched" "900-1-aws-h100-1" "${KEYS}"
+check "status never readable: ::error:: links the run" "1" \
+    "$(grep -c '^::error::Could not read the status of UAT aws-h100 training @ main #900-1-aws-h100-1 (https://github.com/NVIDIA/aicr/actions/runs/1001) 60 times in a row; stopping this reservation leg to preserve version ordering\.$' "${OUT}")"
 
 if [[ "${FAILED}" -eq 0 ]]; then
     echo "PASS: uat-nightly-batch cell loop"
