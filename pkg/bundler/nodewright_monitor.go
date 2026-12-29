@@ -19,7 +19,10 @@ import (
 	"slices"
 
 	"aicr.run/pkg/bundler/config"
+	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/helm"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 )
 
@@ -96,16 +99,9 @@ func InjectNodewrightMonitorNamespace(
 		if ref.Name != nodewrightOperatorComponentName || !ref.IsEnabled() {
 			continue
 		}
-		namespace := ref.Namespace
-		if namespace == "" {
-			registry, err := recipe.GetComponentRegistryFor(provider)
-			if err != nil {
-				return errors.PropagateOrWrap(err, errors.ErrCodeInternal,
-					"failed to load component registry for the nodewright monitor namespace")
-			}
-			if comp := registry.Get(ref.Name); comp != nil {
-				namespace = comp.Helm.DefaultNamespace
-			}
+		namespace, err := monitorComponentNamespace(provider, ref)
+		if err != nil {
+			return err
 		}
 		if namespace == "" {
 			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
@@ -116,4 +112,63 @@ func InjectNodewrightMonitorNamespace(
 		return nil
 	}
 	return nil
+}
+
+// monitorComponentNamespace returns the namespace of ref, or its registry
+// default when the recipe gives none. It is empty when neither names one.
+func monitorComponentNamespace(provider recipe.DataProvider, ref recipe.ComponentRef) (string, error) {
+	if ref.Namespace != "" {
+		return ref.Namespace, nil
+	}
+	registry, err := recipe.GetComponentRegistryFor(provider)
+	if err != nil {
+		return "", errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+			"failed to load component registry for the nodewright monitor namespace")
+	}
+	if comp := registry.Get(ref.Name); comp != nil {
+		return comp.Helm.DefaultNamespace, nil
+	}
+	return "", nil
+}
+
+// RenderNodewrightMonitor renders content when path is the nodewright
+// ServiceMonitor, and returns any other manifest unchanged. Client.BundleComponents
+// calls it because it has no Helm release to render the template: the release
+// and chart data come from ref, as they do in a bundle. values are ref's
+// values after InjectNodewrightMonitorNamespace. The result is nil when the
+// monitor is off or the platform does not run nodewright.
+func RenderNodewrightMonitor(
+	provider recipe.DataProvider,
+	ref recipe.ComponentRef,
+	values map[string]any,
+	path string,
+	content []byte,
+) ([]byte, error) {
+
+	if path != nodewrightMonitorManifestPath {
+		return content, nil
+	}
+	namespace, err := monitorComponentNamespace(provider, ref)
+	if err != nil {
+		return nil, err
+	}
+	rendered, err := manifest.Render(content, manifest.RenderInput{
+		ComponentName: ref.Name,
+		Namespace:     namespace,
+		ChartName:     ref.EffectiveChart(),
+		ChartVersion:  deployer.NormalizeVersionWithDefault(helm.ChartVersion(ref.Source, ref.Version)),
+		Values:        values,
+	})
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to render manifest "+path)
+	}
+	objects, err := manifest.ReadObjects(rendered)
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to read rendered manifest "+path)
+	}
+	// With the monitor off only the template's comments are left.
+	if len(objects) == 0 {
+		return nil, nil
+	}
+	return rendered, nil
 }

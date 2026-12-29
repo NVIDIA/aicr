@@ -15,6 +15,7 @@
 package aicr
 
 import (
+	"bytes"
 	"context"
 	stderrors "errors"
 	"fmt"
@@ -29,10 +30,12 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"aicr.run/pkg/defaults"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/validator"
@@ -2281,6 +2284,98 @@ func TestBundleComponents_NodewrightMonitorNamespace(t *testing.T) {
 	}
 	if values := string(bundles[i].HelmValues); !strings.Contains(values, "namespace: custom-nodewright") {
 		t.Errorf("nktp values do not name nodewright's namespace:\n%s", values)
+	}
+}
+
+// TestBundleComponents_NodewrightMonitorManifest checks that Manifests carries
+// the shipped nodewright ServiceMonitor rendered, and nothing when it is off.
+func TestBundleComponents_NodewrightMonitorManifest(t *testing.T) {
+	t.Parallel()
+
+	const (
+		monitorPath = "components/nktp/manifests/nodewright-servicemonitor.yaml"
+		otherPath   = "components/gpu-operator/manifests/kernel-module-params.yaml"
+	)
+	nodewright := recipe.ComponentRef{
+		Name: "nodewright-operator", Namespace: "custom-nodewright", Type: recipe.ComponentTypeHelm,
+	}
+	tests := []struct {
+		name          string
+		enabled       bool
+		noNodewright  bool
+		nktpNamespace string
+		files         []string
+		wantNamespace string // of the monitor; empty when it must be absent
+		wantNil       bool
+	}{
+		{name: "enabled", enabled: true, nktpNamespace: "custom-nktp",
+			files: []string{monitorPath}, wantNamespace: "custom-nktp"},
+		{name: "enabled, registry default namespace", enabled: true,
+			files: []string{monitorPath}, wantNamespace: "nktp"},
+		{name: "disabled", nktpNamespace: "nktp", files: []string{monitorPath}, wantNil: true},
+		{name: "nodewright absent", enabled: true, noNodewright: true, nktpNamespace: "nktp",
+			files: []string{monitorPath}, wantNil: true},
+		{name: "disabled beside another manifest", nktpNamespace: "nktp",
+			files: []string{monitorPath, otherPath}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			client := newClientForBundleTest(t)
+			refs := []recipe.ComponentRef{{
+				Name: "nktp", Namespace: tt.nktpNamespace, Type: recipe.ComponentTypeHelm,
+				Version: "v1.2.3", ManifestFiles: tt.files,
+				Overrides: map[string]any{"nodewrightServiceMonitor": map[string]any{"enabled": tt.enabled}},
+			}}
+			facade := []ComponentRef{{Name: "nktp", Kind: "Helm"}}
+			if !tt.noNodewright {
+				refs = append(refs, nodewright)
+				facade = append(facade, ComponentRef{Name: nodewright.Name, Kind: "Helm"})
+			}
+			bundles, err := client.BundleComponents(t.Context(), newRecipeResultForBundleTest(client, refs, facade))
+			if err != nil {
+				t.Fatalf("BundleComponents: %v", err)
+			}
+			got := bundles[0].Manifests
+			if tt.wantNil {
+				if got != nil {
+					t.Errorf("Manifests = %q, want nil", got)
+				}
+				return
+			}
+			if tt.wantNamespace == "" {
+				other, readErr := recipe.GetManifestContentWithContext(t.Context(), client.dp, otherPath)
+				if readErr != nil {
+					t.Fatalf("read %s: %v", otherPath, readErr)
+				}
+				if !bytes.Equal(got, other) {
+					t.Errorf("Manifests is not the other manifest alone:\n%s", got)
+				}
+				return
+			}
+			if bytes.Contains(got, []byte("{{")) {
+				t.Errorf("Manifests holds the raw template:\n%s", got)
+			}
+			objects, err := manifest.ReadObjects(got)
+			if err != nil {
+				t.Fatalf("Manifests does not parse: %v", err)
+			}
+			i := slices.IndexFunc(objects, func(o map[string]any) bool { return o["kind"] == "ServiceMonitor" })
+			if i < 0 {
+				t.Fatalf("Manifests holds no ServiceMonitor:\n%s", got)
+			}
+			monitor := unstructured.Unstructured{Object: objects[i]}
+			if ns := monitor.GetNamespace(); ns != tt.wantNamespace {
+				t.Errorf("monitor namespace = %q, want %q", ns, tt.wantNamespace)
+			}
+			if chart := monitor.GetLabels()["helm.sh/chart"]; chart != "nktp-1.2.3" {
+				t.Errorf("helm.sh/chart = %q, want nktp-1.2.3", chart)
+			}
+			names, _, err := unstructured.NestedStringSlice(monitor.Object, "spec", "namespaceSelector", "matchNames")
+			if err != nil || !slices.Equal(names, []string{nodewright.Namespace}) {
+				t.Errorf("namespaceSelector.matchNames = %v (%v), want [%s]", names, err, nodewright.Namespace)
+			}
+		})
 	}
 }
 
