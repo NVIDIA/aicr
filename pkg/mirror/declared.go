@@ -81,10 +81,13 @@ func readDeclaredImages(ctx context.Context, dp recipe.DataProvider, name string
 // those of the entry bom.DeclaredImages.ChartFor selects for the chart
 // repository, chart and version ref deploys, as resolveLaunched resolves them
 // against renders, the rendered documents of the component. For manifests
-// entries they are those bom.DeclaredImages.LaunchedFor selects for
-// manifestImages, the container images ref's rendered manifests run, and none
-// when ref deploys neither a chart nor a Kustomize source and manifestImages
-// is empty. A nil d declares nothing.
+// entries they are those of each entry whose operator image is in
+// manifestImages, the container images ref's rendered manifests run. An
+// operator image no entry names is the user's own, which replaces a declared
+// one. It is no error. It adds no launched image, and a warning to ci because
+// the images it launches are unknown. There is no warning when it comes from
+// another repository path and another declared operator still runs. A nil d
+// declares nothing.
 //
 // The following declare nothing and add a warning to ci:
 //   - readErr, the error of a read of the file that failed
@@ -96,7 +99,9 @@ func readDeclaredImages(ctx context.Context, dp recipe.DataProvider, name string
 //
 // It returns an ErrCodeInvalidRequest error for an image with enabledBy,
 // which it does not read yet, for a launched image of a manifests entry with
-// a template, and the errors of LaunchedFor for a file with manifests entries.
+// a template, for manifests entries on a component that deploys a chart or a
+// Kustomize source, and, for a file with manifests entries, for a reference in
+// manifestImages that does not parse.
 func declaredImages(ref recipe.ComponentRef, d *bom.DeclaredImages, readErr error, manifestImages []string,
 	renders [][]byte, ci *ComponentImages) ([]string, error) {
 
@@ -124,8 +129,16 @@ func declaredImages(ref recipe.ComponentRef, d *bom.DeclaredImages, readErr erro
 			Version:        ref.Version,
 			ManifestImages: manifestImages,
 		})
-		if err != nil {
+		if err != nil && !bom.IsUndeclaredOperator(err) {
 			return nil, err
+		}
+		for _, image := range manifestImages {
+			if _, parseErr := parseImage(fmt.Sprintf("component %q runs container image", ref.Name), image); parseErr != nil {
+				return nil, parseErr
+			}
+		}
+		if err != nil {
+			warn(ci, ref.Name, "declared images omitted", err)
 		}
 		return resolveLaunched(ci, ref.Name, launched, nil), nil
 	}

@@ -91,24 +91,40 @@ jobs:
     # conjunct so forks still skip the job.
     if: always() && github.repository == 'nvidia/aicr'
     runs-on: ubuntu-24.04
-    # Budget = uncapped non-UAT steps (build, validator image push, AKS
-    # provisioning, evidence upload ~30m) + UAT phase steps (prep 15 + install 25
-    # + readiness 65 + validate 50 + the selected CUJ (train 25 OR serve 40) +
-    # verify 5 + faultinject 10 = up to 210; a manual training run with
-    # nvsentinel_remediation=remediation takes faultinject to 55, for 240,
-    # #2625, #3089, since the node is uncordoned only after a DCGM diagnostic)
-    # + ~8 failure-path debug collection
-    # (Collect cluster debug bundle) + the always()-run Destroy Cluster teardown.
-    # Only one of train/serve runs per intent, so the budget counts the larger
-    # (serve). Teardown = up to 3 retries × ~26m real destroy = up to ~78m. The
-    # teardown MUST fit in this budget: a job-level timeout cancels pending
+    # UAT-phase-step budgets by intent, using the current timeout-minutes on
+    # each step below:
+    #   training:  prep 15 + install 25 + readiness 65 + validate 50 + train 25 + verify 5 + faultinject 10 = 195
+    #   inference: prep 15 + install 25 + readiness 65 + validate 50 + verify 5 + faultinject 10            = 170
+    #   training with nvsentinel_remediation=remediation (manual, #2625, #3089):
+    #              faultinject 55 instead of 10, since the node is uncordoned
+    #              only after a DCGM diagnostic                                                             = 240
+    # The inference serve step (40) is commented out below (#3301), so no row
+    # counts it; with it live, inference is 210.
+    #
+    # Nightly runs from main use the standing cluster (STANDING_CLUSTER below),
+    # which is neither provisioned nor destroyed. Total = ~12 uncapped setup
+    # (build, validator image push, attach) + 40 standing reset + <UAT> + 8
+    # failure-path debug collection + ~3 uploads and allowlist removal = ~258
+    # for training, ~233 for inference and ~303 for the remediation row. The
+    # uncapped figures are the longest of the 43 runs that reached prep over
+    # 2026-12-13..28 (11.2m and 2.9m); their whole setup, reset included, took
+    # 47m at most.
+    #
+    # A nightly dispatched from any other ref provisions its own cluster and has
+    # no reset. Total = setup + <UAT> + 8 debug + the always()-run Destroy
+    # Cluster teardown (up to 3 retries × ~26m real destroy = up to ~78m). The
+    # teardown MUST fit in this cap: a job-level timeout cancels pending
     # always() steps, so an undersized cap would skip teardown and leak the GPU
-    # node / resource group even after a LATE failure. ~30 setup + 210 UAT + ~8
-    # debug = 248, + ~78 teardown = 326; the 240m remediation run above is ~356,
-    # so 360 leaves ~4m of teardown headroom on it and ~34m on the rest. 360 is
-    # also the GitHub-hosted job cap (a larger value is silently clamped), so
-    # if the budget grows again the lever is trimming bounded work above, not
-    # raising this number.
+    # node / resource group even after a LATE failure. That leaves setup 360 -
+    # (195 + 8 + 78) = 79m for training and 360 - (240 + 8 + 78) = 34m for the
+    # remediation row. Setup took 44m at most (21m median) over the runs whose
+    # Bringup Infra succeeded from 2026-08-31 to 2026-10-01; every later bringup
+    # failed, most after 65-68m. 44m fits training but not the remediation row,
+    # so dispatch that row from main.
+    #
+    # 360 is also the GitHub-hosted job cap (a larger value is silently
+    # clamped), so if the budget grows again the lever is trimming bounded work
+    # above, not raising this number.
     timeout-minutes: 360
     permissions:
       contents: read
@@ -933,6 +949,9 @@ jobs:
         # before validate (CENSUS_STABILITY_TIMEOUT_SECONDS, 5m cap; seconds
         # when the census is already settled). A check at its catalog ceiling
         # is already a failing step, so the budget is sized for a passing run.
+        # The catalog ceilings are not meant to fit here: inference-perf alone
+        # is 65m (recipes/validators/catalog.yaml), so a hung check can be
+        # ended by this step before its own timeout.
         # The aks-h100 training cell also runs nccl-cre-all-reduce-bw and
         # cre-training-goodput, which h100-aks-ubuntu-training-kubeflow
         # declares. On aks x h100 (2026-12-04, shipped bundle) they took 6m41s
@@ -974,18 +993,14 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: ./tests/uat/azure/run train "${TEST_CONFIG}"
 
-      # TEMPORARILY DISABLED (step commented out below). The vLLM workload run is
-      # excluded from UAT for now because the Frontend component pulls the full
-      # ~12GB vllm-runtime image on a fresh (non-GPU) node and never finishes
-      # within the 30m readiness budget: the decode worker reuses the GPU node's
-      # cached image (`already present on machine`), but the Frontend lands on a
-      # different node and pulls from scratch, wedging in ContainerCreating until
-      # the phase times out. The inference STACK (dynamo + KAI scheduler + DRA
-      # driver) is still stood up and validated by prep/install/conformance/verify;
-      # only the served-workload run is skipped (the Serve summary row is a static
-      # `disabled`). Re-enable by uncommenting the step once the pull is addressed
-      # (pre-pull/image cache, or pin the Frontend to the GPU node so it reuses
-      # the cached image).
+      # TEMPORARILY DISABLED (step commented out below); re-enabling it is tracked
+      # by #3301. The Frontend used to cold-pull the ~12GB vllm-runtime image on
+      # a non-GPU node and never became ready within the 30m readiness budget.
+      # phase_serve now selects the GPU pool for both graph components (#1644),
+      # which is proven on GCP, where the step is live, but not here. The
+      # inference STACK (dynamo + KAI scheduler + DRA driver) is still stood up
+      # and validated by prep/install/conformance/verify; only the served-workload
+      # run is skipped (the Serve summary row is a static `disabled`).
       #
       # - name: UAT - serve (DynamoGraphDeployment + endpoint)
       #   id: serve

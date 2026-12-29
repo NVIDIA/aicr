@@ -2231,9 +2231,9 @@ Components whose version *and* identity are identical on both sides produce no r
 | Identity only | `identity` | A row where a version comparison produced none. Verdict `unknown`, reason `identity-changed`, and it fails a strict run. |
 | Version and identity in the same hop | `version` | The change rides on the version row. A `safe` verdict there is **withdrawn** to `unknown`. Every other verdict stands, because it already stops the run and already sends you to the row. |
 
-`unknown` rather than `blocked` is deliberate. `blocked` is an author's judgement recorded against a version boundary, and the record vocabulary has no way to express one about where a release lives, so no author can record it. `--format json` and `--format yaml` carry the move as `identityChanges`, a list of `{field, from, to}` objects, on both kinds of row. For `manifestFiles` and `preManifestFiles`, `from` and `to` hold the whole sorted sets, and the row's `explanation` names the entries dropped and added.
+`unknown` rather than `blocked` is deliberate. `blocked` is an author's judgement recorded against a version boundary, and the record vocabulary has no way to express one about where a release lives, so no author can record it. `--format json` and `--format yaml` carry the move as `identityChanges`, a list of `{field, from, to}` objects, on both kinds of row. For `manifestFiles` and `preManifestFiles`, `from` and `to` hold the whole sorted sets, and the row's `explanation` names the entries dropped and added. A manifest renamed between AICR releases counts as moved only when two bundles hold renderings of it that differ, or when YAML aliases keep one from being compared. The report names each one it could not compare above the table, with the reason, and `--format json` and `--format yaml` carry them as `notCompared`, a list of `{component, field, from, to, reason}` objects that is left out when it is empty. One that no row reports as changed counts as unchanged, with a warning, and fails the check from v2.0.0. `notCompared` leaves out a manifest that one side holds no rendering of, such as a templated one in a `flux` bundle, or any in a recipe file or an omitted `--to`. See [Deprecations](deprecations.md#renamed-manifests-aicr-upgrade-check-could-not-compare).
 
-The remedy is not an upgrade step. Either move the release deliberately and re-run the check, or resolve the target recipe with [`aicr recipe --inherit-from`](#aicr-recipe) so it keeps the identity the prior artifact deployed and the change never enters the hop. See [Upgrading a Deployed Stack](upgrading.md#when-a-component-moves-namespace).
+The remedy for a move is not an upgrade step. Either move the release deliberately and re-run the check, or resolve the target recipe with [`aicr recipe --inherit-from`](#aicr-recipe) so it keeps the identity the prior artifact deployed and the change never enters the hop. See [Upgrading a Deployed Stack](upgrading.md#when-a-component-moves-namespace).
 
 **Object names are compared too, from a bundle.** Half the registry's components pin the names of the objects their chart creates, with `fullnameOverride` or `nameOverride` in their values file. Those two keys are part of the identity compared above and are reported on the same rows, with `field` carrying the dotted value path (`fullnameOverride`, `grafana.fullnameOverride`) where an identity field carries its own name.
 
@@ -4181,9 +4181,18 @@ no entry in the file lists `launched` images, since then no declared image is om
 For a component with no chart or Kustomize source whose `images.yaml` has `manifests`
 entries, the list includes the container images its manifests run, rendered with the
 recipe's values and any `--set` override, and the `launched` images of each entry whose
-operator image is one of them. Manifests that no entry matches, or that do not render,
-fail the command. A malformed `images.yaml`, or one with an `enabledBy` that
-has a value, which `mirror list` does not read yet, fails the command (see
+operator image is one of them. Manifests that run no container add no `launched` image.
+An operator image you put in place of a declared one, through `--set`, `--data` or an
+edited recipe, is listed without the `launched` images of the entry for the image it
+replaces, and with a warning because the images it launches are unknown. As a known
+limit, there is no warning when it comes from another repository path and another
+declared operator still runs. An entry applies only when its `operatorImage` is written
+exactly as the container's image, tag and digest included (see
+[Air-Gapped Mirroring](air-gap-mirror.md)). For such a component, manifests that cannot
+be read, do not render or run a container image that is not a valid reference fail the
+command. So do `manifests` entries on a component that deploys a chart or Kustomize
+source, a `template` on an image of a `manifests` entry, a malformed `images.yaml`, and
+one with an `enabledBy` that has a value, which `mirror list` does not read yet (see
 [Declared Images](../contributor/component.md#declared-images)).
 
 For an end-to-end walkthrough covering Hauler and Zarf workflows, see
@@ -4325,7 +4334,8 @@ separate.
 - an image without a digest, unless it is node-provided
 - an image missing a required platform, or whose platforms were not checked
 - a component whose images could not all be discovered, such as a chart that
-  failed to render
+  failed to render, or an operator image you put in place of a declared one whose
+  launched images no `images.yaml` declares (see [Air-Gapped Mirroring](air-gap-mirror.md))
 - with `--scan-results`, a required image platform that no scan covers
 
 A scan that matches no recipe image is listed under `unmatchedScans` and does

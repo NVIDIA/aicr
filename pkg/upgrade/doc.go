@@ -166,6 +166,10 @@
 // than inferred: every versions-only caller leaves it false, which is the
 // reading that claims nothing.
 //
+// A renamed manifest whose two renderings could not be compared is listed
+// above the table too, in NotCompared with the reason. One that no row reports
+// as a change counts as unchanged, and fails the run from v2.0.0.
+//
 // Below the rows, the at-risk section reports objects of the kinds the crossed
 // records name that carry no deployer ownership marker. It and the CRD owners
 // section below are the two with no omitempty and no skip: a run that scanned

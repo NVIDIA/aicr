@@ -958,6 +958,70 @@ func TestParseDynamoTemplate_WorkerDriverLibPathAppend(t *testing.T) {
 	}
 }
 
+// TestParseDynamoTemplate_RustEPP pins the gateway-epp template to the Rust EPP
+// contract of Dynamo 1.5.0 and later: no eppConfig, which admission rejects on
+// those images, and model and block size env vars that match the worker, as
+// upstream documents. At 1.6.2 the EPP takes both from the discovered model card
+// unless it runs standalone.
+func TestParseDynamoTemplate_RustEPP(t *testing.T) {
+	cfg := &inferenceWorkloadConfig{namespace: testWorkloadNamespace, model: "Qwen/Qwen3-8B", gpuCount: 1, dynamoRuntimeTag: "1.6.2"}
+	obj, err := parseYAMLTemplate(filepath.Join("testdata", "inference", "dynamo-deployment-gateway-epp.yaml"), inferenceTemplateData(cfg))
+	if err != nil {
+		t.Fatalf("parseYAMLTemplate() error: %v", err)
+	}
+	components, _, err := unstructured.NestedSlice(obj.Object, "spec", "components")
+	if err != nil {
+		t.Fatalf("read spec.components: %v", err)
+	}
+	var epps int
+	for _, raw := range components {
+		component, _ := raw.(map[string]any)
+		if component["type"] != "epp" {
+			continue
+		}
+		epps++
+		if _, found := component["eppConfig"]; found {
+			t.Error("EPP component sets eppConfig, which selects the removed Go EPP")
+		}
+	}
+	if epps != 1 {
+		t.Fatalf("template has %d EPP components, want 1", epps)
+	}
+
+	containers, _, err := unstructured.NestedSlice(componentPodSpec(t, obj, "VllmDecodeWorker"), "containers")
+	if err != nil {
+		t.Fatalf("read worker containers: %v", err)
+	}
+	workerFlags := map[string]string{}
+	for _, raw := range containers {
+		container, _ := raw.(map[string]any)
+		if container[keyName] != mainContainerName {
+			continue
+		}
+		args, _, argsErr := unstructured.NestedStringSlice(container, "args")
+		if argsErr != nil {
+			t.Fatalf("read worker args: %v", argsErr)
+		}
+		for i := 0; i+1 < len(args); i++ {
+			workerFlags[args[i]] = args[i+1]
+		}
+	}
+	eppEnv := map[string]any{}
+	for _, raw := range componentContainerEnv(t, obj, "Epp", mainContainerName) {
+		entry, _ := raw.(map[string]any)
+		name, _ := entry[keyName].(string)
+		eppEnv[name] = entry["value"]
+	}
+	for env, flag := range map[string]string{
+		"DYN_MODEL_NAME":          "--served-model-name",
+		"DYN_KV_CACHE_BLOCK_SIZE": "--block-size",
+	} {
+		if want := workerFlags[flag]; want == "" || eppEnv[env] != want {
+			t.Errorf("EPP %s = %v, want the worker's %s %q", env, eppEnv[env], flag, want)
+		}
+	}
+}
+
 func componentContainerEnv(t *testing.T, obj *unstructured.Unstructured, componentName, containerName string) []any {
 	t.Helper()
 	podSpec := componentPodSpec(t, obj, componentName)
@@ -4121,9 +4185,9 @@ func TestApplyWorkerClaimTemplate_VersionDispatch(t *testing.T) {
 
 // TestSelectWorkerNode_KaiCompatibilityGuard pins the kai raw-slice guard: a
 // node bearing raw node-local gpu.nvidia.com ResourceSlices that AICR could
-// NOT validate (not in DRANodes) is ineligible for device-plugin wiring —
-// kai-scheduler would reject scalar GPU pods there — and when that leaves no
-// eligible pair, the fail-fast message names the offending node.
+// NOT validate (not in DRANodes) is ineligible for device-plugin wiring (see
+// useDRAWorkerClaims), and when that leaves no eligible pair, the fail-fast
+// message names the offending node.
 // (Non-node-local gpu.nvidia.com topologies never reach selection — they are
 // rejected earlier by rejectUnsupportedGPUTopology; see #1652.)
 func TestSelectWorkerNode_KaiCompatibilityGuard(t *testing.T) {
@@ -4149,7 +4213,7 @@ func TestSelectWorkerNode_KaiCompatibilityGuard(t *testing.T) {
 		}
 		_, _, _, _, ok := selectWorkerNode([]v1.Node{badSliceNode}, mode, validatorv1.GPUAllocationPolicyUnspecified, map[string]int{}, map[string]int{})
 		if ok {
-			t.Fatal("ok = true, want false — kai would reject scalar pods on the raw-slice node")
+			t.Fatal("ok = true, want false for a raw-slice node AICR could not validate")
 		}
 		msg := describeNoEligibleWorkerNode([]v1.Node{badSliceNode}, mode, validatorv1.GPUAllocationPolicyUnspecified, nil)
 		for _, want := range []string{"bad-slice-node", "4 raw device(s)", "kai-scheduler counts but AICR cannot validate", "fix the ResourceSlices or free a different node"} {
