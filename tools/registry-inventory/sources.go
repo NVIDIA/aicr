@@ -26,14 +26,16 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/fileformat"
+	"aicr.run/pkg/yamlalias"
 )
 
 // extractResult is what each source pass returns. Two problem buckets are kept
 // distinct on purpose:
-//   - sourceErrors: a *required* source could not be read/parsed, so it
-//     contributed zero records. This is a fail-open risk (under-detection with a
-//     green gate), so the gate escalates on it.
+//   - sourceErrors: a *required* source, or a host in it, could not be
+//     read/parsed, so records are missing. This is a fail-open risk
+//     (under-detection with a green gate), so the gate escalates on it.
 //   - warnings: soft coverage notes (e.g. a shell download URL built from a
 //     variable) that are expected and non-fatal.
 type extractResult struct {
@@ -74,7 +76,7 @@ type regFile struct {
 // extractRegistry reads the chart repositories AICR resolves at bundle/deploy
 // time. It does NOT enumerate the images those charts render to — that is the
 // job of `tools/bom` (docs/user/container-images.md), which is deliberately not
-// duplicated here.
+// duplicated here. A repository whose host cannot be read is a source error.
 func extractRegistry(repoRoot string) extractResult {
 	path := filepath.Join(repoRoot, "recipes", "registry.yaml")
 	data, err := os.ReadFile(path) //nolint:gosec // fixed in-repo path
@@ -87,6 +89,7 @@ func extractRegistry(repoRoot string) extractResult {
 	}
 	src := rel(repoRoot, path)
 	var recs []Record
+	var sourceErrors []string
 	for _, c := range rf.Components {
 		repo := strings.TrimSpace(c.Helm.DefaultRepository)
 		if repo == "" {
@@ -94,6 +97,7 @@ func extractRegistry(repoRoot string) extractResult {
 		}
 		host := urlHost(repo)
 		if host == "" {
+			sourceErrors = append(sourceErrors, fmt.Sprintf("registry.yaml: no host can be read from the defaultRepository of component %q", c.Name))
 			continue
 		}
 		pkg := PkgHelmChartHTTP
@@ -115,17 +119,16 @@ func extractRegistry(repoRoot string) extractResult {
 			Source:      src,
 		})
 	}
-	return extractResult{records: recs}
+	return extractResult{records: recs, sourceErrors: sourceErrors}
 }
 
 // ---------------------------------------------------------------------------
 // .settings.yaml — pinned infra container images and chart repos
 // ---------------------------------------------------------------------------
 
-// extractSettings walks every scalar in .settings.yaml and records the ones
-// that look like container image references or chart/registry URLs. The file is
-// the declared single source of truth for tool/image pins, so a generic walk is
-// more robust than hard-coding today's key names.
+// extractSettings returns a record for each container image, https:// or oci://
+// URL and untagged OCI chart path in .settings.yaml. Such a URL or chart path
+// whose host cannot be read is a source error.
 func extractSettings(repoRoot string) extractResult {
 	path := filepath.Join(repoRoot, ".settings.yaml")
 	data, err := os.ReadFile(path) //nolint:gosec // fixed in-repo path
@@ -133,40 +136,56 @@ func extractSettings(repoRoot string) extractResult {
 		return extractResult{sourceErrors: []string{fmt.Sprintf(".settings.yaml: %v", err)}}
 	}
 	var root yaml.Node
-	if err := yaml.Unmarshal(data, &root); err != nil {
+	switch found, err := fileformat.DecodeOne(yaml.NewDecoder(bytes.NewReader(data)), &root, new(yaml.Node)); found {
+	case fileformat.NoDocument:
+		return extractResult{}
+	case fileformat.BadDocument:
 		return extractResult{sourceErrors: []string{fmt.Sprintf(".settings.yaml parse: %v", err)}}
+	case fileformat.ExtraDocument, fileformat.BadExtraDocument:
+		// yq, which CI reads the file with, evaluates every document, so a
+		// host in a later document is used while this walk would not see it.
+		return extractResult{sourceErrors: []string{".settings.yaml parse: settings must be a single YAML document"}}
+	case fileformat.OneDocument:
 	}
 	src := rel(repoRoot, path)
 	var recs []Record
-	walkScalars(&root, func(key, val string) {
+	var sourceErrors []string
+	// Every scalar is read, so a pin under a key added later is not missed.
+	refusal := walkScalars(&root, func(key, val string) {
 		val = strings.TrimSpace(val)
 		switch {
-		case strings.HasPrefix(val, "https://") || strings.HasPrefix(val, "oci://"):
-			// Record the host of ANY https/oci scalar, not only chart-key ones —
-			// a raw download/registry URL under any key is real egress (F15). An
-			// https value here isn't necessarily a Helm chart repo, so it gets
-			// the generic http type; only oci:// is labeled an OCI chart.
-			host := urlHost(val)
-			if host == "" {
-				return
-			}
-			pkg := PkgHTTP
-			if strings.HasPrefix(val, "oci://") {
-				pkg = PkgOCIHelmChart
-			}
-			recs = append(recs, Record{
-				Host: host, PackageType: pkg, Direction: DirPull,
-				Consumer: ConsumerCIRunner, PinType: PinNone, Detail: key, Source: src,
-			})
 		case looksLikeImageRef(key, val):
 			pt, pin := imagePin(val)
 			recs = append(recs, Record{
 				Host: imageHost(val), PackageType: PkgContainerImage, Direction: DirPull,
 				Consumer: ConsumerCIRunner, PinType: pt, Pin: pin, Detail: key, Source: src,
 			})
+		case strings.HasPrefix(val, "https://") || strings.HasPrefix(val, "oci://") || looksLikeChartPath(key, val):
+			// Record the host of ANY https/oci scalar, not only chart-key ones —
+			// a raw download/registry URL under any key is real egress (F15). An
+			// https value here isn't necessarily a Helm chart repo, so it gets
+			// the generic http type. An oci:// value or a chart path is an OCI chart.
+			// Scripts put oci:// before a chart path, so its first segment is always
+			// a host and never an implicit docker.io.
+			host := urlHost(val)
+			if host == "" {
+				sourceErrors = append(sourceErrors, fmt.Sprintf(".settings.yaml: no host can be read from the value of key %q", key))
+				return
+			}
+			pkg := PkgOCIHelmChart
+			if strings.HasPrefix(val, "https://") {
+				pkg = PkgHTTP
+			}
+			recs = append(recs, Record{
+				Host: host, PackageType: pkg, Direction: DirPull,
+				Consumer: ConsumerCIRunner, PinType: PinNone, Detail: key, Source: src,
+			})
 		}
 	})
-	return extractResult{records: recs}
+	if refusal != "" {
+		return extractResult{sourceErrors: []string{".settings.yaml parse: " + refusal}}
+	}
+	return extractResult{records: recs, sourceErrors: sourceErrors}
 }
 
 // looksLikeImageRef decides whether a .settings.yaml scalar is a container image
@@ -196,38 +215,70 @@ func keyNamesImage(key string) bool {
 	return strings.Contains(strings.ToLower(key), "image")
 }
 
-// walkScalars invokes fn(mappingKey, scalarValue) for every scalar leaf that is
-// the value of a mapping key, resolving YAML aliases/anchors and merge keys so
-// an anchored image pin is not missed (F8).
-func walkScalars(n *yaml.Node, fn func(key, val string)) {
+// looksLikeChartPath reports whether val is a path with no scheme under a key
+// that names a chart.
+func looksLikeChartPath(key, val string) bool {
+	return strings.Contains(strings.ToLower(key), "chart") && strings.Contains(val, "/") &&
+		!strings.Contains(val, "://") && !strings.ContainsAny(val, " \t")
+}
+
+// walkScalars invokes fn(mappingKey, scalarValue) for every scalar value in n,
+// at any depth of lists, with the nearest mapping key enclosing it, or an empty
+// key when none does. It resolves YAML aliases/anchors and merge keys so an
+// anchored image pin is not missed (F8). It returns why it refuses n, or an
+// empty string. It refuses an alias that refers to a node containing it,
+// aliases that step into more than defaults.MaxSettingsAliasedNodes nodes, and
+// a mapping key that is an alias or not a scalar. It may have invoked fn for
+// part of n before it refuses n.
+func walkScalars(n *yaml.Node, fn func(key, val string)) (refusal string) {
+	found, at := yamlalias.New(yamlalias.WithMaxAliasedNodes(defaults.MaxSettingsAliasedNodes)).Check(n)
+	switch found {
+	case yamlalias.Clean:
+		return walkScalarNodes(n, "", fn)
+	case yamlalias.Cycle:
+		return fmt.Sprintf("alias *%s at line %d, column %d refers to a node that contains it", at.Value, at.Line, at.Column)
+	case yamlalias.PastMaxNodes:
+		return fmt.Sprintf("aliases expand to more than %d nodes, passing the limit inside alias *%s at line %d, column %d",
+			defaults.MaxSettingsAliasedNodes, at.Value, at.Line, at.Column)
+	case yamlalias.PastMaxDepth:
+	}
+	return fmt.Sprintf("alias guard reported finding %d, which walkScalars sets no bound for", found)
+}
+
+// walkScalarNodes is walkScalars for a tree the alias guard passed. key is the
+// nearest mapping key enclosing n, through any number of lists, and is empty
+// for a scalar no mapping key encloses.
+func walkScalarNodes(n *yaml.Node, key string, fn func(key, val string)) (refusal string) {
+	n = resolveAlias(n)
 	switch n.Kind {
+	case yaml.ScalarNode:
+		fn(key, n.Value)
+		return ""
 	case yaml.DocumentNode, yaml.SequenceNode:
 		for _, c := range n.Content {
-			walkScalars(c, fn)
+			if refusal = walkScalarNodes(c, key, fn); refusal != "" {
+				return refusal
+			}
 		}
+		return ""
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k := n.Content[i]
-			v := resolveAlias(n.Content[i+1])
-			switch v.Kind {
-			case yaml.ScalarNode:
-				fn(k.Value, v.Value)
-			case yaml.SequenceNode:
-				for _, item := range v.Content {
-					item = resolveAlias(item)
-					if item.Kind == yaml.ScalarNode {
-						fn(k.Value, item.Value)
-					} else {
-						walkScalars(item, fn)
-					}
-				}
-			case yaml.DocumentNode, yaml.MappingNode, yaml.AliasNode:
-				walkScalars(v, fn)
+			if k.Kind != yaml.ScalarNode {
+				// yq reads an alias here as the anchor's name, and yaml.v3 as
+				// the value the alias refers to.
+				return fmt.Sprintf("mapping key at line %d, column %d is an alias or not a scalar", k.Line, k.Column)
+			}
+			if refusal = walkScalarNodes(n.Content[i+1], k.Value, fn); refusal != "" {
+				return refusal
 			}
 		}
-	case yaml.ScalarNode, yaml.AliasNode:
-		// leaf with no enclosing key; nothing to emit
+		return ""
+	case yaml.AliasNode:
 	}
+	// A yaml.v3 parse produces neither an alias with no target nor a node of
+	// another kind.
+	return fmt.Sprintf("node of kind %d at line %d, column %d cannot be read", n.Kind, n.Line, n.Column)
 }
 
 // resolveAlias follows an AliasNode to its anchored target (used for `*anchor`

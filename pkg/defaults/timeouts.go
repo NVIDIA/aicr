@@ -1283,6 +1283,13 @@ const (
 	// pods while bounding a path such as /dev/zero before it exhausts memory.
 	MaxClusterExportBytes int64 = 1024 * 1024 * 1024 // 1 GiB
 
+	// MaxSettingsAliasedNodes caps the nodes tools/registry-inventory steps
+	// into inside YAML alias targets while it reads .settings.yaml. Aliases
+	// nested in aliases make that walk take time exponential in the size of
+	// the file. The committed file holds no alias, and 100,000 nodes leaves
+	// room for anchored pins while a file past it is refused in milliseconds.
+	MaxSettingsAliasedNodes = 100_000
+
 	// MaxOpenVEXBytes caps the size of an OpenVEX document read from disk
 	// (the `.openvex.json` source that tools/openvex-bind projects onto a
 	// platform manifest digest). The committed document is well under
