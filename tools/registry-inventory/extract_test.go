@@ -255,6 +255,25 @@ func TestWalkScalarsRefusesUnknownNode(t *testing.T) {
 	}
 }
 
+// --- extractRegistry: repository with no host ---
+
+func TestExtractRegistryUnreadableHost(t *testing.T) {
+	root := t.TempDir()
+	if err := os.CopyFS(root, fstest.MapFS{"recipes/registry.yaml": {Data: []byte("components:\n" +
+		"  - {name: bad, helm: {defaultRepository: \"https:///charts\"}}\n" +
+		"  - {name: good, helm: {defaultRepository: \"https://nvcr.io/c\"}}\n")}}); err != nil {
+		t.Fatal(err)
+	}
+	res := extractRegistry(root)
+	if len(res.records) != 1 || res.records[0].Host != "nvcr.io" {
+		t.Errorf("records = %+v, want one for nvcr.io", res.records)
+	}
+	want := []string{`registry.yaml: no host can be read from the defaultRepository of component "bad"`}
+	if !slices.Equal(res.sourceErrors, want) {
+		t.Errorf("sourceErrors = %q, want %q", res.sourceErrors, want)
+	}
+}
+
 // --- extractSettings: aliases, mapping keys, nested lists and documents ---
 
 // aliasFanOut returns a document of levels mappings. The first holds width
@@ -281,7 +300,7 @@ func TestExtractSettings(t *testing.T) {
 	tests := []struct {
 		name     string
 		settings string
-		want     []string // "Detail Host Pin" of each record
+		want     []string // "Detail Host Pin" of each record, then " (chart)" for an OCI chart
 		wantErr  string
 	}{
 		{
@@ -349,6 +368,28 @@ func TestExtractSettings(t *testing.T) {
 			settings: "first: [\n",
 			wantErr:  ".settings.yaml parse: yaml: line 1: did not find expected node content",
 		},
+		{
+			name:     "chart path with no scheme under a chart key",
+			settings: "nvml_mock_chart: evil.example/charts/nvml-mock\nlocal_chart: registry/nvml-mock\n",
+			want:     []string{"nvml_mock_chart evil.example  (chart)", "local_chart registry  (chart)"},
+		},
+		{
+			name:     "tagged image under a chart key",
+			settings: "chart_test: ghcr.io/org/img:v1\n",
+			want:     []string{"chart_test ghcr.io v1"},
+		},
+		{
+			name:     "values that are not chart paths",
+			settings: "some_repo: gitlab.com/group/proj\nargocd_chart: 10.20.6\nnvml_mock_chart_digest: sha256:abc\nchart_note: charts/x is the path\nchart_page: http://evil.example/x\n",
+		},
+		{
+			name:     "URLs and chart path with no host",
+			settings: "img: nvcr.io/x/y:v1\nmirror: https:///x\nrepo: oci:///x\nlocal_chart: /charts/x\n",
+			want:     []string{"img nvcr.io v1"},
+			wantErr: `.settings.yaml: no host can be read from the value of key "mirror"
+.settings.yaml: no host can be read from the value of key "repo"
+.settings.yaml: no host can be read from the value of key "local_chart"`,
+		},
 		{name: "empty file"},
 	}
 	for _, tt := range tests {
@@ -360,7 +401,11 @@ func TestExtractSettings(t *testing.T) {
 			res := extractSettings(root)
 			got := make([]string, 0, len(res.records))
 			for _, r := range res.records {
-				got = append(got, r.Detail+" "+r.Host+" "+r.Pin)
+				line := r.Detail + " " + r.Host + " " + r.Pin
+				if r.PackageType == PkgOCIHelmChart {
+					line += " (chart)"
+				}
+				got = append(got, line)
 			}
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("records = %q, want %q", got, tt.want)
