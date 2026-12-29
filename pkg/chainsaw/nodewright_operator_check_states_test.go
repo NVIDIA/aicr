@@ -264,6 +264,11 @@ func TestNodewrightOperatorHealthCheckPodStates(t *testing.T) {
 			wantOutput: "tuning-pending matches forbidden shape",
 		},
 		{
+			name:       "an unknown package pod fails",
+			pods:       []map[string]any{manager, pod("tuning-unknown", packageLabels, "Unknown", "", "")},
+			wantOutput: "tuning-unknown matches forbidden shape",
+		},
+		{
 			name:       "a running pod with a crash-looping container fails",
 			pods:       []map[string]any{pod("operator-crash", managerLabels, "Running", "", "CrashLoopBackOff")},
 			wantOutput: "operator-crash matches forbidden shape",
@@ -272,6 +277,11 @@ func TestNodewrightOperatorHealthCheckPodStates(t *testing.T) {
 			name:       "a running package pod with a crash-looping init container fails",
 			pods:       []map[string]any{manager, pod("tuning-crash", packageLabels, "Running", "CrashLoopBackOff", "")},
 			wantOutput: "tuning-crash matches forbidden shape",
+		},
+		{
+			name:       "a running package pod with a crash-looping main container fails",
+			pods:       []map[string]any{manager, pod("tuning-crash-main", packageLabels, "Running", "", "CrashLoopBackOff")},
+			wantOutput: "tuning-crash-main matches forbidden shape",
 		},
 	}
 
