@@ -872,7 +872,7 @@ func TestDeclaredImagesLaunchedFor(t *testing.T) {
 			`no entry for "1.0" at serving.version, deployed with no op chart`},
 		{"value that is a map", values, valued(map[string]any{}, map[string]string{"op": "v2.1"}), nil,
 			"no entry for a missing or non-scalar value at serving.version"},
-		{"value that is a list", values, valued([]any{"1.0"}, map[string]string{"op": "v2.1"}), nil,
+		{"value that is a list", values, valued([]string{"1.0"}, map[string]string{"op": "v2.1"}), nil,
 			"no entry for a missing or non-scalar value at serving.version"},
 		{"absent value", values, DeployedComponent{Type: TypeManifest, ChartVersions: map[string]string{"op": "v2.1"}}, nil,
 			"no entry for a missing or non-scalar value at serving.version"},

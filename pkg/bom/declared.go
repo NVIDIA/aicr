@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"path"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -649,9 +650,8 @@ func (d *DeclaredImages) ValueFor(values map[string]any, chartVersions map[strin
 	deployed := "a missing or non-scalar value"
 	value, _ := valuepath.Get(values, key.Path)
 	text := ""
-	switch value.(type) {
-	case nil, map[string]any, []any:
-	default:
+	kind := reflect.ValueOf(value).Kind()
+	if value != nil && kind != reflect.Map && kind != reflect.Slice && kind != reflect.Array {
 		text = fmt.Sprint(value)
 		deployed = strconv.Quote(text)
 	}
