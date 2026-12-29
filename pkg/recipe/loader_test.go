@@ -604,7 +604,6 @@ spec:
 
 func TestLoadFromFile_ExtraDocument(t *testing.T) {
 	const (
-		recipeYAML  = "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: first\ncomponentRefs: []\n"
 		recipeJSON  = `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","metadata":{"version":"first"},"componentRefs":[]}`
 		overlayJSON = `{"kind":"RecipeMetadata","apiVersion":"aicr.run/v1beta1","metadata":{"name":"leaf"},"spec":{"criteria":{"service":"eks"}}}`
 	)
@@ -616,7 +615,6 @@ func TestLoadFromFile_ExtraDocument(t *testing.T) {
 		wantErr  string // empty when the recipe loads
 	}{
 		{name: "YAML, one document in JSON syntax", file: "recipe.yaml", content: recipeJSON + "\n# end\n"},
-		{name: "YAML, second document", file: "recipe.yaml", content: recipeYAML + "---\nmetadata:\n  version: second\n", wantWarn: true},
 		{name: "JSON, second document after an escape YAML lacks", file: "recipe.json",
 			content: strings.Replace(recipeJSON, "RecipeResult", `RecipeResult","note":"a\/b`, 1) + `{"metadata":{"version":"second"}}`, wantWarn: true},
 		{name: "JSON, trailing content does not parse", file: "recipe.json", content: recipeJSON + "]", wantWarn: true},

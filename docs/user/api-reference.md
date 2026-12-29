@@ -664,8 +664,8 @@ recorded inputs differ from the server's. See
 [Recipes loaded against a different catalog](deprecations.md#recipes-loaded-against-a-different-catalog).
 
 **A second document in the body is deprecated.** An `aicr.run/v1` recipe with
-content after its first document still gets a bundle built from that document
-through v1.x, and the response carries a
+a second document still gets a bundle built from its first document through
+v1.x, and the response carries a
 `Link: <…/deprecations.md#recipes-with-more-than-one-document>; rel="deprecation"`
 header. From v2.0.0 it is rejected with HTTP 400 (`INVALID_REQUEST`). See
 [Recipes with more than one document](deprecations.md#recipes-with-more-than-one-document).
