@@ -19,9 +19,9 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 
 	"aicr.run/pkg/bundler/config"
+	"aicr.run/pkg/constraints/expr"
 	"aicr.run/pkg/recipe"
 )
 
@@ -66,13 +66,22 @@ func CheckNodewrightSetupOS(_ context.Context, componentName string, recipeResul
 // nodewrightSetupOSConstraints. A range such as ">= 24.04" does not.
 func pinsNodewrightSetupOS(constraints []recipe.Constraint) bool {
 	for name, want := range nodewrightSetupOSConstraints {
-		pinned := slices.ContainsFunc(constraints, func(c recipe.Constraint) bool {
-			value := strings.TrimPrefix(strings.TrimSpace(c.Value), "==")
-			return c.Name == name && strings.TrimSpace(value) == want
-		})
-		if !pinned {
+		if !slices.ContainsFunc(constraints, func(c recipe.Constraint) bool {
+			return c.Name == name && requiresExactly(c.Value, want)
+		}) {
+
 			return false
 		}
 	}
 	return true
+}
+
+// requiresExactly reports whether a constraint value is want alone, with or
+// without an equality operator.
+func requiresExactly(value, want string) bool {
+	parsed, err := expr.ParseConstraintExpression(value)
+	if err != nil {
+		return false
+	}
+	return parsed.Value == want && (parsed.Operator == expr.OperatorExact || parsed.Operator == expr.OperatorEQ)
 }
