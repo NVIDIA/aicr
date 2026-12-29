@@ -213,7 +213,7 @@ func (c *Client) MirrorInventory(
 	ctx, cancel := context.WithTimeout(ctx, defaults.RecipeOperationTimeout)
 	defer cancel()
 
-	resolver, err := newMirrorValueResolver(ctx, internal, settings.valueOverrides)
+	resolver, err := mirrorValueResolver(ctx, internal, settings.valueOverrides)
 	if err != nil {
 		return nil, err
 	}
@@ -231,47 +231,30 @@ func (c *Client) MirrorInventory(
 	return wrapMirrorList(discovered), nil
 }
 
-// mirrorValueResolver is a bundler that resolves component values for a mirror
-// inventory.
-type mirrorValueResolver struct {
-	*bundler.DefaultBundler
-}
-
-// newMirrorValueResolver returns the resolver of rec's component values with
-// overrides applied. It announces an override that sets the tuning accelerator
-// in its earlier spelling. When there is one and rec is not valid, it returns
-// the validation error instead.
-func newMirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, overrides []MirrorValueOverride) (*mirrorValueResolver, error) {
+// mirrorValueResolver returns the bundler that resolves rec's component values
+// with overrides. It announces an override that sets the tuning accelerator in
+// its earlier spelling. It returns an error when there are overrides and rec is
+// not valid or its component registry does not load, since the registry holds
+// the aliases an override can name a component by.
+func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, overrides []MirrorValueOverride) (*bundler.DefaultBundler, error) {
 	cfg := bundlerconfig.NewConfig(bundlerconfig.WithValueOverridePaths(toInternalOverrides(overrides)))
-	if notice, deprecated := recipe.DeprecatedTunedOverride(cfg.ValueOverrides(), rec.DataProvider()); deprecated {
+	if set := cfg.ValueOverrides(); len(set) > 0 {
 		// Validation changes the recipe, so it runs on a copy.
 		validated := *rec
 		validated.ComponentRefs = slices.Clone(rec.ComponentRefs)
 		if err := validated.PrepareAndValidateWithContext(ctx); err != nil {
 			return nil, err
 		}
-		warnDeprecation(notice)
-	}
-	b, err := bundler.New(bundler.WithConfig(cfg))
-	if err != nil {
-		return nil, err
-	}
-	return &mirrorValueResolver{DefaultBundler: b}, nil
-}
-
-// EnabledOverride returns the override of the component's enabled toggle and
-// whether there is one. It returns an error when there are overrides and
-// provider's component registry does not load, since the registry holds the
-// aliases an override can name a component by, and an ErrCodeInvalidRequest
-// error when the value is not a boolean.
-func (r *mirrorValueResolver) EnabledOverride(componentName string, provider recipe.DataProvider) (enabled, set bool, err error) {
-	if len(r.Config.ValueOverrides()) > 0 {
-		if _, loadErr := recipe.GetComponentRegistryFor(provider); loadErr != nil {
-			return false, false, errors.PropagateOrWrap(loadErr, errors.ErrCodeInternal,
+		if notice, deprecated := recipe.DeprecatedTunedOverride(set, rec.DataProvider()); deprecated {
+			warnDeprecation(notice)
+		}
+		// A recipe with no components has no alias to resolve.
+		if _, err := recipe.GetComponentRegistryFor(rec.DataProvider()); err != nil && len(rec.ComponentRefs) > 0 {
+			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to resolve component aliases for mirror overrides")
 		}
 	}
-	return r.DefaultBundler.EnabledOverride(componentName, provider)
+	return bundler.New(bundler.WithConfig(cfg))
 }
 
 // toInternalOverrides projects facade overrides onto the bundler's shape.

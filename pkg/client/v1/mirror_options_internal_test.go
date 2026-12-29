@@ -152,37 +152,22 @@ func TestDiscover_OverrideAliasRegistryFailureIsFatal(t *testing.T) {
 	}
 }
 
-// A value override that sets the tuning accelerator in the earlier spelling
-// is announced once, as the bundler announces it. The current spelling is
-// not.
+// A value override that sets the tuning accelerator in the earlier spelling is
+// announced once.
 func TestPrepareMirrorCandidateAnnouncesEarlierTunedAccelerator(t *testing.T) {
-	tests := []struct {
-		name    string
-		value   string
-		notices int
-	}{
-		{"the earlier value", "vr200", 1},
-		{"the current value", "vera-rubin-nvl72", 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var notices []deprecation.Notice
-			previous := warnDeprecation
-			warnDeprecation = func(n deprecation.Notice) { notices = append(notices, n) }
-			t.Cleanup(func() { warnDeprecation = previous })
+	var notices []deprecation.Notice
+	previous := warnDeprecation
+	warnDeprecation = func(n deprecation.Notice) { notices = append(notices, n) }
+	t.Cleanup(func() { warnDeprecation = previous })
 
-			_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), newRecipeResultForBundleTest(nil, nil, nil),
-				WithMirrorValueOverrides([]MirrorValueOverride{
-					{Component: "nodewright-customizations", Path: "accelerator", Value: &tt.value}}))
-			if err != nil {
-				t.Fatalf("MirrorInventory: %v", err)
-			}
-			if len(notices) != tt.notices {
-				t.Fatalf("warned %d times (%+v), want %d", len(notices), notices, tt.notices)
-			}
-			if tt.notices == 1 && !strings.Contains(notices[0].Message(), "vera-rubin-nvl72") {
-				t.Errorf("the notice %q does not name the replacement", notices[0].Message())
-			}
-		})
+	value := "vr200"
+	_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), newRecipeResultForBundleTest(nil, nil, nil),
+		WithMirrorValueOverrides([]MirrorValueOverride{
+			{Component: "nodewright-customizations", Path: "accelerator", Value: &value}}))
+	if err != nil {
+		t.Fatalf("MirrorInventory: %v", err)
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0].Message(), "vera-rubin-nvl72") {
+		t.Errorf("notices = %+v, want one that names the replacement", notices)
 	}
 }

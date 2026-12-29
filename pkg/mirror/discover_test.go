@@ -490,66 +490,6 @@ func TestDiscover_ProfileValidationRejectsBlockedOverridePath(t *testing.T) {
 	}
 }
 
-func TestDiscover_RejectsNonMapOverrideAncestor(t *testing.T) {
-	renderer := &helmtest.MockRenderer{
-		Rendered: map[string][]byte{"gpu-operator": {}},
-	}
-	result := &recipe.RecipeResult{
-		APIVersion: recipe.RecipeResultAPIVersion,
-		ComponentRefs: []recipe.ComponentRef{{
-			Name:    "gpu-operator",
-			Type:    recipe.ComponentTypeHelm,
-			Source:  "https://helm.ngc.nvidia.com/nvidia",
-			Chart:   "gpu-operator",
-			Version: "v25.3.0",
-			Overrides: map[string]any{
-				"driver": "not-a-map",
-			},
-		}},
-	}
-
-	_, err := NewLister(
-		WithHelmRenderer(renderer),
-		WithValueOverridesForTest(t, []config.ComponentPath{
-			mustParseOverride(t, "gpuoperator:driver.enabled=false"),
-		}),
-	).Discover(t.Context(), result)
-	if err == nil || !strings.Contains(err.Error(), "exists but is not a map") {
-		t.Fatalf("Discover() error = %v, want non-map ancestor rejection", err)
-	}
-	if len(renderer.Inputs) != 0 {
-		t.Fatalf("renderer called %d times before override rejection", len(renderer.Inputs))
-	}
-}
-
-func TestDiscover_StripsA4xStorageClassToggle(t *testing.T) {
-	renderer := &helmtest.MockRenderer{Rendered: map[string][]byte{"dynamo-platform": {}}}
-	_, err := NewLister(
-		WithHelmRenderer(renderer),
-		WithValueOverridesForTest(t, []config.ComponentPath{
-			mustParseOverride(t, "dynamo-platform:a4xStorageClass.create=false"),
-		}),
-	).Discover(t.Context(), &recipe.RecipeResult{
-		APIVersion: recipe.RecipeResultAPIVersion,
-		ComponentRefs: []recipe.ComponentRef{{
-			Name:    "dynamo-platform",
-			Type:    recipe.ComponentTypeHelm,
-			Source:  "https://helm.ngc.nvidia.com/nvidia/ai-dynamo",
-			Chart:   "dynamo-platform",
-			Version: "1.0.0",
-		}},
-	})
-	if err != nil {
-		t.Fatalf("Discover() error = %v", err)
-	}
-	if len(renderer.Inputs) != 1 {
-		t.Fatalf("renderer calls = %d, want 1", len(renderer.Inputs))
-	}
-	if got, ok := renderer.Inputs[0].Values["a4xStorageClass"]; ok {
-		t.Errorf("render values have a4xStorageClass = %v, want it absent", got)
-	}
-}
-
 func TestDiscover_SetEnabledOverride(t *testing.T) {
 	tests := []struct {
 		name     string

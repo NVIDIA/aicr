@@ -57,9 +57,7 @@ type ValueResolver interface {
 	// every value override applied.
 	ComponentValues(ctx context.Context, rec *recipe.RecipeResult, name string) (map[string]any, error)
 	// EnabledOverride returns the override of the component's enabled toggle
-	// and whether there is one. provider holds the component registry. A
-	// resolver with overrides must return an error when that registry does not
-	// load, or an override under a registry alias is silently lost.
+	// and whether there is one. provider holds the component registry.
 	EnabledOverride(componentName string, provider recipe.DataProvider) (enabled, set bool, err error)
 }
 
@@ -76,6 +74,8 @@ func (recipeValues) EnabledOverride(string, recipe.DataProvider) (enabled, set b
 
 // WithValueResolver sets the resolver of the values components render with.
 // The default is the recipe's own values.
+// The component registry must load when r has overrides, or an override under a
+// registry alias is silently lost.
 func WithValueResolver(r ValueResolver) Option {
 	return func(l *Lister) { l.valueResolver = r }
 }
