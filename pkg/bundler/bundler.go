@@ -2140,8 +2140,9 @@ func (b *DefaultBundler) resolveComponentValues(ctx context.Context, recipeResul
 // generated values that finish a bundle, so it succeeds for a component whose
 // required values are missing. It returns an ErrCodeNotFound error when rec
 // has no such component, an ErrCodeInvalidRequest error when an override or
-// setting does not apply, and the load error when the values or the component
-// registry do not load.
+// setting does not apply, and the load error when the values do not load. When
+// the component registry does not load, the only alias an override can use is
+// the name without hyphens.
 func (b *DefaultBundler) ComponentValues(ctx context.Context, rec *recipe.RecipeResult, name string) (map[string]any, error) {
 	ref := rec.GetComponentRef(name)
 	if ref == nil {
@@ -2748,7 +2749,8 @@ func (b *DefaultBundler) effectiveGPUOperatorToolkitEnabled(ctx context.Context,
 // EnabledOverride returns the scalar --set override of the component's enabled
 // toggle, supplied under its name or an alias from provider's registry, and
 // whether there is one. It returns an ErrCodeInvalidRequest error when the
-// value is not a boolean.
+// value is not a boolean. When the registry does not load, the only alias
+// an override can use is the name without hyphens.
 func (b *DefaultBundler) EnabledOverride(componentName string, provider recipe.DataProvider) (enabled, set bool, err error) {
 	overrides := b.getValueOverridesForComponent(componentName, provider)
 	if overrides == nil {
