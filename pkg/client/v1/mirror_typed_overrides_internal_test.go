@@ -96,20 +96,38 @@ func TestMirrorInventoryTypedOverrides(t *testing.T) {
 func TestMirrorInventoryAnnouncesTypedEarlierTunedAccelerator(t *testing.T) {
 	const component, path = "nodewright-customizations", "accelerator"
 	earlier, current := "vr200", "vera-rubin-nvl72"
-	for name, scalar := range map[string][]MirrorValueOverride{
-		"alone":                  nil,
-		"over a scalar override": {{Component: component, Path: path, Value: &current}},
-	} {
-		t.Run(name, func(t *testing.T) {
+	tests := []struct {
+		name   string
+		scalar string
+		typed  []any
+		want   int
+	}{
+		{"alone", "", []any{earlier}, 1},
+		{"over a scalar override", current, []any{earlier}, 1},
+		{"replaced by a later null", "", []any{earlier, nil}, 0},
+		{"null over a scalar override", earlier, []any{nil}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var scalar []MirrorValueOverride
+			if tt.scalar != "" {
+				scalar = []MirrorValueOverride{{Component: component, Path: path, Value: &tt.scalar}}
+			}
+			var typed []MirrorTypedValueOverride
+			for _, value := range tt.typed {
+				typed = append(typed, MirrorTypedValueOverride{Component: component, Path: path, Value: value})
+			}
 			notices, _ := captureOutputNotices(t)
 			_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), newRecipeResultForBundleTest(nil, nil, nil),
-				WithMirrorValueOverrides(scalar),
-				WithMirrorTypedValueOverrides([]MirrorTypedValueOverride{{Component: component, Path: path, Value: earlier}}))
+				WithMirrorValueOverrides(scalar), WithMirrorTypedValueOverrides(typed))
 			if err != nil {
 				t.Fatalf("MirrorInventory() error = %v", err)
 			}
-			if len(*notices) != 1 || !strings.Contains((*notices)[0].Message(), current) {
-				t.Errorf("notices = %+v, want one that names the replacement", *notices)
+			if len(*notices) != tt.want {
+				t.Fatalf("notices = %+v, want %d", *notices, tt.want)
+			}
+			if tt.want > 0 && !strings.Contains((*notices)[0].Message(), current) {
+				t.Errorf("notice = %q, want one that names the replacement", (*notices)[0].Message())
 			}
 		})
 	}

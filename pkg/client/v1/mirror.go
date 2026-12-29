@@ -298,15 +298,14 @@ func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, settings
 		if err := validated.PrepareAndValidateWithContext(ctx); err != nil {
 			return nil, err
 		}
-		// Typed overrides apply after the scalar ones, so on one path theirs
-		// is the spelling to announce.
+		// Typed overrides apply after the scalar ones, so the last typed value
+		// of a path is the one to announce. One that is not a string leaves
+		// no spelling to announce.
 		for _, override := range typed {
-			if value, ok := override.Value.(string); ok {
-				if set[override.Component] == nil {
-					set[override.Component] = make(map[string]string)
-				}
-				set[override.Component][override.Path] = value
+			if set[override.Component] == nil {
+				set[override.Component] = make(map[string]string)
 			}
+			set[override.Component][override.Path], _ = override.Value.(string)
 		}
 		if notice, deprecated := recipe.DeprecatedTunedOverride(set, rec.DataProvider()); deprecated {
 			warnDeprecation(notice)
