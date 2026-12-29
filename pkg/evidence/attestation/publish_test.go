@@ -17,14 +17,17 @@ package attestation
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"aicr.run/pkg/allocpolicy"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/snapshotter"
 )
@@ -606,5 +609,23 @@ func TestValidateBundleProfileCoherence(t *testing.T) {
 				wantInvalidRequest(t, err)
 			}
 		})
+	}
+}
+
+func TestLoadOnDiskBundle_WarnsOnExtraRecipeDocument(t *testing.T) {
+	dir := emitUnsignedBundle(t)
+	path := filepath.Join(dir, SummaryBundleDirName, RecipeFilename)
+	if err := os.WriteFile(path, append(mustReadFile(t, path), "---\nkind: Other\n"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logs := loggingtest.CaptureText(t, slog.LevelWarn)
+
+	bundle, _, err := loadOnDiskBundle(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("loadOnDiskBundle() error = %v", err)
+	}
+	want := "reading only the first document of evidence recipe " + strconv.Quote(bundle.RecipeName) + " in " + strconv.Quote(path)
+	if got := strings.ReplaceAll(logs.String(), `\"`, `"`); !strings.Contains(got, want) {
+		t.Errorf("logs = %s, want %s", got, want)
 	}
 }

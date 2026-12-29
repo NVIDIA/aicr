@@ -604,12 +604,17 @@ func TestParseValuesFile(t *testing.T) {
 	}
 }
 
-// TestMultiDocumentValuesNoticeIsDocumented checks that the notice's anchor
+// TestExtraDocumentNoticesAreDocumented checks that each notice's anchor
 // names a heading on docs/user/deprecations.md with the same removal release.
-func TestMultiDocumentValuesNoticeIsDocumented(t *testing.T) {
-	notice := multiDocumentValuesNotice("components/op/values.yaml")
-	if release := deprecationtest.Entries(t)[notice.Anchor]; release != notice.RemovedIn {
-		t.Errorf("deprecations.md entry %q is removed in %q, want %q", notice.Anchor, release, notice.RemovedIn)
+func TestExtraDocumentNoticesAreDocumented(t *testing.T) {
+	entries := deprecationtest.Entries(t)
+	for _, notice := range []deprecation.Notice{
+		multiDocumentValuesNotice("components/op/values.yaml"),
+		extraDocumentNotice("a recipe"),
+	} {
+		if release := entries[notice.Anchor]; release != notice.RemovedIn {
+			t.Errorf("deprecations.md entry %q is removed in %q, want %q", notice.Anchor, release, notice.RemovedIn)
+		}
 	}
 }
 

@@ -180,7 +180,7 @@ func TestDecodeBundleRecipeV2ContentType(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := decodeBundleRecipe(bytes.NewReader(body), tt.contentType)
+			_, err := decodeBundleRecipe(httptest.NewRecorder(), bytes.NewReader(body), tt.contentType)
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("decodeBundleRecipe() error: %v", err)
@@ -210,7 +210,7 @@ func TestDecodeBundleRecipe_ScaleClosedFieldSet(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			body := `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","criteria":{"service":"eks"},"componentRefs":[],"validation":{"scale":` + tt.scale + `}}`
-			_, err := decodeBundleRecipe(strings.NewReader(body), "application/json")
+			_, err := decodeBundleRecipe(httptest.NewRecorder(), strings.NewReader(body), "application/json")
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("decodeBundleRecipe() error: %v", err)
@@ -1519,5 +1519,33 @@ func TestBundleHandler_EarlierRecipeAndOverrideLinkOnce(t *testing.T) {
 	links := w.Header().Values("Link")
 	if len(links) != 1 {
 		t.Errorf("Link headers = %q, want exactly one", links)
+	}
+}
+
+// TestBundleHandler_ExtraDocument checks that an aicr.run/v1 recipe with a
+// second document still gets its bundle, with the deprecation link on the
+// response.
+func TestBundleHandler_ExtraDocument(t *testing.T) {
+	h := newTestBundleHandler(t)
+	wantLink := "<" + deprecation.DocsURL + "#recipes-with-more-than-one-document>; rel=\"deprecation\""
+	posted := string(resolveEmbeddedBundleBody(t))
+
+	for _, tt := range []struct{ name, contentType, body string }{
+		{"JSON", "application/json", posted + `{"componentRefs":[]}`},
+		{"YAML", "application/x-yaml", "# recipe\n" + posted + "\n---\ncomponentRefs: []\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/v1/bundle", strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", tt.contentType)
+			w := httptest.NewRecorder()
+			h.HandleBundles(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body: %s", w.Code, w.Body.String())
+			}
+			if link := w.Header().Get("Link"); link != wantLink {
+				t.Errorf("Link = %q, want %q", link, wantLink)
+			}
+		})
 	}
 }

@@ -17,15 +17,18 @@ package recipe
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 
 	"aicr.run/pkg/errors/errorstest"
@@ -594,6 +597,55 @@ spec:
 				`validation.scale accepts only "checks"; unsupported field(s) in `+path+`: timeout`)
 			if got := provider.calls.Load(); got != 0 {
 				t.Fatalf("provider calls = %d, want 0 before hydration", got)
+			}
+		})
+	}
+}
+
+func TestLoadFromFile_ExtraDocument(t *testing.T) {
+	const (
+		recipeYAML  = "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: first\ncomponentRefs: []\n"
+		recipeJSON  = `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","metadata":{"version":"first"},"componentRefs":[]}`
+		overlayJSON = `{"kind":"RecipeMetadata","apiVersion":"aicr.run/v1beta1","metadata":{"name":"leaf"},"spec":{"criteria":{"service":"eks"}}}`
+	)
+	tests := []struct {
+		name     string
+		file     string
+		content  string
+		wantWarn bool
+		wantErr  string // empty when the recipe loads
+	}{
+		{name: "YAML, one document in JSON syntax", file: "recipe.yaml", content: recipeJSON + "\n# end\n"},
+		{name: "YAML, second document", file: "recipe.yaml", content: recipeYAML + "---\nmetadata:\n  version: second\n", wantWarn: true},
+		{name: "JSON, second document after an escape YAML lacks", file: "recipe.json",
+			content: strings.Replace(recipeJSON, "RecipeResult", `RecipeResult","note":"a\/b`, 1) + `{"metadata":{"version":"second"}}`, wantWarn: true},
+		{name: "JSON, trailing content does not parse", file: "recipe.json", content: recipeJSON + "]", wantWarn: true},
+		{name: "overlay JSON, second document", file: "overlay.json", content: overlayJSON + "{}", wantErr: "after top-level value"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), tt.file)
+			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
+				t.Fatalf("write recipe: %v", err)
+			}
+			seen := observeDeprecations(t)
+			rec, err := LoadFromFileWithProvider(t.Context(), path, "", "test", nil)
+			if tt.wantErr != "" {
+				errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, tt.wantErr)
+			} else {
+				if err != nil {
+					t.Fatalf("LoadFromFileWithProvider() error = %v", err)
+				}
+				if rec.Metadata.Version != "first" {
+					t.Errorf("metadata.version = %q, want first", rec.Metadata.Version)
+				}
+			}
+			var want []deprecation.Notice
+			if tt.wantWarn {
+				want = []deprecation.Notice{extraDocumentNotice(fmt.Sprintf("recipe file %q", path))}
+			}
+			if !slices.Equal(*seen, want) {
+				t.Errorf("warned %v, want %v", *seen, want)
 			}
 		})
 	}

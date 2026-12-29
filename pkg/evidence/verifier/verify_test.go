@@ -17,9 +17,11 @@ package verifier
 import (
 	"context"
 	stderrors "errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +30,7 @@ import (
 
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/validator"
 )
@@ -612,5 +615,23 @@ func TestVerifyResultCatalogDigest(t *testing.T) {
 				t.Errorf("ValidationPhases = %q, want %q", result.ValidationPhases, tt.wantPhases)
 			}
 		})
+	}
+}
+
+func TestVerify_WarnsOnExtraRecipeDocument(t *testing.T) {
+	dir := summaryDirOf(t, buildTestBundle(t))
+	body, err := os.ReadFile(filepath.Join(dir, attestation.RecipeFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewriteBundleFile(t, dir, attestation.RecipeFilename, append(body, "---\nkind: Other\n"...))
+	logs := loggingtest.CaptureText(t, slog.LevelWarn)
+
+	if got := verifyBundle(t, dir).Exit; got != ExitValidPassed {
+		t.Errorf("Exit = %d, want %d", got, ExitValidPassed)
+	}
+	want := "reading only the first document of the recipe of evidence " + strconv.Quote(dir)
+	if got := strings.ReplaceAll(logs.String(), `\"`, `"`); !strings.Contains(got, want) {
+		t.Errorf("logs = %s, want %s", got, want)
 	}
 }

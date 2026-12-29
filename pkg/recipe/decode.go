@@ -19,17 +19,53 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/serializer"
 	"gopkg.in/yaml.v3"
 )
 
+const extraDocumentRemovedIn = "v2.0.0"
+
+// extraDocumentNotice announces that a recipe with more than one document is
+// refused from v2.0.0. source names the recipe in the Subject.
+func extraDocumentNotice(source string) deprecation.Notice {
+	return deprecation.Notice{
+		Subject:     "reading only the first document of " + source,
+		Replacement: "one document per recipe",
+		RemovedIn:   extraDocumentRemovedIn,
+		Anchor:      "recipes-with-more-than-one-document",
+	}
+}
+
+// WarnExtraDocument warns when data, the content of the recipe that source
+// names, holds a second document. If warned is true, notice is what it warned
+// with. An empty document after a trailing YAML marker counts as a second
+// document, and so does content that does not parse. Call it after data has
+// decoded as a recipe, since it does not report a first document that is
+// invalid.
+func WarnExtraDocument(data []byte, format serializer.Format, source string) (notice deprecation.Notice, warned bool) {
+	var decoder interface{ Decode(v any) error } = yaml.NewDecoder(bytes.NewReader(data))
+	if format == serializer.FormatJSON {
+		decoder = json.NewDecoder(bytes.NewReader(data))
+	}
+	found, _ := fileformat.DecodeOne(decoder, &struct{}{}, &struct{}{})
+	if found != fileformat.ExtraDocument && found != fileformat.BadExtraDocument {
+		return deprecation.Notice{}, false
+	}
+	notice = extraDocumentNotice(source)
+	warnDeprecated(notice)
+	return notice, true
+}
+
 // DecodeRecipeResult decodes one in-memory RecipeResult artifact. Profile
-// artifacts are decoded strictly and as exactly one document; legacy
-// artifacts retain their historical additive/non-strict compatibility. The
-// typed version/profile gate runs in both cases so projections cannot discard
-// profile identity.
+// artifacts are decoded strictly and as exactly one document. Legacy
+// artifacts retain their historical additive/non-strict compatibility. A
+// second document in a legacy artifact is dropped without a warning, which
+// the caller gives with WarnExtraDocument. The typed version/profile gate
+// runs in both cases so projections cannot discard profile identity.
 func DecodeRecipeResult(data []byte, format serializer.Format) (*RecipeResult, error) {
 	var artifactHeader struct {
 		Kind       string `json:"kind" yaml:"kind"`

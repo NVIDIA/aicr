@@ -209,6 +209,7 @@ func LoadFromFileWithProviderProfile(
 			notice.Subject += " in " + path
 			warnDeprecated(notice)
 		}
+		WarnExtraDocument(sourceData, sourceFormat, fmt.Sprintf("recipe file %q", path))
 		if err := CheckArtifactInputs(rec.Metadata.Artifacts, dp); err != nil {
 			return nil, err
 		}

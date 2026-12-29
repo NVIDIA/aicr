@@ -663,6 +663,13 @@ recipe resolved with an artifact inventory is still rejected first when its
 recorded inputs differ from the server's. See
 [Recipes loaded against a different catalog](deprecations.md#recipes-loaded-against-a-different-catalog).
 
+**A second document in the body is deprecated.** An `aicr.run/v1` recipe with
+content after its first document still gets a bundle built from that document
+through v1.x, and the response carries a
+`Link: <…/deprecations.md#recipes-with-more-than-one-document>; rel="deprecation"`
+header. From v2.0.0 it is rejected with HTTP 400 (`INVALID_REQUEST`). See
+[Recipes with more than one document](deprecations.md#recipes-with-more-than-one-document).
+
 **The earlier Vera Rubin names are deprecated here too.** A posted recipe
 written by a release that used the earlier accelerator value, or the overlay
 and manifest names built from it, still gets its bundle through v1, and the

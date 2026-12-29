@@ -799,6 +799,40 @@ mapping, is refused as before, with the same error code.
 **What to do.** Merge the documents into one mapping. Remove a final `---`
 that has nothing after it.
 
+### Recipes with more than one document
+
+**Surface:** CLI, REST, Go SDK ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+A recipe that `aicr recipe` writes is one document. An `aicr.run/v1` recipe
+with a second document loads its first document only and drops the rest. In
+YAML a second document follows a `---` marker, and in JSON it is anything after
+the first value. A final `---` with nothing after it counts as a second
+document, and so does content that does not parse.
+
+Through v1.x such a recipe still loads its first document, and AICR logs a
+warning that names the recipe and v2.0.0. From v2.0.0 AICR refuses it with an
+`INVALID_REQUEST` error. This covers:
+
+- a recipe that a command or the Go SDK loads, such as one passed with
+  `--recipe`, `--inherit-from`, or the `--from` and `--to` flags of
+  `aicr upgrade-check`
+- a recipe sent to `POST /v1/bundle`, whose response also carries a `Link`
+  header with `rel="deprecation"` that points to this entry
+- the `recipe.yaml` of an evidence bundle that `aicr evidence verify`,
+  `aicr evidence sign` or `aicr evidence publish` reads
+
+Go SDK callers see the warning through `slog`. No identifier is deprecated, so
+`staticcheck` reports nothing. An API server logs the warning once while it
+runs.
+
+An `aicr.run/v1beta2` recipe with a second document is refused as before, and
+so is a prior recipe that `--inherit-from` reads under an artifact inventory or
+that was resolved with one.
+
+**What to do.** Delete everything after the first document, including a final
+`---`. That keeps the result you get today.
+
 ### A base values file that cannot be read under an overlay values file
 
 **Surface:** CLI, Go SDK ·

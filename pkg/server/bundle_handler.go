@@ -108,7 +108,10 @@ func (h *bundleHandler) HandleBundles(w http.ResponseWriter, r *http.Request) {
 	h.handleBundles(w, r)
 }
 
+// decodeBundleRecipe decodes the posted recipe, and attaches the deprecation
+// response headers to w when the body holds more than one document.
 func decodeBundleRecipe(
+	w http.ResponseWriter,
 	input io.Reader,
 	contentType string,
 ) (recipe.RecipeResult, error) {
@@ -141,12 +144,17 @@ func decodeBundleRecipe(
 		return result, aicrerrors.PropagateOrWrap(
 			err, aicrerrors.ErrCodeInvalidRequest, "failed to decode bundle recipe")
 	}
+	// A fixed source, because notices are remembered for the life of the
+	// process and the body comes from whoever posts one.
+	if notice, deprecated := recipe.WarnExtraDocument(bodyData, format, "a recipe posted to /v1/bundle"); deprecated {
+		setDeprecationHeadersOnce(w, notice)
+	}
 	return *decoded, nil
 }
 
 // peekArtifactKind reads only the kind discriminator, tolerating anything else
-// in the document. ok is false when the body does not parse at all, leaving the
-// strict decoder to produce the parse error.
+// in the document. ok is false when bodyData does not unmarshal as a whole, which
+// leaves the kind check and any parse error to recipe.DecodeRecipeResult.
 func peekArtifactKind(bodyData []byte, format serializer.Format) (string, bool) {
 	var probe struct {
 		Kind string `json:"kind" yaml:"kind"`
@@ -203,6 +211,7 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 	// Parse request body directly as RecipeResult. Bound the body to defend
 	// against memory exhaustion (same cap as the legacy handler).
 	recipeResult, err := decodeBundleRecipe(
+		w,
 		http.MaxBytesReader(w, r.Body, defaults.MaxBundlePOSTBytes),
 		r.Header.Get("Content-Type"),
 	)
