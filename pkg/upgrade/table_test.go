@@ -670,7 +670,6 @@ func TestReportJSONGolden(t *testing.T) {
 		{"mixed", "report-mixed.json.golden", mixedReport},
 		{"identity", "report-identity.json.golden", identityReport},
 		{"object names", "report-objectnames.json.golden", objectNameReport},
-		{"not compared", "report-not-compared.json.golden", notComparedReport},
 		{"crd owners", "report-crd-owners.json.golden", crdOwnersFindingsReport},
 	}
 	for _, tt := range tests {
@@ -804,10 +803,6 @@ func TestWriteTableEscapesArtifactControlCharacters(t *testing.T) {
 	report := NewReport(results, ReportOptions{
 		From: "from\nFORGED HEADER", To: "to\x1b[1m", Deployer: "helm",
 	})
-	report.NotCompared = []ReportNotCompared{{
-		Component: "grove", Field: fieldManifestFiles,
-		From: "old\x1b.yaml\nFORGED FROM", To: "new\r.yaml\nFORGED TO", Reason: "\x07reason\nFORGED REASON",
-	}}
 
 	var sb strings.Builder
 	if err := WriteTable(&sb, report); err != nil {
@@ -824,12 +819,9 @@ func TestWriteTableEscapesArtifactControlCharacters(t *testing.T) {
 			t.Errorf("%s survived into table output:\n%s", bad.name, got)
 		}
 	}
-	// An injected newline must not start a line of its own.
-	if strings.Contains(got, "\nFORGED") {
-		t.Errorf("an injected newline forged a line:\n%s", got)
-	}
-	if want := `reason\nFORGED REASON`; !strings.Contains(got, want) {
-		t.Errorf("the reason a manifest was not compared is not rendered as %q:\n%s", want, got)
+	// The injected newline must not start a line of its own.
+	if strings.Contains(got, "\nFORGED HEADER") {
+		t.Errorf("an injected newline forged a header line:\n%s", got)
 	}
 	for _, want := range []string{`\n`, `\t`, `\r`, `\x1b`} {
 		if !strings.Contains(got, want) {

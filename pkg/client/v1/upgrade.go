@@ -1444,14 +1444,12 @@ func manifestList(ref *recipe.ComponentRef, pre bool) []string {
 // listedPath returns the path, earlier or current, that files list the
 // manifest renamed from earlier to current by, or "" when they do not list it.
 func listedPath(files []string, earlier, current string) string {
-	i := slices.Index(recipe.CurrentManifestPaths(files, nil), current)
-	if i < 0 {
-		return ""
+	for _, file := range files {
+		if clean := path.Clean(filepath.ToSlash(file)); clean == earlier || clean == current {
+			return clean
+		}
 	}
-	if recipe.CurrentManifestPaths(files, map[string]bool{earlier: true})[i] == current {
-		return current
-	}
-	return earlier
+	return ""
 }
 
 // renderedManifest returns the YAML documents the bundle at ref rendered for

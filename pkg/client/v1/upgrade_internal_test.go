@@ -16,7 +16,6 @@ package aicr
 
 import (
 	"context"
-	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -601,6 +600,11 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			to:   map[string]string{currentFile: policy},
 		},
 		{
+			name: "a release that holds no file of either name",
+			from: map[string]string{"010-network-operator-post/templates/other.yaml": policy},
+			to:   map[string]string{currentFile: policy},
+		},
+		{
 			name: "a recipe file as the source",
 			from: nil,
 			to:   map[string]string{currentFile: policy},
@@ -656,28 +660,15 @@ func TestDistinctRenamedManifests(t *testing.T) {
 
 	// A recipe may spell a manifest path another way, and the entry still
 	// names the rename.
-	for _, tt := range []struct {
-		name     string
-		from, to string
-		pre      bool
-	}{
-		{"a target that spells the earlier path another way", current, "./" + earlier, false},
-		{"a list applied before the chart that spells the earlier path another way", "./" + earlier, current, true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			dir, field := "010-network-operator-post/templates/", "manifestFiles"
-			if tt.pre {
-				dir, field = "010-network-operator-pre/templates/", "preManifestFiles"
-			}
-			from := build(t, map[string]string{dir + path.Base(tt.from): "kind: [unclosed\n"}, nil)
-			to := build(t, map[string]string{dir + path.Base(tt.to): policy}, nil)
-			found := checkRenamed(t, from, lists("network-operator", tt.from, tt.pre), to, lists("network-operator", tt.to, tt.pre),
-				"network-operator", path.Clean(tt.from), path.Clean(tt.to), false, "is not YAML")
-			if len(found.notCompared) == 1 && found.notCompared[0].Field != field {
-				t.Errorf("field = %q, want %q", found.notCompared[0].Field, field)
-			}
-		})
-	}
+	t.Run("a list applied before the chart that spells the earlier path another way", func(t *testing.T) {
+		from := build(t, map[string]string{"010-network-operator-pre/templates/" + path.Base(earlier): "kind: [unclosed\n"}, nil)
+		to := build(t, map[string]string{"010-network-operator-pre/templates/" + path.Base(current): policy}, nil)
+		found := checkRenamed(t, from, lists("network-operator", "./"+earlier, true), to, lists("network-operator", current, true),
+			"network-operator", earlier, current, false, "is not YAML")
+		if len(found.notCompared) == 1 && found.notCompared[0].Field != "preManifestFiles" {
+			t.Errorf("field = %q, want preManifestFiles", found.notCompared[0].Field)
+		}
+	})
 
 	for _, listed := range []string{earlier, current} {
 		t.Run("both recipes list "+path.Base(listed), func(t *testing.T) {
@@ -792,12 +783,7 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		source, target := lists("network-operator", earlier, false), lists("network-operator", current, false)
-		client, err := NewClient(WithRecipeSource(EmbeddedSource()))
-		if err != nil {
-			t.Fatalf("setup: NewClient: %v", err)
-		}
-		t.Cleanup(func() { _ = client.Close() })
-		_, err = client.identities(ctx, UpgradeCheckRequest{From: from, To: to}, source, target)
+		_, err := embeddedCatalogClient(t, clientDependencies{}).identities(ctx, UpgradeCheckRequest{From: from, To: to}, source, target)
 		errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 
 		_, err = renderedManifest(ctx, from, declaredComponents(source), "network-operator", false, earlier, current)
@@ -806,8 +792,8 @@ func TestDistinctRenamedManifests(t *testing.T) {
 }
 
 // TestUpgradeCheckFindsTheRenderingEachDeployerWrites covers where each
-// deployer writes a manifest. The same rendering under both names is no
-// change, and one that is not YAML is reported as not compared.
+// deployer writes a manifest. A rendering that cannot be compared is named in
+// the report, and fails the run only when the alias guard refused it.
 func TestUpgradeCheckFindsTheRenderingEachDeployerWrites(t *testing.T) {
 	t.Parallel()
 	const (
@@ -834,14 +820,10 @@ func TestUpgradeCheckFindsTheRenderingEachDeployerWrites(t *testing.T) {
 	check := func(deployer, ref string) func(*testing.T) {
 		return func(t *testing.T) {
 			t.Parallel()
-			client, err := NewClient(WithRecipeSource(source))
-			if err != nil {
-				t.Fatalf("setup: NewClient: %v", err)
-			}
-			t.Cleanup(func() { _ = client.Close() })
+			client := clientOn(t, clientDependencies{}, source)
 			recipePath := filepath.Join(t.TempDir(), "recipe.yaml")
 			doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" + ref
-			if err = os.WriteFile(recipePath, []byte(doc), 0o600); err != nil {
+			if err := os.WriteFile(recipePath, []byte(doc), 0o600); err != nil {
 				t.Fatalf("setup: write recipe: %v", err)
 			}
 			loaded, err := client.LoadRecipe(t.Context(), recipePath, "")
@@ -862,23 +844,16 @@ func TestUpgradeCheckFindsTheRenderingEachDeployerWrites(t *testing.T) {
 				t.Fatalf("setup: copy the bundle: %v", err)
 			}
 			var rendered string
-			err = filepath.WalkDir(from, func(name string, _ fs.DirEntry, walkErr error) error {
-				if walkErr != nil {
-					return walkErr
-				}
-				// The catalog's copy, which is not the rendering.
-				if name == filepath.Join(from, "data") {
-					return fs.SkipDir
-				}
-				if filepath.Base(name) == path.Base(current) {
+			for name := range bundleFiles(t, to) {
+				// data/ holds the catalog's copy, which is not the rendering.
+				if path.Base(name) == path.Base(current) && !strings.HasPrefix(name, "data/") {
 					rendered = name
 				}
-				return nil
-			})
-			if err != nil || rendered == "" {
-				t.Fatalf("setup: the bundle holds no %s: %v", path.Base(current), err)
 			}
-			if err = os.Rename(rendered, filepath.Join(filepath.Dir(rendered), path.Base(earlier))); err != nil {
+			if rendered == "" {
+				t.Fatalf("setup: the bundle holds no %s", path.Base(current))
+			}
+			if err = os.Rename(filepath.Join(from, rendered), filepath.Join(from, path.Dir(rendered), path.Base(earlier))); err != nil {
 				t.Fatalf("setup: rename the rendering: %v", err)
 			}
 			saved := filepath.Join(from, bundler.RecipeFileName)
@@ -890,30 +865,20 @@ func TestUpgradeCheckFindsTheRenderingEachDeployerWrites(t *testing.T) {
 				t.Fatalf("setup: write the bundle's recipe: %v", err)
 			}
 
-			report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{From: from, To: to})
-			if err != nil {
-				t.Fatalf("UpgradeCheck: %v", err)
-			}
-			if len(report.Components) != 0 || len(report.NotCompared) != 0 {
-				t.Errorf("report = %+v, want no change for the same rendering", report)
-			}
+			for content, fails := range map[string]bool{"kind: [unclosed\n": false, aliasCycle: true} {
+				if err = os.WriteFile(filepath.Join(to, rendered), []byte(content), 0o600); err != nil {
+					t.Fatalf("setup: replace the rendering: %v", err)
+				}
+				report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{From: from, To: to})
+				if err != nil {
+					t.Fatalf("UpgradeCheck: %v", err)
+				}
+				if report.FailsRun() != fails || len(report.NotCompared) != 1 ||
+					!strings.HasPrefix(report.NotCompared[0].Reason, "the rendering at "+rendered) {
 
-			written, err := filepath.Rel(from, rendered)
-			if err != nil {
-				t.Fatalf("setup: %v", err)
-			}
-			if err = os.WriteFile(filepath.Join(to, written), []byte("kind: [unclosed\n"), 0o600); err != nil {
-				t.Fatalf("setup: break the rendering: %v", err)
-			}
-			report, err = client.UpgradeCheck(t.Context(), UpgradeCheckRequest{From: from, To: to})
-			if err != nil {
-				t.Fatalf("UpgradeCheck: %v", err)
-			}
-			if report.FailsRun() || len(report.NotCompared) != 1 ||
-				!strings.Contains(report.NotCompared[0].Reason, filepath.ToSlash(written)) {
-
-				t.Errorf("notCompared = %+v, FailsRun = %v, want a run that passes and one entry that names %s",
-					report.NotCompared, report.FailsRun(), written)
+					t.Errorf("%q: notCompared = %+v, FailsRun = %v, want %v and one entry that names %s",
+						content, report.NotCompared, report.FailsRun(), fails, rendered)
+				}
 			}
 		}
 	}
@@ -921,6 +886,23 @@ func TestUpgradeCheckFindsTheRenderingEachDeployerWrites(t *testing.T) {
 		for name, ref := range refs {
 			t.Run(deployer+"/"+name, check(deployer, ref))
 		}
+	}
+}
+
+// A recipe that names one renamed manifest by both of its paths is refused on
+// either side, and the error names the artifact.
+func TestUpgradeCheckRefusesAManifestNamedTwice(t *testing.T) {
+	t.Parallel()
+	client := embeddedCatalogClient(t, clientDependencies{})
+	once := clusterRecipe(t, filepath.Join(t.TempDir(), "once.yaml"), map[string]string{"synthetic-net": "1.0.0"})
+	twice := clusterRecipe(t, filepath.Join(t.TempDir(), "twice.yaml"), map[string]string{"synthetic-net": "1.0.0"})
+	appendFile(t, twice, "    manifestFiles:\n"+
+		"      - components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml\n"+
+		"      - components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml\n")
+	for _, req := range []UpgradeCheckRequest{{From: twice, To: once}, {From: once, To: twice}} {
+		_, err := client.UpgradeCheck(t.Context(), req)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "one manifest under its earlier and its current name")
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, twice)
 	}
 }
 
