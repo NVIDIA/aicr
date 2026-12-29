@@ -43,15 +43,15 @@
 //     available, empty strings otherwise). Static values stay in chart files.
 //  4. Write Chart.yaml + templates/ + values.yaml as a valid Helm chart,
 //     plus static/ when any component contributes a values file to it,
-//     sizing/ when a component is sized at install, and
-//     templates/aicr-profile-lock.yaml when the recipe carries a selected
-//     profile. That template fails the install if a value is supplied for a
-//     profile-owned path, so the lock survives helm install/upgrade rather
-//     than holding only at bundle generation. Likewise
-//     templates/aicr-driver-ownership-lock.yaml, emitted for any bundle
-//     that ships a GPU Operator or DRA driver component, fails the install
-//     if a value is supplied for a GPU driver-ownership path, which only
-//     bundle-time checks verify.
+//     sizing/ when a component is sized at install, provenance.yaml when a
+//     chart is vendored, and templates/aicr-profile-lock.yaml when the
+//     recipe carries a selected profile. That template fails the install if
+//     a value is supplied for a profile-owned path, so the lock survives
+//     helm install/upgrade rather than holding only at bundle generation.
+//     Likewise templates/aicr-driver-ownership-lock.yaml, emitted for any
+//     bundle that ships a GPU Operator or DRA driver component, fails the
+//     install if a value is supplied for a GPU driver-ownership path, which
+//     only bundle-time checks verify.
 //
 // This approach means changes to the Argo CD deployer (new component types,
 // sync policies, etc.) automatically flow through without duplication.
@@ -519,6 +519,11 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 
 	// Include external data files in the file list (for checksums).
 	if err := output.AddDataFiles(outputDir, g.DataFiles); err != nil {
+		return nil, err
+	}
+
+	// Written before checksums.txt so the audit file is itself checksummed.
+	if err := localformat.WriteAndRecordProvenance(ctx, outputDir, argocdGen.VendorRecords(), output); err != nil {
 		return nil, err
 	}
 
