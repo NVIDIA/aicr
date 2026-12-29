@@ -97,7 +97,7 @@ func TestSelectWorkerNode_PolicyForced(t *testing.T) {
 			wantOK:     true, wantNode: "plugin-node", wantDRA: false, wantFree: 8,
 		},
 		{
-			name:       "plugin policy: DRA-capable candidates are never eligible (kai rejects scalar pods there)",
+			name:       "plugin policy: DRA-capable candidates are never eligible",
 			policy:     validatorv1.GPUAllocationPolicyDevicePluginExtendedResource,
 			candidates: []v1.Node{draOnlyNode},
 			wantOK:     false,

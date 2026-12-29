@@ -74,6 +74,24 @@ func TestNebiusBundleSystemSubcharts(t *testing.T) {
 			}
 		})
 	}
+	// The operator chart reads controllerManager.tolerations but no
+	// nodeSelector, so the system selector must not be written there.
+	t.Run("dynamo-operator.controllerManager", func(t *testing.T) {
+		var values map[string]any
+		if decodeErr := yaml.Unmarshal(readBundleValues(t, dir, filepath.Join("009-dynamo-platform", "values.yaml")), &values); decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		manager, ok := dig(values, "dynamo-operator", "controllerManager").(map[string]any)
+		if !ok {
+			t.Fatal("dynamo-operator.controllerManager is missing")
+		}
+		if tolerations, ok := manager["tolerations"].([]any); !ok || len(tolerations) != 1 {
+			t.Errorf("system tolerations = %v, want one", manager["tolerations"])
+		}
+		if selector, found := manager["nodeSelector"]; found {
+			t.Errorf("nodeSelector = %v, want none: the chart ignores it", selector)
+		}
+	})
 	var hf struct {
 		Releases []struct {
 			Name              string `yaml:"name"`

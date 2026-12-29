@@ -792,6 +792,7 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 		// wantRenderOnly holds the images with a manifest use that names no
 		// document, which only the render found.
 		wantRenderOnly []string
+		wantWarn       bool             // that its declared images are omitted
 		wantMsg        string           // substring of the error, none when empty
 		wantCode       errors.ErrorCode // of that error, ErrCodeInvalidRequest when empty
 	}{
@@ -801,6 +802,18 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 			manifest: deployment("'{{ .Values.op.image }}'"), override: "op:image=example.com/op/operator:2.0.0",
 			want:           []string{"example.com/op/initc:2.0.0", "example.com/op/operator:2.0.0"},
 			wantRenderOnly: []string{"example.com/op/operator:2.0.0"}},
+		{name: "values that set an invalid operator image", manifest: deployment("'{{ .Values.op.image }}'"),
+			override: "op:image=example.com/op/operator:1.0.0@sha256:bad",
+			wantMsg:  `runs container image "example.com/op/operator:1.0.0@sha256:bad": `},
+		{name: "invalid image beside a declared operator",
+			manifest: deployment(operator1) + "      - name: second\n        image: example.com/op/sidecar:1.0.0@sha256:bad\n",
+			wantMsg:  `runs container image "example.com/op/sidecar:1.0.0@sha256:bad": `},
+		{name: "values that replace one of two declared operators", file: twoEntries, wantWarn: true,
+			manifest: deployment("'{{ .Values.op.image }}'") + "      - name: second\n        image: example.com/op/operator:2.0.0\n",
+			override: "op:image=example.com/op/operator:9.0.0",
+			want: []string{"example.com/op/initc:2.0.0", "example.com/op/operator:2.0.0",
+				"example.com/op/operator:9.0.0"},
+			wantRenderOnly: []string{"example.com/op/operator:9.0.0"}},
 		{name: "manifests that run no container", manifest: configMap},
 		{name: "manifest path that is not clean", manifest: deployment(operator1),
 			refPath: "components/op/manifests/./operator.yaml", want: []string{"example.com/op/initc:1.0.0", operator1}},
@@ -866,7 +879,11 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 			}
 			var renderOnly []string
 			for _, c := range got.Components {
-				if len(c.Warnings) > 0 {
+				if tt.wantWarn {
+					if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "declared images omitted") {
+						t.Errorf("warnings = %v, want one that declared images are omitted", c.Warnings)
+					}
+				} else if len(c.Warnings) > 0 {
 					t.Errorf("warnings = %v, want none", c.Warnings)
 				}
 				for _, img := range slices.Sorted(maps.Keys(c.Uses)) {
