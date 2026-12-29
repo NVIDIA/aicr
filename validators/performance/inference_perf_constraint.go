@@ -268,11 +268,9 @@ const (
 	// gpuResourceName is the device-plugin GPU resource name. Worker GPU
 	// wiring is MODE-DISPATCHED (see allocmode.Detect in
 	// validateInferencePerf): when full-GPU DRA is usable the workers bind a
-	// DRA ResourceClaimTemplate (required on clusters whose kai-scheduler
-	// treats nodes bearing raw node-local GPU ResourceSlices as DRA-only and rejects scalar GPU
-	// requests — kai v0.14.1 node_info.go (the scalar-GPU-on-DRA-node rejection, upstream-marked "temporary fix")); otherwise they request GPUs
-	// through resources.limits[gpuResourceName], which works on clusters
-	// without the gpu.nvidia.com DeviceClass (issue #1327).
+	// DRA ResourceClaimTemplate (see useDRAWorkerClaims); otherwise they
+	// request GPUs through resources.limits[gpuResourceName], which works on
+	// clusters without the gpu.nvidia.com DeviceClass (issue #1327).
 	gpuResourceName = "nvidia.com/gpu"
 
 	// inferenceClaimTemplateName is the DRA ResourceClaimTemplate name used to
@@ -444,12 +442,17 @@ type inferenceWorkloadConfig struct {
 
 // useDRAWorkerClaims reports whether worker GPUs are wired via the DRA
 // ResourceClaimTemplate path. Decided node-locally in buildInferenceConfig:
-// true when the CHOSEN worker node advertises usable full-GPU DRA devices —
-// on such nodes kai-scheduler (v0.14.1) rejects scalar device-plugin GPU
-// requests outright (pkg/scheduler/api/node_info/node_info.go (the scalar-GPU-on-DRA-node rejection, upstream-marked "temporary fix")), so the
-// claim path is the only schedulable wiring there. On device-plugin-only
-// nodes the limits path applies — it needs no gpu.nvidia.com DeviceClass
-// (issue #1327).
+// true when the CHOSEN worker node advertises usable full-GPU DRA devices. On
+// device-plugin-only nodes the limits path applies — it needs no
+// gpu.nvidia.com DeviceClass (issue #1327).
+//
+// Using claims on DRA nodes is AICR policy, not a kai-scheduler limit. Before
+// v0.17.0 kai rejected every scalar GPU pod on a node with node-local GPU
+// ResourceSlices; since then the slices make it reject only fractional and
+// GPU-memory pods (NodeInfo.PredicateByNodeResourcesType, read at v0.18.11). It
+// still adds the slice devices to the node's device-plugin GPU count
+// (populateDRAGPUs), so on a dual-advertised node its capacity can exceed the
+// physical GPUs, and scalar wiring there risks over-admission.
 func (c *inferenceWorkloadConfig) useDRAWorkerClaims() bool {
 	return c.draWorkerWiring
 }
@@ -498,12 +501,8 @@ func validateInferencePerf(ctx *validators.Context) (*inferenceResult, error) {
 	// Probe the cluster's GPU allocation capability ONCE — the same detector
 	// the conformance checks use (validators/internal/allocmode) — BEFORE
 	// sizing: buildInferenceConfig decides the worker node, wiring, and GPU
-	// count node-locally from this probe. DRA wiring is mandatory on nodes
-	// advertising full-GPU DRA: kai-scheduler treats nodes bearing raw
-	// node-local GPU ResourceSlices as DRA-only and rejects scalar
-	// nvidia.com/gpu requests, so
-	// device-plugin wiring would leave every worker Pending (observed live on
-	// dual-mode GB200/EKS; kai v0.14.1 node_info.go (the scalar-GPU-on-DRA-node rejection, upstream-marked "temporary fix")).
+	// count node-locally from this probe. Nodes advertising full-GPU DRA
+	// always get DRA wiring; see useDRAWorkerClaims for why.
 	mode, err := allocmode.Detect(ctx.Ctx, ctx.Clientset, ctx.DynamicClient)
 	if err != nil {
 		return nil, err
@@ -890,9 +889,9 @@ func buildInferenceConfig(ctx *validators.Context, mode *allocmode.Mode) (*infer
 //     a shared cluster may still run full-GPU DRA workloads that shrink the
 //     free pool. Allocated claims whose device requests name a "gpu"-named
 //     DeviceClass other than gpu.nvidia.com also fail fast (#1652):
-//     kai-scheduler v0.14.1 classifies claim demand by the Exactly
-//     request's DeviceClass name (IsGPUDeviceClass via
-//     countGPUDevicesFromClaim, dra.go:164-184), so such claims consume
+//     kai-scheduler (read at v0.18.11) classifies claim demand by the
+//     Exactly request's DeviceClass name (IsGPUDeviceClass via
+//     countGPUDevicesFromClaim), so such claims consume
 //     kai's GPU capacity vector through a driver this accounting would
 //     otherwise skip. AICR also screens firstAvailable subrequest classes,
 //     which kai skips — a deliberately conservative AICR policy, not kai
@@ -902,12 +901,12 @@ func buildInferenceConfig(ctx *validators.Context, mode *allocmode.Mode) (*infer
 //     chart template) — an admin-replaced class with foreign selectors is
 //     outside the supported matrix (known limitation, #1652).
 //
-// AdminAccess divergence (known, accepted — see #1652): kai-scheduler counts
-// AdminAccess claim requests in its GPU demand vector, while this accounting
-// correctly excludes them from physical occupancy (they hold no capacity) —
-// a cluster running admin-access monitoring claims can therefore look busier
-// to kai than to this count; a legitimate monitoring claim must not fail
-// validation, so this is documented rather than rejected.
+// AdminAccess claim requests hold no capacity, so this accounting excludes
+// them from physical occupancy. kai-scheduler does the same since v0.18.10;
+// earlier releases counted them as GPU demand, so there a cluster running
+// admin-access monitoring claims can look busier to kai than to this count. A
+// legitimate monitoring claim must not fail validation, so this is documented
+// rather than rejected (#1652).
 //
 // Invariant: every allocated device is counted exactly once. A pod allocated
 // via an explicit DRA claim carries no nvidia.com/gpu container request, and a
@@ -1010,15 +1009,15 @@ func countUsedGPUsByNode(ctx context.Context, clientset kubernetes.Interface, gp
 				"GPU occupancy ResourceClaim scan canceled", ctxErr)
 		}
 		claim := &claims[i]
-		// kai-scheduler v0.14.1 classifies claim demand by the Exactly
+		// kai-scheduler (v0.18.11) classifies claim demand by the Exactly
 		// request's DeviceClass name (lowercase-contains "gpu"),
 		// independent of the backing driver — so an allocated claim for a
 		// foreign "gpu"-named class consumes kai's GPU capacity vector even
 		// when its allocation results carry a non-"gpu" driver name that
 		// the loop below would skip. AICR screens firstAvailable subrequest
-		// classes too, which kai skips (countGPUDevicesFromClaim,
-		// dra.go:164-184) — a deliberately conservative AICR policy, not
-		// kai behavior. Outside AICR's supported matrix: fail fast.
+		// classes too, which kai skips (countGPUDevicesFromClaim) — a
+		// deliberately conservative AICR policy, not kai behavior. Outside
+		// AICR's supported matrix: fail fast.
 		for _, class := range claim.deviceClassNames {
 			if strings.Contains(strings.ToLower(class), "gpu") && class != gpuDRADriverName {
 				return nil, nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
@@ -1067,11 +1066,10 @@ type gpuClaimAllocation struct {
 	name      string
 	// deviceClassNames lists every DeviceClass the claim's spec device
 	// requests reference (v1/v1beta2 exactly + firstAvailable shapes;
-	// v1beta1 direct field + firstAvailable). kai-scheduler v0.14.1
+	// v1beta1 direct field + firstAvailable). kai-scheduler (v0.18.11)
 	// classifies claim demand by the Exactly request's class name only
-	// (countGPUDevicesFromClaim skips request.Exactly == nil,
-	// dra.go:164-184); occupancy accounting screens firstAvailable
-	// classes too — a deliberately conservative AICR policy, not kai
+	// (countGPUDevicesFromClaim skips request.Exactly == nil); occupancy
+	// accounting screens firstAvailable classes too — a deliberately conservative AICR policy, not kai
 	// behavior — for unsupported "gpu"-named classes (#1652).
 	deviceClassNames []string
 	results          []gpuClaimAllocationResult
@@ -1086,7 +1084,7 @@ type gpuClaimAllocationResult struct {
 
 // claimClassNamesV1 collects every DeviceClass name the claim's spec device
 // requests reference at resource.k8s.io/v1 (exactly + firstAvailable forms
-// — kai v0.14.1 reads only the exactly form; including firstAvailable is
+// — kai v0.18.11 reads only the exactly form; including firstAvailable is
 // AICR's deliberately conservative screen policy). Occupancy accounting
 // screens these for unsupported "gpu"-named classes (#1652).
 func claimClassNamesV1(c *resourcev1.ResourceClaim) []string {
@@ -1332,9 +1330,8 @@ func podEffectiveGPURequest(pod *v1.Pod) int {
 //     so a node Ready at probe time but NotReady now is excluded — AND, when
 //     the probe ran, appear in the probe's Ready/schedulable sets.
 //   - Mechanism per node: DRA where the node advertises usable full-GPU DRA
-//     devices (kai-scheduler rejects scalar device-plugin GPU requests on
-//     nodes bearing raw node-local GPU ResourceSlices — node_info.go (the scalar-GPU-on-DRA-node rejection, upstream-marked "temporary fix") — so plugin wiring is
-//     not eligible there); device plugin otherwise.
+//     devices (plugin wiring is not eligible there; see useDRAWorkerClaims);
+//     device plugin otherwise.
 //   - Capacity: Mode.DRANodeDevices for DRA pairs (scalar allocatable can
 //     differ on dual-advertised nodes and would oversize); scalar
 //     allocatable for plugin pairs.
@@ -1351,11 +1348,9 @@ func podEffectiveGPURequest(pod *v1.Pod) int {
 //
 // A configured (non-unspecified) policy FORCES the mechanism (#1327): under
 // dra-resource-claim only DRA-capable candidates are eligible; under
-// device-plugin-extended-resource only device-plugin candidates are — a
-// DRA-capable node is not (kai-scheduler rejects scalar GPU pods on nodes
-// bearing gpu.nvidia.com ResourceSlices, node_info.go (the scalar-GPU-on-DRA-node rejection, upstream-marked "temporary fix")). The cross-ledger
-// scalar-occupancy skip and the kai raw-slice guard stay in force in every
-// mode.
+// device-plugin-extended-resource only device-plugin candidates are, and a
+// DRA-capable node is not one. The cross-ledger scalar-occupancy skip and the
+// kai raw-slice guard stay in force in every mode.
 //
 // ok is false when no candidate is eligible at all.
 func selectWorkerNode(candidates []v1.Node, mode *allocmode.Mode, policy string, scalarUsed, draUsed map[string]int) (chosen v1.Node, draWiring bool, allocatable, free int, ok bool) {
@@ -1381,8 +1376,8 @@ func selectWorkerNode(candidates []v1.Node, mode *allocmode.Mode, policy string,
 		case mode != nil && draCapable[n.Name]:
 			if policy == validatorv1.GPUAllocationPolicyDevicePluginExtendedResource {
 				// Configured device-plugin policy: DRA wiring is off the
-				// table, and plugin wiring cannot schedule here either
-				// (kai rejects scalar GPU pods on slice-bearing nodes).
+				// table, and AICR does not use plugin wiring on
+				// slice-bearing nodes (see useDRAWorkerClaims).
 				continue
 			}
 			// Supported full-GPU DRA state: the NVIDIA driver publishes
@@ -1402,11 +1397,10 @@ func selectWorkerNode(candidates []v1.Node, mode *allocmode.Mode, policy string,
 			dra, capacity, occupancy = true, mode.DRANodeDevices[n.Name], draUsed[n.Name]
 		case mode != nil && mode.NodeLocalGPUSliceDevices[n.Name] > 0:
 			// kai-compatibility guard: the node carries RAW gpu.nvidia.com
-			// ResourceSlices that kai-scheduler counts (no pool/taint
-			// validation) and therefore rejects scalar device-plugin GPU
-			// pods on (node_info.go (the scalar-GPU-on-DRA-node rejection, upstream-marked "temporary fix")) — plugin wiring can never schedule
-			// here. Not DRA-capable either (AICR could not validate the
-			// slices), so the node is ineligible entirely.
+			// ResourceSlices that kai-scheduler adds to its GPU count (no
+			// pool/taint validation), so AICR keeps plugin wiring off it
+			// (see useDRAWorkerClaims). Not DRA-capable either (AICR could
+			// not validate the slices), so the node is ineligible entirely.
 			continue
 		case mode == nil || pluginBacked[n.Name]:
 			if policy == validatorv1.GPUAllocationPolicyDRAResourceClaim {
@@ -1910,9 +1904,9 @@ func applyInferenceWorkerScheduling(obj *unstructured.Unstructured,
 		}
 
 		// Worker GPU wiring, mode-dispatched: DRA resourceClaims where
-		// full-GPU DRA is usable (kai-scheduler rejects scalar GPU requests
-		// on nodes bearing raw node-local GPU ResourceSlices), device-plugin limits everywhere
-		// else — no gpu.nvidia.com DeviceClass required (#1327).
+		// full-GPU DRA is usable (see useDRAWorkerClaims), device-plugin
+		// limits everywhere else — no gpu.nvidia.com DeviceClass required
+		// (#1327).
 		if isInferenceGPUComponent(componentName, componentType) {
 			// Before the GPU wiring, which adds a bare main container when it is missing.
 			if gmu := config.gpuMemoryUtilization; gmu != "" && !appendMainContainerArgs(podSpec, "--gpu-memory-utilization", gmu) {

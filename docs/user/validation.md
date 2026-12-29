@@ -944,7 +944,8 @@ only `DYN_ROUTER_MODE=kv` does. Set it to `gateway-epp`
 to exercise GAIE/EPP: the validator deploys an EPP component, worker frontend
 sidecars in direct mode, and an HTTPRoute through the recipe's inference
 gateway (agentgateway in the shipped recipes; a recipe whose components include no
-inference gateway fails the run before anything is deployed). The direct-mode sidecars honor EPP routing headers; they do not
+inference gateway fails the run before anything is deployed). This mode uses
+Dynamo's Rust EPP, so it needs `dynamo-platform` 1.5.0 or later. The direct-mode sidecars honor EPP routing headers; they do not
 relay KV events.
 
 `inference-gpu-memory-utilization` passes `--gpu-memory-utilization <value>` to
@@ -1005,10 +1006,10 @@ supports exactly two GPU allocation configurations: (1) nodes
 publishing **node-local `gpu.nvidia.com` ResourceSlices** (full-GPU DRA — the
 experimental opt-in; stock recipes default to device-plugin allocation since
 the #1327 flip), where workers bind a DRA
-`ResourceClaimTemplate` sized from the validated per-node device count —
-kai-scheduler treats nodes bearing raw node-local GPU ResourceSlices as
-DRA-only and rejects scalar GPU requests, so the claim path is the only
-schedulable wiring there;
+`ResourceClaimTemplate` sized from the validated per-node device count.
+Workers never use scalar GPU requests there: kai-scheduler adds the slice
+devices to the node's device-plugin GPU count, so it could admit more pods
+than the node has GPUs;
 and (2) **ComputeDomain-only / no full-GPU slices** (device-plugin nodes —
 the production default), where workers request GPUs via `nvidia.com/gpu`
 limits, which need no `gpu.nvidia.com` DeviceClass. Anything outside those two states fails fast
