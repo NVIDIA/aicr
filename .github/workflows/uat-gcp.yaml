@@ -93,8 +93,10 @@ jobs:
     # verify 5 + faultinject 10 = up to 210; a manual training run with
     # nvsentinel_remediation=quarantine takes faultinject to 15, for 200, #2625)
     # + the always()-run Destroy Cluster
-    # teardown (3 retries, ~10m each = up to ~40m). Only one of train/serve runs
-    # per intent, so the budget counts the larger (serve). The teardown MUST fit
+    # teardown (3 attempts with 30s backoffs, budgeted at ~40m; the whole step
+    # took 14m at most over 2026-12-13..28, but 34m on 2026-11-12).
+    # Only one of train/serve runs per intent, and serve is live on this lane, so
+    # the budget counts the larger (serve). The teardown MUST fit
     # in this budget: a job-level timeout cancels pending always() steps, so an
     # undersized cap would skip teardown and leak the GPU node. 210 UAT + ~30
     # setup + ~8 failure-path debug collection (Collect cluster debug bundle) +
@@ -109,14 +111,16 @@ jobs:
     # transient state) and `terraform apply` is idempotent: a second attempt
     # refreshes state, waits out the still-completing pool, and converges.
     #
-    # Worst case is a second apply running near the full 60m: ~288 base already
-    # counts one ~60m provisioning attempt inside its ~30m "setup + provisioning"
-    # slice PLUS the remaining phases, so a second ~60m attempt (plus the 60s
-    # backoff) adds ~61m on top, for a recomputed worst case of ~349m (288 + 61).
+    # The worst case budgeted is a first attempt that burns the full 60m and a
+    # second that converges in the usual time: the ~30m setup slice already holds
+    # the second (Bringup Infra took 17m at most over 2026-12-13..28), so the
+    # first plus the 60s backoff adds ~61m on top, for ~349m (288 + 61). Two
+    # attempts that both run near 60m do not fit: ~10 other setup + 60 + 1 + 60 +
+    # 210 + ~8 + ~40 = ~389m.
     #
     # GitHub-hosted runners (ubuntu-24.04) hard-cap a job at 360m of execution
     # (6h); a larger timeout-minutes is silently clamped to 360, so 360 is the
-    # ceiling here and covers the ~349m worst case with ~11m of margin. If the
+    # ceiling here and covers the ~349m budgeted case with ~11m of margin. If the
     # budget above grows the lever is trimming worst-case work (or moving off
     # the capped runner), NOT raising this number past 360 — a higher value
     # would not take effect anyway.
@@ -125,7 +129,7 @@ jobs:
     # node and its VPC network group, exactly what #2066/#2067 exist to protect.
     # Sizing for a single attempt would let a *successful* late retry trip that.
     # Do not change this cap without recomputing the whole budget above; the
-    # stated ~349m worst case and this timeout-minutes value must stay in lockstep.
+    # stated ~349m budgeted case and this timeout-minutes value must stay in lockstep.
     timeout-minutes: 360
     permissions:
       contents: read
@@ -731,6 +735,9 @@ jobs:
         # before validate (CENSUS_STABILITY_TIMEOUT_SECONDS, 5m cap; seconds
         # when the census is already settled). A check at its catalog ceiling
         # is already a failing step, so the budget is sized for a passing run.
+        # The catalog ceilings are not meant to fit here: inference-perf alone
+        # is 65m (recipes/validators/catalog.yaml), so a hung check can be
+        # ended by this step before its own timeout.
         timeout-minutes: 50
         shell: bash
         env:
@@ -765,7 +772,7 @@ jobs:
       # selects the GPU pool for both graph components, whose a3-megagpu-8g class
       # pulls that image in a fraction of the budget. Proven end-to-end by
       # gcp-h100 inference run 32837547329 (prep through serve + verify).
-      # AWS/Azure serve steps stay commented — out of scope for #1644.
+      # The AWS/Azure serve steps stay commented out, tracked by #3301.
       - name: UAT - serve (DynamoGraphDeployment + endpoint)
         id: serve
         if: steps.conformance.outcome == 'success' && inputs.intent == 'inference'
@@ -797,15 +804,11 @@ jobs:
       - name: "UAT - fault injection (NVSentinel, #2625)"
         id: faultinject
         if: steps.conformance.outcome == 'success'
-        # 10m for Stage 1, 15m with quarantine (Stage 2 waits up to 3m), 55m
-        # with remediation: its waits, counted in wall-clock time, sum to 49m
-        # (Stage 3 waits up to 12m for the reboot, 25m for the post-reboot DCGM
-        # diagnostic and the uncordon after it, and 1m for the validation
-        # record), which leaves 6m for the reads between them. See the job
-        # budget comment for where the extra fits. uat-run.yaml refuses
-        # remediation on gcp, so that branch is unreachable here; it stays in
-        # lockstep with the other clouds.
-        timeout-minutes: ${{ inputs.nvsentinel_remediation == 'remediation' && 55 || inputs.nvsentinel_remediation == 'quarantine' && 15 || 10 }}
+        # 10m for Stage 1, 15m with quarantine (Stage 2 waits up to 3m). See the
+        # job budget comment for where the extra fits. Unlike AWS and Azure there
+        # is no 55m remediation arm: uat-run.yaml refuses remediation on gcp, and
+        # the job budget has no room for it.
+        timeout-minutes: ${{ inputs.nvsentinel_remediation == 'quarantine' && 15 || 10 }}
         shell: bash
         env:
           AICR_BIN: ${{ github.workspace }}/aicr

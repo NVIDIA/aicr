@@ -18,6 +18,10 @@
 # KV-cache events over ZMQ directly to the KV router; no NATS relay in
 # the 1.4+ default path.
 #
+# The EPP is Dynamo's Rust one, in the frontend image from 1.5.0, configured
+# only through DYN_* env vars. No eppConfig: it selects the removed Go EPP, and
+# Dynamo admission rejects it on a 1.5.0 or later image.
+#
 # Worker GPU wiring is MODE-DISPATCHED (capability-driven, issue #1327): DRA
 # ResourceClaimTemplate on nodes with usable full-GPU DRA, device-plugin
 # nvidia.com/gpu limits elsewhere.
@@ -52,8 +56,6 @@ spec:
                   # Quoted so a scalar-looking model ID parses as a string
                   # after ${MODEL} substitution.
                   value: "${MODEL}"
-                - name: DYN_ENFORCE_DISAGG
-                  value: "false"
                 - name: HF_TOKEN
                   valueFrom:
                     secretKeyRef:
@@ -66,30 +68,6 @@ spec:
                       name: aicr-hf-token
                       key: token
                       optional: true
-      eppConfig:
-        config:
-          plugins:
-            - type: disagg-profile-handler
-            - name: decode-filter
-              type: label-filter
-              parameters:
-                label: nvidia.com/dynamo-component-type
-                validValues:
-                  - decode
-                allowsNoLabel: true
-            - name: picker
-              type: max-score-picker
-            - name: dyn-decode
-              type: dyn-decode-scorer
-          schedulingProfiles:
-            - name: decode
-              plugins:
-                - pluginRef: decode-filter
-                  weight: 1
-                - pluginRef: dyn-decode
-                  weight: 1
-                - pluginRef: picker
-                  weight: 1
     - name: VllmDecodeWorker
       type: decode
       replicas: ${GPU_COUNT}

@@ -1274,6 +1274,12 @@ if report.FailsRun() {
 - Object names are compared only when `From` is a bundle directory, because
   only a bundle records the merged values. `report.ObjectNamesCompared` says
   whether they were, and `ObjectNamesSkipped` says why not.
+- `report.NotCompared` names the renamed manifests whose renderings in the
+  two bundles could not be compared, with the reason. One that no row
+  reports as a change counts as unchanged, with a `slog` warning, and fails
+  the run from v2.0.0. It leaves out a manifest that one side holds no
+  rendering of, such as a templated one in a `flux` bundle, or any when
+  `From` or `To` is a recipe file or `To` is empty. Not in v1.5.0 or earlier.
 - `ScanAtRisk` (`*bool`) controls the two advisory cluster checks: the scan
   for objects the crossed records name that carry no deployer ownership
   marker, and the CRD owner check, which lists the CRDs the target installs

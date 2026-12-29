@@ -56,6 +56,7 @@ var wantWarningCodes = []string{
 	"MARIADB_OPERATOR_OWNERSHIP_UNVERIFIED",
 	"NFD_NIC_LABEL_RULE_UNVERIFIED",
 	"NFD_NIC_LABEL_WITHOUT_NETWORK_OPERATOR",
+	"NODEWRIGHT_SETUP_OS_UNPINNED",
 	"NRI_MANAGEMENT_NAMESPACE_ORPHANED",
 	"NVSENTINEL_DATASTORE_PREREQUISITES_UNVERIFIED",
 	"NVSENTINEL_EXTERNAL_REMEDIATION_ROUTING",
@@ -447,6 +448,7 @@ func TestRecordValidationFindings(t *testing.T) {
 		code     warningCode
 	}{
 		{"CheckHostMofedWithoutNetworkOperator", warnHostMofedWithoutNetworkOperator},
+		{"CheckNodewrightSetupOS", warnNodewrightSetupOSUnpinned},
 		{"CheckRDMANamespaceModeCoherent", warnRDMANamespaceModeMismatch},
 		{"CheckNVSentinelExternalRemediationCoherent", warnNVSentinelExternalRemediationRouting},
 		{"CheckNVSentinelFileServerStorageClass", warnNVSentinelFileServerStorageClassUnverified},

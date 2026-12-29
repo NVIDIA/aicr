@@ -62,7 +62,8 @@ func imagePullTimeoutError(ctx context.Context, client kubernetes.Interface, nam
 
 // imagePullFailure describes the first init or regular container of p that is
 // failing to pull its image, or returns "" when none is. A pod being deleted is
-// ignored.
+// ignored. The kubelet's message can name the signed URL a registry redirected
+// to, so it is masked: the error it ends up in is published.
 func imagePullFailure(p *v1.Pod) string {
 	if p.DeletionTimestamp != nil {
 		return ""
@@ -77,7 +78,7 @@ func imagePullFailure(p *v1.Pod) string {
 			"pod %s/%s cannot pull image %q for container %q (%s: %s). "+
 				"Check that the image exists at the configured registry path and that "+
 				"--image-pull-secret names a Secret with access to it",
-			p.Namespace, p.Name, cs.Image, cs.Name, waiting.Reason, waiting.Message)
+			p.Namespace, p.Name, cs.Image, cs.Name, waiting.Reason, maskCredentials(waiting.Message))
 	}
 	return ""
 }

@@ -621,6 +621,18 @@ components:
           which deadlocks nodewright packages that declare interrupts on first
           install (NVIDIA/nodewright#296). Pass keyed tolerations instead, e.g.
           --accelerated-node-toleration nvidia.com/gpu:NoSchedule."
+      - function: CheckNodewrightSetupOS
+        # Advisory, not blocking: a recipe generated without --os is valid on
+        # Ubuntu 24.04 nodes, and bundle time cannot see which OS they run.
+        severity: warning
+        conditions:
+          service:
+            - eks
+        message: "On any other OS or release, host setup fails on the node. If
+          the GPU nodes run Ubuntu 24.04, regenerate the recipe with --os ubuntu.
+          Otherwise disable this component with
+          --set nodewright-customizations:enabled=false and set up the hosts
+          another way."
       - function: CheckGB300HostKernelGranule
         # Advisory, not blocking: a 4k-granule host still boots and runs, it
         # just comes up without the 512M pool the profile sizes. Bundle time
@@ -1552,8 +1564,11 @@ components:
           maxDuration: 3m
     nodeScheduling:
       system:
+        # No path for the operator: its Deployment template reads only
+        # controllerManager.tolerations and controllerManager.affinity, so
+        # --system-node-selector cannot pin it. Use controllerManager.affinity
+        # for that (see the catalog row).
         nodeSelectorPaths:
-          - dynamo-operator.controllerManager.nodeSelector
           - nats.podTemplate.merge.spec.nodeSelector
         tolerationPaths:
           - dynamo-operator.controllerManager.tolerations

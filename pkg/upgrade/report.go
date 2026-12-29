@@ -84,6 +84,10 @@ type ReportOptions struct {
 	// when the first is true is the failure this axis exists to prevent.
 	ObjectNamesCompared bool
 	ObjectNamesSkipped  string
+
+	// NotCompared lists the renamed manifests whose two renderings could not
+	// be compared. NewReport copies it.
+	NotCompared []ReportNotCompared
 }
 
 // Report is the presentable form of a match: one row per component whose
@@ -107,6 +111,13 @@ type Report struct {
 	// they were never looked at. ObjectNamesSkipped says why.
 	ObjectNamesCompared bool   `json:"objectNamesCompared" yaml:"objectNamesCompared"`
 	ObjectNamesSkipped  string `json:"objectNamesSkipped,omitempty" yaml:"objectNamesSkipped,omitempty"`
+
+	// NotCompared names the renamed manifests whose two renderings could not
+	// be compared. One that its component's row does not report as a change
+	// counts as the same manifest, with a warning. From v2.0.0 every one is
+	// reported as a change and fails the run. A manifest that one artifact
+	// holds no rendering of is not listed.
+	NotCompared []ReportNotCompared `json:"notCompared,omitempty" yaml:"notCompared,omitempty"`
 
 	Components []ReportComponent `json:"components" yaml:"components"`
 	Summary    ReportSummary     `json:"summary" yaml:"summary"`
@@ -341,6 +352,18 @@ type ReportIdentityChange struct {
 	To    string `json:"to" yaml:"to"`
 }
 
+// ReportNotCompared is a renamed manifest whose two renderings could not be
+// compared. Field is the ReportIdentityChange field that lists it, and From and
+// To are its paths in the two artifacts. Reason says why, as a clause that
+// follows "because".
+type ReportNotCompared struct {
+	Component string `json:"component" yaml:"component"`
+	Field     string `json:"field" yaml:"field"`
+	From      string `json:"from" yaml:"from"`
+	To        string `json:"to" yaml:"to"`
+	Reason    string `json:"reason" yaml:"reason"`
+}
+
 // ReportRouteStop is one upgrade of a route, restated with JSON names.
 type ReportRouteStop struct {
 	Versions string  `json:"versions" yaml:"versions"`
@@ -428,6 +451,7 @@ func NewReport(results []ComponentResult, opts ReportOptions) *Report {
 		Deployer:            opts.Deployer,
 		ObjectNamesCompared: opts.ObjectNamesCompared,
 		ObjectNamesSkipped:  opts.ObjectNamesSkipped,
+		NotCompared:         slices.Clone(opts.NotCompared),
 		Components:          make([]ReportComponent, 0, len(results)),
 	}
 	if opts.Source != nil {
