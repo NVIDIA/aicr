@@ -315,7 +315,7 @@ jobs:
         run: echo "GOMODCACHE=${RUNNER_TEMP}/aicr-release-modcache" >> "$GITHUB_ENV"
 
       - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003  # v4.4.0
+        uses: ./.github/actions/setup-buildx
 
       - name: Authenticate to registry
         uses: ./.github/actions/ghcr-login
@@ -403,7 +403,7 @@ jobs:
         run: echo "GOMODCACHE=${RUNNER_TEMP}/aicr-release-modcache" >> "$GITHUB_ENV"
 
       - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003  # v4.4.0
+        uses: ./.github/actions/setup-buildx
 
       - name: Authenticate to registry
         uses: ./.github/actions/ghcr-login
@@ -481,7 +481,7 @@ jobs:
         uses: ./.github/actions/ghcr-login
 
       - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003  # v4.4.0
+        uses: ./.github/actions/setup-buildx
 
       # Inline by design: this job creates only run-unique candidate manifests.
       # The shared docker-manifest action also writes public aliases, which must

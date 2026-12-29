@@ -65,7 +65,7 @@
   postUpdateOptions: ["gomodTidy", "gomodUpdateImportPaths"],
 
   // .settings.yaml is the project's single source of truth for tool versions.
-  // Two customManagers cooperate on it:
+  // Three customManagers cooperate on it:
   //
   //   1. The broad "regex" manager handles the common shapes —
   //      `key: 'vX.Y.Z'`, `key: 'image:tag'`, and YAML list items
@@ -77,6 +77,10 @@
   //      use a distinct `# renovate-digest:` prefix so the broad regex
   //      won't double-extract them. Annotation shape:
   //        # renovate-digest: datasource=git-refs depName=<DN> packageName=<URL> branch=<branch> depType=<section>
+  //
+  //   3. The "image" manager handles `key: 'repo:tag@sha256:...'` pins (e.g.
+  //      buildkit_image), moving tag and digest together. Annotation shape:
+  //        # renovate-image: datasource=docker depName=<DN> depType=<section>
   //
   // The `depType=<section>` field names the top-level YAML key the entry
   // sits under (e.g., `build_tools`, `testing_tools`). It's used by the
@@ -119,6 +123,16 @@
       managerFilePatterns: ["/^\\.settings\\.yaml$/"],
       matchStrings: [
         "# renovate-digest: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+) packageName=(?<packageName>\\S+) branch=(?<currentValue>\\S+)(?:\\s+depType=(?<depType>\\S+))?\\s*\\n\\s*\\S+:\\s*['\"](?<currentDigest>[a-f0-9]{40})['\"]",
+      ],
+    },
+    {
+      // Image pinned as `repo:tag@sha256:...` in .settings.yaml, moved as one
+      // unit. Uses a distinct `# renovate-image:` prefix: the broad manager's
+      // pattern A would read the digest hex as the tag.
+      customType: "regex",
+      managerFilePatterns: ["/^\\.settings\\.yaml$/"],
+      matchStrings: [
+        "# renovate-image: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+) depType=(?<depType>\\S+)\\s*\\n\\s*\\S+:\\s*['\"][^:'\"]+:(?<currentValue>[^@'\"]+)@(?<currentDigest>sha256:[a-f0-9]{64})['\"]",
       ],
     },
     {
@@ -402,6 +416,14 @@
       groupName: "build-tools",
       matchManagers: ["custom.regex"],
       matchDepTypes: ["build_tools"],
+    },
+    // On its own: BuildKit builds the release images, so it gets a human
+    // review and is not on the auto-merge list above. In the build-tools group
+    // it would stop that group from auto-merging.
+    {
+      groupName: "buildkit",
+      matchManagers: ["custom.regex"],
+      matchDepNames: ["moby/buildkit"],
     },
     {
       groupName: "linting",

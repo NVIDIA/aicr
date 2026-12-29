@@ -13,7 +13,7 @@ inventory and a CI gate so a newly introduced registry can't slip in unnoticed.
 | Source | Extracted |
 |--------|-----------|
 | `recipes/registry.yaml` | Helm chart repositories (HTTP + `oci://`), pinned versions — target-cluster pulls |
-| `.settings.yaml` | pinned infra container images + the host of every `https://`/`oci://` value (chart repos, the Docker Hub mirror) |
+| `.settings.yaml` | pinned infra container images + the host of every `https://`/`oci://` value (chart repos, the Docker Hub mirror) + the host of every untagged OCI chart path with no scheme under a key that names a chart, at any depth of lists |
 | `.goreleaser.yaml`, `.ko.yaml` | compiled-in base image (pull) + ko `repositories:` (push) |
 | `**/Dockerfile`, `**/*.Dockerfile` | `FROM` base images (build-stage aliases and `scratch` skipped) |
 | `.github/**/*.y{a,}ml` | GitHub Actions `uses:` refs + pin quality |
@@ -45,14 +45,16 @@ safe to run in a unit test.
 ## Usage
 
 ```bash
-# Emit the inventory (YAML + Markdown) to dist/registry-inventory/
+# Emit the inventory (YAML + Markdown) to dist/registry-inventory/,
+# then fail if a source failed
 make registry-inventory
 # or: go run ./tools/registry-inventory -repo-root . -out-dir /tmp/egress
 
-# Print just the distinct host set
+# Print just the distinct host set, or fail if a source failed
 go run ./tools/registry-inventory -repo-root . -list-hosts
 
-# Fail if any detected host is not in registry-allowlist.yaml (the drift gate)
+# Fail if any detected host is not in registry-allowlist.yaml, or if a source
+# failed (the drift gate)
 make registry-check
 ```
 
@@ -72,8 +74,18 @@ sensitivities**:
   .settings.yaml, .goreleaser.yaml/.ko.yaml, **Dockerfiles, .github**,
   setup-tools) that failed to read/parse, hit a scanner limit, or (for a
   Dockerfile) had an unresolvable `FROM` host, and thus contributed zero/opaque
-  records — so under-detection can't hide behind a green gate. `make
-  registry-check` applies the same logic on the CLI.
+  records. Under-detection then can't hide behind a green gate. A
+  `.settings.yaml` fails to parse here when it holds more than one YAML
+  document, when an alias refers to a node that contains it, when a mapping
+  key is an alias or not a scalar, or when its aliases expand past
+  `defaults.MaxSettingsAliasedNodes` nodes. An `https://` or `oci://` value or
+  a chart path in it whose host cannot be read is a `sourceError` too, and so is
+  a `defaultRepository` in registry.yaml whose host cannot be read.
+  `make registry-check` applies the same logic on the CLI, and
+  `make registry-docs` (`-doc-out`) and `-list-hosts` refuse a `sourceError`
+  before they write the doc or print a host.
+  `make registry-inventory` still writes its YAML and Markdown, lists the
+  `sourceErrors` in both, and then fails.
 - **`TestExternalActionsArePinned` (higher-churn).** Asserts every third-party
   `uses:` ref is pinned to a 40-char commit SHA. This fails on *any* new
   tag-pinned marketplace action, even when no new host appears — stricter than
