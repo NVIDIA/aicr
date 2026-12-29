@@ -402,7 +402,7 @@ main() {
   # Install binary and attestation
   chmod +x "${temp_dir}/${BIN_NAME}"
   step "Installing $BIN_NAME to $INSTALL_DIR"
-  [[ "$INSTALL_DIR" == /* ]] || INSTALL_DIR="$PWD/$INSTALL_DIR"
+  [[ -z "$INSTALL_DIR" || "$INSTALL_DIR" == /* ]] || INSTALL_DIR="$PWD/$INSTALL_DIR"
   mkdir -p "$INSTALL_DIR"
   USED_SUDO=false
   if [[ -w "$INSTALL_DIR" ]]; then
@@ -438,7 +438,9 @@ main() {
   if ! "${INSTALL_DIR}/${BIN_NAME}" trust update 2>/dev/null; then
     msg "Warning: could not fetch latest trusted root (network may be unavailable)"
     msg "  Verification will use the embedded root. To update later, run:"
-    msg "    $(printf %q "${INSTALL_DIR}/${BIN_NAME}") trust update"
+    local installed
+    installed=$(printf %q "${INSTALL_DIR}/${BIN_NAME}")
+    msg "    ${installed//\#/\\#} trust update"
   fi
 }
 

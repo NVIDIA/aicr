@@ -143,7 +143,7 @@ run_installer() {
     INSTALL_TEST_DOWNLOADS="${root}/downloads" \
     INSTALL_TEST_COSIGN_CALLS="${root}/cosign-calls" \
     INSTALL_TEST_AICR_CALLS="${root}/aicr-calls" \
-    bash "${INSTALLER}" -d "${INSTALL_TEST_DIR:-${root}/install dir}" > "${root}/install.log" 2>&1
+    bash "${INSTALLER}" -d "${INSTALL_TEST_DIR-${root}/install dir}" > "${root}/install.log" 2>&1
 }
 
 assert_installed() {
@@ -168,8 +168,18 @@ assert_no_path_warning() {
 assert_path_advice() {
   local dir="$1/${2:-install dir}" advice
   advice=$(grep -o 'export PATH=.*' "$1/install.log" | sed $'s/\033.*//') || { fail "${1##*/}: the PATH advice is missing"; return; }
-  # Run the advice as a user would, so a path that needs quoting is covered.
-  [[ "$(bash -c "${advice}"$'\ntype -P aicr')" == "${dir}/aicr" ]] || fail "${1##*/}: the PATH advice does not work: ${advice}"
+  # Run the advice as a user would. It must put the directory first and keep the
+  # rest of the user's PATH, which differs from the installer's.
+  [[ "$(PATH="$1/user bin:${PATH}" bash -c "${advice}"$'\necho "${PATH}"')" == "${dir}:$1/user bin:${PATH}" ]] \
+    || fail "${1##*/}: the PATH advice does not work: ${advice}"
+}
+
+assert_update_hint() {
+  local root="$1" hint
+  hint=$(grep 'aicr trust update' "${root}/install.log") || { fail "${root##*/}: the update hint is missing"; return; }
+  : > "${root}/aicr-calls"
+  INSTALL_TEST_AICR_CALLS="${root}/aicr-calls" bash -c "${hint}" >/dev/null 2>&1 || true
+  grep -qx 'trust update' "${root}/aicr-calls" || fail "${root##*/}: the update hint does not run the installed binary: ${hint}"
 }
 
 assert_untouched() {
@@ -276,10 +286,7 @@ if INSTALL_TEST_PATH_DIR="${root}/old:${root}/install dir" INSTALL_TEST_TRUST_RE
   assert_new_binary_ran "${root}"
   assert_path_advice "${root}"
   [[ ! -e "${root}/old-calls" ]] || fail "shadowed: the older aicr on PATH was run"
-  : > "${root}/aicr-calls"
-  hint=$(grep 'aicr trust update' "${root}/install.log") || fail "shadowed: the update hint is missing"
-  INSTALL_TEST_AICR_CALLS="${root}/aicr-calls" bash -c "${hint}" >/dev/null 2>&1 || true
-  grep -qx 'trust update' "${root}/aicr-calls" || fail "shadowed: the update hint does not run the installed binary: ${hint}"
+  assert_update_hint "${root}"
 else
   fail "installation behind an older aicr on PATH failed"
   cat "${root}/install.log" >&2
@@ -293,9 +300,21 @@ assert_no_path_warning "${root}"
 
 root="${SCRATCH}/relative-dir"
 make_release "${root}"
-(cd "${root}" && INSTALL_TEST_PATH_DIR="${SCRATCH}/bin" INSTALL_TEST_DIR='install $dir' run_installer "${root}") \
+(cd "${root}" && INSTALL_TEST_PATH_DIR="${SCRATCH}/bin" INSTALL_TEST_DIR='install $dir#1' INSTALL_TEST_TRUST_RESULT=1 run_installer "${root}") \
   || fail "installation to a relative directory failed"
-assert_path_advice "${root}" 'install $dir'
+assert_path_advice "${root}" 'install $dir#1'
+assert_update_hint "${root}"
+# zsh with EXTENDED_GLOB treats a bare # in a command as a pattern.
+grep -Fq 'dir\#1/aicr trust update' "${root}/install.log" || fail "relative-dir: the update hint does not escape #"
+
+# An empty directory must fail, not install into the current directory.
+root="${SCRATCH}/empty-dir"
+make_release "${root}"
+mkdir "${root}/cwd"
+if (cd "${root}/cwd" && INSTALL_TEST_DIR='' run_installer "${root}"); then
+  fail "installation to an empty directory name succeeded"
+fi
+[[ ! -e "${root}/cwd/aicr" ]] || fail "empty-dir: aicr was installed into the current directory"
 
 # sudo replaces PATH, so a warning about it would be about the wrong one.
 root="${SCRATCH}/sudo"
