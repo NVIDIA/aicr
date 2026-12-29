@@ -447,26 +447,26 @@ generate the deployment-specific manifest for a specific deployment.
 > that no `images.yaml` declares, see
 > [Checking a cluster's running images](../contributor/component.md#checking-a-clusters-running-images).
 
-> **Run:ai recipes need images mirrored by hand:** a run with no warnings
-> is still incomplete for a `--platform runai` recipe. `mirror list` lists the
-> operands that `runai-cluster`'s `images.yaml` declares for the deployed chart
-> version, which in the embedded file are all the operands that the Run:ai
-> operator and its bundled KAI, KRM and GPU-fractioning operators start. A
-> `--data` copy of the file replaces that list, and with
-> `--external-only` a data directory without the file lists none of them and
-> gives no warning. The images below are not listed either way. On the inference
-> recipes, Knative Serving's images are started by the Knative Operator at run
-> time and `mirror list` reports none of them; the repositories to copy are
+> **Run:ai recipes need steps that `mirror list` does not cover.** A run with
+> no warnings is still incomplete for a `--platform runai --intent inference`
+> recipe, and a `--platform runai --intent training` recipe needs a registry
+> redirect on its nodes. `mirror list` lists the operands that
+> `runai-cluster`'s `images.yaml` declares for the deployed chart version, which
+> in the embedded file are all the operands that the Run:ai operator and its
+> bundled KAI, KRM and GPU-fractioning operators start. A `--data` copy of the
+> file replaces that list, and with `--external-only` a data directory without
+> the file lists none of them and gives no warning. On the inference recipes,
+> Knative Serving's images are started by the Knative Operator at run time and
+> `mirror list` reports none of them either way. The repositories to copy are
 > listed under
 > [Enabling Knative Serving](component-catalog.md#enabling-knative-serving).
-> On the training recipes, the Kubeflow Training
-> Operator adds an `init-pytorch` init container running
-> `docker.io/library/alpine:3.10` to the workers of every PyTorchJob that has a
-> Master replica. The reference is compiled into the operator, not rendered
-> from a chart or manifest, so `mirror list` neither lists it nor warns about
-> it. Mirror `docker.io/library/alpine:3.10` yourself and have the nodes'
-> container runtime redirect `docker.io` to your registry, keeping the
-> `library/alpine` path and the `3.10` tag; otherwise PyTorch workers wait in
+> On the training recipes, the Kubeflow Training Operator adds an
+> `init-pytorch` init container to the workers of every PyTorchJob that has a
+> Master replica. `mirror list` lists its image from
+> `recipes/components/kubeflow-training-operator/images.yaml`. The reference is
+> compiled into the operator and no AICR value rewrites it. Have the nodes'
+> container runtime redirect that image's registry to yours, keeping its
+> repository path and tag. Otherwise PyTorch workers wait in
 > `Init:ImagePullBackOff`. See
 > [Explicit vs. implicit images](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md#explicit-vs-implicit-images).
 
