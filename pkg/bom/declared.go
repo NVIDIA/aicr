@@ -386,24 +386,20 @@ func (d *DeclaredImages) invalid(msg string) error {
 
 // undeclaredOperatorError reports manifests that run an operator image no
 // manifests entry names.
-type undeclaredOperatorError struct {
-	msg string
-}
+type undeclaredOperatorError string
 
-func (e *undeclaredOperatorError) Error() string {
-	return e.msg
-}
+func (e undeclaredOperatorError) Error() string { return string(e) }
 
 // IsUndeclaredOperator reports whether err was caused by manifests that run an
 // operator image no manifests entry names.
 func IsUndeclaredOperator(err error) bool {
-	var target *undeclaredOperatorError
-	return stderrors.As(err, &target)
+	_, ok := stderrors.AsType[undeclaredOperatorError](err)
+	return ok
 }
 
 func (d *DeclaredImages) undeclaredOperator(msg string) error {
 	return errors.Wrap(errors.ErrCodeInvalidRequest,
-		fmt.Sprintf("declared images of component %q", d.Component), &undeclaredOperatorError{msg: msg})
+		fmt.Sprintf("declared images of component %q", d.Component), undeclaredOperatorError(msg))
 }
 
 // repositoryKey returns repository with every trailing slash removed, the

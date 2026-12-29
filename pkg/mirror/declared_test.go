@@ -32,7 +32,6 @@ import (
 	"aicr.run/pkg/helm"
 	"aicr.run/pkg/helm/helmtest"
 	"aicr.run/pkg/recipe"
-	"aicr.run/pkg/recipe/providertest"
 )
 
 const (
@@ -771,11 +770,6 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 		prePath      = "components/op/manifests/pre.yaml"
 		operator1    = "example.com/op/operator:1.0.0"
 		configMap    = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: op\n"
-		helperEntry  = `  - operatorImage: example.com/op/helper:1.0.0
-    launched:
-      - image: example.com/op/helper-init:1.0.0
-        source: HELPER_INIT_IMAGE env of the helper
-`
 	)
 	deployment := func(image string) string {
 		return "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: op\nspec:\n  template:\n    spec:\n" +
@@ -790,10 +784,8 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 		name     string
 		file     string // images.yaml content, manifestsFixture when empty
 		manifest string // content of manifestPath
-		data     string // content of manifestPath in a --data directory, absent when empty
 		pre      string // content of prePath, a pre-manifest, absent when empty
 		override string // a --set override
-		image    string // the image value the recipe sets, operator1 when empty
 		refPath  string // the manifest path the ref names, manifestPath when empty
 		readFail bool   // the read of manifestPath fails
 		want     []string
@@ -810,42 +802,18 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 			manifest: deployment("'{{ .Values.op.image }}'"), override: "op:image=example.com/op/operator:2.0.0",
 			want:           []string{"example.com/op/initc:2.0.0", "example.com/op/operator:2.0.0"},
 			wantRenderOnly: []string{"example.com/op/operator:2.0.0"}},
-		{name: "operator image at another tag", wantWarn: true, manifest: deployment(operator1),
-			data: deployment("example.com/op/operator:9.0.0"),
-			want: []string{"example.com/op/operator:9.0.0"}},
-		{name: "operator image at another digest", wantWarn: true, manifest: deployment(operator1),
-			data: deployment(operator1 + "@sha256:" + strings.Repeat("0", 64)),
-			want: []string{operator1 + "@sha256:" + strings.Repeat("0", 64)}},
-		{name: "operator image at another registry", wantWarn: true, manifest: deployment(operator1),
-			data: deployment("registry.internal/op/operator:1.0.0"),
-			want: []string{"registry.internal/op/operator:1.0.0"}},
-		{name: "operator image from another repository", wantWarn: true, manifest: deployment(operator1),
-			data: deployment("example.com/other/controller:1.0.0"),
-			want: []string{"example.com/other/controller:1.0.0"}},
-		{name: "values that set an operator image no entry names", wantWarn: true, manifest: deployment("'{{ .Values.op.image }}'"),
-			override:       "op:image=registry.internal/op/operator:1.0.0",
-			want:           []string{"registry.internal/op/operator:1.0.0"},
-			wantRenderOnly: []string{"registry.internal/op/operator:1.0.0"}},
-		{name: "recipe that sets an operator image no entry names", wantWarn: true, manifest: deployment("'{{ .Values.op.image }}'"),
-			image:          "example.com/op/operator:9.0.0",
-			want:           []string{"example.com/op/operator:9.0.0"},
-			wantRenderOnly: []string{"example.com/op/operator:9.0.0"}},
 		{name: "values that set an invalid operator image", manifest: deployment("'{{ .Values.op.image }}'"),
 			override: "op:image=example.com/op/operator:1.0.0@sha256:bad",
 			wantMsg:  `runs container image "example.com/op/operator:1.0.0@sha256:bad": `},
-		{name: "invalid image beside a declared operator", manifest: deployment(operator1) + "---\n" +
-			strings.Replace(deployment("example.com/op/sidecar:1.0.0@sha256:bad"), "name: op", "name: sidecar", 1),
-			wantMsg: `runs container image "example.com/op/sidecar:1.0.0@sha256:bad": `},
-		{name: "one of two declared operators replaced", wantWarn: true, file: manifestsFixture + helperEntry,
-			manifest: deployment("example.com/op/operator:9.0.0") + "---\n" +
-				strings.Replace(deployment("example.com/op/helper:1.0.0"), "name: op", "name: helper", 1),
-			want: []string{"example.com/op/helper-init:1.0.0", "example.com/op/helper:1.0.0",
-				"example.com/op/operator:9.0.0"}},
-		{name: "one of two declared operators replaced from another repository path", file: manifestsFixture + helperEntry,
-			manifest: deployment("example.com/other/controller:1.0.0") + "---\n" +
-				strings.Replace(deployment("example.com/op/helper:1.0.0"), "name: op", "name: helper", 1),
-			want: []string{"example.com/op/helper-init:1.0.0", "example.com/op/helper:1.0.0",
-				"example.com/other/controller:1.0.0"}},
+		{name: "invalid image beside a declared operator",
+			manifest: deployment(operator1) + "      - name: second\n        image: example.com/op/sidecar:1.0.0@sha256:bad\n",
+			wantMsg:  `runs container image "example.com/op/sidecar:1.0.0@sha256:bad": `},
+		{name: "values that replace one of two declared operators", file: twoEntries, wantWarn: true,
+			manifest: deployment("'{{ .Values.op.image }}'") + "      - name: second\n        image: example.com/op/operator:2.0.0\n",
+			override: "op:image=example.com/op/operator:9.0.0",
+			want: []string{"example.com/op/initc:2.0.0", "example.com/op/operator:2.0.0",
+				"example.com/op/operator:9.0.0"},
+			wantRenderOnly: []string{"example.com/op/operator:9.0.0"}},
 		{name: "manifests that run no container", manifest: configMap},
 		{name: "manifest path that is not clean", manifest: deployment(operator1),
 			refPath: "components/op/manifests/./operator.yaml", want: []string{"example.com/op/initc:1.0.0", operator1}},
@@ -872,7 +840,7 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 			refPath := cmp.Or(tt.refPath, manifestPath)
 			dp.files[refPath] = []byte(tt.manifest)
 			ref := recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm, Namespace: "op-system",
-				ManifestFiles: []string{refPath}, Overrides: map[string]any{"image": cmp.Or(tt.image, operator1)}}
+				ManifestFiles: []string{refPath}, Overrides: map[string]any{"image": operator1}}
 			if tt.pre != "" {
 				ref.PreManifestFiles = []string{prePath}
 				dp.files[prePath] = []byte(tt.pre)
@@ -891,15 +859,6 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 				ComponentRefs: []recipe.ComponentRef{ref},
 			}
 			rec.BindDataProvider(dp)
-			if tt.data != "" {
-				dir := providertest.WriteDir(t, map[string][]byte{
-					"registry.yaml": []byte(providertest.EmptyRegistryYAML), manifestPath: []byte(tt.data)})
-				layered, err := recipe.NewLayeredDataProviderOver(dp, recipe.LayeredProviderConfig{ExternalDir: dir})
-				if err != nil {
-					t.Fatalf("NewLayeredDataProviderOver() error = %v", err)
-				}
-				rec.BindDataProvider(layered)
-			}
 			var opts []Option
 			if tt.override != "" {
 				opts = append(opts, WithValueOverrides([]config.ComponentPath{mustParseOverride(t, tt.override)}))

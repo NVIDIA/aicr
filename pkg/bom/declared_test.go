@@ -762,8 +762,8 @@ func TestDeclaredImagesLaunchedFor(t *testing.T) {
 		name    string
 		d       *DeclaredImages
 		c       DeployedComponent
-		want    []string
-		wantMsg string // substring, empty when images are expected
+		want    []string // images returned, with the error when wantMsg is set
+		wantMsg string   // substring of the error, none when empty
 	}{
 		{"helm chart entry", charts, DeployedComponent{Type: TypeHelm, Repository: "https://mirror.example.com",
 			Chart: "c", Version: "1.0.0", ManifestImages: []string{op}}, []string{"mirror.example.com/c/initc:1.0.0"}, ""},
@@ -776,8 +776,13 @@ func TestDeclaredImagesLaunchedFor(t *testing.T) {
 			ManifestImages: []string{"example.com/x:1"}}, nil,
 			"no entry for an operator image among the images its manifests deploy"},
 		{"manifest deploying another version of a declared operator", manifests, DeployedComponent{Type: TypeManifest,
-			ManifestImages: []string{"example.com/c/helper:v2", op}}, nil,
+			ManifestImages: []string{"example.com/c/helper:v2", op}}, []string{"docker.io/library/alpine:3.10"},
 			"no entry for operator image example.com/c/helper:v2, which its manifests deploy"},
+		{"manifest deploying a declared operator from another registry", manifests, DeployedComponent{Type: TypeManifest,
+			ManifestImages: []string{op, "registry.internal/c/helper:v1"}}, []string{"docker.io/library/alpine:3.10"},
+			"its manifests deploy registry.internal/c/helper:v1"},
+		{"manifest that runs no container", manifests, DeployedComponent{Type: TypeManifest}, nil,
+			"its manifests run no container"},
 		{"kustomize", charts, DeployedComponent{Type: TypeKustomize}, nil,
 			`component "c" declares images in images.yaml, which does not support a Kustomize source`},
 		{"unknown type", charts, DeployedComponent{Type: "Helm"}, nil,
@@ -789,9 +794,11 @@ func TestDeclaredImagesLaunchedFor(t *testing.T) {
 			got, err := tt.d.LaunchedFor(tt.c)
 			if tt.wantMsg != "" {
 				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
-				return
-			}
-			if err != nil {
+				undeclared := tt.c.Type == TypeManifest && len(tt.c.ManifestImages) > 0
+				if IsUndeclaredOperator(err) != undeclared {
+					t.Errorf("IsUndeclaredOperator(%v) = %v, want %v", err, !undeclared, undeclared)
+				}
+			} else if err != nil {
 				t.Fatalf("LaunchedFor() error = %v", err)
 			}
 			var images []string
@@ -800,48 +807,6 @@ func TestDeclaredImagesLaunchedFor(t *testing.T) {
 			}
 			if !reflect.DeepEqual(images, tt.want) {
 				t.Errorf("LaunchedFor() = %v, want %v", images, tt.want)
-			}
-		})
-	}
-}
-
-func TestIsUndeclaredOperator(t *testing.T) {
-	d, err := ParseDeclaredImages("c", []byte(declaredManifests))
-	if err != nil {
-		t.Fatalf("ParseDeclaredImages() error = %v", err)
-	}
-	op := "example.com/c/op:v1@sha256:" + testDigest
-
-	tests := []struct {
-		name         string
-		c            DeployedComponent
-		want         bool
-		wantLaunched []string // launched images that come with the error
-	}{
-		{"no match", DeployedComponent{Type: TypeManifest, ManifestImages: []string{"example.com/x:1"}}, true, nil},
-		{"another tag beside a declared operator", DeployedComponent{Type: TypeManifest,
-			ManifestImages: []string{"example.com/c/helper:v2", op}}, true, []string{"docker.io/library/alpine:3.10"}},
-		{"another registry beside a declared operator", DeployedComponent{Type: TypeManifest,
-			ManifestImages: []string{op, "registry.internal/c/helper:v1"}}, true, []string{"docker.io/library/alpine:3.10"}},
-		{"no container", DeployedComponent{Type: TypeManifest}, false, nil},
-		{"helm chart", DeployedComponent{Type: TypeHelm, Chart: "c", Version: "1.0.0"}, false, nil},
-		{"kustomize", DeployedComponent{Type: TypeKustomize}, false, nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			launched, err := d.LaunchedFor(tt.c)
-			if err == nil {
-				t.Fatal("LaunchedFor() error = nil, want an error")
-			}
-			if got := IsUndeclaredOperator(err); got != tt.want {
-				t.Errorf("IsUndeclaredOperator(%v) = %v, want %v", err, got, tt.want)
-			}
-			var images []string
-			for _, i := range launched {
-				images = append(images, i.Image)
-			}
-			if !slices.Equal(images, tt.wantLaunched) {
-				t.Errorf("LaunchedFor() = %v, want %v", images, tt.wantLaunched)
 			}
 		})
 	}
