@@ -2865,6 +2865,12 @@ spec:
 			wantSub: `apiVersion "aicr.run/v9"`,
 		},
 		{
+			name:    "unknown RecipeMixin field",
+			path:    "mixins/bad.yaml",
+			data:    []byte("kind: RecipeMixin\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: bad\nspec: {base: x}\n"),
+			wantSub: "field base not found",
+		},
+		{
 			name:    "second RecipeMixin document",
 			path:    "mixins/bad.yaml",
 			data:    []byte("kind: RecipeMixin\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: bad\n---\n"),

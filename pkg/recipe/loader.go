@@ -136,10 +136,8 @@ func LoadFromFileWithProviderProfile(
 			"file", path)
 
 		if sourceFormat == serializer.FormatYAML {
-			decoder := yaml.NewDecoder(bytes.NewReader(sourceData))
-			if parseErr := decodeOne(decoder, new(yaml.Node), path); parseErr != nil {
-				return nil, errors.PropagateOrWrap(parseErr, errors.ErrCodeInvalidRequest,
-					fmt.Sprintf("failed to parse overlay from %q", path))
+			if parseErr := decodeOne(sourceData, false, new(yaml.Node), path); parseErr != nil {
+				return nil, parseErr
 			}
 		}
 

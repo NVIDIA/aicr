@@ -118,7 +118,7 @@ func composeCapturedArtifacts(ctx context.Context, embedded, external map[string
 		return nil, errors.Wrap(errors.ErrCodeInternal, "encode retained merged bindings", composeErr)
 	}
 	var registry ComponentRegistry
-	if err := decodeOne(yaml.NewDecoder(bytes.NewReader(files[registryFileName])), &registry, registryFileName); err != nil {
+	if err := decodeOne(files[registryFileName], false, &registry, registryFileName); err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "decode artifact base registry")
 	}
 	if err := validateComponentRegistryHeader(&registry, "artifact base registry"); err != nil {

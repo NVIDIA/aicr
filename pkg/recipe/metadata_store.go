@@ -333,9 +333,7 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 				return headerErr
 			}
 			var mixin RecipeMixin
-			decoder := yaml.NewDecoder(bytes.NewReader(content))
-			decoder.KnownFields(true)
-			if parseErr := decodeOne(decoder, &mixin, path); parseErr != nil {
+			if parseErr := decodeOne(content, true, &mixin, path); parseErr != nil {
 				return aicrerrors.PropagateOrWrap(parseErr, aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse mixin %s (unknown fields are not allowed)", path))
 			}
 			if _, exists := store.Mixins[mixin.Metadata.Name]; exists {
@@ -418,7 +416,7 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 					fmt.Sprintf("failed to check trailing content in %s", path), parseErr)
 			case fileformat.OneDocument:
 			}
-		} else if parseErr := decodeOne(yaml.NewDecoder(bytes.NewReader(content)), &metadata, path); parseErr != nil {
+		} else if parseErr := decodeOne(content, false, &metadata, path); parseErr != nil {
 			return aicrerrors.PropagateOrWrap(parseErr, aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse %s", path))
 		}
 

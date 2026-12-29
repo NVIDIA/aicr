@@ -15,7 +15,6 @@
 package recipe
 
 import (
-	"bytes"
 	"context"
 	"embed"
 	stderrors "errors"
@@ -1003,10 +1002,8 @@ func (p *LayeredDataProvider) getMergedRegistry(ctx context.Context) ([]byte, er
 			ctx, p.embedded, p.externalDir, p.maxFileSize, p.allowSymlinks, registryFileName, false,
 			func(data []byte, registry *ComponentRegistry) error {
 				const source = "external " + registryFileName
-				decoder := yaml.NewDecoder(bytes.NewReader(data))
-				if err := decodeOne(decoder, new(yaml.Node), source); err != nil {
-					return aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInvalidRequest,
-						"failed to parse "+source)
+				if err := decodeOne(data, false, new(yaml.Node), source); err != nil {
+					return err
 				}
 				return validateComponentRegistryHeader(registry, source)
 			},

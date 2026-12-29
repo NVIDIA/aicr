@@ -261,7 +261,7 @@ func readCatalogRegistry(ctx context.Context, dp DataProvider, label string) (*C
 	}
 	var reg ComponentRegistry
 	source := fmt.Sprintf("catalog %s %s", label, registryFileName)
-	if parseErr := decodeOne(yaml.NewDecoder(bytes.NewReader(data)), &reg, source); parseErr != nil {
+	if parseErr := decodeOne(data, false, &reg, source); parseErr != nil {
 		return nil, aicrerrors.PropagateOrWrap(parseErr, aicrerrors.ErrCodeInvalidRequest,
 			fmt.Sprintf("failed to parse %s from catalog %s", registryFileName, label))
 	}

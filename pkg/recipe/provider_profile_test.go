@@ -60,13 +60,13 @@ func TestPatchOverlayProfile(t *testing.T) {
 	const addZ = "spec: {profile: {values: {z: {componentRefs: [{name: c, overrides: {x: 9}}]}}}}"
 
 	tests := []struct {
-		name             string
-		patch            string
-		appended         string
-		embeddedAppended string
-		wantPatched      bool
-		wantErr          string
-		wantX            map[string]int
+		name        string
+		patch       string
+		appended    string
+		baseTail    string
+		wantPatched bool
+		wantErr     string
+		wantX       map[string]int
 	}{
 		{
 			name:        "adds values and keeps the embedded overlay and profile settings",
@@ -126,16 +126,16 @@ func TestPatchOverlayProfile(t *testing.T) {
 			wantErr: `is named "other"`,
 		},
 		{
-			name:             "a second document in the embedded overlay is rejected",
-			patch:            addZ,
-			embeddedAppended: "---\nspec: {}\n",
-			wantErr:          "embedded overlay overlays/fam.yaml contains more than one YAML document",
+			name:     "a second document in the embedded overlay is rejected",
+			patch:    addZ,
+			baseTail: "---\nspec: {}\n",
+			wantErr:  "embedded overlay overlays/fam.yaml contains more than one YAML document",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			external := withPatch(t, "patch.yaml", tt.patch) + tt.appended
-			got, patched, err := patchOverlayProfile("overlays/fam.yaml", []byte(string(embedded)+tt.embeddedAppended), []byte(external))
+			got, patched, err := patchOverlayProfile("overlays/fam.yaml", []byte(string(embedded)+tt.baseTail), []byte(external))
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("error = %v, want %q", err, tt.wantErr)
