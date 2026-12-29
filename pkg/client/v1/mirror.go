@@ -16,11 +16,14 @@ package aicr
 
 import (
 	"context"
+	"slices"
 
+	"aicr.run/pkg/bundler"
 	bundlerconfig "aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/mirror"
+	"aicr.run/pkg/recipe"
 )
 
 // Mirror inventory is the last SDK parity gap under #2016 (#2025). Air-gap
@@ -82,8 +85,8 @@ type MirrorComponent struct {
 
 	// Warnings records non-fatal problems found while discovering this
 	// component, such as a chart that rendered with warnings, an
-	// images.yaml with no entry for the deployed chart version, or a
-	// declared image template that does not resolve. Discovery
+	// images.yaml with no entry for the deployed chart version or operator
+	// image, or a declared image template that does not resolve. Discovery
 	// succeeded; these are reported rather than raised so one noisy chart
 	// does not fail an otherwise usable inventory.
 	Warnings []string
@@ -150,11 +153,18 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 // It adds the images each component declares in its images.yaml for the
 // chart version it deploys, or, for a component with no chart or Kustomize
 // source, for the container images its rendered manifests run, which it lists
-// too. An image with a template is listed at the reference the template
-// resolves to in the chart render, and one with no template, or whose template
-// does not resolve, at the reference the file names, the latter with a
-// warning. It fails on a malformed images.yaml, and on manifests entries that
-// the rendered manifests do not match or manifests that do not render.
+// too. Manifests that run no container add no declared image. An operator
+// image that replaces a declared one is listed without the images declared for
+// the one it replaces, and with a warning because the images it launches are
+// unknown. There is no warning when it comes from another repository path and
+// another declared operator still runs. An image with a template is listed at
+// the reference the template resolves to in the chart render, and one with no
+// template, or whose template does not resolve, at the reference the file
+// names, the latter with a warning. It fails on a malformed images.yaml, on
+// manifests entries that have an image with a template or whose component
+// deploys a chart or Kustomize source, and on manifests of a component with
+// manifests entries that cannot be read, do not render or run a container image
+// that is not a valid reference.
 //
 // This performs real work: it renders every component's chart. Callers should
 // pass a context with a deadline appropriate to the recipe's size.
@@ -210,9 +220,14 @@ func (c *Client) MirrorInventory(
 	ctx, cancel := context.WithTimeout(ctx, defaults.RecipeOperationTimeout)
 	defer cancel()
 
+	resolver, err := mirrorValueResolver(ctx, internal, settings.valueOverrides)
+	if err != nil {
+		return nil, err
+	}
+
 	lister := mirror.NewLister(
 		mirror.WithVersion(c.version),
-		mirror.WithValueOverrides(toInternalOverrides(settings.valueOverrides)),
+		mirror.WithValueResolver(resolver),
 		mirror.WithKubeVersion(kubeVersion),
 	)
 
@@ -221,6 +236,32 @@ func (c *Client) MirrorInventory(
 		return nil, err
 	}
 	return wrapMirrorList(discovered), nil
+}
+
+// mirrorValueResolver returns the bundler that resolves rec's component values
+// with overrides. It announces an override that sets the tuning accelerator in
+// its earlier spelling. It returns an error when there are overrides and rec is
+// not valid or its component registry does not load, since the registry holds
+// the aliases an override can name a component by.
+func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, overrides []MirrorValueOverride) (*bundler.DefaultBundler, error) {
+	cfg := bundlerconfig.NewConfig(bundlerconfig.WithValueOverridePaths(toInternalOverrides(overrides)))
+	if set := cfg.ValueOverrides(); len(set) > 0 {
+		// Validation changes the recipe, so it runs on a copy.
+		validated := *rec
+		validated.ComponentRefs = slices.Clone(rec.ComponentRefs)
+		if err := validated.PrepareAndValidateWithContext(ctx); err != nil {
+			return nil, err
+		}
+		if notice, deprecated := recipe.DeprecatedTunedOverride(set, rec.DataProvider()); deprecated {
+			warnDeprecation(notice)
+		}
+		// A recipe with no components has no alias to resolve.
+		if _, err := recipe.GetComponentRegistryFor(rec.DataProvider()); err != nil && len(rec.ComponentRefs) > 0 {
+			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+				"failed to resolve component aliases for mirror overrides")
+		}
+	}
+	return bundler.New(bundler.WithConfig(cfg))
 }
 
 // toInternalOverrides projects facade overrides onto the bundler's shape.

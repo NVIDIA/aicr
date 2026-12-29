@@ -13,7 +13,7 @@ inventory and a CI gate so a newly introduced registry can't slip in unnoticed.
 | Source | Extracted |
 |--------|-----------|
 | `recipes/registry.yaml` | Helm chart repositories (HTTP + `oci://`), pinned versions — target-cluster pulls |
-| `.settings.yaml` | pinned infra container images + the host of every `https://`/`oci://` value (chart repos, the Docker Hub mirror), at any depth of lists |
+| `.settings.yaml` | pinned infra container images + the host of every `https://`/`oci://` value (chart repos, the Docker Hub mirror) + the host of every untagged OCI chart path with no scheme under a key that names a chart, at any depth of lists |
 | `.goreleaser.yaml`, `.ko.yaml` | compiled-in base image (pull) + ko `repositories:` (push) |
 | `**/Dockerfile`, `**/*.Dockerfile` | `FROM` base images (build-stage aliases and `scratch` skipped) |
 | `.github/**/*.y{a,}ml` | GitHub Actions `uses:` refs + pin quality |
@@ -78,9 +78,12 @@ sensitivities**:
   `.settings.yaml` fails to parse here when it holds more than one YAML
   document, when an alias refers to a node that contains it, when a mapping
   key is an alias or not a scalar, or when its aliases expand past
-  `defaults.MaxSettingsAliasedNodes` nodes. `make registry-check` applies the
-  same logic on the CLI, and `make registry-docs` (`-doc-out`) and
-  `-list-hosts` refuse a `sourceError` before they write the doc or print a host.
+  `defaults.MaxSettingsAliasedNodes` nodes. An `https://` or `oci://` value or
+  a chart path in it whose host cannot be read is a `sourceError` too, and so is
+  a `defaultRepository` in registry.yaml whose host cannot be read.
+  `make registry-check` applies the same logic on the CLI, and
+  `make registry-docs` (`-doc-out`) and `-list-hosts` refuse a `sourceError`
+  before they write the doc or print a host.
   `make registry-inventory` still writes its YAML and Markdown, lists the
   `sourceErrors` in both, and then fails.
 - **`TestExternalActionsArePinned` (higher-churn).** Asserts every third-party

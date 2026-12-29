@@ -88,10 +88,11 @@ jobs:
     if: inputs.lifecycle == 'nightly'
     runs-on: linux-amd64-gpu-h100-latest-1
     # Cover the sum of the sequential step budgets (setup 25 + image build 20 +
-    # tools + prep 20 + install 25 + readiness 65 + conformance 45 + train 30 + verify 5) plus
-    # headroom for the always()-run cleanup, so a job-level timeout never kills
-    # teardown and leaks the nvkind cluster on the shared runner. Matches the
-    # cloud lanes' 280.
+    # prep 20 + install 25 + readiness 65 + conformance 45 + train 30 + verify 5 = 235) plus
+    # the failure-path debug bundle 8 and the always()-run cleanup 15 = 258, so a
+    # job-level timeout never kills teardown and leaks the nvkind cluster on the
+    # shared runner. The other 22 covers the uncapped steps (tool install, aicr
+    # build, uploads).
     timeout-minutes: 280
     permissions:
       contents: read

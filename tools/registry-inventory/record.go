@@ -184,7 +184,8 @@ func imagePin(ref string) (pinType, pin string) {
 }
 
 // urlHost extracts the host from a Helm repository URL, tolerating the oci://
-// scheme (which net/url otherwise parses as opaque).
+// scheme (which net/url otherwise parses as opaque). It returns an empty string
+// when raw has no host name, even if it has a port.
 //
 //	https://helm.ngc.nvidia.com/nvidia        -> helm.ngc.nvidia.com
 //	oci://ghcr.io/nvidia/nodewright/charts     -> ghcr.io
@@ -195,7 +196,7 @@ func urlHost(raw string) string {
 		r = "https://" + r
 	}
 	u, err := url.Parse(r)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Hostname() == "" {
 		return ""
 	}
 	return u.Host
