@@ -16,6 +16,7 @@ package aicr
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"aicr.run/pkg/bundler"
@@ -112,11 +113,28 @@ type MirrorValueOverride struct {
 	Value *string
 }
 
+// MirrorTypedValueOverride sets one component value to a list, an object or a
+// scalar before discovery.
+type MirrorTypedValueOverride struct {
+	// Component is the value-override key for the component, matching what
+	// `--set-json <component>:<path>=<json>` accepts.
+	Component string
+
+	// Path is the dotted path within that component's values. It cannot be
+	// "enabled", which only a MirrorValueOverride sets.
+	Path string
+
+	// Value is the override, in the types encoding/json decodes into an any.
+	// Nil sets the path to null.
+	Value any
+}
+
 // MirrorInventoryOption configures a mirror inventory request.
 type MirrorInventoryOption func(*mirrorInventoryOptions)
 
 type mirrorInventoryOptions struct {
 	valueOverrides []MirrorValueOverride
+	typedOverrides []MirrorTypedValueOverride
 	kubeVersion    string
 }
 
@@ -134,6 +152,20 @@ type mirrorInventoryOptions struct {
 func WithMirrorValueOverrides(overrides []MirrorValueOverride) MirrorInventoryOption {
 	return func(o *mirrorInventoryOptions) {
 		o.valueOverrides = overrides
+	}
+}
+
+// WithMirrorTypedValueOverrides applies list, object and scalar overrides of
+// component values before discovery, as `aicr bundle` applies --set-json and
+// --set-file. They apply after the ones WithMirrorValueOverrides gives. An
+// object merges into the object at its path, where a null member deletes its
+// key, and a list or scalar replaces what is there. The last override with the
+// same Component and Path wins, and one under a component's name wins over one
+// under its alias. MirrorInventory returns an ErrCodeInvalidRequest error when
+// one has the path "enabled".
+func WithMirrorTypedValueOverrides(overrides []MirrorTypedValueOverride) MirrorInventoryOption {
+	return func(o *mirrorInventoryOptions) {
+		o.typedOverrides = overrides
 	}
 }
 
@@ -220,7 +252,7 @@ func (c *Client) MirrorInventory(
 	ctx, cancel := context.WithTimeout(ctx, defaults.RecipeOperationTimeout)
 	defer cancel()
 
-	resolver, err := mirrorValueResolver(ctx, internal, settings.valueOverrides)
+	resolver, err := mirrorValueResolver(ctx, internal, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -239,18 +271,42 @@ func (c *Client) MirrorInventory(
 }
 
 // mirrorValueResolver returns the bundler that resolves rec's component values
-// with overrides. It announces an override that sets the tuning accelerator in
-// its earlier spelling. It returns an error when there are overrides and rec is
-// not valid or its component registry does not load, since the registry holds
-// the aliases an override can name a component by.
-func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, overrides []MirrorValueOverride) (*bundler.DefaultBundler, error) {
-	cfg := bundlerconfig.NewConfig(bundlerconfig.WithValueOverridePaths(toInternalOverrides(overrides)))
-	if set := cfg.ValueOverrides(); len(set) > 0 {
+// with the overrides of settings. It announces an override that sets the tuning
+// accelerator in its earlier spelling. It returns an error when a typed
+// override sets a component's enabled toggle, and when there are overrides and
+// rec is not valid or its component registry does not load, since the registry
+// holds the aliases an override can name a component by.
+func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, settings *mirrorInventoryOptions) (*bundler.DefaultBundler, error) {
+	typed := make([]bundlerconfig.TypedComponentPath, 0, len(settings.typedOverrides))
+	for _, override := range settings.typedOverrides {
+		// The bundler refuses this only for a component whose values it
+		// resolves, and discovery does not resolve every component's.
+		if override.Path == bundlerconfig.ComponentEnabledKey {
+			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"%q turns component %q on or off and must be set with WithMirrorValueOverrides, not WithMirrorTypedValueOverrides",
+				override.Path, override.Component))
+		}
+		typed = append(typed, bundlerconfig.TypedComponentPath(override))
+	}
+	cfg := bundlerconfig.NewConfig(
+		bundlerconfig.WithValueOverridePaths(toInternalOverrides(settings.valueOverrides)),
+		bundlerconfig.WithValueOverridesTypedPaths(typed))
+	if set := cfg.ValueOverrides(); len(set) > 0 || len(typed) > 0 {
 		// Validation changes the recipe, so it runs on a copy.
 		validated := *rec
 		validated.ComponentRefs = slices.Clone(rec.ComponentRefs)
 		if err := validated.PrepareAndValidateWithContext(ctx); err != nil {
 			return nil, err
+		}
+		// Typed overrides apply after the scalar ones, so on one path theirs
+		// is the spelling to announce.
+		for _, override := range typed {
+			if value, ok := override.Value.(string); ok {
+				if set[override.Component] == nil {
+					set[override.Component] = make(map[string]string)
+				}
+				set[override.Component][override.Path] = value
+			}
 		}
 		if notice, deprecated := recipe.DeprecatedTunedOverride(set, rec.DataProvider()); deprecated {
 			warnDeprecation(notice)

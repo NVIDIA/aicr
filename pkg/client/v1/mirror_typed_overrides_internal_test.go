@@ -1,0 +1,125 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package aicr
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
+)
+
+const typedOverrideManifest = "components/op/manifests/operator.yaml"
+
+// typedOverrideRecipe returns a recipe whose component op, with no chart, runs
+// the containers its values list, over a catalog of the given registry.yaml.
+func typedOverrideRecipe(registry string) *RecipeResult {
+	rec := newRecipeResultForBundleTest(nil, []recipe.ComponentRef{{
+		Name:          "op",
+		Type:          recipe.ComponentTypeHelm,
+		Namespace:     "op-system",
+		ManifestFiles: []string{typedOverrideManifest},
+		Overrides:     map[string]any{"containers": []any{map[string]any{"name": "op", "image": "example.com/op/operator:1.0.0"}}},
+	}}, nil)
+	rec.internal.BindDataProvider(providertest.NewMap(map[string][]byte{
+		"registry.yaml": []byte(registry),
+		"components/op/images.yaml": []byte("component: op\nmanifests:\n  - operatorImage: example.com/op/operator:1.0.0\n" +
+			"    launched: [{image: example.com/op/initc:1.0.0, source: INIT_IMAGE env}]\n"),
+		typedOverrideManifest: []byte("apiVersion: v1\nkind: Pod\nmetadata:\n  name: op\nspec:\n" +
+			"  containers: {{ .Values.op.containers | toYaml | nindent 4 }}\n"),
+	}))
+	return rec
+}
+
+func TestMirrorInventoryTypedOverrides(t *testing.T) {
+	tests := []struct {
+		name     string
+		registry string
+		profile  *recipe.SelectedProfile
+		wantCode errors.ErrorCode
+		wantMsg  string
+	}{
+		{name: "a list replaces the images it named", registry: providertest.EmptyRegistryYAML},
+		{name: "a registry that does not load", registry: "components: [",
+			wantCode: errors.ErrCodeInternal, wantMsg: "failed to parse registry.yaml"},
+		{name: "a path the selected profile owns", registry: providertest.EmptyRegistryYAML,
+			profile: &recipe.SelectedProfile{Name: "stack", Value: "default",
+				OwnedPaths: map[string][]string{"op": {"containers"}}},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "profile-owned path op.containers diverged"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := typedOverrideRecipe(tt.registry)
+			if tt.profile != nil {
+				rec.internal.APIVersion = recipe.RecipeProfileAPIVersion
+				rec.internal.Metadata.SelectedProfile = tt.profile
+			}
+			got, err := newClientForBundleTest(t).MirrorInventory(t.Context(), rec, WithMirrorTypedValueOverrides(
+				[]MirrorTypedValueOverride{{Component: "op", Path: "containers",
+					Value: []any{map[string]any{"name": "op", "image": "example.com/mine/operator:2.0.0"}}}}))
+			if tt.wantMsg != "" {
+				errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
+				return
+			}
+			if err != nil {
+				t.Fatalf("MirrorInventory() error = %v", err)
+			}
+			if want := []string{"example.com/mine/operator:2.0.0"}; !slices.Equal(got.Images, want) {
+				t.Errorf("images = %v, want %v", got.Images, want)
+			}
+			if w := got.Components[0].Warnings; len(w) != 1 || !strings.Contains(w[0], "no entry for an operator image") {
+				t.Errorf("warnings = %q, want one that the images the operator launches are unknown", w)
+			}
+		})
+	}
+}
+
+// TestMirrorInventoryAnnouncesTypedEarlierTunedAccelerator checks the notice for
+// a typed override, under a component no scalar override names and over a scalar
+// one on the same path.
+func TestMirrorInventoryAnnouncesTypedEarlierTunedAccelerator(t *testing.T) {
+	const component, path = "nodewright-customizations", "accelerator"
+	earlier, current := "vr200", "vera-rubin-nvl72"
+	for name, scalar := range map[string][]MirrorValueOverride{
+		"alone":                  nil,
+		"over a scalar override": {{Component: component, Path: path, Value: &current}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			notices, _ := captureOutputNotices(t)
+			_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), newRecipeResultForBundleTest(nil, nil, nil),
+				WithMirrorValueOverrides(scalar),
+				WithMirrorTypedValueOverrides([]MirrorTypedValueOverride{{Component: component, Path: path, Value: earlier}}))
+			if err != nil {
+				t.Fatalf("MirrorInventory() error = %v", err)
+			}
+			if len(*notices) != 1 || !strings.Contains((*notices)[0].Message(), current) {
+				t.Errorf("notices = %+v, want one that names the replacement", *notices)
+			}
+		})
+	}
+}
+
+func TestMirrorInventoryRejectsTypedEnabled(t *testing.T) {
+	// Discovery resolves no values for a component with no chart, manifest or
+	// declared image, so nothing past MirrorInventory would refuse the override.
+	rec := newRecipeResultForBundleTest(nil, []recipe.ComponentRef{{Name: "op", Type: recipe.ComponentTypeHelm}}, nil)
+	_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), rec, WithMirrorTypedValueOverrides(
+		[]MirrorTypedValueOverride{{Component: "op", Path: "enabled", Value: false}}))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "must be set with WithMirrorValueOverrides")
+}

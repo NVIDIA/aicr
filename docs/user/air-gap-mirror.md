@@ -337,7 +337,17 @@ aicr mirror list --recipe recipe.yaml \
 # Pin a specific driver version
 aicr mirror list --recipe recipe.yaml \
   --set gpuoperator:driver.version=570.86.16
+
+# Override several driver values with one object
+aicr mirror list --recipe recipe.yaml \
+  --set-json gpuoperator:driver='{"repository":"registry.example.com/nvidia","version":"570.86.16"}'
 ```
+
+For a list or an object, use `--set-json` or `--set-file`. Their values merge as
+on [`aicr bundle`](cli-reference.md#list-and-object-value-overrides). What this
+page says about a `--set` override holds for them too, except that only `--set`
+turns a component off. On `mirror list` a comma separates two `--set` overrides,
+so a value that holds a comma needs `--set-json`.
 
 The GPU driver, GDRCopy, GDS, vGPU Manager and DOCA driver images are listed
 with the tag the operator pulls on a node: `<version>-<os><os-version>` for the
@@ -367,14 +377,15 @@ alias from the registry (e.g., `gpuoperator` for `gpu-operator`).
 `--set <component>:enabled=false` drops the component and every image its
 `images.yaml` declares. For a component with no chart or Kustomize source, an
 override that changes the operator image its manifests run also changes which
-entry's images are listed. `--set` is the only value override `mirror list`
-takes. `aicr bundle` also changes component values through `--set-json`,
-`--set-file` and flags such as `--system-node-selector`, `--nodes` and
-`--storage-class`, and `--dynamic` leaves a value to be set at install time.
-When one of those changes that operator image, the list still names the operator
-the recipe's values and `--set` choose. Before you copy the images, check that
-the listed operator image is the one your deployment runs. When it is not, add
-the operator image it runs and the `launched` images of that image's entry in
+entry's images are listed. Give `mirror list` the overrides you give
+`aicr bundle`, including the ones a config file sets for the bundle, which
+`mirror list` does not apply. The bundle also changes component values through
+flags such as `--system-node-selector`, `--nodes` and `--storage-class`, and `--dynamic`
+leaves a value to be set at install time. When one of those changes that
+operator image, the list still names the operator the recipe's values and your
+overrides choose. Before you copy the images, check that the listed operator
+image is the one your deployment runs. When it is not, add the operator image it
+runs and the `launched` images of that image's entry in
 `images.yaml` yourself. Apart from that, an override changes a declared image
 only when the image's entry in `images.yaml` has a `template`. An image with a
 template is listed at the reference the template resolves to in the chart
