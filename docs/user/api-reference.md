@@ -594,7 +594,7 @@ Generate deployment bundles from a recipe.
 
 **Request Body:**
 
-The request body is the recipe (`RecipeResult`) directly. A recipe carrying a key other than `checks` under `validation.scale` is rejected with `INVALID_REQUEST`, and so is a body with more than one document. No wrapper object is
+The request body is the recipe (`RecipeResult`) directly. A recipe carrying a key other than `checks` under `validation.scale` is rejected with `INVALID_REQUEST`. No wrapper object is
 needed. This release emits `apiVersion: aicr.run/v1` or
 `aicr.run/v1beta2` and `kind: RecipeResult`, and its bundle readers accept only
 those. The profile track identifies

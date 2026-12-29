@@ -1326,11 +1326,6 @@ componentRefs: []
 			wantErr: "trailing document",
 		},
 		{
-			name:    "legacy trailing document",
-			data:    []byte("apiVersion: aicr.run/v1\nkind: RecipeResult\n---\nkind: RecipeResult\n"),
-			wantErr: "recipe artifact contains more than one YAML document",
-		},
-		{
 			name:    "legacy version with selected profile",
 			data:    []byte(strings.Replace(string(valid), RecipeProfileAPIVersion, RecipeResultAPIVersion, 1)),
 			wantErr: "cannot carry",

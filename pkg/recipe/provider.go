@@ -15,6 +15,7 @@
 package recipe
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	stderrors "errors"
@@ -33,7 +34,6 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
-	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/yamlalias"
 	"gopkg.in/yaml.v3"
 )
@@ -1003,8 +1003,10 @@ func (p *LayeredDataProvider) getMergedRegistry(ctx context.Context) ([]byte, er
 			ctx, p.embedded, p.externalDir, p.maxFileSize, p.allowSymlinks, registryFileName, false,
 			func(data []byte, registry *ComponentRegistry) error {
 				const source = "external " + registryFileName
-				if err := requireOneDocument(data, serializer.FormatYAML, source); err != nil {
-					return err
+				decoder := yaml.NewDecoder(bytes.NewReader(data))
+				if err := decodeOne(decoder, new(yaml.Node), source); err != nil {
+					return aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInvalidRequest,
+						"failed to parse "+source)
 				}
 				return validateComponentRegistryHeader(registry, source)
 			},
