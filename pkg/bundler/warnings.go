@@ -52,6 +52,7 @@ const (
 	warnNRIManagementNamespaceOrphaned              warningCode = "NRI_MANAGEMENT_NAMESPACE_ORPHANED"
 	warnNFDNICLabelRuleUnverified                   warningCode = "NFD_NIC_LABEL_RULE_UNVERIFIED"
 	warnNFDNICLabelWithoutNetworkOperator           warningCode = "NFD_NIC_LABEL_WITHOUT_NETWORK_OPERATOR"
+	warnNodewrightSetupOSUnpinned                   warningCode = "NODEWRIGHT_SETUP_OS_UNPINNED"
 	warnPromQLSeriesEmpty                           warningCode = "PROMQL_SERIES_EMPTY"
 	warnHostMofedWithoutNetworkOperator             warningCode = "HOST_MOFED_WITHOUT_NETWORK_OPERATOR"
 	warnRDMANamespaceModeMismatch                   warningCode = "RDMA_NAMESPACE_MODE_MISMATCH"
@@ -87,6 +88,7 @@ var warningCatalog = map[warningCode]string{
 	warnNRIManagementNamespaceOrphaned:              "The GPU Operator's NRI management allowlist names a namespace no component in this bundle deploys to.",
 	warnNFDNICLabelRuleUnverified:                   "NFD has no rule labelling NVIDIA NIC nodes, and its label inputs cannot be checked at bundle time.",
 	warnNFDNICLabelWithoutNetworkOperator:           "NFD labels NVIDIA NIC nodes, but the network operator is not in this bundle.",
+	warnNodewrightSetupOSUnpinned:                   "Nodewright host setup supports only Ubuntu 24.04 on EKS, but the recipe does not require that OS.",
 	warnPromQLSeriesEmpty:                           "A PromQL server is enabled, but no enabled component declares series for it and the bundle sets no runtimeMetrics.series, so its Prometheus keeps none.",
 	warnHostMofedWithoutNetworkOperator:             "On AKS, the network operator is disabled by override without also overriding the GPU Operator's driver.rdma.useHostMofed to false.",
 	warnRDMANamespaceModeMismatch:                   "The RDMA namespace mode does not match the bundle's network configuration.",
@@ -106,6 +108,7 @@ var warningCatalog = map[warningCode]string{
 // VALIDATION_WARNING.
 var builtInValidationCodes = map[string]warningCode{
 	"CheckHostMofedWithoutNetworkOperator":             warnHostMofedWithoutNetworkOperator,
+	"CheckNodewrightSetupOS":                           warnNodewrightSetupOSUnpinned,
 	"CheckRDMANamespaceModeCoherent":                   warnRDMANamespaceModeMismatch,
 	"CheckNVSentinelExternalRemediationCoherent":       warnNVSentinelExternalRemediationRouting,
 	"CheckNVSentinelFileServerStorageClass":            warnNVSentinelFileServerStorageClassUnverified,
