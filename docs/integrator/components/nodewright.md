@@ -117,6 +117,20 @@ but AKS recipes disable it by default via `nodewright-customizations`
 [AKS GPU setup](../aks-gpu-setup.md#infiniband-rdma-host-setup-nodewright)
 for the rationale and re-enable path.
 
+On EKS, `nvidia-setup` supports Ubuntu 24.04 only; on any other OS or release,
+setup fails on the node. A recipe generated without `--os` does not record that
+requirement, so `aicr recipe` and `aicr validate` accept other nodes. `aicr bundle`
+then warns with code `NODEWRIGHT_SETUP_OS_UNPINNED`:
+
+- If the GPU nodes run Ubuntu 24.04, generate the recipe with `--os ubuntu`. The
+  recipe then requires that release, and the warning goes away. If you generate
+  with `--snapshot` and the snapshot has no OS data, that command fails, because
+  the requirement cannot be checked. Take a new snapshot on a GPU node, or
+  generate without `--snapshot`.
+- Otherwise, disable the component with
+  `--set nodewright-customizations:enabled=false` and set up the hosts another
+  way.
+
 The `eks` rows likewise do not apply to the `os=amazonlinux` leaves
 (`*-eks-amazonlinux-inference` and `h100-eks-amazonlinux-inference-dynamo`).
 Those leaves disable `nodewright-customizations` entirely (`enabled: false`),
