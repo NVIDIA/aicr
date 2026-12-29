@@ -55,8 +55,10 @@ var (
 
 	// urlQuery matches a query string after a URL or a bare path, the form
 	// Python HTTP errors print. A signed download URL carries its credential
-	// there, under a name that differs by provider, so the whole query goes.
-	urlQuery = regexp.MustCompile(`(/[^\s?"'<>]*)\?[^\s"'<>]+`)
+	// there, under a name that differs by provider, so the whole query goes. An
+	// apostrophe is legal in a URL, so it does not end one, and a closing single
+	// quote is lost with the query.
+	urlQuery = regexp.MustCompile(`(/[^\s?"<>]*)\?[^\s"<>]+`)
 )
 
 // evidenceBuffer collects single-line evidence under a line cap and a byte
