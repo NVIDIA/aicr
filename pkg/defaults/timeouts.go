@@ -78,7 +78,10 @@ const (
 // Ready; it matches the 5 minutes k8s-launch-kit allows its own bootstrap,
 // which the image pull on every node dominates. NICDeviceWaitTimeout bounds
 // the one wait, started once the pods are Ready, for every daemon node to
-// have published a NicDevice.
+// have published a NicDevice and for the published set to settle.
+// NICDeviceSettleTime is how long that set must stay unchanged: the daemon
+// writes a node's devices one at a time and never reports the last one. Those
+// writes are one or two API calls apart, so 5 seconds leaves a wide margin.
 // NICDaemonTeardownTimeout bounds the wait for the daemon's namespace to
 // finish deleting, and matches k8s-launch-kit's own namespace wait.
 // NICDaemonWatchRetryDelay spaces re-lists after the apiserver fails a
@@ -98,6 +101,7 @@ const (
 const (
 	NICDaemonReadyTimeout         = 5 * time.Minute
 	NICDeviceWaitTimeout          = 3 * time.Minute
+	NICDeviceSettleTime           = 5 * time.Second
 	NICDaemonTeardownTimeout      = 2 * time.Minute
 	NICDaemonWatchRetryDelay      = 2 * time.Second
 	NICDaemonDiagnosisTimeout     = 10 * time.Second

@@ -856,11 +856,13 @@ uses exists: a `NicDevice`, a `NicConfigurationTemplate`, a
 `NicFirmwareTemplate`, a `NicFirmwareSource` or a `NicInterfaceNameTemplate`.
 
 The bootstrap waits up to 5 minutes for the daemon to be Ready on every
-selected node, then up to 3 minutes in total for every node to publish. If a
+selected node, then up to 3 minutes in total for every node to publish and for
+no `NicDevice` to appear or go for 5 seconds, because the daemon publishes a
+node's devices one at a time and does not report when it is done. If a
 daemon pod is not Ready in time, the snapshot fails with `TIMEOUT`, reports
 the DaemonSet's pod counts and latest warning events, and removes what it
-installed. If a node has not published when the 3 minutes end, a warning names
-it and the agent runs anyway.
+installed. If the 3 minutes end first, a warning names the nodes that have not
+published, or says the devices had not settled, and the agent runs anyway.
 
 A node that publishes no `NicDevice`, because it has no NVIDIA NIC or only a
 host-restricted BlueField, fails the read-only discovery and so the snapshot.

@@ -70,6 +70,7 @@ var (
 	launchKitDefaults             = l8kconfig.DefaultLaunchKitConfig
 	nicDaemonReadyTimeout         = defaults.NICDaemonReadyTimeout
 	nicDeviceWaitTimeout          = defaults.NICDeviceWaitTimeout
+	nicDeviceSettleTime           = defaults.NICDeviceSettleTime
 )
 
 // nicDaemonNamespaces is where k8s-launch-kit's read-only discovery looks for
@@ -932,11 +933,16 @@ func eventTime(event *corev1.Event) time.Time {
 	}
 }
 
-// waitNICDevices waits for each daemon node to publish a NicDevice. The
-// in-pod collector lists NicDevice objects once, so deploying the agent
-// before they exist would report an empty fabric. It lists in every
-// namespace, as the collector does. A timeout is not an error: the collector
-// decides what a node without a NicDevice means.
+// errNICDevicesSettled is the cancellation cause that ends waitNICDevices
+// when it succeeds.
+var errNICDevicesSettled = errors.New(errors.ErrCodeCanceled, "the published NicDevice objects settled")
+
+// waitNICDevices waits until each daemon node has published a NicDevice and
+// none has appeared or gone for nicDeviceSettleTime. The in-pod collector
+// lists NicDevice objects once, and the daemon publishes a node's devices one
+// at a time, so an agent deployed earlier could record part of the fabric. It
+// lists in every namespace, as the collector does. A timeout is not an error:
+// the collector decides what a node without a NicDevice means.
 func waitNICDevices(ctx context.Context, nicDevices dynamic.Interface, nodes []string) {
 	devices := nicDevices.Resource(nicDeviceGVR)
 	nodeOf := make(map[types.UID]string)
@@ -960,20 +966,46 @@ func waitNICDevices(ctx context.Context, nicDevices dynamic.Interface, nodes []s
 		}
 	}
 
-	waitCtx, cancel := context.WithTimeout(ctx, nicDeviceWaitTimeout)
+	timeoutCtx, cancel := context.WithTimeout(ctx, nicDeviceWaitTimeout)
 	defer cancel()
+	waitCtx, settle := context.WithCancelCause(timeoutCtx)
+	defer settle(nil)
+
+	var quiet *time.Timer
+	stopQuiet := func() {
+		if quiet != nil {
+			quiet.Stop()
+			quiet = nil
+		}
+	}
+	defer stopQuiet()
+	// Only a change to nodeOf restarts the timer, so neither a status update
+	// of a known device nor a reopened watch can hold the wait open.
+	updateQuiet := func(before map[types.UID]string) {
+		if quiet != nil && maps.Equal(before, nodeOf) {
+			return
+		}
+		stopQuiet()
+		if covered() {
+			quiet = time.AfterFunc(nicDeviceSettleTime, func() { settle(errNICDevicesSettled) })
+		}
+	}
 
 	err := awaitCluster(waitCtx,
 		func(ctx context.Context) (string, bool, error) {
 			list, listErr := devices.List(ctx, metav1.ListOptions{})
 			if listErr != nil {
+				// Time spent unable to see the devices is not quiet time.
+				stopQuiet()
 				return "", false, listErr
 			}
+			before := maps.Clone(nodeOf)
 			clear(nodeOf)
 			for i := range list.Items {
 				record(&list.Items[i])
 			}
-			return list.GetResourceVersion(), covered(), nil
+			updateQuiet(before)
+			return list.GetResourceVersion(), false, nil
 		},
 		func(ctx context.Context, resourceVersion string) (watch.Interface, error) {
 			return devices.Watch(ctx, metav1.ListOptions{ResourceVersion: resourceVersion})
@@ -983,16 +1015,19 @@ func waitNICDevices(ctx context.Context, nicDevices dynamic.Interface, nodes []s
 			if !ok {
 				return false
 			}
+			before := maps.Clone(nodeOf)
 			if event.Type == watch.Deleted {
 				delete(nodeOf, obj.GetUID())
-				return false
+			} else {
+				record(obj)
 			}
-			record(obj)
-			return covered()
+			updateQuiet(before)
+			return false
 		},
 	)
-	if err == nil {
-		slog.Info("nic-configuration-daemon published NicDevice objects", slog.Int("nodes", len(nodes)))
+	if stderrors.Is(context.Cause(waitCtx), errNICDevicesSettled) {
+		slog.Info("nic-configuration-daemon published NicDevice objects",
+			slog.Int("nodes", len(nodes)), slog.Int("devices", len(nodeOf)))
 		return
 	}
 	if ctx.Err() != nil {
@@ -1008,6 +1043,12 @@ func waitNICDevices(ctx context.Context, nicDevices dynamic.Interface, nodes []s
 		if _, ok := published[node]; !ok {
 			unpublished = append(unpublished, node)
 		}
+	}
+	if len(unpublished) == 0 {
+		slog.Warn("the wait ended before the published NicDevice objects settled - network discovery may miss devices",
+			slog.String("error", err.Error()),
+			slog.Int("devices", len(nodeOf)))
+		return
 	}
 	slog.Warn("not every node published a NicDevice - network discovery may fail or miss those nodes",
 		slog.String("error", err.Error()),

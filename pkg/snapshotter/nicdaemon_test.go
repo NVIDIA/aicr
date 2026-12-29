@@ -31,6 +31,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"aicr.run/pkg/defaults"
@@ -191,16 +192,16 @@ func newNICDaemonHarness(t *testing.T, existingCRDs []string, clusterObjects ...
 
 	origClient, origDevices := newNICDaemonClient, newNICDeviceClient
 	origEnsure, origCleanup, origWait := ensureNICDaemon, cleanupNICDaemon, waitNICDaemonNamespaceDeleted
-	origReady, origDeviceWait := nicDaemonReadyTimeout, nicDeviceWaitTimeout
+	origReady, origDeviceWait, origSettle := nicDaemonReadyTimeout, nicDeviceWaitTimeout, nicDeviceSettleTime
 	origDefaults := launchKitDefaults
 	t.Cleanup(func() {
 		launchKitDefaults = origDefaults
 		newNICDaemonClient, newNICDeviceClient = origClient, origDevices
 		ensureNICDaemon, cleanupNICDaemon, waitNICDaemonNamespaceDeleted = origEnsure, origCleanup, origWait
-		nicDaemonReadyTimeout, nicDeviceWaitTimeout = origReady, origDeviceWait
+		nicDaemonReadyTimeout, nicDeviceWaitTimeout, nicDeviceSettleTime = origReady, origDeviceWait, origSettle
 	})
 
-	nicDaemonReadyTimeout, nicDeviceWaitTimeout = 2*time.Second, 2*time.Second
+	nicDaemonReadyTimeout, nicDeviceWaitTimeout, nicDeviceSettleTime = 2*time.Second, 2*time.Second, 10*time.Millisecond
 	newNICDaemonClient = func(*rest.Config) (ctrlclient.Client, error) { return h.crClient, nil }
 	newNICDeviceClient = func(*rest.Config) (dynamic.Interface, error) { return devices, nil }
 	ensureNICDaemon = func(ctx context.Context, c ctrlclient.Client, opts nicconfigdaemon.Options) error {
@@ -1409,9 +1410,9 @@ func TestWaitNICDaemonReady_RolloutSeenByTheWatch(t *testing.T) {
 // A list after the watch ended replaces what the earlier one recorded: a
 // device deleted in between must not keep covering its node.
 func TestWaitNICDevices_RelistForgetsDeletedDevices(t *testing.T) {
-	orig := nicDeviceWaitTimeout
-	nicDeviceWaitTimeout = defaults.NICDaemonWatchRetryDelay + 500*time.Millisecond
-	t.Cleanup(func() { nicDeviceWaitTimeout = orig })
+	orig, origSettle := nicDeviceWaitTimeout, nicDeviceSettleTime
+	nicDeviceWaitTimeout, nicDeviceSettleTime = defaults.NICDaemonWatchRetryDelay+500*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { nicDeviceWaitTimeout, nicDeviceSettleTime = orig, origSettle })
 
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{nicDeviceGVR: "NicDeviceList"})
@@ -1484,14 +1485,16 @@ func TestWaitNICDevices(t *testing.T) {
 			wantWatches: 1,
 		},
 		{
-			name:    "every node published returns at once",
-			devices: []runtime.Object{nicTestDevice("a", "n1"), nicTestDevice("b", "n2"), nicTestDevice("c", "n1")},
-			timeout: time.Minute,
+			name:        "every node published ends the wait",
+			devices:     []runtime.Object{nicTestDevice("a", "n1"), nicTestDevice("b", "n2"), nicTestDevice("c", "n1")},
+			timeout:     time.Minute,
+			wantWatches: 1,
 		},
 		{
-			name:    "a device in another namespace counts",
-			devices: []runtime.Object{nicTestDevice("a", "n1"), nicTestDeviceIn("nvidia-network-operator", "b", "n2")},
-			timeout: time.Minute,
+			name:        "a device in another namespace counts",
+			devices:     []runtime.Object{nicTestDevice("a", "n1"), nicTestDeviceIn("nvidia-network-operator", "b", "n2")},
+			timeout:     time.Minute,
+			wantWatches: 1,
 		},
 		{
 			name:        "a device published during the wait ends it",
@@ -1520,9 +1523,9 @@ func TestWaitNICDevices(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			orig := nicDeviceWaitTimeout
-			nicDeviceWaitTimeout = tt.timeout
-			t.Cleanup(func() { nicDeviceWaitTimeout = orig })
+			orig, origSettle := nicDeviceWaitTimeout, nicDeviceSettleTime
+			nicDeviceWaitTimeout, nicDeviceSettleTime = tt.timeout, 10*time.Millisecond
+			t.Cleanup(func() { nicDeviceWaitTimeout, nicDeviceSettleTime = orig, origSettle })
 
 			client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 				map[schema.GroupVersionResource]string{nicDeviceGVR: "NicDeviceList"}, tt.devices...)
@@ -1560,6 +1563,123 @@ func TestWaitNICDevices(t *testing.T) {
 			}
 			if watches != tt.wantWatches {
 				t.Errorf("watches opened = %d, want %d", watches, tt.wantWatches)
+			}
+		})
+	}
+}
+
+// The daemon publishes a node's devices one at a time, so the wait outlasts
+// the first device of each node. Times are on synctest's clock.
+func TestWaitNICDevices_Settles(t *testing.T) {
+	const settle = defaults.NICDeviceSettleTime
+	updated := nicTestDevice("a", "n1")
+	updated.SetLabels(map[string]string{"changed": "true"})
+	endless := make([]*unstructured.Unstructured, int(defaults.NICDeviceWaitTimeout/time.Second))
+	for i := range endless {
+		endless[i] = nicTestDevice(fmt.Sprintf("late-%d", i), "n1")
+	}
+
+	tests := []struct {
+		name string
+		// late is written one object every interval, replacing one that exists.
+		late     []*unstructured.Unstructured
+		interval time.Duration
+		// closeWatches ends every watch as it starts.
+		closeWatches bool
+		// listsFailFrom and listsFailUntil bound an apiserver outage.
+		listsFailFrom, listsFailUntil time.Duration
+		want                          time.Duration
+		wantLog                       string
+	}{
+		{
+			name:    "no further device",
+			want:    settle,
+			wantLog: "devices=2",
+		},
+		{
+			name:     "each further device restarts the settle time",
+			late:     []*unstructured.Unstructured{nicTestDevice("c", "n1"), nicTestDevice("d", "n2"), nicTestDevice("e", "n2")},
+			interval: 3 * time.Second,
+			want:     9*time.Second + settle,
+			wantLog:  "devices=5",
+		},
+		{
+			name:     "an update of a known device does not",
+			late:     []*unstructured.Unstructured{updated},
+			interval: 3 * time.Second,
+			want:     settle,
+			wantLog:  "devices=2",
+		},
+		{
+			name:         "a reopened watch does not",
+			closeWatches: true,
+			want:         settle,
+			wantLog:      "devices=2",
+		},
+		{
+			name:           "time without a successful list is not quiet time",
+			closeWatches:   true,
+			listsFailFrom:  time.Second,
+			listsFailUntil: 9 * time.Second,
+			want:           10*time.Second + settle,
+			wantLog:        "devices=2",
+		},
+		{
+			name:     "devices that keep appearing end at the timeout",
+			late:     endless,
+			interval: time.Second,
+			want:     defaults.NICDeviceWaitTimeout,
+			wantLog:  "before the published NicDevice objects settled",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := loggingtest.CaptureText(t, slog.LevelInfo)
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+					map[schema.GroupVersionResource]string{nicDeviceGVR: "NicDeviceList"},
+					nicTestDevice("a", "n1"), nicTestDevice("b", "n2"))
+				client.PrependReactor("list", nicDeviceGVR.Resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+					if at := time.Since(start); at >= tt.listsFailFrom && at < tt.listsFailUntil {
+						return true, nil, apierrors.NewServiceUnavailable("apiserver unavailable")
+					}
+					return false, nil, nil
+				})
+				if tt.closeWatches {
+					client.PrependWatchReactor(nicDeviceGVR.Resource, func(k8stesting.Action) (bool, watch.Interface, error) {
+						watcher := watch.NewFake()
+						watcher.Stop()
+						return true, watcher, nil
+					})
+				}
+
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				go func() {
+					for _, device := range tt.late {
+						select {
+						case <-ctx.Done():
+							return
+						case <-time.After(tt.interval):
+						}
+						err := client.Tracker().Create(nicDeviceGVR, device, device.GetNamespace())
+						if apierrors.IsAlreadyExists(err) {
+							err = client.Tracker().Update(nicDeviceGVR, device, device.GetNamespace())
+						}
+						if err != nil {
+							t.Errorf("writing %s: %v", device.GetName(), err)
+						}
+					}
+				}()
+
+				waitNICDevices(ctx, client, []string{"n1", "n2"})
+				if got := time.Since(start); got != tt.want {
+					t.Errorf("waitNICDevices took %v, want %v", got, tt.want)
+				}
+			})
+			if !strings.Contains(logs.String(), tt.wantLog) {
+				t.Errorf("logs = %q, want %q", logs.String(), tt.wantLog)
 			}
 		})
 	}
