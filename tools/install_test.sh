@@ -166,7 +166,10 @@ assert_no_path_warning() {
 }
 
 assert_path_advice() {
-  grep -Fq "export PATH=\"$1/install dir:\$PATH\"" "$1/install.log" || fail "${1##*/}: the PATH advice is missing"
+  local dir="$1/${2:-install dir}" advice
+  advice=$(grep -o 'export PATH=.*' "$1/install.log" | sed $'s/\033.*//') || { fail "${1##*/}: the PATH advice is missing"; return; }
+  # Run the advice as a user would, so a path that needs quoting is covered.
+  [[ "$(bash -c "${advice}"$'\ntype -P aicr')" == "${dir}/aicr" ]] || fail "${1##*/}: the PATH advice does not work: ${advice}"
 }
 
 assert_untouched() {
@@ -273,7 +276,10 @@ if INSTALL_TEST_PATH_DIR="${root}/old:${root}/install dir" INSTALL_TEST_TRUST_RE
   assert_new_binary_ran "${root}"
   assert_path_advice "${root}"
   [[ ! -e "${root}/old-calls" ]] || fail "shadowed: the older aicr on PATH was run"
-  grep -Fq "${root}/install dir/aicr trust update" "${root}/install.log" || fail "shadowed: the update hint names no path"
+  : > "${root}/aicr-calls"
+  hint=$(grep 'aicr trust update' "${root}/install.log") || fail "shadowed: the update hint is missing"
+  INSTALL_TEST_AICR_CALLS="${root}/aicr-calls" bash -c "${hint}" >/dev/null 2>&1 || true
+  grep -qx 'trust update' "${root}/aicr-calls" || fail "shadowed: the update hint does not run the installed binary: ${hint}"
 else
   fail "installation behind an older aicr on PATH failed"
   cat "${root}/install.log" >&2
@@ -287,9 +293,9 @@ assert_no_path_warning "${root}"
 
 root="${SCRATCH}/relative-dir"
 make_release "${root}"
-(cd "${root}" && INSTALL_TEST_PATH_DIR="${SCRATCH}/bin" INSTALL_TEST_DIR="install dir" run_installer "${root}") \
+(cd "${root}" && INSTALL_TEST_PATH_DIR="${SCRATCH}/bin" INSTALL_TEST_DIR='install $dir' run_installer "${root}") \
   || fail "installation to a relative directory failed"
-assert_path_advice "${root}"
+assert_path_advice "${root}" 'install $dir'
 
 # sudo replaces PATH, so a warning about it would be about the wrong one.
 root="${SCRATCH}/sudo"

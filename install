@@ -422,7 +422,7 @@ main() {
   # sudo replaces PATH, so under sudo the user's own PATH is unknown.
   if [[ -z "${SUDO_USER:-}" && ! "$(type -P "$BIN_NAME")" -ef "${INSTALL_DIR}/${BIN_NAME}" ]]; then
     warn "'$BIN_NAME' on your PATH is missing or is another copy. To use this one, run:"
-    info "export PATH=\"$INSTALL_DIR:\$PATH\""
+    info "export PATH=$(printf %q "$INSTALL_DIR"):\"\$PATH\""
   fi
   [[ -f "${INSTALL_DIR}/${BIN_NAME}-attestation.sigstore.json" ]] && \
     msg "Attestation: ${INSTALL_DIR}/${BIN_NAME}-attestation.sigstore.json"
@@ -438,7 +438,7 @@ main() {
   if ! "${INSTALL_DIR}/${BIN_NAME}" trust update 2>/dev/null; then
     msg "Warning: could not fetch latest trusted root (network may be unavailable)"
     msg "  Verification will use the embedded root. To update later, run:"
-    msg "    ${INSTALL_DIR}/${BIN_NAME} trust update"
+    msg "    $(printf %q "${INSTALL_DIR}/${BIN_NAME}") trust update"
   fi
 }
 
