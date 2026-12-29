@@ -1003,7 +1003,7 @@ func (p *LayeredDataProvider) getMergedRegistry(ctx context.Context) ([]byte, er
 			func(data []byte, registry *ComponentRegistry) error {
 				const source = "external " + registryFileName
 				if err := decodeOne(data, false, new(yaml.Node), source); err != nil {
-					return err
+					return aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInvalidRequest, "failed to parse "+source)
 				}
 				return validateComponentRegistryHeader(registry, source)
 			},

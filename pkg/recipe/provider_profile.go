@@ -56,7 +56,8 @@ func patchOverlayProfile(path string, embedded, external []byte) (merged []byte,
 	}
 
 	var base RecipeMetadata
-	if parseErr := decodeOne(embedded, false, &base, "embedded overlay "+path); parseErr != nil {
+	source := fmt.Sprintf("overlay %s that the --data profile patch extends", path)
+	if parseErr := decodeOne(embedded, false, &base, source); parseErr != nil {
 		return nil, false, errors.PropagateOrWrap(parseErr, errors.ErrCodeInternal,
 			fmt.Sprintf("failed to parse embedded overlay %s", path))
 	}

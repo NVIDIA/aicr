@@ -282,7 +282,8 @@ components: []
 ```
 
 The file holds one YAML document. AICR rejects a second one after a `---` line,
-here and in every overlay and mixin.
+here and in every overlay and mixin. A final `---` line with nothing after it
+also counts as a second document.
 
 External components in this file are merged with the embedded registry; on
 name collision, the external definition wins. An entry replaces its embedded

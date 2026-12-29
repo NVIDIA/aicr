@@ -18,7 +18,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -129,7 +128,7 @@ func TestPatchOverlayProfile(t *testing.T) {
 			name:     "a second document in the embedded overlay is rejected",
 			patch:    addZ,
 			baseTail: "---\nspec: {}\n",
-			wantErr:  "embedded overlay overlays/fam.yaml contains more than one YAML document",
+			wantErr:  "overlay overlays/fam.yaml that the --data profile patch extends contains more than one YAML document",
 		},
 	}
 	for _, tt := range tests {
@@ -137,9 +136,7 @@ func TestPatchOverlayProfile(t *testing.T) {
 			external := withPatch(t, "patch.yaml", tt.patch) + tt.appended
 			got, patched, err := patchOverlayProfile("overlays/fam.yaml", []byte(string(embedded)+tt.baseTail), []byte(external))
 			if tt.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("error = %v, want %q", err, tt.wantErr)
-				}
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
 				return
 			}
 			if err != nil {
