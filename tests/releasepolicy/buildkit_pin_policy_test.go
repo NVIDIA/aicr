@@ -157,8 +157,9 @@ func TestBuildKitPinIsRenovateTracked(t *testing.T) {
 
 // TestSetupBuildxWiring checks that the script reads the .settings.yaml pin and
 // the caller's input, and that buildx gets what the script resolved. The step
-// ids matter as much as the expressions: a reference to a missing id is empty,
-// and buildx then falls back to its mutable default image.
+// ids matter as much as the expressions: a reference to a missing id is empty.
+// Without the buildkit id, buildx falls back to its mutable default image;
+// without the versions id, the resolve step fails.
 func TestSetupBuildxWiring(t *testing.T) {
 	t.Parallel()
 
