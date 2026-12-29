@@ -339,16 +339,36 @@ func TestPrintArgoCDHelmOCIInstructionsExactCommand(t *testing.T) {
 		Repository: "team/aicr-bundle",
 		Tag:        "1.2.3_build.5",
 	}
-	var output bytes.Buffer
-	printArgoCDHelmOCIInstructions(&output, ref)
-	want := "\nargocd-helm bundle pushed: oci://registry.example.com/team/aicr-bundle:1.2.3_build.5\n" +
-		"\nTo install:\n" +
-		"  helm install <release> oci://registry.example.com/team/aicr-bundle \\\n" +
-		"    --namespace argocd \\\n" +
-		"    --version 1.2.3+build.5\n" +
-		"    # repoURL defaults to oci://registry.example.com/team (override with --set repoURL=oci://mirror if mirroring)\n"
-	if output.String() != want {
-		t.Fatalf("instructions mismatch\ngot:\n%s\nwant:\n%s", output.String(), want)
+	tests := []struct {
+		name         string
+		vendorCharts bool
+		command      string
+	}{
+		{
+			name: "charts fetched by Argo CD",
+			command: "  helm install <release> oci://registry.example.com/team/aicr-bundle \\\n" +
+				"    --namespace argocd \\\n" +
+				"    --version 1.2.3+build.5\n",
+		},
+		{
+			name:         "vendored charts",
+			vendorCharts: true,
+			command: "  helm template oci://registry.example.com/team/aicr-bundle \\\n" +
+				"    --namespace argocd \\\n" +
+				"    --version 1.2.3+build.5 | kubectl apply -f -\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var output bytes.Buffer
+			printArgoCDHelmOCIInstructions(&output, ref, tt.vendorCharts)
+			want := "\nargocd-helm bundle pushed: oci://registry.example.com/team/aicr-bundle:1.2.3_build.5\n" +
+				"\nTo install:\n" + tt.command +
+				"    # repoURL defaults to oci://registry.example.com/team (override with --set repoURL=oci://mirror if mirroring)\n"
+			if output.String() != want {
+				t.Fatalf("instructions mismatch\ngot:\n%s\nwant:\n%s", output.String(), want)
+			}
+		})
 	}
 }
 
@@ -647,6 +667,54 @@ func TestBundleCommandPublishesPrivateGenerationStage(t *testing.T) {
 	}
 	if _, err := os.Lstat(stagePath); !os.IsNotExist(err) {
 		t.Fatalf("private generation stage remains after publication: %v", err)
+	}
+}
+
+func TestBundleCommandPrintsVendoredInstallCommand(t *testing.T) {
+	workDir := realTempDir(t)
+	t.Chdir(workDir)
+	recipePath := filepath.Join(workDir, "recipe.yaml")
+	const recipe = "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs: []\n"
+	if err := os.WriteFile(recipePath, []byte(recipe), 0o600); err != nil {
+		t.Fatalf("WriteFile(recipe) error = %v", err)
+	}
+	deps := defaultBundleCommandDependencies()
+	deps.makeBundle = func(
+		_ context.Context,
+		_ *aicr.Client,
+		_ *aicr.RecipeResult,
+		opts aicr.BundleOptions,
+	) (aicr.BundleArtifact, error) {
+
+		writeVerifiedCLITestBundle(
+			t, opts.OutputDir, map[string][]byte{"payload.txt": []byte("generated")})
+		return &result.Output{OutputDir: opts.OutputDir}, nil
+	}
+	deps.pushOCIBundle = func(
+		context.Context,
+		*bundleCmdOptions,
+		*result.Output,
+		*bundleOutputTarget,
+		*imageRefsTarget,
+	) error {
+
+		return nil
+	}
+	var output bytes.Buffer
+	command := bundleCmd()
+	command.Writer = &output
+	command.Action = func(ctx context.Context, cmd *cli.Command) error {
+		return runBundleCmdWithDependencies(ctx, cmd, deps)
+	}
+	if err := command.Run(context.Background(), []string{
+		"bundle", "--recipe", recipePath,
+		"--output", "oci://registry.example.com/team/bundle:1.0.0",
+		"--deployer", "argocd-helm", "--vendor-charts",
+	}); err != nil {
+		t.Fatalf("bundle command error = %v", err)
+	}
+	if want := "helm template oci://registry.example.com/team/bundle "; !bytes.Contains(output.Bytes(), []byte(want)) {
+		t.Errorf("output lacks %q:\n%s", want, output.String())
 	}
 }
 

@@ -246,6 +246,56 @@ func TestGenerate(t *testing.T) {
 			},
 		},
 		{
+			name: "vendored bundle is rendered and applied",
+			input: &Generator{
+				RecipeResult: newRecipeResult("1.0.0", []recipe.ComponentRef{
+					{Name: "gpu-operator", Namespace: "gpu-operator", Type: recipe.ComponentTypeHelm, Source: "https://charts.example.com", Chart: "gpu-operator", Version: "v1.0.0"},
+				}),
+				ComponentValues: map[string]map[string]any{"gpu-operator": {}},
+				Version:         "test",
+				DynamicValues:   map[string][]string{"gpu-operator": {"driver.version"}},
+				VendorCharts:    true,
+				Puller:          localformattest.StubPuller{},
+			},
+			assert: func(t *testing.T, outputDir string, output *deployer.Output) {
+				t.Helper()
+				wantSteps := []string{
+					"cd " + outputDir,
+					"helm package . --destination /tmp/",
+					"helm push /tmp/aicr-bundle-1.0.0.tgz oci://<your-registry>/<path>",
+					"helm template . --namespace argocd --set repoURL=oci://<your-registry>/<path> | kubectl apply -f -",
+				}
+				if !slices.Equal(output.DeploymentSteps, wantSteps) {
+					t.Errorf("DeploymentSteps = %q, want %q", output.DeploymentSteps, wantSteps)
+				}
+
+				readme := string(readBundleFile(t, outputDir, "README.md"))
+				wantCommand := `helm template oci://<your-registry>/<path>/aicr-bundle \
+  --version <chart-version> -n argocd \
+  --set repoURL=oci://<your-registry>/<path> \
+  --set targetRevision=<chart-version> \
+  --set gpuoperator.driver.version=VALUE \
+  | kubectl apply -f -
+`
+				if !strings.Contains(readme, wantCommand) {
+					t.Errorf("README lacks the render and apply command:\n%s", readme)
+				}
+				for _, want := range []string{
+					"--show-only templates/aicr-stack.yaml",
+					"`kubectl replace -f -`",
+					"`set -o pipefail`",
+					"Bundle Uninstall",
+				} {
+					if !strings.Contains(readme, want) {
+						t.Errorf("README lacks %q:\n%s", want, readme)
+					}
+				}
+				if strings.Contains(readme, "helm install aicr-bundle") {
+					t.Errorf("README tells the user to install a vendored bundle with Helm:\n%s", readme)
+				}
+			},
+		},
+		{
 			name: "Chart.yaml has correct version from recipe",
 			input: &Generator{
 				RecipeResult: newRecipeResult("2.5.0", []recipe.ComponentRef{

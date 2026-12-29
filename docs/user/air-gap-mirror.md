@@ -75,7 +75,8 @@ remove such an entry from the list before mirroring.
 ```
 
 **How this relates to chart vendoring:** `aicr bundle --vendor-charts` embeds
-Helm chart tarballs into a bundle so `helm install` needs no registry egress.
+Helm chart tarballs into a bundle so installing it needs no chart registry
+egress.
 `aicr mirror list` discovers the *container images* those charts reference plus
 the chart coordinates themselves. For a fully air-gapped deployment, use both:
 mirror images and charts into your private registry, then deploy the vendored

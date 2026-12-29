@@ -2708,7 +2708,10 @@ CRDs underneath it.
    `targetRevision` set to that version, and check that `Sync Status` names
    it. Then turn auto-sync back on with `argocd app set`. `helm upgrade` may
    not restore it, because Helm 3 patches a custom resource from its old
-   manifest to its new one, and both declare `syncPolicy.automated`.
+   manifest to its new one, and both declare `syncPolicy.automated`. For a
+   bundle built with `--vendor-charts`, replace the parent Application as
+   [Installing a vendored argocd-helm bundle](cli-reference.md#installing-a-vendored-argocd-helm-bundle)
+   shows, in place of the `helm upgrade` below.
 
    ```bash
    VERSION="1.2.3"  # the chart version you just pushed
@@ -2726,7 +2729,8 @@ CRDs underneath it.
    finalizer, so they skip the auto-sync steps. For `argocd` with a branch
    `targetRevision`, publishing the regenerated bundle is enough. With a fixed
    tag, push it under a new tag and apply its `app-of-apps.yaml`. For
-   `argocd-helm`, publish it and run the `helm upgrade` above.
+   `argocd-helm`, publish it and run the `helm upgrade` above, or replace the
+   parent Application if the bundle was built with `--vendor-charts`.
 
    For Fleet, do not `helm uninstall` the release. Fleet still declares it and
    reinstalls it on the next reconcile. Remove it from Fleet instead, and leave

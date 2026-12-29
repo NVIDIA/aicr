@@ -3144,6 +3144,52 @@ HELM_REPOSITORY_PASSWORD=secret \
   aicr bundle --recipe recipe.yaml --vendor-charts -o ./bundle
 ```
 
+##### Installing a vendored argocd-helm bundle
+
+A bundle built with `--deployer argocd-helm --vendor-charts` is applied with `kubectl`, not installed with `helm install`. Helm stores every file of a chart in its release record, which is one Kubernetes Secret, and a Secret holds at most 1 MiB. The vendored chart archives usually exceed that, and `helm install` then fails with `Request entity too large` or `Too long: may not be more than 1048576 bytes`.
+
+Publish the bundle, then render it and apply the result. Argo CD reads the vendored charts from the published artifact. `kubectl apply` overwrites an Application that has the same name, so first run `kubectl get applications -n argocd` and check that none of the bundle's names is in use.
+
+```shell
+CHART_REPO="ghcr.io/my-org/charts"  # replace with your OCI registry and path
+CHART_VERSION="1.0.0"               # replace with the version in ./bundle/Chart.yaml
+
+helm package ./bundle -d /tmp/
+helm push "/tmp/aicr-bundle-${CHART_VERSION}.tgz" "oci://${CHART_REPO}"
+
+helm template "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VERSION}" \
+  -n argocd \
+  --set "repoURL=oci://${CHART_REPO}" \
+  --set "targetRevision=${CHART_VERSION}" | kubectl apply -f -
+```
+
+Helm checks the chart's values schema and install-time guards when it renders, so both still apply. If a check fails, Helm prints the error and renders nothing.
+
+To upgrade, publish the new version and replace only the parent Application. Argo CD then updates the others from it. Repeat every other `--set` you installed with.
+
+```shell
+CHART_REPO="ghcr.io/my-org/charts"  # replace with your OCI registry and path
+CHART_VERSION="1.1.0"               # replace with the version you just pushed
+
+helm template "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VERSION}" \
+  -n argocd \
+  --show-only templates/aicr-stack.yaml \
+  --set "repoURL=oci://${CHART_REPO}" \
+  --set "targetRevision=${CHART_VERSION}" | kubectl replace -f -
+```
+
+In a script, run `set -o pipefail` first, because `kubectl replace` exits 0 when it receives nothing.
+
+Do not upgrade with `kubectl apply`, which keeps a `--set` value that you no longer pass. When the new version drops a component, the parent deletes that component's Application. The component itself can keep running.
+
+No Helm release is created, so `helm list`, `helm upgrade`, `helm rollback` and `helm uninstall` do not cover the bundle:
+
+- **Status:** `kubectl get applications -n argocd`.
+- **Uninstall:** see [Bundle Uninstall](#bundle-uninstall).
+- **Moving from `helm install`:** if the bundle is already installed as a Helm release, use the upgrade command above. Then delete the release record with `kubectl delete secret -n argocd -l owner=helm,name=aicr-bundle`. Replace `argocd` and `aicr-bundle` with the release's namespace and name, as `helm list -A` shows them. Do not run `helm uninstall`, which deletes the Applications.
+
+If your own root Application deploys the published chart with `deployer.includeRootApp=false`, publish the bundle and skip these commands.
+
 #### Readiness Gates
 
 The `--readiness-hooks` flag makes a deploy block on **component-specific readiness signals** rather than just the chart's own resources reporting Ready. A component opts in by shipping a `recipes/components/<name>/readiness.yaml` Chainsaw test that asserts the signal that actually means "ready" — for example, `gpu-operator` waits for its `ClusterPolicy` to reach `status.state: ready`, which Helm and Argo CD cannot assess natively.
@@ -3381,7 +3427,7 @@ Manifest-only components and mixed-component raw manifests are supported by `--d
 
 `static/` holds per-component values for upstream-helm Applications only. A recipe whose components are all local charts contributes no such files, and the directory is omitted from the bundle entirely rather than emitted empty. Most OpenShift (OCP) overlay components are local charts (OLM installer + CR pairs), but a few — components with no certified OCP operator, such as `prometheus-adapter-ocp` and `nvidia-dra-driver-gpu-ocp` — reuse their upstream Helm chart and do contribute a `static/` values file.
 
-**The bundle's `repoURL` defaults to the registry it was pushed to.** No `--repo` flag is needed (and is ignored if passed with `--deployer argocd-helm`). When pushed to an OCI registry, the parent namespace is baked into `values.yaml` as the default `repoURL` — a plain `helm install` works with no `--set repoURL` needed. Override with `--set repoURL=oci://mirror` when deploying from a different registry.
+**The bundle's `repoURL` defaults to the registry it was pushed to.** No `--repo` flag is needed (and is ignored if passed with `--deployer argocd-helm`). When pushed to an OCI registry, the parent namespace is baked into `values.yaml` as the default `repoURL` — a plain `helm install` works with no `--set repoURL` needed, unless the bundle was built with [`--vendor-charts`](#installing-a-vendored-argocd-helm-bundle). Override with `--set repoURL=oci://mirror` when deploying from a different registry.
 **Recommended deploy flow:**
 
 ```shell

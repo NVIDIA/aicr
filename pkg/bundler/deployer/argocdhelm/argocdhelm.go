@@ -66,9 +66,9 @@
 //
 // # Deployment requires a chart-source backend (git or OCI)
 //
-// The canonical deploy path is to apply the bundle's top-level
-// `application.yaml` after publishing the bundle to an OCI Helm registry
-// (or a git repo Argo can read). The bundle works end-to-end with
+// The canonical deploy path is to publish the bundle to an OCI Helm
+// registry (or a git repo Argo can read) and then run `helm install` on
+// the published chart. The bundle works end-to-end with
 // `helm install ./bundle` only when the recipe contains pure-Helm
 // components — multi-source Argo Applications fetch their charts from
 // public Helm repos, so no published bundle is needed for those.
@@ -81,6 +81,11 @@
 // the bundle to a chart-source backend is therefore mandatory for those
 // recipes — that's the build-once-deploy-many architecture from
 // ADR-025 / #516.
+//
+// A bundle with vendored charts must be published too, and is applied with
+// `helm template ... | kubectl apply -f -`. Helm records the whole chart in
+// the release Secret, and the vendored archives can exceed the size of a
+// Secret.
 package argocdhelm
 
 import (
@@ -1089,9 +1094,18 @@ func (g *Generator) finalizeOutput(ctx context.Context, output *deployer.Output,
 		}
 	}
 	output.Duration = time.Since(start)
-	output.DeploymentSteps = []string{
-		fmt.Sprintf("cd %s", outputDir),
-		fmt.Sprintf("helm install %s .", g.chartName()),
+	if g.VendorCharts {
+		output.DeploymentSteps = []string{
+			fmt.Sprintf("cd %s", outputDir),
+			"helm package . --destination /tmp/",
+			fmt.Sprintf("helm push /tmp/%s-%s.tgz oci://<your-registry>/<path>", g.chartName(), g.chartVersion()),
+			"helm template . --namespace argocd --set repoURL=oci://<your-registry>/<path> | kubectl apply -f -",
+		}
+	} else {
+		output.DeploymentSteps = []string{
+			fmt.Sprintf("cd %s", outputDir),
+			fmt.Sprintf("helm install %s .", g.chartName()),
+		}
 	}
 	return nil
 }
@@ -2398,6 +2412,10 @@ func (g *Generator) writeReadme(outputDir string) (string, int64, error) {
 	}
 
 	chartName := g.chartName()
+	dynamicSetFlags, flagsErr := buildDynamicSetFlags(g.DynamicValues, g.RecipeResult.DataProvider())
+	if flagsErr != nil {
+		return "", 0, flagsErr
+	}
 
 	var buf strings.Builder
 	buf.WriteString("# Argo CD Helm Chart Deployment Bundle\n\n")
@@ -2417,34 +2435,18 @@ func (g *Generator) writeReadme(outputDir string) (string, int64, error) {
 	buf.WriteString("include the chart name in `--set repoURL` or it will be appended\n")
 	buf.WriteString("twice and the parent Application will fail to resolve.\n\n")
 	buf.WriteString("```bash\n")
-	buf.WriteString("# 1. Publish to your chart registry (any HTTPS OCI / Helm chart repo).\n")
+	registry := "your chart registry (any HTTPS OCI / Helm chart repo)"
+	if g.VendorCharts {
+		registry = "your OCI registry"
+	}
+	fmt.Fprintf(&buf, "# 1. Publish to %s.\n", registry)
 	buf.WriteString("helm package . --destination /tmp/\n")
 	fmt.Fprintf(&buf, "helm push /tmp/%s-*.tgz oci://<your-registry>/<path>\n\n", chartName)
-	buf.WriteString("# 2. Install from the published chart — supply repoURL (the\n")
-	buf.WriteString("#    parent namespace, NOT including the chart name) and\n")
-	buf.WriteString("#    targetRevision so the parent Application and path-based child\n")
-	buf.WriteString("#    Applications can pull from the registry you pushed to.\n")
-	fmt.Fprintf(&buf, "helm install %s oci://<your-registry>/<path>/%s \\\n", chartName, chartName)
-	buf.WriteString("  --version <chart-version> -n argocd \\\n")
-	buf.WriteString("  --set repoURL=oci://<your-registry>/<path> \\\n")
-	buf.WriteString("  --set targetRevision=<chart-version>\n")
-	buf.WriteString("```\n\n")
-
-	buf.WriteString("`helm install` against this local directory works only when the\n")
-	buf.WriteString("recipe contains pure-Helm components — child Applications whose\n")
-	buf.WriteString("source is path-based (manifest-only, mixed `-post`) need Argo's\n")
-	buf.WriteString("repo-server to fetch from a remote, so the chart must be published\n")
-	buf.WriteString("first for those cases.\n\n")
-	fmt.Fprintf(&buf, "```bash\n# Local install (pure-Helm-only recipes)\nhelm install %s . -n argocd \\\n  --set repoURL=oci://<your-registry>/<path> \\\n  --set targetRevision=<chart-version>", chartName)
-
-	dynamicSetFlags, flagsErr := buildDynamicSetFlags(g.DynamicValues, g.RecipeResult.DataProvider())
-	if flagsErr != nil {
-		return "", 0, flagsErr
+	if g.VendorCharts {
+		writeVendoredInstallReadme(&buf, chartName, dynamicSetFlags)
+	} else {
+		writeInstallReadme(&buf, chartName, dynamicSetFlags)
 	}
-	if len(dynamicSetFlags) > 0 {
-		buf.WriteString(" \\\n  " + strings.Join(dynamicSetFlags, " \\\n  "))
-	}
-	buf.WriteString("\n```\n")
 
 	buf.WriteString("\n## Deployer Options\n\n")
 	buf.WriteString("Child Application deployer options are install-time overridable:\n\n")
@@ -2488,6 +2490,68 @@ func (g *Generator) writeReadme(outputDir string) (string, int64, error) {
 		return "", 0, errors.Wrap(errors.ErrCodeInternal, "failed to write README.md", writeErr)
 	}
 	return readmePath, int64(len(content)), nil
+}
+
+// writeInstallReadme writes the Deploy steps that follow publishing a bundle
+// whose charts Argo CD fetches from their own repositories. It closes the
+// code block that the publish step opens.
+func writeInstallReadme(buf *strings.Builder, chartName string, dynamicSetFlags []string) {
+	buf.WriteString("# 2. Install from the published chart — supply repoURL (the\n")
+	buf.WriteString("#    parent namespace, NOT including the chart name) and\n")
+	buf.WriteString("#    targetRevision so the parent Application and path-based child\n")
+	buf.WriteString("#    Applications can pull from the registry you pushed to.\n")
+	fmt.Fprintf(buf, "helm install %s oci://<your-registry>/<path>/%s \\\n", chartName, chartName)
+	buf.WriteString("  --version <chart-version> -n argocd \\\n")
+	buf.WriteString("  --set repoURL=oci://<your-registry>/<path> \\\n")
+	buf.WriteString("  --set targetRevision=<chart-version>\n")
+	buf.WriteString("```\n\n")
+
+	buf.WriteString("`helm install` against this local directory works only when the\n")
+	buf.WriteString("recipe contains pure-Helm components — child Applications whose\n")
+	buf.WriteString("source is path-based (manifest-only, mixed `-post`) need Argo's\n")
+	buf.WriteString("repo-server to fetch from a remote, so the chart must be published\n")
+	buf.WriteString("first for those cases.\n\n")
+	fmt.Fprintf(buf, "```bash\n# Local install (pure-Helm-only recipes)\nhelm install %s . -n argocd \\\n  --set repoURL=oci://<your-registry>/<path> \\\n  --set targetRevision=<chart-version>", chartName)
+	if len(dynamicSetFlags) > 0 {
+		buf.WriteString(" \\\n  " + strings.Join(dynamicSetFlags, " \\\n  "))
+	}
+	buf.WriteString("\n```\n")
+}
+
+// writeVendoredInstallReadme writes the Deploy steps that follow publishing a
+// bundle that carries its chart archives. It closes the code block that the
+// publish step opens.
+func writeVendoredInstallReadme(buf *strings.Builder, chartName string, dynamicSetFlags []string) {
+	buf.WriteString("# 2. Render the published chart and apply the Applications. Supply\n")
+	buf.WriteString("#    repoURL (the parent namespace, NOT including the chart name) and\n")
+	buf.WriteString("#    targetRevision so they can pull from the registry you pushed to.\n")
+	fmt.Fprintf(buf, "helm template oci://<your-registry>/<path>/%s \\\n", chartName)
+	buf.WriteString("  --version <chart-version> -n argocd \\\n")
+	buf.WriteString("  --set repoURL=oci://<your-registry>/<path> \\\n")
+	buf.WriteString("  --set targetRevision=<chart-version> \\\n")
+	for _, flag := range dynamicSetFlags {
+		buf.WriteString("  " + flag + " \\\n")
+	}
+	buf.WriteString("  | kubectl apply -f -\n")
+	buf.WriteString("```\n\n")
+	buf.WriteString("Do not run `helm install` on this bundle. Helm stores the whole chart\n" +
+		"in the Secret that records a release, and the vendored chart archives\n" +
+		"can exceed the size a Secret may have, which fails the install.\n\n")
+	buf.WriteString("`kubectl apply` overwrites an Application that has the same name, so\n" +
+		"check `kubectl get applications -n argocd` before the first apply.\n\n")
+	buf.WriteString("There is no Helm release, so `helm list`, `helm upgrade` and\n" +
+		"`helm uninstall` do not cover this bundle:\n\n")
+	buf.WriteString("- **Status:** `kubectl get applications -n argocd`.\n" +
+		"- **Upgrade:** publish the new chart version, then run step 2 with it,\n" +
+		"  with `--show-only templates/aicr-stack.yaml` added to `helm template`\n" +
+		"  and `kubectl replace -f -` in place of `kubectl apply -f -`. Repeat\n" +
+		"  every `--set` you installed with. This replaces the parent\n" +
+		"  Application, and Argo CD updates the others from it. `kubectl apply`\n" +
+		"  would keep a value you no longer set. The parent deletes the\n" +
+		"  Application of a component the new version drops. The component\n" +
+		"  itself can keep running. In a script, run `set -o pipefail` first,\n" +
+		"  because `kubectl replace` exits 0 when it receives nothing.\n" +
+		"- **Uninstall:** see \"Bundle Uninstall\" in the AICR CLI reference.\n")
 }
 
 func buildDynamicSetFlags(dynamicValues map[string][]string, provider recipe.DataProvider) ([]string, error) {
