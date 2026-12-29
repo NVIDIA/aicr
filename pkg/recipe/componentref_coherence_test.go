@@ -350,7 +350,7 @@ func TestURLCarriesCredential(t *testing.T) {
 		{"https://github.com/org/repo", false},
 		{"git@github.com:org/repo", false},
 		{"SSH://git@host.example/org/repo", false},
-		{"git::ssh://git@host.example/org/repo", false},
+		{"GIT::ssh://git@host.example/org/repo", false},
 		{"ssh://zfaketoken@github.com/org/repo", false},
 		{"https://zfaketoken@github.com/org/repo", true},
 		{"ssh://zuser:ZFAKESECRET@host.example/org/repo", true},

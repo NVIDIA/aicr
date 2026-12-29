@@ -694,9 +694,11 @@ hold a `?`, or an `@` that can carry a credential. The deployers write both
 into the bundle, so a credential there ended up in files meant for a Git
 repository, and in errors and logs that quoted the URL.
 
-- **A Kustomize component's `source`.** Rejected when the recipe is loaded,
-  on every Kustomize component in it, enabled or not. A component that sets
-  `tag` or `path` counts as Kustomize whatever its `type`.
+- **A Kustomize component's `source`.** Rejected when the recipe is resolved
+  or loaded, on every Kustomize component in it, enabled or not. That includes
+  a `source` that comes from an overlay or a registry `defaultSource` in a
+  `--data` or `AICR_DATA_DIR` catalog. A component that sets `tag` or `path`
+  counts as Kustomize whatever its `type`.
 - **The GitOps repository URL.** `aicr bundle --repo`,
   `spec.bundle.deployment.repo`, the `repo` query on `POST /v1/bundle` and
   `BundleOptions.Repo` are rejected when the bundle is made, even with a
@@ -715,6 +717,9 @@ notice window.
 
 **What to do.**
 
+- If either URL held a credential in a bundle made before v1.6.0, revoke and
+  reissue the credential first. Changing the URL does not remove it from the
+  history of a Git repository or from a bundle already pushed to a registry.
 - For a Kustomize source, clone over ssh with a key, or give git the
   credential through a credential helper. Drop the user name from a copied
   HTTPS clone URL such as `https://user@bitbucket.org/team/repo.git`, and set

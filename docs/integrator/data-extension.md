@@ -491,10 +491,10 @@ an overlay's `componentRef` names it via a
 values → `valuesFile` → inline `overrides`. For a Kustomize component, the
 deployable source is built from the registry entry's `defaultSource` /
 `defaultPath` / `defaultTag` (overridable per `componentRef`) — there is no
-implicit `kustomization.yaml` pickup. A `defaultSource`, or a `source` that
-overrides it, is rejected if it holds a `?` or an `@`, since either can carry a
-credential. One `@` that ends a plain ssh login, such as `git@host:org/repo`,
-is accepted.
+implicit `kustomization.yaml` pickup. The source a component resolves to is
+rejected if it holds a `?` or an `@`, since either can carry a credential. One
+`@` that ends a plain ssh login, such as `git@host:org/repo`, is accepted. A
+`defaultSource` that no component in the recipe uses is not checked.
 
 Reference the component from an overlay's `componentRefs:` to include it in
 recipes that match the overlay's criteria.
