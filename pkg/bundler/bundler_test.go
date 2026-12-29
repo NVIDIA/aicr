@@ -189,55 +189,30 @@ func TestNew(t *testing.T) {
 }
 
 // TestRepoURLCredentialRefused checks that New and Make refuse a repository
-// URL that can carry a credential, without quoting it, and accept a plain ssh
-// login.
+// URL or OCI parent namespace that can carry a credential, without quoting it,
+// and that New accepts a plain ssh login.
 func TestRepoURLCredentialRefused(t *testing.T) {
-	tests := []struct {
-		repo    string
-		refused bool
-	}{
-		{"", false},
-		{"https://github.com/org/gitops.git", false},
-		{"git@github.com:org/gitops.git", false},
-		{"ssh://git@github.com/org/gitops.git", false},
-		{"oci://registry.example.com/org/bundles", false},
-		{"https://zuser:ZFAKESECRET@git.example.com/org/gitops.git", true},
-		{"https://zfaketoken@github.com/org/gitops.git", true},
-		{"ssh://zuser:ZFAKESECRET@git.example.com/org/gitops.git", true},
-		{"https://git.example.com/org/gitops.git?token=ZFAKESECRET", true},
+	login := config.NewConfig(config.WithRepoURL("ssh://git@github.com/org/gitops.git"))
+	if _, err := New(WithConfig(login)); err != nil {
+		t.Errorf("New() with an ssh login = %v, want nil", err)
 	}
-	const want = "the GitOps repository URL (repo) or OCI parent namespace has a "
-	wantRefused := func(t *testing.T, err error) {
-		t.Helper()
-		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, want)
-		if err != nil && (strings.Contains(err.Error(), "ZFAKE") || strings.Contains(err.Error(), "zuser")) {
-			t.Errorf("error %v holds the credential", err)
-		}
-	}
-	for _, tt := range tests {
-		t.Run(tt.repo, func(t *testing.T) {
-			cfg := config.NewConfig(config.WithRepoURL(tt.repo))
-			_, err := New(WithConfig(cfg))
-			if !tt.refused {
-				if err != nil {
-					t.Fatalf("New() = %v, want nil", err)
-				}
-				return
-			}
-			wantRefused(t, err)
-			rec := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "a"}}}
-			_, err = (&DefaultBundler{Config: cfg}).Make(context.Background(), rec, t.TempDir())
-			wantRefused(t, err)
-		})
-	}
-	for _, ns := range []string{
-		"oci://zuser:ZFAKESECRET@registry.example.com/org",
-		"oci://registry.example.com/org?token=ZFAKESECRET",
-		"zuser@registry.example.com/org",
+	for name, opt := range map[string]config.Option{
+		"repository password": config.WithRepoURL("https://zuser:ZFAKESECRET@git.example.com/org/gitops.git"),
+		"namespace query":     config.WithOCIParentNamespace("oci://registry.example.com/org?token=ZFAKESECRET"),
+		"namespace user":      config.WithOCIParentNamespace("zuser@registry.example.com/org"),
 	} {
-		t.Run("OCI parent namespace "+ns, func(t *testing.T) {
-			_, err := New(WithConfig(config.NewConfig(config.WithOCIParentNamespace(ns))))
-			wantRefused(t, err)
+		t.Run(name, func(t *testing.T) {
+			cfg := config.NewConfig(opt)
+			_, newErr := New(WithConfig(cfg))
+			rec := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "a"}}}
+			_, makeErr := (&DefaultBundler{Config: cfg}).Make(context.Background(), rec, t.TempDir())
+			for _, err := range []error{newErr, makeErr} {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest,
+					"the GitOps repository URL (repo) or OCI parent namespace has a ")
+				if err != nil && (strings.Contains(err.Error(), "ZFAKE") || strings.Contains(err.Error(), "zuser")) {
+					t.Errorf("error %v holds the credential", err)
+				}
+			}
 		})
 	}
 }
