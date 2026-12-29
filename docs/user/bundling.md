@@ -812,14 +812,26 @@ of the Network Operator chart. It reads these `networkoperator` values:
 | `ofedDriver.upgradePolicy.drain.timeoutSeconds` | Drain timeout of a driver upgrade; `0` waits without a limit | `300` |
 | `ofedDriver.repoConfig.name` | ConfigMap of package repositories mounted into the DOCA build, for a kernel that comes from one | none; `repoConfig` is left out |
 
-The scheduling flags (`--system-node-selector`, `--system-node-toleration`,
-`--accelerated-node-selector`, `--accelerated-node-toleration`) do not reach
-the policy. Set the affinity or a toleration list with `--set-json`. An
-affinity object is merged key by key into the recipe's, which is empty by
-default; lists inside it are replaced. A toleration list replaces the
-recipe's, so repeat the entries you want to keep. `[]` leaves the list out
-of the policy; a recipe whose values do not set a list gets the entries in
-the table:
+`--accelerated-node-toleration` adds to `nicClusterPolicy.tolerations`: the
+recipe's two entries stay and the flag's follow. Only a toleration that names
+a taint is added, and not one the list already tolerates, so
+`nvidia.com/gpu=present:NoSchedule` changes nothing. The tolerate-all default
+of an unset flag, and an explicit `*`, are not added, so with no flag the
+list stays as the recipe has it. The fabric DaemonSets therefore wait for any
+taint the list does not name, Nodewright's runtime-required taint included:
+the DOCA driver replaces InfiniBand modules that Nodewright's tuning
+verifies, and so loads after tuning is done. To let it start earlier, name
+that taint with the flag.
+
+The other scheduling flags (`--system-node-selector`,
+`--system-node-toleration`, `--accelerated-node-selector`) do not reach the
+policy. Set the affinity or a toleration list with `--set-json`. An affinity
+object is merged key by key into the recipe's, which is empty by default;
+lists inside it are replaced. A toleration list set this way is final: the
+flag is not added to it, so repeat the entries you want to keep. `[]` leaves
+the list out of the policy; a recipe whose values do not set a list gets the
+entries in the table, and the flag does not reach it. This keeps the recipe's
+two fabric tolerations and adds a third:
 
 ```bash
 aicr bundle --recipe recipe.yaml \
@@ -852,7 +864,9 @@ point or an exponent, a hexadecimal float such as `0x1p4`, and the words
 
 As with the daemon resources above, the policy is rendered when the bundle is
 generated under every deployer except `flux`, so a `--dynamic` path on these
-values takes an install-time value only there.
+values takes an install-time value only there. A `--dynamic` path on
+`nicClusterPolicy.tolerations` also keeps the flag from being added to the
+list.
 
 ### Required and install-time secret inputs
 

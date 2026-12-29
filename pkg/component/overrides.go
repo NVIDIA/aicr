@@ -365,11 +365,13 @@ func SharedTolerations(system, accelerated []corev1.Toleration) []corev1.Tolerat
 	if len(accelerated) == 0 {
 		return system
 	}
-	return append(keyedTolerations(system), accelerated...)
+	return append(KeyedTolerations(system), accelerated...)
 }
 
-// keyedTolerations drops keyless entries.
-func keyedTolerations(tolerations []corev1.Toleration) []corev1.Toleration {
+// KeyedTolerations returns tolerations without its keyless entries: the
+// tolerate-all default of an unset flag, an explicit "*", and a keyless
+// entry that names only an effect.
+func KeyedTolerations(tolerations []corev1.Toleration) []corev1.Toleration {
 	var keyed []corev1.Toleration
 	for _, t := range tolerations {
 		if t.Key != "" {
