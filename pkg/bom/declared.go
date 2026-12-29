@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -27,6 +28,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/helm"
+	"aicr.run/pkg/valuepath"
 )
 
 // DeclaredImagesFile is the name of the file, beside a component's values in
@@ -40,6 +42,9 @@ const declaredRereadHint = "Add an entry for that version. Re-read any images it
 
 const declaredManifestRereadHint = "Add a manifests entry whose operatorImage is the operator image its " +
 	"manifests deploy, and re-read the images that operator launches"
+
+const declaredValueRereadHint = "Add a values entry for that value and operator version, and re-read the images " +
+	"the operator launches for them"
 
 // launchingComponents names the components whose operators launch images
 // that no render of their chart or manifests shows. A component belongs here
@@ -58,15 +63,17 @@ func LaunchingComponents() []string {
 // time, which rendering its chart or manifests does not show, and how to pin
 // them and the images its chart renders.
 //
-// Each entry is recorded against the chart version or the vendored operator
-// image it was read for, so a pin bump or a new operator image has no entry
-// until someone adds one for it. Charts applies to a component that deploys a
-// Helm chart, and Manifests to one that deploys neither a Helm chart nor a
-// Kustomize source.
+// Each entry is recorded against what it was read for, so a pin bump, a new
+// operator image or a new value has no entry until someone adds one for it.
+// Charts applies to a component that deploys a Helm chart. Manifests and
+// Values apply to one that deploys neither a Helm chart nor a Kustomize
+// source, Manifests when its manifests run the operator, and Values when they
+// hold a resource that another component's operator reads.
 type DeclaredImages struct {
 	Component string             `yaml:"component"`
 	Charts    []DeclaredChart    `yaml:"charts"`
 	Manifests []DeclaredManifest `yaml:"manifests"`
+	Values    []DeclaredValue    `yaml:"values"`
 }
 
 // DeclaredChart lists the declared images of one chart version. Launched
@@ -90,12 +97,26 @@ type DeclaredManifest struct {
 	Launched      []DeclaredImage `yaml:"launched"`
 }
 
+// DeclaredValue lists the images an operator that another component deploys
+// launches at run time for this one, keyed on a value of this component and
+// the operator's version. Path is the dot-separated path of the value, and
+// Value the text it prints as. OperatorComponent names the component whose
+// chart deploys the operator, and SourceVersion that chart's version.
+type DeclaredValue struct {
+	Path              string          `yaml:"path"`
+	Value             string          `yaml:"value"`
+	OperatorComponent string          `yaml:"operatorComponent"`
+	SourceVersion     string          `yaml:"sourceVersion"`
+	Launched          []DeclaredImage `yaml:"launched"`
+}
+
 // DeclaredImage is one declared image reference. Source says where the
 // reference comes from, such as the env var the operator reads.
 //
 // Template, when set, is a text/template that rebuilds the reference from the
 // rendered operator containers, with the functions RenderedContainers
-// documents. Image is then the reference at the component's default values.
+// documents. Image is then the reference at the component's default values. An
+// item of a values entry takes no template.
 //
 // EnabledBy, when non-nil, is the dot-separated path of the chart value that
 // turns on what deploys the image, such as a subchart's enabled flag. Image
@@ -148,13 +169,16 @@ func (i DeclaredImage) checkPinsOrBlocker() ([]writtenPath, error) {
 //
 //   - an empty document, an unknown field, a missing required field, or a
 //     second YAML document
-//   - a component other than component, both charts and manifests entries, or
-//     a duplicate entry or image
-//   - a charts entry with no launched or rendered image, a manifests entry
-//     with no launched image, or a charts entry with no launched image when
-//     component is in LaunchingComponents
+//   - a component other than component, more than one of charts, manifests and
+//     values entries, or a duplicate entry or image
+//   - a charts entry with no launched or rendered image, a manifests or values
+//     entry with no launched image, or a charts entry with no launched image
+//     when component is in LaunchingComponents
 //   - a manifests entry with no operatorImage or one that is not a valid
 //     reference with a tag or digest
+//   - a values entry with no path, value, operatorComponent or sourceVersion,
+//     with a path that is malformed, with component as its operatorComponent,
+//     or with a path or operatorComponent other than the first entry's
 //   - a launched image that is not a valid reference with a tag or digest, or
 //     a template that does not parse
 //   - a rendered image with no tag or with a digest, with both or neither of
@@ -163,9 +187,9 @@ func (i DeclaredImage) checkPinsOrBlocker() ([]writtenPath, error) {
 //     or overlapping path, or with a blockedBy that is not an https URL with a
 //     hostname and no credentials
 //   - a launched image with both pins and a blockedBy, with either one and a
-//     digest, with pins on a manifests entry, or whose pins or blockedBy break
-//     a rule for a rendered image other than needing one of them or sharing an
-//     identical pin
+//     digest, with pins on a manifests or values entry, or whose pins or
+//     blockedBy break a rule for a rendered image other than needing one of
+//     them or sharing an identical pin
 //   - a launched pin path that overlaps any other pin path of its entry,
 //     except a pin identical to one of a rendered item of the same image,
 //     written the same way
@@ -173,7 +197,8 @@ func (i DeclaredImage) checkPinsOrBlocker() ([]writtenPath, error) {
 //     is not a well-formed dotted path, equals, contains or lies under a path
 //     a launched or rendered image of its entry pins, or contains or lies
 //     under another enabledBy of its entry
-//   - an enabledBy with a value on a launched image of a manifests entry
+//   - an enabledBy with a value on a launched image of a manifests or values
+//     entry, or a template on one of a values entry
 func ParseDeclaredImages(component string, data []byte) (*DeclaredImages, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -201,12 +226,15 @@ func ParseDeclaredImages(component string, data []byte) (*DeclaredImages, error)
 }
 
 func (d *DeclaredImages) validate() error {
-	if len(d.Charts) == 0 && len(d.Manifests) == 0 {
-		return d.invalid("declares no charts or manifests")
+	if len(d.Charts) == 0 && len(d.Manifests) == 0 && len(d.Values) == 0 {
+		return d.invalid("declares no charts, manifests or values")
+	}
+	if len(d.Values) > 0 && (len(d.Charts) > 0 || len(d.Manifests) > 0) {
+		return d.invalid("declares values entries beside charts or manifests entries. Keep one kind")
 	}
 	if len(d.Charts) > 0 && len(d.Manifests) > 0 {
 		return d.invalid("declares both charts and manifests entries. A component that deploys an external Helm " +
-			"chart takes charts entries only, and one with neither a chart nor a Kustomize source takes manifests entries only")
+			"chart takes charts entries only, and one with neither a chart nor a Kustomize source takes manifests or values entries")
 	}
 	seen := map[string]struct{}{}
 	for _, c := range d.Charts {
@@ -274,6 +302,52 @@ func (d *DeclaredImages) validate() error {
 		if len(m.Launched) == 0 {
 			return d.invalid(key + " lists no launched images, which every manifests entry needs. Restore them, " +
 				"or, if its operator no longer launches images its manifests do not render, remove the entry")
+		}
+	}
+	for _, v := range d.Values {
+		if err := d.checkValue(seen, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *DeclaredImages) checkValue(seen map[string]struct{}, v DeclaredValue) error {
+	// The entry names no repository, and one that is not OCI ignores a leading "v".
+	version := chartVersionKey("", v.SourceVersion)
+	if v.Path == "" || v.Value == "" || v.OperatorComponent == "" || version == "" {
+		return d.invalid("values entry needs path, value, operatorComponent and sourceVersion")
+	}
+	if !wellFormedValuePath(v.Path) {
+		return d.invalid(fmt.Sprintf("values entry path %q is not a well-formed dotted path. %s", v.Path, valuePathRule))
+	}
+	if v.OperatorComponent == d.Component {
+		return d.invalid("values entry names the component itself as operatorComponent. Name the component whose chart " +
+			"deploys the operator")
+	}
+	if first := d.Values[0]; v.Path != first.Path || v.OperatorComponent != first.OperatorComponent {
+		return d.invalid(fmt.Sprintf("values entries name both %q with %s and %q with %s. Every values entry of a file "+
+			"names the same path and operatorComponent", first.Path, first.OperatorComponent, v.Path, v.OperatorComponent))
+	}
+	key := fmt.Sprintf("%s %q with %s@%s", v.Path, v.Value, v.OperatorComponent, version)
+	if err := d.checkEntry(seen, key, v.Launched); err != nil {
+		return err
+	}
+	if len(v.Launched) == 0 {
+		return d.invalid(key + " lists no launched images, which every values entry needs. Restore them, or remove the entry")
+	}
+	for _, i := range v.Launched {
+		if i.EnabledBy != nil || i.Template != "" {
+			return d.invalid(fmt.Sprintf("%s: launched image %q has enabledBy or template, which a values entry does not "+
+				"take. Both read a chart, and the component deploys none", key, i.Image))
+		}
+		if i.Pins != nil && ParseImageRef(i.Image).Digest == "" {
+			return d.invalid(fmt.Sprintf("%s: launched image %q has pins, which a values entry does not take. Set the "+
+				"reference by digest in the resource the operator reads and declare it by digest, or give a blockedBy "+
+				"URL when the resource cannot set it", key, i.Image))
+		}
+		if _, err := i.checkPinsOrBlocker(); err != nil {
+			return d.invalid(fmt.Sprintf("%s: launched image %q %v", key, i.Image, err))
 		}
 	}
 	return nil
@@ -384,14 +458,15 @@ func (d *DeclaredImages) invalid(msg string) error {
 		fmt.Sprintf("declared images of component %q: %s", d.Component, msg))
 }
 
-// undeclaredOperatorError reports manifests that run an operator image no
-// manifests entry names.
+// undeclaredOperatorError reports an operator image no manifests entry names,
+// or a value and operator version no values entry names.
 type undeclaredOperatorError string
 
 func (e undeclaredOperatorError) Error() string { return string(e) }
 
 // IsUndeclaredOperator reports whether err was caused by manifests that run an
-// operator image no manifests entry names.
+// operator image no manifests entry names, or by a value and operator version
+// no values entry names.
 func IsUndeclaredOperator(err error) bool {
 	_, ok := stderrors.AsType[undeclaredOperatorError](err)
 	return ok
@@ -480,9 +555,13 @@ func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredC
 		}
 	}
 	deployed := fmt.Sprintf("chart %s %s@%s", repository, path.Base(chart), version)
-	if len(d.Charts) == 0 && len(d.Manifests) > 0 {
-		return nil, d.invalid(fmt.Sprintf("manifests entries do not apply to a component that deploys %s. "+
-			"Replace them with charts entries for that chart", deployed))
+	if len(d.Charts) == 0 && len(d.Manifests)+len(d.Values) > 0 {
+		kind := "manifests"
+		if len(d.Values) > 0 {
+			kind = "values"
+		}
+		return nil, d.invalid(fmt.Sprintf("%s entries do not apply to a component that deploys %s. "+
+			"Replace them with charts entries for that chart", kind, deployed))
 	}
 	if repositoryKnown {
 		matches = nil
@@ -500,18 +579,22 @@ func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredC
 // ManifestsFor returns, in file order, the manifest entries whose OperatorImage
 // is in images, the container images a component's manifests run as
 // ExtractContainerImagesFromYAML returns them. References compare literally. It
-// returns an ErrCodeInvalidRequest error when d has only charts entries, when
-// images is empty, when no entry matches, or when images holds a reference no
-// entry names to the repository an entry's OperatorImage names, such as
-// another tag, digest, letter case or Docker Hub spelling, or to that
-// repository's path at another registry, unless that operator still runs or,
-// for another tag or digest, its repository does. For no matching entry and
+// returns an ErrCodeInvalidRequest error when d has only charts entries or only
+// values entries, when images is empty, when no entry matches, or when images
+// holds a reference no entry names to the repository an entry's OperatorImage
+// names, such as another tag, digest, letter case or Docker Hub spelling, or to
+// that repository's path at another registry, unless that operator still runs
+// or, for another tag or digest, its repository does. For no matching entry and
 // for such a reference, IsUndeclaredOperator reports true and the error comes
 // with the entries whose OperatorImage is in images.
 func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, error) {
 	if len(d.Manifests) == 0 && len(d.Charts) > 0 {
 		return nil, d.invalid("charts entries do not apply to a component that deploys manifests and no chart. " +
-			"Replace them with manifests entries for its operator image")
+			"Replace them with manifests entries for its operator image, or with values entries when another component " +
+			"deploys the operator")
+	}
+	if len(d.Values) > 0 {
+		return nil, d.invalid("declares values entries, which the component's values select and not the images its manifests run")
 	}
 	if len(images) == 0 {
 		return nil, d.invalid("its manifests run no container, so no manifests entry can match them")
@@ -549,26 +632,67 @@ func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, err
 	return out, nil
 }
 
+// ValueFor returns the values entry for a component deployed with values, its
+// resolved values, beside components whose chart versions chartVersions holds
+// by component name. An entry applies when the value at its Path prints as its
+// Value, and its OperatorComponent is deployed at its SourceVersion, where a
+// leading "v" does not count. It returns an ErrCodeInvalidRequest error when:
+//   - d has no values entries
+//   - no entry applies, which includes a value that is absent, null, a map or
+//     a list, and an operator component that chartVersions does not hold.
+//     IsUndeclaredOperator reports true for this error only.
+func (d *DeclaredImages) ValueFor(values map[string]any, chartVersions map[string]string) (*DeclaredValue, error) {
+	if len(d.Values) == 0 {
+		return nil, d.invalid("has no values entries")
+	}
+	key := d.Values[0]
+	deployed := "a missing or non-scalar value"
+	value, _ := valuepath.Get(values, key.Path)
+	text := ""
+	switch value.(type) {
+	case nil, map[string]any, []any:
+	default:
+		text = fmt.Sprint(value)
+		deployed = strconv.Quote(text)
+	}
+	version, found := chartVersions[key.OperatorComponent]
+	for i, v := range d.Values {
+		if v.Value == text && sameChartVersion("", v.SourceVersion, "", version) {
+			return &d.Values[i], nil
+		}
+	}
+	operator := key.OperatorComponent + "@" + version
+	if !found {
+		operator = "no " + key.OperatorComponent + " chart"
+	}
+	return nil, d.undeclaredOperator(fmt.Sprintf("no entry for %s at %s, deployed with %s. %s",
+		deployed, key.Path, operator, declaredValueRereadHint))
+}
+
 // DeployedComponent describes how a component deploys, for
 // DeclaredImages.LaunchedFor. Type is TypeHelm, TypeKustomize or TypeManifest.
-// Repository, Chart and Version name the chart of a TypeHelm component.
-// ManifestImages holds the container images the manifests of a TypeManifest
-// component run.
+// Repository, Chart and Version name the chart of a TypeHelm component. The
+// rest apply to a TypeManifest component. ManifestImages holds the container
+// images its manifests run, Values its resolved values, and ChartVersions the
+// chart version of each Helm component deployed with it, by component name.
 type DeployedComponent struct {
 	Type           string
 	Repository     string
 	Chart          string
 	Version        string
 	ManifestImages []string
+	Values         map[string]any
+	ChartVersions  map[string]string
 }
 
 // LaunchedFor returns the launched images d declares for c. For a TypeHelm
 // component they are those of the charts entry ChartFor selects, and for a
-// TypeManifest component those of every manifests entry ManifestsFor selects,
-// in file order. It returns the ErrCodeInvalidRequest error ChartFor or
-// ManifestsFor returns, the latter with the images of the entries that come
-// with it, and an ErrCodeInvalidRequest error for a TypeKustomize component or
-// any other Type.
+// TypeManifest component those of the values entry ValueFor selects when d has
+// values entries, or else of every manifests entry ManifestsFor selects, in
+// file order. It returns the ErrCodeInvalidRequest error ChartFor, ValueFor or
+// ManifestsFor returns, the last with the images of the entries that come with
+// it, and an ErrCodeInvalidRequest error for a TypeKustomize component or any
+// other Type.
 func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, error) {
 	switch c.Type {
 	case TypeHelm:
@@ -578,6 +702,13 @@ func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, erro
 		}
 		return entry.Launched, nil
 	case TypeManifest:
+		if len(d.Values) > 0 {
+			entry, err := d.ValueFor(c.Values, c.ChartVersions)
+			if err != nil {
+				return nil, err
+			}
+			return entry.Launched, nil
+		}
 		entries, err := d.ManifestsFor(c.ManifestImages)
 		var launched []DeclaredImage
 		for _, e := range entries {

@@ -44,7 +44,43 @@ charts:
         source: INIT_IMAGE env of the operator
 `
 
+const declaredValues = `component: c
+values:
+  - path: serving.version
+    value: "1.0"
+    operatorComponent: op
+    sourceVersion: v2.0
+    launched:
+      - image: example.com/c/activator:1.0
+        source: manifest in the operator image
+  - path: serving.version
+    value: "1.0"
+    operatorComponent: op
+    sourceVersion: v2.1
+    launched:
+      - image: example.com/c/activator:1.0-1
+        source: manifest in the operator image
+  - path: serving.version
+    value: "2"
+    operatorComponent: op
+    sourceVersion: v2.1
+    launched:
+      - image: example.com/c/activator:2
+        source: manifest in the operator image
+`
+
+// valuesDoc returns an images.yaml whose one values entry has the fields in
+// key and launched as its launched list, each in YAML flow form.
+func valuesDoc(key, launched string) string {
+	return "component: c\nvalues:\n  - {" + key + ", launched: " + launched + "}\n"
+}
+
 func TestParseDeclaredImages(t *testing.T) {
+	const (
+		valuesKey    = `path: p, value: "1", operatorComponent: o, sourceVersion: "1"`
+		launchedA    = `[{image: "a:1", source: s}]`
+		valuesFields = "values entry needs path, value, operatorComponent and sourceVersion"
+	)
 	tests := []struct {
 		name    string
 		data    string
@@ -120,10 +156,46 @@ manifests:
 manifests:
   - {operatorImage: "op:1", launched: [{image: "a:1", template: '{{env "A"', source: s}]}
 `, `operator image op:1: image "a:1" template: template: image:1: unclosed action`},
-		{"values entries", `component: c
-values:
-  - {path: version, value: "1.0", launched: [{image: "a:1", source: s}]}
-`, "field values not found"},
+		{"values entries", declaredValues, ""},
+		{"values entry without path", valuesDoc(`value: "1", operatorComponent: o, sourceVersion: "1"`, launchedA), valuesFields},
+		{"values entry without value", valuesDoc(`path: p, operatorComponent: o, sourceVersion: "1"`, launchedA), valuesFields},
+		{"values entry without operatorComponent", valuesDoc(`path: p, value: "1", sourceVersion: "1"`, launchedA), valuesFields},
+		{"values entry with a bare v sourceVersion",
+			valuesDoc(`path: p, value: "1", operatorComponent: o, sourceVersion: v`, launchedA), valuesFields},
+		{"values entry with a malformed path",
+			valuesDoc(`path: "p[0]", value: "1", operatorComponent: o, sourceVersion: "1"`, launchedA),
+			`values entry path "p[0]" is not a well-formed dotted path`},
+		{"values entries with two paths", declaredValues +
+			`  - {path: q, value: "1", operatorComponent: op, sourceVersion: "2", launched: [{image: "a:1", source: s}]}
+`, `values entries name both "serving.version" with op and "q" with op`},
+		{"values entries with two operator components", declaredValues +
+			`  - {path: serving.version, value: "1", operatorComponent: q, sourceVersion: "2", launched: [{image: "a:1", source: s}]}
+`, `values entries name both "serving.version" with op and "serving.version" with q`},
+		{"values entry whose operator component is the component itself",
+			valuesDoc(`path: p, value: "1", operatorComponent: c, sourceVersion: "1"`, launchedA),
+			"values entry names the component itself as operatorComponent"},
+		{"duplicate values entry under a v prefix", declaredValues +
+			`  - {path: serving.version, value: "1.0", operatorComponent: op, sourceVersion: "2.0", launched: [{image: "a:1", source: s}]}
+`, `duplicate entry for serving.version "1.0" with op@2.0`},
+		{"values entry lists no images", valuesDoc(valuesKey, `[]`),
+			`p "1" with o@1 lists no launched images, which every values entry needs`},
+		{"values entry image without source", valuesDoc(valuesKey, `[{image: "a:1"}]`),
+			`p "1" with o@1: image "a:1" has no source`},
+		{"template on a values entry image", valuesDoc(valuesKey, `[{image: "a:1", template: '{{env "A"}}', source: s}]`),
+			`p "1" with o@1: launched image "a:1" has enabledBy or template, which a values entry does not take`},
+		{"enabledBy on a values entry image", valuesDoc(valuesKey, `[{image: "a:1", enabledBy: x.enabled, source: s}]`),
+			`launched image "a:1" has enabledBy or template, which a values entry does not take`},
+		{"pins on a values entry image", valuesDoc(valuesKey, `[{image: "a:1", pins: [{tag: a.tag}], source: s}]`),
+			`launched image "a:1" has pins, which a values entry does not take. Set the reference by digest`},
+		{"blockedBy on a values entry image",
+			valuesDoc(valuesKey, `[{image: "a:1", blockedBy: "https://example.com/1", source: s}]`), ""},
+		{"invalid blockedBy on a values entry image", valuesDoc(valuesKey, `[{image: "a:1", blockedBy: x, source: s}]`),
+			`p "1" with o@1: launched image "a:1" blockedBy is not an https URL`},
+		{"rendered list on a values entry", valuesDoc(valuesKey+`, rendered: []`, launchedA), "field rendered not found"},
+		{"charts and values entries", declaredValid + strings.TrimPrefix(declaredValues, "component: c\n"),
+			"declares values entries beside charts or manifests entries"},
+		{"manifests and values entries", declaredManifests + strings.TrimPrefix(declaredValues, "component: c\n"),
+			"declares values entries beside charts or manifests entries"},
 		{"images list", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", images: [{image: "a:1", source: s}]}
@@ -281,11 +353,11 @@ manifests:
 `, "field enabledBy not found"},
 		{"no component", "charts: []\n", `name component ""`},
 		{"other component", "component: d\ncharts: []\n", `of component "c" name component "d"`},
-		{"no entries", "component: c\n", "declares no charts or manifests"},
+		{"no entries", "component: c\n", "declares no charts, manifests or values"},
 		{"charts and manifests entries", declaredValid + strings.TrimPrefix(declaredManifests, "component: c\n"),
 			`declared images of component "c": declares both charts and manifests entries. A component that ` +
 				`deploys an external Helm chart takes charts entries only`},
-		{"empty charts and manifests", "component: c\ncharts: []\nmanifests: []\n", "declares no charts or manifests"},
+		{"empty lists", "component: c\ncharts: []\nmanifests: []\nvalues: []\n", "declares no charts, manifests or values"},
 		{"chart missing version", `component: c
 charts:
   - repository: r
@@ -756,6 +828,11 @@ func TestDeclaredImagesLaunchedFor(t *testing.T) {
 	}
 	charts := parse(declaredValid)
 	manifests := parse(declaredManifests)
+	values := parse(declaredValues)
+	valued := func(version any, chartVersions map[string]string) DeployedComponent {
+		return DeployedComponent{Type: TypeManifest, ChartVersions: chartVersions,
+			Values: map[string]any{"serving": map[string]any{"version": version}}}
+	}
 	op := "example.com/c/op:v1@sha256:" + testDigest
 
 	tests := []struct {
@@ -783,6 +860,24 @@ func TestDeclaredImagesLaunchedFor(t *testing.T) {
 			"its manifests deploy registry.internal/c/helper:v1"},
 		{"manifest that runs no container", manifests, DeployedComponent{Type: TypeManifest}, nil,
 			"its manifests run no container"},
+		{"value and operator version", values, valued("1.0", map[string]string{"other": "2.0", "op": "2.1"}),
+			[]string{"example.com/c/activator:1.0-1"}, ""},
+		{"number that prints as the value", values, valued(int64(2), map[string]string{"op": "v2.1"}),
+			[]string{"example.com/c/activator:2"}, ""},
+		{"value with no entry", values, valued("3.0", map[string]string{"op": "v2.1"}), nil,
+			`no entry for "3.0" at serving.version, deployed with op@v2.1. Add a values entry for that value and operator version`},
+		{"operator version with no entry", values, valued("1.0", map[string]string{"op": "v3.0"}), nil,
+			`no entry for "1.0" at serving.version, deployed with op@v3.0`},
+		{"operator component not deployed", values, valued("1.0", nil), nil,
+			`no entry for "1.0" at serving.version, deployed with no op chart`},
+		{"value that is a map", values, valued(map[string]any{}, map[string]string{"op": "v2.1"}), nil,
+			"no entry for a missing or non-scalar value at serving.version"},
+		{"value that is a list", values, valued([]any{"1.0"}, map[string]string{"op": "v2.1"}), nil,
+			"no entry for a missing or non-scalar value at serving.version"},
+		{"absent value", values, DeployedComponent{Type: TypeManifest, ChartVersions: map[string]string{"op": "v2.1"}}, nil,
+			"no entry for a missing or non-scalar value at serving.version"},
+		{"values entries on a helm chart", values, DeployedComponent{Type: TypeHelm, Repository: "r", Chart: "c", Version: "1"},
+			nil, "values entries do not apply to a component that deploys chart r c@1. Replace them with charts entries"},
 		{"kustomize", charts, DeployedComponent{Type: TypeKustomize}, nil,
 			`component "c" declares images in images.yaml, which does not support a Kustomize source`},
 		{"unknown type", charts, DeployedComponent{Type: "Helm"}, nil,
@@ -794,7 +889,7 @@ func TestDeclaredImagesLaunchedFor(t *testing.T) {
 			got, err := tt.d.LaunchedFor(tt.c)
 			if tt.wantMsg != "" {
 				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
-				undeclared := tt.c.Type == TypeManifest && len(tt.c.ManifestImages) > 0
+				undeclared := tt.c.Type == TypeManifest && (len(tt.c.ManifestImages) > 0 || tt.d == values)
 				if IsUndeclaredOperator(err) != undeclared {
 					t.Errorf("IsUndeclaredOperator(%v) = %v, want %v", err, !undeclared, undeclared)
 				}
@@ -809,6 +904,28 @@ func TestDeclaredImagesLaunchedFor(t *testing.T) {
 				t.Errorf("LaunchedFor() = %v, want %v", images, tt.want)
 			}
 		})
+	}
+}
+
+func TestDeclaredImagesLookupOfAnotherForm(t *testing.T) {
+	parse := func(data string) *DeclaredImages {
+		t.Helper()
+		d, err := ParseDeclaredImages("c", []byte(data))
+		if err != nil {
+			t.Fatalf("ParseDeclaredImages() error = %v", err)
+		}
+		return d
+	}
+	_, valueErr := parse(declaredManifests).ValueFor(nil, nil)
+	_, manifestsErr := parse(declaredValues).ManifestsFor([]string{"example.com/x:1"})
+	for want, err := range map[string]error{
+		"has no values entries":   valueErr,
+		"declares values entries": manifestsErr,
+	} {
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, want)
+		if IsUndeclaredOperator(err) {
+			t.Errorf("IsUndeclaredOperator(%v) = true, want false", err)
+		}
 	}
 }
 

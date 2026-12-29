@@ -459,6 +459,16 @@ func TestDeclaredImages(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "does not support a Kustomize source",
 		},
 		{
+			name: "values entries",
+			ref:  recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm},
+			file: `component: op
+values:
+  - {path: version, value: "1", operatorComponent: o, sourceVersion: "1", launched: [{image: "a:1", source: s}]}
+`,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg:  `component "op" has values entries in images.yaml, which mirror list does not read yet`,
+		},
+		{
 			name:     "enabledBy on a Helm ref",
 			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
 			file:     gatedFixture,
