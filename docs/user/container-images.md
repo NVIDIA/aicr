@@ -30,7 +30,7 @@ The catalog lists the driver version that the default chart render carries. Vers
 ## Summary
 
 - Components: **66**
-- Unique images: **208**
+- Unique images: **209**
 - Distinct registries: **13**
 
 Registries: `602401143452.dkr.ecr.us-west-2.amazonaws.com`, `cr.agentgateway.dev`, `cr.eu-north1.nebius.cloud`, `docker.io`, `gcr.io`, `ghcr.io`, `gke.gcr.io`, `nvcr.io`, `public.ecr.aws`, `quay.io`, `registry.access.redhat.com`, `registry.k8s.io`, `us-docker.pkg.dev`
@@ -69,7 +69,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | knative-serving | manifest | — | — | 0 |
 | kube-prometheus-stack | helm | prometheus-community/kube-prometheus-stack | 96.9.1 | 4 |
 | kubeflow-trainer | helm | kubeflow-trainer | 2.4.0 | 4 |
-| kubeflow-training-operator | manifest | — | — | 1 |
+| kubeflow-training-operator | manifest | — | — | 2 |
 | kueue | helm | kueue | 0.20.11 | 1 |
 | lws | helm | lws | 0.10.0 | 1 |
 | mariadb-operator | helm | mariadb-operator | 26.10.2 | 1 |
@@ -287,6 +287,7 @@ _No images extracted._
 
 ### kubeflow-training-operator
 
+- `docker.io/library/alpine:3.10`
 - `ghcr.io/kubeflow/training-v1/training-operator:v1-93c5489@sha256:45aa299d92c21a1abc0e9731694f01be637ab5c6c9681a687aedf142b0468d45`
 
 ### kueue
@@ -666,7 +667,7 @@ The opt-in `nvsentinel-slinky-drainer` mixin (see [Slurm Drain Through Slinky](c
 
 The AKS `gpuStack` profile is the twelfth case. Its default value, `azure-managed`, holds the GPU Operator device plugin at `nvcr.io/nvidia/k8s-device-plugin:v0.20.1` instead of the chart's v0.20.2 ([#4096](https://github.com/NVIDIA/aicr/issues/4096)), so every default AKS recipe deploys v0.20.1, which the `gpu-operator` row above does not list. GPU Feature Discovery in those recipes still runs the chart's `k8s-device-plugin:v0.20.2`, so mirror both tags. AKS `operator-managed` recipes and the other families deploy only v0.20.2.
 
-**An image an operator injects at run time is a fifth gap.** The `kubeflow-training-operator` row above lists one image, the operator itself. The operator also adds an `init-pytorch` init container to the worker pods of every PyTorchJob that has a Master replica, and that container runs `alpine:3.10`, which the container runtime resolves to `docker.io/library/alpine:3.10`. The reference is a default compiled into the operator (its `--pytorch-init-container-image` flag, which the vendored Deployment does not set), not an `image:` field or a container argument in any manifest, so neither this BOM nor `aicr mirror` can discover it, and `aicr mirror list` on a Run:ai recipe lists only the operator image for this component, with no warning. On a cluster that cannot pull from Docker Hub the operator installs and passes its health check, and PyTorch workers then wait in `Init:ImagePullBackOff`. Mirror `docker.io/library/alpine:3.10` yourself. AICR has no value that rewrites the reference, so the nodes' container runtime must redirect `docker.io` to your registry, for example with a containerd registry mirror for that host. Keep the `library/alpine` path and the `3.10` tag in the mirror. The tag is upstream's default, not an AICR pin. Only the Run:ai leaves deploy this component. A component can declare such images in its `images.yaml`, in `manifests` entries for a manifest-only component such as this one, and this BOM and `aicr mirror list` list them, but this component has no `images.yaml` yet.
+**An image an operator injects at run time is listed, but no AICR value relocates it.** The Kubeflow Training Operator adds an `init-pytorch` init container to the worker pods of every PyTorchJob that has a Master replica. The reference to its image is a default compiled into the operator (its `--pytorch-init-container-image` flag, which the vendored Deployment does not set), not an `image:` field or a container argument in any manifest. The component declares the image in a `manifests` entry of `recipes/components/kubeflow-training-operator/images.yaml`, so the [`kubeflow-training-operator`](#kubeflow-training-operator) section above and `aicr mirror list` list it. On a cluster that cannot reach the image's registry the operator installs and passes its health check, and PyTorch workers then wait in `Init:ImagePullBackOff` unless the image is mirrored and the pull reaches the mirror. AICR has no value that rewrites the reference, so the nodes' container runtime must redirect that registry to yours, for example with a containerd registry mirror for that host. Keep the repository path and tag in the mirror. The tag is upstream's default, not an AICR pin. Only the Run:ai training leaves deploy this component.
 
 ### Registries spanned
 

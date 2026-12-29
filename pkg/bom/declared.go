@@ -45,7 +45,7 @@ const declaredManifestRereadHint = "Add a manifests entry whose operatorImage is
 // that no render of their chart or manifests shows. A component belongs here
 // only if every entry of its images.yaml must list launched images. A
 // component whose entries hold only rendered images must not be added.
-var launchingComponents = []string{"agentgateway", "grove", "runai-cluster"}
+var launchingComponents = []string{"agentgateway", "grove", "kubeflow-training-operator", "runai-cluster"}
 
 // LaunchingComponents returns the components whose operators launch images
 // that no render of their chart or manifests shows. ParseDeclaredImages
