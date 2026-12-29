@@ -323,7 +323,7 @@ main() {
   [[ $arch == "amd64" || $arch == "arm64" ]] || err "Unsupported architecture: $arch"
   has_tools "${REQUIRED_TOOLS[@]}"
 
-  # Prefer shasum: the macOS sha256sum cannot check a list from stdin. Minimal
+  # Prefer shasum: the macOS sha256sum -c needs a file operand. Minimal
   # Linux images have only sha256sum, and busybox accepts only the short -c flag.
   local sha256_check=(shasum -a 256 --check --strict)
   if ! command -v shasum &>/dev/null; then
