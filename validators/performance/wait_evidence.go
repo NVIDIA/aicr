@@ -112,18 +112,22 @@ func (b *evidenceBuffer) summary(maxBytes int) string {
 	return clipEvidence(strings.Join(b.lines, "; "), maxBytes)
 }
 
-func evidenceLine(s string) string {
+// maskCredentials masks Hugging Face tokens and URL query strings in s.
+func maskCredentials(s string) string {
 	if token := strings.TrimSpace(os.Getenv(envHFToken)); token != "" {
 		s = strings.ReplaceAll(s, token, evidenceRedacted)
 	}
 	s = huggingFaceToken.ReplaceAllString(s, evidenceRedacted)
-	s = urlQuery.ReplaceAllString(s, "${1}?"+evidenceRedacted)
+	return urlQuery.ReplaceAllString(s, "${1}?"+evidenceRedacted)
+}
+
+func evidenceLine(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}
 		return r
-	}, s)
+	}, maskCredentials(s))
 	return clipEvidence(strings.TrimRight(s, " "), defaults.ValidatorMaxStdoutLineLength)
 }
 
