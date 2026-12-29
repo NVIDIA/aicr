@@ -22,6 +22,7 @@ import (
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
@@ -260,9 +261,12 @@ func TestArtifactFinalConsumerGuards(t *testing.T) {
 		t.Fatalf("renderer received wrong identity: %v", renderer.Inputs[0].Values)
 	}
 	renderer.Inputs = nil
-	overrideValue := "unbound.example/runner:latest"
 	overrides := map[string]map[string]string{"fixture-runner": {"image": "unbound.example/runner:latest"}}
-	_, adoptErr = mirror.NewLister(mirror.WithHelmRenderer(renderer), mirror.WithValueOverrides([]config.ComponentPath{{Component: "fixture-runner", Path: "image", Value: &overrideValue}})).Discover(t.Context(), bound)
+	resolver, err := bundler.New(bundler.WithConfig(config.NewConfig(config.WithValueOverrides(overrides))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, adoptErr = mirror.NewLister(mirror.WithHelmRenderer(renderer), mirror.WithValueResolver(resolver)).Discover(t.Context(), bound)
 	wantArtifactReason(t, adoptErr, "artifact-identity-conflict")
 	if len(renderer.Inputs) != 0 {
 		t.Fatal("conflicting identity reached renderer")
