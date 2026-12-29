@@ -47,7 +47,8 @@
   },
   {
     "id": "kind-h100/inference",
-    "status": "pass"
+    "status": "no-run",
+    "detail": "no run since the 2026-12-29 04:00Z batch was due; newest result is success from 2026-12-28 04:35Z"
   },
   {
     "id": "kind-h100/training",
