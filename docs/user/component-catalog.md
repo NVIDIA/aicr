@@ -3661,11 +3661,12 @@ asserts the five `kubeflow.org` CRDs are Established, the Deployment has
 rolled out, the webhook serving certificate was written, and the CA is
 injected into all five webhooks.
 
-**An image `aicr mirror` cannot see.** The operator adds an `init-pytorch`
-init container running `docker.io/library/alpine:3.10` to the workers of
-every PyTorchJob that has a Master replica. The reference is compiled into
-the operator, so `aicr mirror list` does not report it; a cluster without
-access to Docker Hub must mirror it separately. See
+**An image no AICR value relocates.** The operator adds an `init-pytorch`
+init container to the workers of every PyTorchJob that has a Master replica.
+The reference to its image is compiled into the operator. The component's
+`images.yaml` declares it, so `aicr mirror list` reports it, but on a cluster
+without access to that image's registry the nodes' container runtime must also
+redirect the registry to the mirror. See
 [Explicit vs. implicit images](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md#explicit-vs-implicit-images).
 
 **Uninstalling the Training Operator.** The five CRDs carry

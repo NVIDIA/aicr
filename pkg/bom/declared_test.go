@@ -424,7 +424,7 @@ func TestParseDeclaredImagesLaunchingComponents(t *testing.T) {
 
 func TestLaunchingComponents(t *testing.T) {
 	got := LaunchingComponents()
-	if want := []string{"agentgateway", "grove", "runai-cluster"}; !slices.Equal(got, want) {
+	if want := []string{"agentgateway", "grove", "kubeflow-training-operator", "runai-cluster"}; !slices.Equal(got, want) {
 		t.Fatalf("LaunchingComponents() = %v, want %v", got, want)
 	}
 	got[0] = "changed"

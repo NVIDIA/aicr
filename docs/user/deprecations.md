@@ -656,7 +656,7 @@ still does from v2.0.0. Compare the two manifests yourself.
 
 ### Flux `--dynamic` on a manifest-only component with `manifests` entries
 
-**Surface:** CLI, Go SDK, aicrd serving an `AICR_DATA_DIR` catalog ·
+**Surface:** CLI, Go SDK, aicrd ·
 **Deprecated in:** none (closes a fail-open path) ·
 **Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
 
@@ -671,10 +671,18 @@ invalid or cannot be read. An invalid file is `INVALID_REQUEST`, so the
 CLI exits 2 and `POST /v1/bundle` returns HTTP 400, also when the file is
 in the server's own catalog. A file that cannot be read fails the CLI with
 the read error. The server reads its whole catalog when it starts, so a
-file it cannot read stops it from starting and never reaches a request. No
-component in the embedded catalog has `manifests` entries or an invalid
-`images.yaml`, so only a catalog from `--data`, `--with` or `AICR_DATA_DIR`
-that adds such a file is affected.
+file it cannot read stops it from starting and never reaches a request. In
+the embedded catalog, only `kubeflow-training-operator` has `manifests`
+entries, and no component has an invalid `images.yaml`. The Run:ai training
+recipes are the only embedded recipes that deploy it, and `flux` already
+rejects them while `runai-cluster` is on, because of its install-time secret.
+The refusal therefore reaches three cases:
+
+- A Run:ai training bundle without `runai-cluster`, which is turned off with
+  `--set runai:enabled=false` or left out of the `bundlers` parameter of
+  `POST /v1/bundle`.
+- A recipe of your own that deploys the operator.
+- A catalog from `--data`, `--with` or `AICR_DATA_DIR` that adds such a file.
 
 A `manifests` entry lists the images an operator launches at run time, and
 the operator image the component's manifests run chooses the entry. Flux
