@@ -172,10 +172,15 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 // manifests run, rendered with its values as componentfiles.ContainerImages
 // renders them, and the launched images of each entry whose operator image is
 // one of them. A render that runs no container runs no operator, so it adds
-// no launched image. For such a component, no matching entry, a manifest that
-// cannot be read or that ContainerImages refuses, and a templated launched
-// image are fatal errors that name the component, as are manifests entries on
-// a component that deploys a chart or Kustomize source.
+// no launched image. An operator image no entry names is one the user put in
+// place of a declared one. It is listed with no launched image and, since the
+// images it launches are unknown, a warning on the component. There is no
+// warning when it comes from another repository path and another declared
+// operator still runs.
+// For such a component, a manifest that cannot be read or that ContainerImages
+// refuses, a templated launched image, and a container image that is not a
+// valid reference are fatal errors that name the component, as are manifests
+// entries on a component that deploys a chart or Kustomize source.
 //
 // A component whose values cannot be hydrated is a fatal error, not a warning.
 // The returned MirrorList is a completeness claim, the full set of images an

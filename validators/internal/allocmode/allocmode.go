@@ -174,12 +174,14 @@ type Mode struct {
 	// NodeLocalGPUSliceDevices maps node name → RAW node-local
 	// gpu.nvidia.com device count: slices attributed by raw spec.nodeName
 	// only, devices counted without pool/taint validation. This mirrors how
-	// kai-scheduler v0.14.1 attributes slices to nodes
-	// (kubernetes_lister.go:198, cluster_info.go:270 — kai then rejects
-	// scalar device-plugin GPU pods on every counted node, node_info.go (the scalar-GPU-on-DRA-node rejection, upstream-marked "temporary fix"))
-	// and doubles as the SUPPORTED-configuration detector: in AICR's
-	// supported full-GPU DRA state the NVIDIA driver publishes one
-	// node-local pool per node, so a node with usable validated devices
+	// kai-scheduler (read at v0.18.11) attributes slices to nodes
+	// (ListResourceSlicesByNode, populateDRAGPUs). On every counted node kai
+	// adds the slice devices to the device-plugin GPU count and, since
+	// v0.17.0, rejects only fractional and GPU-memory pods because of them
+	// (PredicateByNodeResourcesType); earlier releases rejected every scalar
+	// GPU pod there. This map also doubles as the SUPPORTED-configuration
+	// detector: in AICR's supported full-GPU DRA state the NVIDIA driver
+	// publishes one node-local pool per node, so a node with usable validated devices
 	// (DRANodes) always appears here too. A node present here but absent
 	// from DRANodes carries slices kai counts but AICR cannot validate.
 	// Populated whenever the DRA API is served — independent of DeviceClass
@@ -187,9 +189,9 @@ type Mode struct {
 	NodeLocalGPUSliceDevices map[string]int
 	// ForeignGPUSliceDrivers lists "gpu"-named ResourceSlice drivers OTHER
 	// than gpu.nvidia.com (kai's driver predicate is lowercase-contains
-	// "gpu" — dra.go:149 — so e.g. gpu.amd.com slices consume kai's shared
-	// GPU capacity vector). AICR's inference validation does not model mixed
-	// GPU DRA drivers: consumers fail fast when this is non-empty (#1652).
+	// "gpu" — IsGPUDeviceClass — so e.g. gpu.amd.com slices add to kai's
+	// shared GPU capacity vector). AICR's inference validation does not model
+	// mixed GPU DRA drivers: consumers fail fast when this is non-empty (#1652).
 	// ComputeDomain drivers contain no "gpu" substring and never appear.
 	ForeignGPUSliceDrivers []string
 	// NonNodeLocalGPUSlices lists gpu.nvidia.com ResourceSlice names using
@@ -283,7 +285,7 @@ func (m *Mode) Summary() string {
 			parts = append(parts, fmt.Sprintf("%s=%d", n, m.NodeLocalGPUSliceDevices[n]))
 		}
 		lines = append(lines, fmt.Sprintf(
-			"node-local raw %s ResourceSlice devices (unvalidated, kai-attributable): [%s] — kai-scheduler rejects scalar device-plugin GPU pods on these nodes",
+			"node-local raw %s ResourceSlice devices (unvalidated, kai-attributable): [%s] — kai-scheduler adds these to the node's GPU count, so inference-perf workers do not request device-plugin GPUs there",
 			draDriverGPU, strings.Join(parts, ",")))
 	}
 	if len(m.ForeignGPUSliceDrivers) > 0 {
@@ -514,10 +516,10 @@ func UsableDriverSliceNodes(ctx context.Context, items []unstructured.Unstructur
 }
 
 // scanGPUSliceTopology derives the inference-support detectors from the raw
-// ResourceSlice list in one pass, mirroring kai-scheduler v0.14.1's
+// ResourceSlice list in one pass, mirroring kai-scheduler v0.18.11's
 // classification where relevant (raw spec.nodeName attribution only; devices
 // counted without pool/taint validation; driver predicate lowercase-contains
-// "gpu" — dra.go:149):
+// "gpu" — IsGPUDeviceClass):
 //   - node-local gpu.nvidia.com device counts per node (the supported state);
 //   - the pool → node attribution map from those same slices (the K8s API
 //     does not require pool names to be node names, so occupancy accounting
@@ -559,9 +561,9 @@ func scanGPUSliceTopology(items []unstructured.Unstructured) (nodeLocal map[stri
 			// dra-driver-nvidia-gpu #1008, GKE/COS). kai-scheduler sets
 			// HasDRAGPUs only for a POSITIVE aggregate device count, so a
 			// node whose slices are all empty must not appear in the raw
-			// kai-attributable map — a zero entry would emit false
-			// "kai rejects scalar pods here" evidence in Mode.Summary while
-			// the consumers' > 0 guards (correctly) never fire.
+			// kai-attributable map — a zero entry would list the node in
+			// Mode.Summary's kai evidence while the consumers' > 0 guards
+			// (correctly) never fire.
 			nodeLocal[nodeName] += len(devices)
 		}
 		poolName, _, _ := unstructured.NestedString(spec, "pool", "name")

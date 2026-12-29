@@ -33,9 +33,9 @@ import (
 
 // extractResult is what each source pass returns. Two problem buckets are kept
 // distinct on purpose:
-//   - sourceErrors: a *required* source could not be read/parsed, so it
-//     contributed zero records. This is a fail-open risk (under-detection with a
-//     green gate), so the gate escalates on it.
+//   - sourceErrors: a *required* source, or a host in it, could not be
+//     read/parsed, so records are missing. This is a fail-open risk
+//     (under-detection with a green gate), so the gate escalates on it.
 //   - warnings: soft coverage notes (e.g. a shell download URL built from a
 //     variable) that are expected and non-fatal.
 type extractResult struct {
@@ -76,7 +76,7 @@ type regFile struct {
 // extractRegistry reads the chart repositories AICR resolves at bundle/deploy
 // time. It does NOT enumerate the images those charts render to — that is the
 // job of `tools/bom` (docs/user/container-images.md), which is deliberately not
-// duplicated here.
+// duplicated here. A repository whose host cannot be read is a source error.
 func extractRegistry(repoRoot string) extractResult {
 	path := filepath.Join(repoRoot, "recipes", "registry.yaml")
 	data, err := os.ReadFile(path) //nolint:gosec // fixed in-repo path
@@ -89,6 +89,7 @@ func extractRegistry(repoRoot string) extractResult {
 	}
 	src := rel(repoRoot, path)
 	var recs []Record
+	var sourceErrors []string
 	for _, c := range rf.Components {
 		repo := strings.TrimSpace(c.Helm.DefaultRepository)
 		if repo == "" {
@@ -96,6 +97,7 @@ func extractRegistry(repoRoot string) extractResult {
 		}
 		host := urlHost(repo)
 		if host == "" {
+			sourceErrors = append(sourceErrors, fmt.Sprintf("registry.yaml: no host can be read from the defaultRepository of component %q", c.Name))
 			continue
 		}
 		pkg := PkgHelmChartHTTP
@@ -117,17 +119,16 @@ func extractRegistry(repoRoot string) extractResult {
 			Source:      src,
 		})
 	}
-	return extractResult{records: recs}
+	return extractResult{records: recs, sourceErrors: sourceErrors}
 }
 
 // ---------------------------------------------------------------------------
 // .settings.yaml — pinned infra container images and chart repos
 // ---------------------------------------------------------------------------
 
-// extractSettings walks every scalar in .settings.yaml and records the ones
-// that look like container image references or chart/registry URLs. The file is
-// the declared single source of truth for tool/image pins, so a generic walk is
-// more robust than hard-coding today's key names.
+// extractSettings returns a record for each container image, https:// or oci://
+// URL and untagged OCI chart path in .settings.yaml. Such a URL or chart path
+// whose host cannot be read is a source error.
 func extractSettings(repoRoot string) extractResult {
 	path := filepath.Join(repoRoot, ".settings.yaml")
 	data, err := os.ReadFile(path) //nolint:gosec // fixed in-repo path
@@ -148,38 +149,43 @@ func extractSettings(repoRoot string) extractResult {
 	}
 	src := rel(repoRoot, path)
 	var recs []Record
+	var sourceErrors []string
+	// Every scalar is read, so a pin under a key added later is not missed.
 	refusal := walkScalars(&root, func(key, val string) {
 		val = strings.TrimSpace(val)
 		switch {
-		case strings.HasPrefix(val, "https://") || strings.HasPrefix(val, "oci://"):
-			// Record the host of ANY https/oci scalar, not only chart-key ones —
-			// a raw download/registry URL under any key is real egress (F15). An
-			// https value here isn't necessarily a Helm chart repo, so it gets
-			// the generic http type; only oci:// is labeled an OCI chart.
-			host := urlHost(val)
-			if host == "" {
-				return
-			}
-			pkg := PkgHTTP
-			if strings.HasPrefix(val, "oci://") {
-				pkg = PkgOCIHelmChart
-			}
-			recs = append(recs, Record{
-				Host: host, PackageType: pkg, Direction: DirPull,
-				Consumer: ConsumerCIRunner, PinType: PinNone, Detail: key, Source: src,
-			})
 		case looksLikeImageRef(key, val):
 			pt, pin := imagePin(val)
 			recs = append(recs, Record{
 				Host: imageHost(val), PackageType: PkgContainerImage, Direction: DirPull,
 				Consumer: ConsumerCIRunner, PinType: pt, Pin: pin, Detail: key, Source: src,
 			})
+		case strings.HasPrefix(val, "https://") || strings.HasPrefix(val, "oci://") || looksLikeChartPath(key, val):
+			// Record the host of ANY https/oci scalar, not only chart-key ones —
+			// a raw download/registry URL under any key is real egress (F15). An
+			// https value here isn't necessarily a Helm chart repo, so it gets
+			// the generic http type. An oci:// value or a chart path is an OCI chart.
+			// Scripts put oci:// before a chart path, so its first segment is always
+			// a host and never an implicit docker.io.
+			host := urlHost(val)
+			if host == "" {
+				sourceErrors = append(sourceErrors, fmt.Sprintf(".settings.yaml: no host can be read from the value of key %q", key))
+				return
+			}
+			pkg := PkgOCIHelmChart
+			if strings.HasPrefix(val, "https://") {
+				pkg = PkgHTTP
+			}
+			recs = append(recs, Record{
+				Host: host, PackageType: pkg, Direction: DirPull,
+				Consumer: ConsumerCIRunner, PinType: PinNone, Detail: key, Source: src,
+			})
 		}
 	})
 	if refusal != "" {
 		return extractResult{sourceErrors: []string{".settings.yaml parse: " + refusal}}
 	}
-	return extractResult{records: recs}
+	return extractResult{records: recs, sourceErrors: sourceErrors}
 }
 
 // looksLikeImageRef decides whether a .settings.yaml scalar is a container image
@@ -207,6 +213,13 @@ func looksLikeImageRef(key, val string) bool {
 
 func keyNamesImage(key string) bool {
 	return strings.Contains(strings.ToLower(key), "image")
+}
+
+// looksLikeChartPath reports whether val is a path with no scheme under a key
+// that names a chart.
+func looksLikeChartPath(key, val string) bool {
+	return strings.Contains(strings.ToLower(key), "chart") && strings.Contains(val, "/") &&
+		!strings.Contains(val, "://") && !strings.ContainsAny(val, " \t")
 }
 
 // walkScalars invokes fn(mappingKey, scalarValue) for every scalar value in n,
