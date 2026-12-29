@@ -164,9 +164,9 @@ gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
 
 **Where it is accepted.** `uat-run.yaml`'s `resolve` job refuses the input before anything is provisioned unless every bound below holds. `tests/uat/lib/platform-gate_test.sh` covers each one.
 
-- **`intent=training`.** The `faultinject` step grows to 15 minutes with quarantine and 55 with remediation, which waits for the post-reboot diagnostic, and only the training budget has room. A serving workload left on the node would also hold `node-drainer` for up to its `deleteAfterTimeoutMinutes` (set by the remediation step mixins), past the budget, so janitor would not reboot it in time.
+- **`intent=training`.** The `faultinject` step grows to 15 minutes with quarantine and 55 with remediation, which waits for the post-reboot diagnostic. Remediation sets this bound: once the serve step is live, it takes AWS inference past the job cap. A serving workload left on the node would also hold `node-drainer` for up to its `deleteAfterTimeoutMinutes` (set by the remediation step mixins), so janitor would not reboot it in time. Quarantine does not reboot and would fit the budget, but is held to the same bound.
 - **`lifecycle=nightly`.** Quarantine leaves the node cordoned with the fault set, because a syslog fault clears only on a reboot. A held daytime cluster would keep that node out of service.
-- **`deployer=helmfile`.** The Argo CD budget has no room either.
+- **`deployer=helmfile`.** Remediation takes Argo CD training past the job cap too. Quarantine would fit, but is held to the same bound.
 - **Built from source (`aicr_version` empty).** The leaf overlay is read from the checkout, so it must match the binary.
 - **AWS or Azure for either step, GCP for quarantine only.** Janitor's GPU reset cannot run on GKE's managed driver install, so `aicr bundle` refuses `nvsentinel-remediation` there.
 
