@@ -173,46 +173,33 @@ func TestRejectFluxDynamicManifestOperator(t *testing.T) {
 // TestMake_FluxDynamicManifestOperator bundles through Make, which every CLI,
 // REST and Go SDK bundle request reaches.
 func TestMake_FluxDynamicManifestOperator(t *testing.T) {
-	const name = "kubeflow-training-operator"
 	tests := []struct {
-		name    string
-		images  string // images.yaml of the component, absent when empty
-		wantMsg string // empty when the bundle is expected to build
+		name      string
+		component string
+		namespace string
+		manifest  string
+		wantMsg   string // empty when the bundle is expected to build
 	}{
 		{name: "manifests entries are refused",
-			images: "component: " + name + "\nmanifests:\n" +
-				"  - operatorImage: ghcr.io/kubeflow/training-v1/training-operator:v1\n" +
-				"    launched: [{image: docker.io/library/alpine:3.10, source: init container default}]\n",
-			wantMsg: `--dynamic is not supported for component "kubeflow-training-operator" (paths: systemNodeSelector) ` +
-				`with deployer "flux"`},
-		{name: "no images.yaml keeps the dynamic values ConfigMap"},
+			component: "kubeflow-training-operator", namespace: "kubeflow", manifest: "training-operator.yaml",
+			wantMsg: `--dynamic is not supported for component "kubeflow-training-operator" ` +
+				`(paths: systemNodeSelector) with deployer "flux"`},
+		// mpi-operator launches no image of its own, so it has no images.yaml.
+		{name: "no images.yaml keeps the dynamic values ConfigMap",
+			component: "mpi-operator", namespace: "mpi-operator", manifest: "mpi-operator.yaml"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			files := map[string][]byte{recipe.RegistryFileName: []byte(providertest.EmptyRegistryYAML)}
-			if tt.images != "" {
-				files["components/"+name+"/images.yaml"] = []byte(tt.images)
-			}
-			layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipes.FS, ""),
-				recipe.LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, files)})
-			if err != nil {
-				t.Fatalf("NewLayeredDataProvider() error = %v", err)
-			}
 			rec := &recipe.RecipeResult{
 				APIVersion: recipe.RecipeResultAPIVersion,
 				Kind:       "Recipe",
-				ComponentRefs: []recipe.ComponentRef{{Name: name, Type: recipe.ComponentTypeHelm, Namespace: "kubeflow",
-					ManifestFiles: []string{"components/" + name + "/manifests/training-operator.yaml"}}},
-				DeploymentOrder: []string{name},
+				ComponentRefs: []recipe.ComponentRef{{Name: tt.component, Type: recipe.ComponentTypeHelm, Namespace: tt.namespace,
+					ManifestFiles: []string{"components/" + tt.component + "/manifests/" + tt.manifest}}},
+				DeploymentOrder: []string{tt.component},
 			}
-			rec.BindDataProvider(layered)
-			b, err := New(WithConfig(config.NewConfig(config.WithDeployer(config.DeployerFlux),
-				config.WithDynamicValues(map[string][]string{"kubeflowtrainingoperator": {"systemNodeSelector"}}))))
-			if err != nil {
-				t.Fatalf("New() error = %v", err)
-			}
-			out := t.TempDir()
-			_, err = b.Make(t.Context(), rec, out)
+			rec.BindDataProvider(recipe.NewEmbeddedDataProvider(recipes.FS, ""))
+			out, err := makeBundle(t, rec, config.WithDeployer(config.DeployerFlux),
+				config.WithDynamicValues(map[string][]string{tt.component: {"systemNodeSelector"}}))
 			if tt.wantMsg != "" {
 				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
 				return
@@ -225,7 +212,7 @@ func TestMake_FluxDynamicManifestOperator(t *testing.T) {
 			if err != nil {
 				t.Fatalf("glob bundle: %v", err)
 			}
-			if want := []string{name + "/configmap-values.yaml"}; !slices.Equal(configMaps, want) {
+			if want := []string{tt.component + "/configmap-values.yaml"}; !slices.Equal(configMaps, want) {
 				t.Errorf("configmap-values.yaml files = %q, want %q", configMaps, want)
 			}
 		})
