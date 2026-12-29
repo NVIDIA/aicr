@@ -1070,7 +1070,7 @@ func TestScanGPUSliceTopology(t *testing.T) {
 		// #1008, seen on GKE/COS): kai sets HasDRAGPUs only for a POSITIVE
 		// aggregate device count, so the node must NOT enter the raw
 		// kai-attributable map — a zero entry would emit false
-		// kai-rejection evidence in Mode.Summary. Pool attribution is kept
+		// kai evidence in Mode.Summary. Pool attribution is kept
 		// (the slice still names the pool's home node).
 		*testResourceSlice("empty", draDriverGPU, "pool-z", 1, 1,
 			map[string]any{"nodeName": "node-z"},
@@ -1139,6 +1139,11 @@ func TestDetect_KaiRawSetPopulatedWithoutDeviceClass(t *testing.T) {
 	}
 	if !strings.Contains(mode.Summary(), "node-local raw") {
 		t.Errorf("Summary() missing the kai raw-slice evidence line:\n%s", mode.Summary())
+	}
+	// Other checks record this line too, and secure-access does request
+	// device-plugin GPUs on such nodes.
+	if !strings.Contains(mode.Summary(), "so inference-perf workers do not request device-plugin GPUs there") {
+		t.Errorf("Summary() must limit the raw-slice policy to inference-perf workers:\n%s", mode.Summary())
 	}
 }
 

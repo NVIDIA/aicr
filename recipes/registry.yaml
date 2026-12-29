@@ -1552,8 +1552,11 @@ components:
           maxDuration: 3m
     nodeScheduling:
       system:
+        # No path for the operator: its Deployment template reads only
+        # controllerManager.tolerations and controllerManager.affinity, so
+        # --system-node-selector cannot pin it. Use controllerManager.affinity
+        # for that (see the catalog row).
         nodeSelectorPaths:
-          - dynamo-operator.controllerManager.nodeSelector
           - nats.podTemplate.merge.spec.nodeSelector
         tolerationPaths:
           - dynamo-operator.controllerManager.tolerations
