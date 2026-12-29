@@ -15,8 +15,8 @@
 name: UAT Run
 
 # A distinct run title per dispatch so the nightly controller can identify the
-# run it dispatched — `gh workflow run` does not return a run id, so the
-# controller matches on this display title. The controller supplies a unique
+# run it dispatched: when `gh workflow run` prints no run URL, the controller
+# matches on this display title. The controller supplies a unique
 # dispatch_key (its run id + cell index) that is appended here, so a concurrent
 # manual dispatch of the same reservation/version can never be mistaken for the
 # controller's run. A manual dispatch omits the key and the suffix is dropped.
