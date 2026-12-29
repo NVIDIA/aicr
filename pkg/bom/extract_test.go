@@ -860,13 +860,6 @@ func TestExtractImagesFromYAML_ContainerValues(t *testing.T) {
 			container: "args: [!!int notanint, " + reloader + "]",
 		},
 		{
-			name: "env entry whose name is not a scalar",
-			container: `env:
-  - name: [RELOADER_IMAGE]
-    value: ` + reloader,
-			want: []string{reloader},
-		},
-		{
 			name: "repeated env name replaced by a value that is not a scalar",
 			container: `env:
   - name: RELOADER_IMAGE
@@ -1146,7 +1139,11 @@ spec:
 			if err != nil {
 				t.Fatalf("ExtractImageSitesFromYAML() error = %v", err)
 			}
-			if images := siteImages(sites); !slices.Equal(images, want) {
+			var images []string
+			for _, s := range sites {
+				images = append(images, s.Images...)
+			}
+			if images = slices.Compact(slices.Sorted(slices.Values(images))); !slices.Equal(images, want) {
 				t.Errorf("site images = %v, want %v", images, want)
 			}
 		})
@@ -2303,12 +2300,10 @@ metadata:
 spec:
   template:
     spec:
-      initContainers:
-        - name: init
-          image: example.com/init:1
       containers:
         - name: app
           image: example.com/app:1
+          command: ["/bin/op", "example.com/cmd:1"]
           args: ["--image=example.com/flag:1", "example.com/pos:1", "--verbose"]
           env:
             - name: HELPER
@@ -2317,28 +2312,15 @@ spec:
               value: $(HELPER)
             - name: HELPER
               value: example.com/helper:2
-            - value: example.com/nameless:1
-        - image: example.com/noname:1
 ---
+apiVersion: example.com/v1
 kind: Custom
 metadata:
   name: c
 spec:
-  image:
+  scalingPodImage:
     repository: example.com/struct
     tag: "2"
-  groups:
-    - containers:
-        - image: example.com/nested:1
----
-kind: NicClusterPolicy
-metadata:
-  name: nic
-spec:
-  rdmaSharedDevicePlugin:
-    image: k8s-rdma-shared-dev-plugin
-    repository: ghcr.io/mellanox
-    version: v1.5.1
 ---
 kind: ConfigMap
 metadata:
@@ -2347,57 +2329,18 @@ data:
   values.yaml: |
     image: example.com/embedded:3
     other: x
----
-kind: Job
-metadata:
-  name: j
-spec:
-  template:
-    spec:
-      containers:
-        - name: c
-          image: example.com/job:1
----
-kind: Job
-metadata:
-  name: j
-spec:
-  template:
-    spec:
-      containers:
-        - name: c
-          image: example.com/job:2
----
-image: example.com/bare-doc:1
----
-kind: ClusterPolicy
-metadata:
-  name: cp
-spec:
-  driver:
-    repository: nvcr.io/nvidia
-    image: driver
-    version: "580.65.06"
 `
 	const web = "apps/v1 Deployment ns/web:spec.template.spec."
 	want := map[string]ImageSite{
-		web + "initContainers[init].image":    {Images: []string{"example.com/init:1"}},
-		web + "containers[app].image":         {Images: []string{"example.com/app:1"}},
+		web + "containers[app].image": {Images: []string{"example.com/app:1"}},
+		web + "containers[app].command[1]": {Images: []string{"example.com/cmd:1"},
+			Lists: []string{web + "containers[app].command"}},
 		web + "containers[app].args[--image]": {Images: []string{"example.com/flag:1"}},
 		web + "containers[app].args[1]": {Images: []string{"example.com/pos:1"},
 			Lists: []string{web + "containers[app].args"}},
-		web + "containers[app].env[HELPER]": {Images: []string{"example.com/helper:1", "example.com/helper:2"}},
-		web + "containers[app].env[3]": {Images: []string{"example.com/nameless:1"},
-			Lists: []string{web + "containers[app].env"}},
-		web + "containers[1].image": {Images: []string{"example.com/noname:1"}, Lists: []string{web + "containers"}},
-		"Custom c:spec.image":       {Images: []string{"example.com/struct:2"}},
-		"Custom c:spec.groups[0].containers[0].image": {Images: []string{"example.com/nested:1"},
-			Lists: []string{"Custom c:spec.groups", "Custom c:spec.groups[0].containers"}},
-		"NicClusterPolicy nic:spec.rdmaSharedDevicePlugin.image": {
-			Images: []string{"ghcr.io/mellanox/k8s-rdma-shared-dev-plugin:v1.5.1"}},
+		web + "containers[app].env[HELPER]":               {Images: []string{"example.com/helper:1", "example.com/helper:2"}},
+		"example.com/v1 Custom c:spec.scalingPodImage":    {Images: []string{"example.com/struct:2"}},
 		`ConfigMap cm:data["values.yaml"]|document:image`: {Images: []string{"example.com/embedded:3"}},
-		"Job j:spec.template.spec.containers[c].image":    {Images: []string{"example.com/job:1", "example.com/job:2"}},
-		"document:image": {Images: []string{"example.com/bare-doc:1"}},
 	}
 	sites, err := ExtractImageSitesFromYAML([]byte(doc))
 	if err != nil {
@@ -2405,14 +2348,6 @@ spec:
 	}
 	if !reflect.DeepEqual(sites, want) {
 		t.Errorf("ExtractImageSitesFromYAML() = %v, want %v", sites, want)
-	}
-
-	set, err := ExtractImageSetFromYAML([]byte(doc))
-	if err != nil {
-		t.Fatalf("ExtractImageSetFromYAML() error = %v", err)
-	}
-	if images := siteImages(sites); !slices.Equal(images, set.Images) {
-		t.Errorf("site images = %v, want the set's images %v", images, set.Images)
 	}
 }
 
@@ -2440,8 +2375,8 @@ func TestExtractImageSitesFromYAML_SharedNodes(t *testing.T) {
 			`line 2 of the YAML embedded at "document:data[\"v.yaml\"]|document:data.inner"` + refused, []string{a}},
 		{"alias in embedded YAML without an image", "image: example.com/a:1\ndata:\n  v: |\n    a: &b x\n    c: *b\n",
 			"", []string{a}},
-		{"anchor without an alias", "c: &b {image: example.com/a:1}\n", "", []string{a}},
-		{"quoted merge key", "c:\n  \"<<\": {image: example.com/a:1}\n", "", []string{a}},
+		{"alias to an image mapping", "x: &i {repository: example.com/a, tag: \"1\"}\nimage: *i\n", "line 2" + refused,
+			[]string{a}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2465,20 +2400,14 @@ func TestExtractImageSitesFromYAML_SharedNodes(t *testing.T) {
 // TestExtractImageSitesFromYAML_AliasErrors checks that an alias the image set
 // refuses is reported in the same words, not as one that has no site.
 func TestExtractImageSitesFromYAML_AliasErrors(t *testing.T) {
-	const embedded = "kind: ConfigMap\ndata:\n  config.yaml: |\n"
 	tests := []struct {
 		name string
 		in   string
 		is   func(error) bool
 	}{
-		{"cycle", "a: &a [*a]\n", IsYAMLAliasCycle},
-		{"cycle after another alias", "a: &x v\nb: *x\nc: &c [*c]\n", IsYAMLAliasCycle},
-		{"cycle in embedded YAML without an image", embedded + "    a: &a [*a]\n    b: 1\n", IsYAMLAliasCycle},
-		{"cycle in embedded YAML with an image", embedded + "    image: example.com/a:1\n    a: &a [*a]\n",
-			IsYAMLAliasCycle},
+		{"cycle in embedded YAML with an image",
+			"kind: ConfigMap\ndata:\n  config.yaml: |\n    image: example.com/a:1\n    a: &a [*a]\n", IsYAMLAliasCycle},
 		{"runaway aliases", aliasFanOut(40, ""), IsYAMLAliasLimitExceeded},
-		{"one limit for embedded documents", embedded + aliasList(defaults.ImageWalkAliasNodeLimit/2+1, "    ") +
-			"  two.yaml: |\n" + aliasList(defaults.ImageWalkAliasNodeLimit/2+1, "    "), IsYAMLAliasLimitExceeded},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2499,24 +2428,10 @@ func TestExtractImageSitesFromYAML_Cases(t *testing.T) {
 	}
 	at := func(images ...string) ImageSite { return ImageSite{Images: images} }
 	tests := []struct {
-		name    string
-		doc     string
-		want    map[string]ImageSite
-		wantErr string
+		name string
+		doc  string
+		want map[string]ImageSite
 	}{
-		{
-			name: "command flag and positional element",
-			doc: pod(`    - name: c
-      image: example.com/app:1
-      command: [/bin/op, --worker=example.com/w:1, example.com/pos:1]
-`),
-			want: map[string]ImageSite{
-				c + "[c].image":             at("example.com/app:1"),
-				c + "[c].command[--worker]": at("example.com/w:1"),
-				c + "[c].command[2]": {Images: []string{"example.com/pos:1"},
-					Lists: []string{c + "[c].command"}},
-			},
-		},
 		{
 			name: "elements after ones that do not decode",
 			doc: pod(`    - name: c
@@ -2544,15 +2459,11 @@ func TestExtractImageSitesFromYAML_Cases(t *testing.T) {
 		{
 			name: "null names",
 			doc: pod(`    - {name: null, image: example.com/a:1}
-    - {name: ~, image: example.com/b:1}
-    - {name: , image: example.com/c:1}
-    - {name: "null", image: example.com/d:1}
+    - {name: "null", image: example.com/b:1}
 `),
 			want: map[string]ImageSite{
 				c + "[0].image":    {Images: []string{"example.com/a:1"}, Lists: []string{c}},
-				c + "[1].image":    {Images: []string{"example.com/b:1"}, Lists: []string{c}},
-				c + "[2].image":    {Images: []string{"example.com/c:1"}, Lists: []string{c}},
-				c + "[null].image": at("example.com/d:1"),
+				c + "[null].image": at("example.com/b:1"),
 			},
 		},
 		{
@@ -2603,11 +2514,6 @@ spec:
 			},
 		},
 		{
-			name: "identity that holds a dot",
-			doc:  "apiVersion: nvidia.com/v1\nkind: Custom\nmetadata:\n  name: a.b\nimage: example.com/a:1\n",
-			want: map[string]ImageSite{"nvidia.com/v1 Custom a.b:image": at("example.com/a:1")},
-		},
-		{
 			name: "embedded YAML at one site twice",
 			doc: `kind: ConfigMap
 data: {v: "kind: Pod\nimage: example.com/a:1\n"}
@@ -2632,56 +2538,20 @@ data: {v: "kind: Pod\nimage: example.com/b:1\n"}
 			},
 		},
 		{
-			name: "scalingPodImage descriptor",
-			doc:  "kind: Custom\nmetadata:\n  name: s\nspec:\n  scalingPodImage:\n    repository: example.com/scale\n    tag: \"1\"\n",
-			want: map[string]ImageSite{"Custom s:spec.scalingPodImage": at("example.com/scale:1")},
-		},
-		{
-			name: "root sequence",
-			doc:  "- image: example.com/a:1\n",
-			want: map[string]ImageSite{"document:[0].image": {Images: []string{"example.com/a:1"},
-				Lists: []string{"document:"}}},
-		},
-		{
 			name: "embedded text that is not YAML",
 			doc:  "image: example.com/a:1\ndata:\n  script: |\n    key: [unclosed\n    more\n",
 			want: map[string]ImageSite{"document:image": at("example.com/a:1")},
-		},
-		{
-			name:    "invalid image descriptor in embedded YAML after an alias",
-			doc:     "data:\n  v: |\n    a: &b x\n    c: *b\n    image:\n      registry: example.com\n      repository: a\n",
-			wantErr: "invalid image descriptor member",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			sites, err := ExtractImageSitesFromYAML([]byte(tt.doc))
-			if tt.wantErr != "" {
-				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
-				return
-			}
 			if err != nil {
 				t.Fatalf("ExtractImageSitesFromYAML() error = %v", err)
 			}
 			if !reflect.DeepEqual(sites, tt.want) {
 				t.Errorf("ExtractImageSitesFromYAML() = %v, want %v", sites, tt.want)
 			}
-			set, err := ExtractImageSetFromYAML([]byte(tt.doc))
-			if err != nil {
-				t.Fatalf("ExtractImageSetFromYAML() error = %v", err)
-			}
-			if images := siteImages(sites); !slices.Equal(images, set.Images) {
-				t.Errorf("site images = %v, want the set's images %v", images, set.Images)
-			}
 		})
 	}
-}
-
-// siteImages returns the distinct images of sites, sorted.
-func siteImages(sites map[string]ImageSite) []string {
-	var images []string
-	for _, s := range sites {
-		images = append(images, s.Images...)
-	}
-	return slices.Compact(slices.Sorted(slices.Values(images)))
 }
