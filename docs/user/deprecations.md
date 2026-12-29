@@ -667,6 +667,9 @@ covers:
 - a `v1beta1` overlay passed to a command, such as `aicr bundle -r`,
   `aicr validate -r` or `aicr query -r`
 
+A JSON overlay passed to a command is rejected the same way when it has content
+after its first value, which `aicr recipe validate` in v1.5 already rejects.
+
 An `aicr.run/v1beta2` overlay was already held to one document, with one
 exception that v1.6.0 also closes. An overlay in a `--with` catalog was not
 checked when a `--data` file at the same path added values to its profile.
