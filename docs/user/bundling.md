@@ -1275,7 +1275,7 @@ aicr bundle --recipe recipe.yaml --vendor-charts --output ./bundles
 > images; see [Air-Gap Mirror](air-gap-mirror.md).
 
 With `--deployer argocd-helm`, do not run `helm install` on a vendored bundle.
-Render it and apply the result, as
+Render its parent Application and apply that, as
 [Installing a vendored argocd-helm bundle](cli-reference.md#installing-a-vendored-argocd-helm-bundle)
 shows.
 

@@ -263,7 +263,7 @@ func TestGenerate(t *testing.T) {
 					"cd " + outputDir,
 					"helm package . --destination /tmp/",
 					"helm push /tmp/aicr-bundle-1.0.0.tgz oci://<your-registry>/<path>",
-					"helm template . --namespace argocd --set repoURL=oci://<your-registry>/<path> | kubectl apply -f -",
+					"helm template . --namespace argocd --show-only templates/aicr-stack.yaml --set repoURL=oci://<your-registry>/<path> | kubectl apply --server-side -f -",
 				}
 				if !slices.Equal(output.DeploymentSteps, wantSteps) {
 					t.Errorf("DeploymentSteps = %q, want %q", output.DeploymentSteps, wantSteps)
@@ -272,16 +272,16 @@ func TestGenerate(t *testing.T) {
 				readme := string(readBundleFile(t, outputDir, "README.md"))
 				wantCommand := `helm template oci://<your-registry>/<path>/aicr-bundle \
   --version <chart-version> -n argocd \
+  --show-only templates/aicr-stack.yaml \
   --set repoURL=oci://<your-registry>/<path> \
   --set targetRevision=<chart-version> \
   --set gpuoperator.driver.version=VALUE \
-  | kubectl apply -f -
+  | kubectl apply --server-side -f -
 `
 				if !strings.Contains(readme, wantCommand) {
 					t.Errorf("README lacks the render and apply command:\n%s", readme)
 				}
 				for _, want := range []string{
-					"--show-only templates/aicr-stack.yaml",
 					"`kubectl replace -f -`",
 					"`set -o pipefail`",
 					"Bundle Uninstall",

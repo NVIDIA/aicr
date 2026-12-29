@@ -82,10 +82,10 @@
 // recipes — that's the build-once-deploy-many architecture from
 // ADR-025 / #516.
 //
-// A bundle with vendored charts must be published too, and is applied with
-// `helm template ... | kubectl apply -f -`. Helm records the whole chart in
-// the release Secret, and the vendored archives can exceed the size of a
-// Secret.
+// A bundle with vendored charts must be published too. Its parent
+// Application is rendered with `helm template` and applied with kubectl, and
+// Argo CD creates the children from it. Helm records the whole chart in the
+// release Secret, and the vendored archives can exceed the size of a Secret.
 package argocdhelm
 
 import (
@@ -1099,7 +1099,7 @@ func (g *Generator) finalizeOutput(ctx context.Context, output *deployer.Output,
 			fmt.Sprintf("cd %s", outputDir),
 			"helm package . --destination /tmp/",
 			fmt.Sprintf("helm push /tmp/%s-%s.tgz oci://<your-registry>/<path>", g.chartName(), g.chartVersion()),
-			"helm template . --namespace argocd --set repoURL=oci://<your-registry>/<path> | kubectl apply -f -",
+			"helm template . --namespace argocd --show-only templates/aicr-stack.yaml --set repoURL=oci://<your-registry>/<path> | kubectl apply --server-side -f -",
 		}
 	} else {
 		output.DeploymentSteps = []string{
@@ -2522,35 +2522,37 @@ func writeInstallReadme(buf *strings.Builder, chartName string, dynamicSetFlags 
 // bundle that carries its chart archives. It closes the code block that the
 // publish step opens.
 func writeVendoredInstallReadme(buf *strings.Builder, chartName string, dynamicSetFlags []string) {
-	buf.WriteString("# 2. Render the published chart and apply the Applications. Supply\n")
-	buf.WriteString("#    repoURL (the parent namespace, NOT including the chart name) and\n")
-	buf.WriteString("#    targetRevision so they can pull from the registry you pushed to.\n")
+	buf.WriteString("# 2. Render the parent Application and apply it. Argo CD creates the\n")
+	buf.WriteString("#    others from it. Supply repoURL (the parent namespace, NOT\n")
+	buf.WriteString("#    including the chart name) and targetRevision so they can pull\n")
+	buf.WriteString("#    from the registry you pushed to.\n")
 	fmt.Fprintf(buf, "helm template oci://<your-registry>/<path>/%s \\\n", chartName)
 	buf.WriteString("  --version <chart-version> -n argocd \\\n")
+	buf.WriteString("  --show-only templates/aicr-stack.yaml \\\n")
 	buf.WriteString("  --set repoURL=oci://<your-registry>/<path> \\\n")
 	buf.WriteString("  --set targetRevision=<chart-version> \\\n")
 	for _, flag := range dynamicSetFlags {
 		buf.WriteString("  " + flag + " \\\n")
 	}
-	buf.WriteString("  | kubectl apply -f -\n")
+	buf.WriteString("  | kubectl apply --server-side -f -\n")
 	buf.WriteString("```\n\n")
 	buf.WriteString("Do not run `helm install` on this bundle. Helm stores the whole chart\n" +
 		"in the Secret that records a release, and the vendored chart archives\n" +
 		"can exceed the size a Secret may have, which fails the install.\n\n")
-	buf.WriteString("`kubectl apply` overwrites an Application that has the same name, so\n" +
-		"check `kubectl get applications -n argocd` before the first apply.\n\n")
+	buf.WriteString("An existing Application with the same name as one of the bundle's can\n" +
+		"be overwritten, so check `kubectl get applications -n argocd` before\n" +
+		"the first apply.\n\n")
 	buf.WriteString("There is no Helm release, so `helm list`, `helm upgrade` and\n" +
 		"`helm uninstall` do not cover this bundle:\n\n")
 	buf.WriteString("- **Status:** `kubectl get applications -n argocd`.\n" +
-		"- **Upgrade:** publish the new chart version, then run step 2 with it,\n" +
-		"  with `--show-only templates/aicr-stack.yaml` added to `helm template`\n" +
-		"  and `kubectl replace -f -` in place of `kubectl apply -f -`. Repeat\n" +
-		"  every `--set` you installed with. This replaces the parent\n" +
-		"  Application, and Argo CD updates the others from it. `kubectl apply`\n" +
-		"  would keep a value you no longer set. The parent deletes the\n" +
-		"  Application of a component the new version drops. The component\n" +
-		"  itself can keep running. In a script, run `set -o pipefail` first,\n" +
-		"  because `kubectl replace` exits 0 when it receives nothing.\n" +
+		"- **Upgrade:** publish the new chart version, then run step 2 with it\n" +
+		"  and with `kubectl replace -f -` in place of\n" +
+		"  `kubectl apply --server-side -f -`. Repeat every `--set` you\n" +
+		"  installed with. `kubectl apply` can conflict with Argo CD here, or\n" +
+		"  keep a value you no longer set. The parent deletes the Application\n" +
+		"  of a component the new version drops. The component itself can keep\n" +
+		"  running. In a script, run `set -o pipefail` first, because\n" +
+		"  `kubectl replace` exits 0 when it receives nothing.\n" +
 		"- **Uninstall:** see \"Bundle Uninstall\" in the AICR CLI reference.\n")
 }
 

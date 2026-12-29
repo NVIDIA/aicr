@@ -355,7 +355,8 @@ func TestPrintArgoCDHelmOCIInstructionsExactCommand(t *testing.T) {
 			vendorCharts: true,
 			command: "  helm template oci://registry.example.com/team/aicr-bundle \\\n" +
 				"    --namespace argocd \\\n" +
-				"    --version 1.2.3+build.5 | kubectl apply -f -\n",
+				"    --version 1.2.3+build.5 \\\n" +
+				"    --show-only templates/aicr-stack.yaml | kubectl apply --server-side -f -\n",
 		},
 	}
 	for _, tt := range tests {

@@ -2327,8 +2327,8 @@ func printDeploymentInstructions(w io.Writer, out *result.Output) {
 //
 //   - `helm install` targets the untagged OCI repository and supplies the
 //     strict semantic chart version through `--version`.
-//   - A bundle with vendored charts is rendered with `helm template` and
-//     applied with kubectl.
+//   - The parent Application of a bundle with vendored charts is rendered
+//     with `helm template` and applied with kubectl.
 //   - `--set repoURL` carries the PARENT namespace only — the chart's
 //     parent App template appends .Chart.Name itself to assemble the
 //     final reference, so the chart name must NOT be included in
@@ -2356,7 +2356,8 @@ func printArgoCDHelmOCIInstructions(w io.Writer, ref *oci.Reference, vendorChart
 	fmt.Fprintln(w, "\nTo install:")
 	install, apply := "helm install <release>", ""
 	if vendorCharts {
-		install, apply = "helm template", " | kubectl apply -f -"
+		install = "helm template"
+		apply = " \\\n    --show-only templates/aicr-stack.yaml | kubectl apply --server-side -f -"
 	}
 	fmt.Fprintf(w, "  %s %s \\\n", install, chartRepository)
 	fmt.Fprintln(w, "    --namespace argocd \\")

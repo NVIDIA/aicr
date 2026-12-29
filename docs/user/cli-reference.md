@@ -3148,7 +3148,7 @@ HELM_REPOSITORY_PASSWORD=secret \
 
 A bundle built with `--deployer argocd-helm --vendor-charts` is applied with `kubectl`, not installed with `helm install`. Helm stores every file of a chart in its release record, which is one Kubernetes Secret, and a Secret holds at most 1 MiB. The vendored chart archives usually exceed that, and `helm install` then fails with `Request entity too large` or `Too long: may not be more than 1048576 bytes`.
 
-Publish the bundle, then render it and apply the result. Argo CD reads the vendored charts from the published artifact. `kubectl apply` overwrites an Application that has the same name, so first run `kubectl get applications -n argocd` and check that none of the bundle's names is in use.
+Publish the bundle, then render its parent Application and apply it. Argo CD creates the other Applications from it and reads the vendored charts from the published artifact. An existing Application with the same name as one of the bundle's can be overwritten, so first run `kubectl get applications -n argocd` and check that none of the names is in use.
 
 ```shell
 CHART_REPO="ghcr.io/my-org/charts"  # replace with your OCI registry and path
@@ -3159,13 +3159,14 @@ helm push "/tmp/aicr-bundle-${CHART_VERSION}.tgz" "oci://${CHART_REPO}"
 
 helm template "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VERSION}" \
   -n argocd \
+  --show-only templates/aicr-stack.yaml \
   --set "repoURL=oci://${CHART_REPO}" \
-  --set "targetRevision=${CHART_VERSION}" | kubectl apply -f -
+  --set "targetRevision=${CHART_VERSION}" | kubectl apply --server-side -f -
 ```
 
 Helm checks the chart's values schema and install-time guards when it renders, so both still apply. If a check fails, Helm prints the error and renders nothing.
 
-To upgrade, publish the new version and replace only the parent Application. Argo CD then updates the others from it. Repeat every other `--set` you installed with.
+To upgrade, publish the new version and replace the parent Application. Argo CD then updates the others from it. Repeat every other `--set` you installed with.
 
 ```shell
 CHART_REPO="ghcr.io/my-org/charts"  # replace with your OCI registry and path
@@ -3180,7 +3181,7 @@ helm template "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VERSION}" \
 
 In a script, run `set -o pipefail` first, because `kubectl replace` exits 0 when it receives nothing.
 
-Do not upgrade with `kubectl apply`, which keeps a `--set` value that you no longer pass. When the new version drops a component, the parent deletes that component's Application. The component itself can keep running.
+Do not upgrade with `kubectl apply`, which can conflict with Argo CD or keep a `--set` value that you no longer pass. When the new version drops a component, the parent deletes that component's Application. The component itself can keep running.
 
 No Helm release is created, so `helm list`, `helm upgrade`, `helm rollback` and `helm uninstall` do not cover the bundle:
 
