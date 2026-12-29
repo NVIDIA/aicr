@@ -82,6 +82,8 @@ func TestURLHost(t *testing.T) {
 		{"oci registry.k8s.io", "oci://registry.k8s.io/kueue/charts", "registry.k8s.io"},
 		{"bare host", "charts.jetstack.io", "charts.jetstack.io"},
 		{"empty", "", ""},
+		{"host with port", "https://charts.example:8443/x", "charts.example:8443"},
+		{"port with no host", "https://:443/x", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
