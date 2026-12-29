@@ -15,127 +15,321 @@
 package bundler
 
 import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
-	sigsyaml "sigs.k8s.io/yaml"
+	"gopkg.in/yaml.v3"
 
-	"aicr.run/pkg/manifest"
+	"aicr.run/pkg/bundler/config"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 )
 
-// TestNodewrightServiceMonitor checks the ServiceMonitor NKTP ships for the
-// nodewright manager (#3268): it renders by default in NKTP's namespace and
-// selects only the namespaces AICR installs nodewright in, so a Service that
-// copies its labels elsewhere cannot receive the scraper's token. It renders
-// nothing when turned off, so a bundle still applies to a cluster without the
-// ServiceMonitor CRD.
-func TestNodewrightServiceMonitor(t *testing.T) {
-	const component = "nktp"
-	r := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
-		Name: component, ValuesFile: recipe.BaseValuesFile(component),
-	}}}
-	stock, err := r.GetValuesForComponent(component)
-	if err != nil {
-		t.Fatalf("values: %v", err)
-	}
-	tmpl, err := recipe.GetEmbeddedFS().ReadFile("components/" + component + "/manifests/nodewright-servicemonitor.yaml")
-	if err != nil {
-		t.Fatalf("read template: %v", err)
-	}
+// Stock leaves that deploy both nktp and nodewright. The kind one pins no OS,
+// so the os-talos mixin can be added to it.
+const (
+	nodewrightMonitorLeaf      = "h100-eks-ubuntu-training-kubeflow"
+	nodewrightMonitorTalosLeaf = "h100-kind-inference-dynamo"
+)
 
-	// The namespaces come from the registry and the os-talos mixin, so moving
-	// nodewright without updating the monitor fails here.
-	registry, err := recipe.GetComponentRegistry()
+type nodewrightMonitorManifest struct {
+	APIVersion string `yaml:"apiVersion"`
+	Kind       string `yaml:"kind"`
+	Metadata   struct {
+		Name      string `yaml:"name"`
+		Namespace string `yaml:"namespace"`
+	} `yaml:"metadata"`
+	Spec struct {
+		NamespaceSelector map[string]any `yaml:"namespaceSelector"`
+		Selector          map[string]any `yaml:"selector"`
+		Endpoints         []struct {
+			Port              string         `yaml:"port"`
+			Path              string         `yaml:"path"`
+			Scheme            string         `yaml:"scheme"`
+			BearerTokenFile   string         `yaml:"bearerTokenFile"`
+			TLSConfig         map[string]any `yaml:"tlsConfig"`
+			MetricRelabelings []struct {
+				Action       string   `yaml:"action"`
+				SourceLabels []string `yaml:"sourceLabels"`
+				Regex        string   `yaml:"regex"`
+			} `yaml:"metricRelabelings"`
+		} `yaml:"endpoints"`
+	} `yaml:"spec"`
+}
+
+// bundledNodewrightMonitors bundles rr and returns every ServiceMonitor named
+// nodewright-operator in the written tree.
+func bundledNodewrightMonitors(t *testing.T, rr *recipe.RecipeResult, opts ...config.Option) []nodewrightMonitorManifest {
+	t.Helper()
+	b, err := New(WithConfig(config.NewConfig(opts...)))
 	if err != nil {
-		t.Fatalf("registry: %v", err)
+		t.Fatalf("New: %v", err)
 	}
-	const nodewright = "nodewright-operator"
-	config := registry.Get(nodewright)
-	if config == nil {
-		t.Fatalf("%s is not in the registry", nodewright)
+	dir := t.TempDir()
+	if _, err = b.Make(t.Context(), rr, dir); err != nil {
+		t.Fatalf("Make: %v", err)
 	}
-	wantNamespaces := []string{config.Helm.DefaultNamespace}
-	mixinYAML, err := recipe.GetEmbeddedFS().ReadFile("mixins/os-talos.yaml")
+	paths, err := filepath.Glob(filepath.Join(dir, "*", "templates", "*.yaml"))
 	if err != nil {
-		t.Fatalf("read os-talos mixin: %v", err)
+		t.Fatalf("glob: %v", err)
 	}
-	var talos recipe.RecipeMixin
-	if err := sigsyaml.Unmarshal(mixinYAML, &talos); err != nil {
-		t.Fatalf("parse os-talos mixin: %v", err)
+	if len(paths) == 0 {
+		t.Fatal("the bundle has no rendered manifests; the search proves nothing")
 	}
-	for _, ref := range talos.Spec.ComponentRefs {
-		if ref.Name == nodewright {
-			wantNamespaces = append(wantNamespaces, ref.Namespace)
+	var found []nodewrightMonitorManifest
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		var doc nodewrightMonitorManifest
+		if yaml.Unmarshal(raw, &doc) != nil {
+			continue
+		}
+		if doc.Kind == "ServiceMonitor" && doc.Metadata.Name == nodewrightOperatorComponentName {
+			found = append(found, doc)
 		}
 	}
-	if len(wantNamespaces) != 2 {
-		t.Fatalf("nodewright namespaces = %v, want the default and the os-talos one", wantNamespaces)
-	}
+	return found
+}
 
-	monitorValues := func(enabled bool) map[string]any {
-		return map[string]any{"nodewrightServiceMonitor": map[string]any{"enabled": enabled}}
+// TestNodewrightServiceMonitor bundles resolved recipes and checks the
+// ServiceMonitor NKTP ships for the nodewright manager (#3268). It must select
+// only the namespace this recipe installs nodewright in: the scraper sends its
+// token to every Service the monitor matches.
+func TestNodewrightServiceMonitor(t *testing.T) {
+	leaves, err := recipe.ResolveLeaves(t.Context(), recipe.ResolveLeavesOptions{Version: "v0.0.0-test"})
+	if err != nil {
+		t.Fatalf("ResolveLeaves: %v", err)
+	}
+	find := func(name string) recipe.ResolvedLeaf {
+		i := slices.IndexFunc(leaves, func(l recipe.ResolvedLeaf) bool { return l.Entry.Name == name })
+		if i < 0 || leaves[i].Err != nil {
+			t.Fatalf("leaf %s did not resolve", name)
+		}
+		return leaves[i]
+	}
+	leaf := find(nodewrightMonitorLeaf)
+	talos, err := resolveOptInLeaf(t.Context(), t, find(nodewrightMonitorTalosLeaf).Entry, stockRenderOptIn{
+		name: "talos", leaf: nodewrightMonitorTalosLeaf, overlay: &overlayAddition{mixins: []string{"os-talos"}},
+	})
+	if err != nil {
+		t.Fatalf("resolve with os-talos: %v", err)
+	}
+	inherited := *leaf.Result
+	inherited.ComponentRefs = slices.Clone(leaf.Result.ComponentRefs)
+	for i := range inherited.ComponentRefs {
+		if inherited.ComponentRefs[i].Name == nodewrightOperatorComponentName {
+			inherited.ComponentRefs[i].Namespace = "skyhook"
+		}
+	}
+	set := func(component, path, value string) config.Option {
+		return config.WithValueOverrides(map[string]map[string]string{component: {path: value}})
 	}
 
 	tests := []struct {
-		name      string
-		namespace string
-		values    map[string]any
-		want      bool
+		name          string
+		recipe        *recipe.RecipeResult
+		opts          []config.Option
+		wantNamespace string
+		wantSelects   string // empty when the bundle must have no monitor
 	}{
-		{"stock values", "nktp", stock, true},
-		{"talos namespace", "privileged-nktp", stock, true},
-		{"disabled", "nktp", monitorValues(false), false},
-		{"no values", "nktp", map[string]any{}, false},
+		{"default recipe", leaf.Result, nil, "nktp", "nodewright"},
+		{"os-talos mixin", talos, nil, "privileged-nktp", "privileged-nodewright-operator"},
+		{"namespace kept by --inherit-from", &inherited, nil, "nktp", "skyhook"},
+		{"nktp alone in a bundlers subset", leaf.Result,
+			[]config.Option{config.WithBundlers([]string{nktpComponentName})}, "nktp", "nodewright"},
+		{"nodewright disabled", leaf.Result,
+			[]config.Option{set(nodewrightOperatorComponentName, config.ComponentEnabledKey, "false")}, "", ""},
+		{"monitor turned off", leaf.Result,
+			[]config.Option{set(nktpComponentName, nodewrightMonitorKey+".enabled", "false")}, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, err := manifest.Render(tmpl, manifest.RenderInput{
-				ComponentName: component,
-				Namespace:     tt.namespace,
-				ChartName:     "nktp",
-				ChartVersion:  "0.5.0",
-				Values:        tt.values,
-			})
-			if err != nil {
-				t.Fatalf("render: %v", err)
-			}
-			if got := strings.Contains(string(out), "kind: ServiceMonitor"); got != tt.want {
-				t.Fatalf("ServiceMonitor rendered = %v, want %v:\n%s", got, tt.want, out)
-			}
-			if !tt.want {
+			monitors := bundledNodewrightMonitors(t, tt.recipe, tt.opts...)
+			if tt.wantSelects == "" {
+				if len(monitors) != 0 {
+					t.Fatalf("bundle has %d nodewright monitors, want none", len(monitors))
+				}
 				return
 			}
-			var doc struct {
-				Metadata struct {
-					Namespace string `json:"namespace"`
-				} `json:"metadata"`
-				Spec struct {
-					NamespaceSelector struct {
-						Any        bool     `json:"any"`
-						MatchNames []string `json:"matchNames"`
-					} `json:"namespaceSelector"`
-					Endpoints []struct {
-						Port   string `json:"port"`
-						Scheme string `json:"scheme"`
-					} `json:"endpoints"`
-				} `json:"spec"`
+			if len(monitors) != 1 {
+				t.Fatalf("bundle has %d nodewright monitors, want one", len(monitors))
 			}
-			if err := sigsyaml.Unmarshal(out, &doc); err != nil {
-				t.Fatalf("rendered ServiceMonitor is not YAML: %v\n%s", err, out)
+			m := monitors[0]
+			if m.APIVersion != "monitoring.coreos.com/v1" || m.Metadata.Namespace != tt.wantNamespace {
+				t.Errorf("monitor is %s in %q, want monitoring.coreos.com/v1 in %q",
+					m.APIVersion, m.Metadata.Namespace, tt.wantNamespace)
 			}
-			if doc.Metadata.Namespace != tt.namespace {
-				t.Errorf("namespace = %q, want %q", doc.Metadata.Namespace, tt.namespace)
+			if want := map[string]any{"matchNames": []any{tt.wantSelects}}; !reflect.DeepEqual(m.Spec.NamespaceSelector, want) {
+				t.Errorf("namespaceSelector = %v, want %v", m.Spec.NamespaceSelector, want)
 			}
-			if doc.Spec.NamespaceSelector.Any {
-				t.Error("namespaceSelector.any = true, want only nodewright's namespaces")
+			if want := (map[string]any{"matchLabels": map[string]any{
+				"app.kubernetes.io/component": "metrics",
+				"app.kubernetes.io/part-of":   "nodewright",
+			}}); !reflect.DeepEqual(m.Spec.Selector, want) {
+				t.Errorf("selector = %v, want %v", m.Spec.Selector, want)
 			}
-			if got := doc.Spec.NamespaceSelector.MatchNames; !slices.Equal(got, wantNamespaces) {
-				t.Errorf("namespaceSelector.matchNames = %v, want %v", got, wantNamespaces)
+			if len(m.Spec.Endpoints) != 1 {
+				t.Fatalf("monitor has %d endpoints, want one", len(m.Spec.Endpoints))
 			}
-			if len(doc.Spec.Endpoints) != 1 || doc.Spec.Endpoints[0].Port != "metrics" || doc.Spec.Endpoints[0].Scheme != "https" {
-				t.Errorf("endpoints = %+v, want one https endpoint on port metrics", doc.Spec.Endpoints)
+			ep := m.Spec.Endpoints[0]
+			if ep.Port != "metrics" || ep.Path != "/metrics" || ep.Scheme != "https" {
+				t.Errorf("endpoint = %s %s on port %q, want https /metrics on port metrics", ep.Scheme, ep.Path, ep.Port)
+			}
+			if want := "/var/run/secrets/kubernetes.io/serviceaccount/token"; ep.BearerTokenFile != want {
+				t.Errorf("bearerTokenFile = %q, want %q", ep.BearerTokenFile, want)
+			}
+			if want := map[string]any{"insecureSkipVerify": true}; !reflect.DeepEqual(ep.TLSConfig, want) {
+				t.Errorf("tlsConfig = %v, want %v", ep.TLSConfig, want)
+			}
+			if len(ep.MetricRelabelings) != 1 {
+				t.Fatalf("monitor has %d metric relabelings, want one", len(ep.MetricRelabelings))
+			}
+			keep := ep.MetricRelabelings[0]
+			if keep.Action != "keep" || !slices.Equal(keep.SourceLabels, []string{"__name__"}) {
+				t.Errorf("relabeling = %s on %v, want keep on __name__", keep.Action, keep.SourceLabels)
+			}
+			// Prometheus anchors relabeling patterns at both ends.
+			re, err := regexp.Compile("^(?:" + keep.Regex + ")$")
+			if err != nil {
+				t.Fatalf("keep regex: %v", err)
+			}
+			for series, want := range map[string]bool{
+				"process_resident_memory_bytes":     true,
+				"go_memstats_heap_inuse_bytes":      true,
+				"leader_election_master_status":     true,
+				"skyhook_node_status_count":         false,
+				"nodewright_node_status_count":      false,
+				"controller_runtime_active_workers": false,
+			} {
+				if got := re.MatchString(series); got != want {
+					t.Errorf("keep regex admits %s = %v, want %v", series, got, want)
+				}
+			}
+		})
+	}
+}
+
+// TestNodewrightMonitorFleetHelmOp bundles a stock leaf whose components all
+// come from chart repositories. HelmOps cannot deploy raw manifests, so the
+// monitor must be left out, with a warning, rather than fail the bundle.
+func TestNodewrightMonitorFleetHelmOp(t *testing.T) {
+	leaves, err := recipe.ResolveLeaves(t.Context(), recipe.ResolveLeavesOptions{Version: "v0.0.0-test"})
+	if err != nil {
+		t.Fatalf("ResolveLeaves: %v", err)
+	}
+	const name = "eks-ubuntu"
+	i := slices.IndexFunc(leaves, func(l recipe.ResolvedLeaf) bool { return l.Entry.Name == name })
+	if i < 0 || leaves[i].Err != nil {
+		t.Fatalf("leaf %s did not resolve", name)
+	}
+	rr := leaves[i].Result
+	for _, mode := range []string{config.FleetModeHelmOp, config.FleetModeGitRepo} {
+		t.Run(mode, func(t *testing.T) {
+			b, err := New(WithConfig(config.NewConfig(
+				config.WithDeployer(config.DeployerFleet), config.WithFleetMode(mode))))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			dir := t.TempDir()
+			if _, err = b.Make(t.Context(), rr, dir); err != nil {
+				t.Fatalf("Make: %v", err)
+			}
+			posts, err := filepath.Glob(filepath.Join(dir, "*-nktp-post"))
+			if err != nil {
+				t.Fatalf("glob: %v", err)
+			}
+			info, err := os.ReadFile(filepath.Join(dir, "bundle-info.yaml"))
+			if err != nil {
+				t.Fatalf("read bundle-info.yaml: %v", err)
+			}
+			omitted := mode == config.FleetModeHelmOp
+			if (len(posts) == 0) != omitted {
+				t.Errorf("nktp-post folders = %v, want none: %v", posts, omitted)
+			}
+			if warned := strings.Contains(string(info), string(warnNodewrightMonitorOmitted)); warned != omitted {
+				t.Errorf("bundle-info.yaml has %s = %v, want %v", warnNodewrightMonitorOmitted, warned, omitted)
+			}
+			if !slices.Contains(rr.GetComponentRef(nktpComponentName).ManifestFiles, nodewrightMonitorManifestPath) {
+				t.Error("bundling changed the caller's recipe")
+			}
+		})
+	}
+}
+
+// TestNodewrightMonitorNamespaceIsOwned rejects every bundle-time override of
+// the namespace the scraper's token is sent to.
+func TestNodewrightMonitorNamespaceIsOwned(t *testing.T) {
+	leaves, err := recipe.ResolveLeaves(t.Context(), recipe.ResolveLeavesOptions{Version: "v0.0.0-test"})
+	if err != nil {
+		t.Fatalf("ResolveLeaves: %v", err)
+	}
+	i := slices.IndexFunc(leaves, func(l recipe.ResolvedLeaf) bool { return l.Entry.Name == nodewrightMonitorLeaf })
+	if i < 0 || leaves[i].Err != nil {
+		t.Fatalf("leaf %s did not resolve", nodewrightMonitorLeaf)
+	}
+	path := nodewrightMonitorKey + "." + nodewrightMonitorNamespaceKey
+	for name, opt := range map[string]config.Option{
+		"--set": config.WithValueOverrides(map[string]map[string]string{nktpComponentName: {path: "other"}}),
+		"--set-json": config.WithValueOverridesTypedPaths([]config.TypedComponentPath{{
+			Component: nktpComponentName, Path: path, Value: "other"}}),
+		"--dynamic": config.WithDynamicValues(map[string][]string{nktpComponentName: {path}}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, err := New(WithConfig(config.NewConfig(opt)))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			_, err = b.Make(t.Context(), leaves[i].Result, t.TempDir())
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, path+": the path is owned by the bundler")
+		})
+	}
+}
+
+func TestInjectNodewrightMonitorNamespace(t *testing.T) {
+	nodewright := func(namespace string, overrides map[string]any) []recipe.ComponentRef {
+		return []recipe.ComponentRef{{Name: nodewrightOperatorComponentName, Namespace: namespace, Overrides: overrides}}
+	}
+	nktp := func(monitor map[string]any) map[string]map[string]any {
+		return map[string]map[string]any{nktpComponentName: {nodewrightMonitorKey: monitor}}
+	}
+	tests := []struct {
+		name     string
+		platform []recipe.ComponentRef
+		values   map[string]map[string]any
+		want     any
+		wantErr  bool
+	}{
+		// values holds no nodewright-operator, as in a bundlers=nktp subset.
+		{"nodewright outside this bundle", nodewright("custom", nil), nktp(map[string]any{"enabled": true}), "custom", false},
+		{"registry default namespace", nodewright("", nil), nktp(map[string]any{"enabled": true}), "nodewright", false},
+		{"disabled by the recipe", nodewright("custom", map[string]any{"enabled": false}),
+			nktp(map[string]any{"enabled": true}), nil, false},
+		{"not in the recipe", nil, nktp(map[string]any{"enabled": true}), nil, false},
+		{"already set", nodewright("custom", nil), nktp(map[string]any{"enabled": true, "namespace": "other"}), nil, true},
+		{"no nktp", nodewright("custom", nil), map[string]map[string]any{}, nil, false},
+		{"nktp without the monitor", nodewright("custom", nil), map[string]map[string]any{nktpComponentName: {}}, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := InjectNodewrightMonitorNamespace(nil, tt.platform, tt.values)
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				return
+			}
+			if err != nil {
+				t.Fatalf("InjectNodewrightMonitorNamespace: %v", err)
+			}
+			monitor, _ := tt.values[nktpComponentName][nodewrightMonitorKey].(map[string]any)
+			if got := monitor[nodewrightMonitorNamespaceKey]; got != tt.want {
+				t.Errorf("namespace = %v, want %v", got, tt.want)
 			}
 		})
 	}

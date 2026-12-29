@@ -25,7 +25,7 @@
 # nktp-daemonset-collector, so nodewright's metrics.addServiceAccountBinding
 # is not needed.
 {{- $nktp := index .Values "nktp" }}
-{{- if and $nktp $nktp.nodewrightServiceMonitor $nktp.nodewrightServiceMonitor.enabled }}
+{{- if and $nktp $nktp.nodewrightServiceMonitor $nktp.nodewrightServiceMonitor.enabled $nktp.nodewrightServiceMonitor.namespace }}
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
@@ -43,13 +43,12 @@ metadata:
     # behind on uninstall.
     aicr/skip-hook-validation: "true"
 spec:
-  # Only nodewright's own namespaces: the default and the os-talos mixin's. The
+  # Only the namespace the recipe installs nodewright in, set by the bundler. The
   # scraper sends its token to every match without verifying the certificate, so
   # a Service with these labels elsewhere must not match.
   namespaceSelector:
     matchNames:
-      - nodewright
-      - privileged-nodewright-operator
+      - {{ $nktp.nodewrightServiceMonitor.namespace | quote }}
   selector:
     matchLabels:
       app.kubernetes.io/component: metrics

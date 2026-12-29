@@ -2388,6 +2388,10 @@ func (c *Client) BundleComponents(ctx context.Context, r *RecipeResult) ([]Compo
 		slog.Warn("PromQL server is enabled but no enabled component declares telemetry.promql, so its Prometheus keeps no series",
 			"component", scope.Server)
 	}
+	if err := bundler.InjectNodewrightMonitorNamespace(
+		r.internal.DataProvider(), r.internal.ComponentRefs, helmValues); err != nil {
+		return nil, err
+	}
 	if artifactErr := r.internal.ValidateArtifactLock(ctx, r.internal.ComponentRefs, helmValues, nil); artifactErr != nil {
 		return nil, artifactErr
 	}

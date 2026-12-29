@@ -379,6 +379,10 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if ownershipErr := r.enforcePromQLServerOwnership(recipeResult, platformRefs); ownershipErr != nil {
 		return nil, ownershipErr
 	}
+	if ownershipErr := r.enforceNodewrightMonitorOwnership(recipeResult); ownershipErr != nil {
+		return nil, ownershipErr
+	}
+	r.omitNodewrightMonitorForHelmOp(recipeResult)
 	// Before values are extracted, so an operator on the wrong deployer
 	// hears that first rather than a required-value hint to declare the
 	// secret --dynamic, which that deployer would then refuse.
@@ -429,6 +433,9 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	}
 	if scopeErr := r.injectPromQLScrapeScope(recipeResult, platformRefs, componentValues); scopeErr != nil {
 		return nil, scopeErr
+	}
+	if monitorErr := InjectNodewrightMonitorNamespace(recipeResult.DataProvider(), platformRefs, componentValues); monitorErr != nil {
+		return nil, monitorErr
 	}
 	if nicErr := r.checkNFDNICLabelMismatch(componentValues, dynamicValues); nicErr != nil {
 		return nil, nicErr

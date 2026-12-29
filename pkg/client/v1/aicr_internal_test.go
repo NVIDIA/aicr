@@ -2256,6 +2256,34 @@ func TestBundleComponents_NVSentinelDrainScope(t *testing.T) {
 	}
 }
 
+// TestBundleComponents_NodewrightMonitorNamespace keeps the SDK's nktp values
+// in step with DefaultBundler.Make: they name the namespace the recipe gives
+// nodewright-operator.
+func TestBundleComponents_NodewrightMonitorNamespace(t *testing.T) {
+	t.Parallel()
+
+	client := newClientForBundleTest(t)
+	r := newRecipeResultForBundleTest(client,
+		[]recipe.ComponentRef{
+			{Name: "nodewright-operator", Namespace: "custom-nodewright", Type: recipe.ComponentTypeHelm},
+			{Name: "nktp", Namespace: "nktp", Type: recipe.ComponentTypeHelm,
+				Overrides: map[string]any{"nodewrightServiceMonitor": map[string]any{"enabled": true}}},
+		},
+		[]ComponentRef{{Name: "nodewright-operator", Kind: "Helm"}, {Name: "nktp", Kind: "Helm"}},
+	)
+	bundles, err := client.BundleComponents(t.Context(), r)
+	if err != nil {
+		t.Fatalf("BundleComponents: %v", err)
+	}
+	i := slices.IndexFunc(bundles, func(b ComponentBundle) bool { return b.Component.Name == "nktp" })
+	if i < 0 {
+		t.Fatal("no nktp bundle")
+	}
+	if values := string(bundles[i].HelmValues); !strings.Contains(values, "namespace: custom-nodewright") {
+		t.Errorf("nktp values do not name nodewright's namespace:\n%s", values)
+	}
+}
+
 // TestInheritIdentityRejectsFixedNamespace covers the inheritance path around
 // registry defaulting: a prior recipe that placed lws outside lws-system must
 // not move it there again, in either inheritance mode.
