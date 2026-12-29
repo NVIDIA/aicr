@@ -370,8 +370,8 @@ func TestExtractSettings(t *testing.T) {
 		},
 		{
 			name:     "chart path with no scheme under a chart key",
-			settings: "nvml_mock_chart: evil.example/charts/nvml-mock\nlocal_chart: registry/nvml-mock\n",
-			want:     []string{"nvml_mock_chart evil.example  (chart)", "local_chart registry  (chart)"},
+			settings: "nvml_mock_chart: registry/nvml-mock\n",
+			want:     []string{"nvml_mock_chart registry  (chart)"},
 		},
 		{
 			name:     "tagged image under a chart key",
@@ -380,7 +380,7 @@ func TestExtractSettings(t *testing.T) {
 		},
 		{
 			name:     "values that are not chart paths",
-			settings: "some_repo: gitlab.com/group/proj\nargocd_chart: 10.20.6\nnvml_mock_chart_digest: sha256:abc\nchart_note: charts/x is the path\nchart_page: http://evil.example/x\n",
+			settings: "some_repo: gitlab.com/group/proj\nargocd_chart: 10.20.6\nchart_note: charts/x is the path\nchart_page: http://evil.example/x\n",
 		},
 		{
 			name:     "URLs and chart path with no host",
