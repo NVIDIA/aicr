@@ -1006,10 +1006,10 @@ supports exactly two GPU allocation configurations: (1) nodes
 publishing **node-local `gpu.nvidia.com` ResourceSlices** (full-GPU DRA — the
 experimental opt-in; stock recipes default to device-plugin allocation since
 the #1327 flip), where workers bind a DRA
-`ResourceClaimTemplate` sized from the validated per-node device count.
-Workers never use scalar GPU requests there: kai-scheduler adds the slice
-devices to the node's device-plugin GPU count, so it could admit more pods
-than the node has GPUs;
+`ResourceClaimTemplate` sized from the validated per-node device count
+(workers never use scalar GPU requests there, because on a node that also runs
+the device plugin kai-scheduler adds the slice devices to the device-plugin GPU
+count and could admit more pods than the node has GPUs);
 and (2) **ComputeDomain-only / no full-GPU slices** (device-plugin nodes —
 the production default), where workers request GPUs via `nvidia.com/gpu`
 limits, which need no `gpu.nvidia.com` DeviceClass. Anything outside those two states fails fast
