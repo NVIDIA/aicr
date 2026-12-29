@@ -2128,10 +2128,11 @@ without waiting for them. An unconfirmed teardown fails the check rather than
 warning, because surviving work still holds the GPUs. Teardown only runs if the
 validator pod lives to run it, so each `Certification` is stamped
 `app.kubernetes.io/managed-by=aicr-validator` and the next run reclaims any
-older than `CREOrphanReclaimAge` — the sum of every phase a live run is allowed,
-which is what keeps the sweep from deleting a concurrent validator's run. The catalog timeout
-budgets that whole serial path — Certification wait, measurement finalize, then
-teardown — because the Job's `activeDeadlineSeconds` is the catalog timeout plus
+older than `CREOrphanReclaimAge` — the sum of the Certification wait, measurement
+finalize and teardown a live run is allowed, which is what keeps the sweep from
+deleting a concurrent validator's run. The catalog timeout budgets that whole
+serial path plus, as its last term, the evidence read that runs only after
+teardown gives up, because the Job's `activeDeadlineSeconds` is the catalog timeout plus
 only `ValidatorJobDeadlineHeadroom`, and a pod killed partway through teardown
 leaves the `TrainJob`s holding GPUs with nothing reporting it.
 
@@ -2431,6 +2432,40 @@ run-to-run TTFT fluctuation (see NVIDIA/aicr#1192):
   serve-wait / generate hang can be examined live (`kubectl logs` the frontend,
   ping `/v1/models` and `/v1/chat/completions`). Debug-only — delete the namespace
   manually afterward.
+
+#### Evidence kept when a wait expires
+
+Performance checks delete their own workload on failure, so the state that
+explains a timeout is gone before the debug bundle is collected. Two waits record
+it first:
+
+- **`inference-perf`**, when the `DynamoGraphDeployment` is not ready in time,
+  prints its status, the namespace's pods with phase and restart counts, and,
+  for each not-ready pod, its unmet conditions, container states and the end of
+  the current and previous container logs.
+- **The CRE checks**, when teardown cannot be confirmed, print the `TrainJob`,
+  its `JobSet` and `Job`s, and the remaining pods, launcher included, each with its
+  `deletionTimestamp`, finalizers and owner references. A shorter form is also
+  in the error message.
+
+The output is on the check's stdout, so it lands in `report.json`. The rules
+that keep it from affecting the check, implemented in
+`validators/performance/wait_evidence.go`:
+
+- It never changes the verdict or the error code. A read that is refused or
+  fails is printed in place of its result.
+- It runs on its own context, because the check's may have expired, for at most
+  `WaitEvidenceTimeout` (30s). For `inference-perf`, SIGTERM ends it at once, so
+  the cleanup that follows keeps the termination grace period. The CRE evidence
+  is read after teardown has given up, so it delays no cleanup.
+- Lines, bytes, pods and log tails are capped by the `WaitEvidence*` constants
+  in `pkg/defaults/timeouts.go`.
+- It never prints Secrets, environment variables or pod specs. Container logs
+  are printed as the workload wrote them, except that a line redrawn with
+  carriage returns keeps only its last state. Hugging Face tokens and URL query
+  strings, which carry the credential of a signed URL, are masked everywhere.
+  Nothing else is, so treat the report as sensitive: node names, private IPs and
+  GPU UUIDs can appear.
 
 ### Code walkthrough
 
