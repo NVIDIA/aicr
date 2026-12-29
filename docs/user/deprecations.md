@@ -769,8 +769,10 @@ notice window.
   the git ref in `tag` instead of a query. Do the same in an older recipe that
   you pass to `--inherit-from` or `aicr upgrade-check`. For an older bundle
   directory, edit `recipe.yaml` in a copy and pass the copy, since the edited
-  file no longer matches `checksums.txt`. Both commands still read the object
-  names from the copy.
+  file no longer matches `checksums.txt`. Both commands read the object names
+  from the copy as they would from the original. A bundle that has no
+  `bundle-info.yaml` does not record them, so neither command can pin or
+  compare the names.
 - For the GitOps repository URL, give Argo CD, Flux or Fleet the repository
   credential in their own configuration, and write an ssh login as
   `ssh://git@host/org/repo`.
