@@ -734,7 +734,7 @@ func TestDiscover_DeclaredImages(t *testing.T) {
 			if tt.override != "" {
 				dp.files["registry.yaml"] = []byte("apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents: []\n")
 				opts = []Option{WithHelmRenderer(valuesRenderer{}),
-					WithValueOverrides([]config.ComponentPath{mustParseOverride(t, tt.override)})}
+					WithValueOverridesForTest(t, []config.ComponentPath{mustParseOverride(t, tt.override)})}
 			}
 
 			got, err := NewLister(opts...).Discover(context.Background(), rec)
@@ -861,7 +861,7 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 			rec.BindDataProvider(dp)
 			var opts []Option
 			if tt.override != "" {
-				opts = append(opts, WithValueOverrides([]config.ComponentPath{mustParseOverride(t, tt.override)}))
+				opts = append(opts, WithValueOverridesForTest(t, []config.ComponentPath{mustParseOverride(t, tt.override)}))
 			}
 
 			got, err := NewLister(opts...).Discover(context.Background(), rec)
