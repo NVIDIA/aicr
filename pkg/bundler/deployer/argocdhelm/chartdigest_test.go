@@ -89,8 +89,9 @@ func TestGenerate_VendorChartsProvenanceMatchesArgoCD(t *testing.T) {
 		"001-" + deployertest.DigestedComponent + "/charts/" +
 			deployertest.DigestedComponent + "-" + deployertest.DigestChartVersion + ".tgz",
 	} {
-		if got, want := readBundleFile(t, gotDir, file), readBundleFile(t, wantDir, file); !bytes.Equal(got, want) {
-			t.Errorf("%s = %q, want %q", file, got, want)
+		got, want := readBundleFile(t, gotDir, file), readBundleFile(t, wantDir, file)
+		if len(want) == 0 || !bytes.Equal(got, want) {
+			t.Errorf("%s = %q, argocd wrote %q, want equal and not empty", file, got, want)
 		}
 	}
 }
