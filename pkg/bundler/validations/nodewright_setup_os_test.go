@@ -15,6 +15,7 @@
 package validations
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,7 +48,7 @@ func TestCheckNodewrightSetupOS(t *testing.T) {
 		config      *config.Config
 		want        bool
 	}{
-		{name: "no OS constraint", want: true},
+		{name: "no OS constraint", config: config.NewConfig(), want: true},
 		{name: "no OS constraint, SDK path without a config", config: nil, want: true},
 		{name: "Ubuntu 24.04", constraints: osPin("ubuntu", "24.04")},
 		{name: "Ubuntu 24.04 with the equality operator", constraints: osPin("== ubuntu", "== 24.04")},
@@ -57,6 +58,9 @@ func TestCheckNodewrightSetupOS(t *testing.T) {
 		{name: "Ubuntu 22.04", constraints: osPin("ubuntu", "22.04"), want: true},
 		{name: "Ubuntu range", constraints: osPin("ubuntu", ">= 24.04"), want: true},
 		{name: "Amazon Linux", constraints: osPin("amzn", "2023"), want: true},
+		{name: "another OS with the Ubuntu release number", constraints: osPin("amzn", "24.04"), want: true},
+		{name: "unparsable release", constraints: osPin("ubuntu", "!24.04"), want: true},
+		{name: "values under each other's names", constraints: osPin("24.04", "ubuntu"), want: true},
 		{name: "Ubuntu without a release", constraints: []recipe.Constraint{{Name: "OS.release.ID", Value: "ubuntu"}}, want: true},
 		{name: "disabled by the recipe", overrides: map[string]any{"enabled": false}},
 		{name: "disabled by --set", config: disabled(nodewrightCustomizationsName)},
@@ -97,45 +101,58 @@ func TestCheckNodewrightSetupOS(t *testing.T) {
 	}
 }
 
-// TestNodewrightSetupOSWarningOnStockRecipes resolves the EKS recipes and runs
-// the validations the registry declares, so it also covers the registry entry.
+// TestNodewrightSetupOSWarningOnStockRecipes resolves the EKS and AKS recipes and
+// runs the validations the registry declares, so it also covers the registry
+// entry. The AKS ones deploy the same manifest without an OS pin, and only the
+// entry's service condition keeps the check off them.
 func TestNodewrightSetupOSWarningOnStockRecipes(t *testing.T) {
 	const function = "CheckNodewrightSetupOS"
 	tests := []struct {
+		service     recipe.CriteriaServiceType
 		accelerator recipe.CriteriaAcceleratorType
 		intent      recipe.CriteriaIntentType
 		os          recipe.CriteriaOSType
 		want        bool
 	}{
-		{recipe.CriteriaAcceleratorA100, recipe.CriteriaIntentTraining, "", true},
-		{recipe.CriteriaAcceleratorH100, recipe.CriteriaIntentTraining, "", true},
-		{recipe.CriteriaAcceleratorH200, recipe.CriteriaIntentTraining, "", true},
-		{recipe.CriteriaAcceleratorGB200, recipe.CriteriaIntentTraining, "", true},
-		{recipe.CriteriaAcceleratorGB300, recipe.CriteriaIntentTraining, "", true},
-		{recipe.CriteriaAcceleratorH100, recipe.CriteriaIntentInference, "", true},
-		{recipe.CriteriaAcceleratorH200, recipe.CriteriaIntentInference, "", true},
-		{recipe.CriteriaAcceleratorGB200, recipe.CriteriaIntentInference, "", true},
-		{recipe.CriteriaAcceleratorGB300, recipe.CriteriaIntentInference, "", true},
-		{recipe.CriteriaAcceleratorA100, recipe.CriteriaIntentTraining, recipe.CriteriaOSUbuntu, false},
-		{recipe.CriteriaAcceleratorH100, recipe.CriteriaIntentTraining, recipe.CriteriaOSUbuntu, false},
-		{recipe.CriteriaAcceleratorH200, recipe.CriteriaIntentTraining, recipe.CriteriaOSUbuntu, false},
-		{recipe.CriteriaAcceleratorGB200, recipe.CriteriaIntentTraining, recipe.CriteriaOSUbuntu, false},
-		{recipe.CriteriaAcceleratorGB300, recipe.CriteriaIntentTraining, recipe.CriteriaOSUbuntu, false},
-		{recipe.CriteriaAcceleratorH100, recipe.CriteriaIntentInference, recipe.CriteriaOSUbuntu, false},
-		{recipe.CriteriaAcceleratorH100, recipe.CriteriaIntentInference, recipe.CriteriaOSAmazonLinux, false},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorA100, recipe.CriteriaIntentTraining, "", true},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorH100, recipe.CriteriaIntentTraining, "", true},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorH200, recipe.CriteriaIntentTraining, "", true},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorGB200, recipe.CriteriaIntentTraining, "", true},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorGB300, recipe.CriteriaIntentTraining, "", true},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorH100, recipe.CriteriaIntentInference, "", true},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorH200, recipe.CriteriaIntentInference, "", true},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorGB200, recipe.CriteriaIntentInference, "", true},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorGB300, recipe.CriteriaIntentInference, "", true},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorA100, recipe.CriteriaIntentTraining, recipe.CriteriaOSUbuntu, false},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorH100, recipe.CriteriaIntentTraining, recipe.CriteriaOSUbuntu, false},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorH200, recipe.CriteriaIntentTraining, recipe.CriteriaOSUbuntu, false},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorGB200, recipe.CriteriaIntentTraining, recipe.CriteriaOSUbuntu, false},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorGB300, recipe.CriteriaIntentTraining, recipe.CriteriaOSUbuntu, false},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorH100, recipe.CriteriaIntentInference, recipe.CriteriaOSUbuntu, false},
+		{recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorH100, recipe.CriteriaIntentInference, recipe.CriteriaOSAmazonLinux, false},
+		{recipe.CriteriaServiceAKS, recipe.CriteriaAcceleratorA100, recipe.CriteriaIntentTraining, "", false},
+		{recipe.CriteriaServiceAKS, recipe.CriteriaAcceleratorH100, recipe.CriteriaIntentTraining, "", false},
+		{recipe.CriteriaServiceAKS, recipe.CriteriaAcceleratorH100, recipe.CriteriaIntentInference, "", false},
 	}
 	builder := recipe.NewBuilder()
 	for _, tt := range tests {
-		name := strings.Join([]string{string(tt.accelerator), string(tt.intent), "os=" + string(tt.os)}, "-")
+		name := strings.Join([]string{string(tt.service), string(tt.accelerator), string(tt.intent), "os=" + string(tt.os)}, "-")
 		t.Run(name, func(t *testing.T) {
 			criteria := recipe.NewCriteria()
-			criteria.Service, criteria.Accelerator, criteria.Intent = recipe.CriteriaServiceEKS, tt.accelerator, tt.intent
+			criteria.Service, criteria.Accelerator, criteria.Intent = tt.service, tt.accelerator, tt.intent
 			if tt.os != "" {
 				criteria.OS = tt.os
 			}
 			result, err := builder.BuildFromCriteria(t.Context(), criteria)
 			if err != nil {
 				t.Fatalf("BuildFromCriteria: %v", err)
+			}
+			// Without the manifest, no warning would prove nothing.
+			if tt.os != recipe.CriteriaOSAmazonLinux {
+				ref := result.GetComponentRef(nodewrightCustomizationsName)
+				if ref == nil || !ref.IsEnabled() || !slices.Contains(ref.ManifestFiles, nodewrightTuningManifest) {
+					t.Fatalf("%s does not deploy %s: %+v", nodewrightCustomizationsName, nodewrightTuningManifest, ref)
+				}
 			}
 			// Other components' checks can block on bundle-time input this
 			// test does not give, so run this component's alone.
