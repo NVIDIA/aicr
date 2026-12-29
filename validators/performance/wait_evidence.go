@@ -44,6 +44,7 @@ const (
 	evidenceTruncated = "[evidence truncated]"
 	evidenceClipped   = "..."
 	evidenceLogCut    = "[read limit reached: the end of this log is missing]"
+	evidenceLogBroken = "[read interrupted: the end of this log is missing]"
 	evidenceNone      = "none"
 	evidenceRedacted  = "[redacted]"
 )
@@ -384,7 +385,8 @@ func addLogTail(ctx context.Context, out *evidenceBuffer, client kubernetes.Inte
 // readLogTail returns the end of one container log, within the per-log caps. Of
 // a line redrawn with carriage returns, such as a progress bar, it keeps the
 // last state. The server applies the byte limit from the start of the tail, so a
-// log that reaches it has lost its end, which the last line then says.
+// log that reaches it has lost its end, as has one whose read failed partway. The
+// last line then says so.
 func readLogTail(ctx context.Context, client kubernetes.Interface, p *v1.Pod, container string, previous bool) ([]string, error) {
 	readCtx, cancel := context.WithTimeout(ctx, defaults.WaitEvidenceRequestTimeout)
 	defer cancel()
@@ -403,10 +405,16 @@ func readLogTail(ctx context.Context, client kubernetes.Interface, p *v1.Pod, co
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to read pod logs", err)
 	}
 
-	logs := string(raw)
-	if len(raw) >= defaults.WaitEvidenceLogReadLimit {
-		// Drop the line the limit cut, which could end in part of a token.
-		logs = logs[:strings.LastIndexByte(logs, '\n')+1] + evidenceLogCut
+	logs, notice := string(raw), ""
+	switch {
+	case err != nil:
+		notice = evidenceLogBroken
+	case len(raw) >= defaults.WaitEvidenceLogReadLimit:
+		notice = evidenceLogCut
+	}
+	if notice != "" {
+		// Drop the line that was cut, which could end in part of a token.
+		logs = logs[:strings.LastIndexByte(logs, '\n')+1] + notice
 	}
 	logs = strings.TrimSpace(logs)
 	if logs == "" {

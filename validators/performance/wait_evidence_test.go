@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -344,6 +346,37 @@ func TestReadLogTailReportsMissingEnd(t *testing.T) {
 	}
 	if n := len(lines); n < 2 || lines[n-1] != evidenceLogCut || lines[n-2] != "whole line" {
 		t.Errorf("tail = %q, want the last whole line and then the notice", lines[max(0, n-2):])
+	}
+}
+
+func TestReadLogTailReportsInterruptedRead(t *testing.T) {
+	tests := []struct {
+		name, sent string
+		want       []string
+	}{
+		{"after a whole line", "whole line\nauth hf_FAKEcut", []string{"whole line", evidenceLogBroken}},
+		{"within the first line", "auth hf_FAKEcut", []string{evidenceLogBroken}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// The connection closes before the promised length was sent.
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "1000")
+				_, _ = io.WriteString(w, tt.sent)
+			}))
+			defer server.Close()
+			client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines, err := readLogTail(t.Context(), client, evidencePod("p", false, 0), "main", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(lines, tt.want) {
+				t.Errorf("tail = %q, want %q", lines, tt.want)
+			}
+		})
 	}
 }
 

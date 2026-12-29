@@ -68,7 +68,7 @@ collected() { [[ -s "${CLUSTER_DEBUG_DIR}/$1" ]] && echo yes || echo no; }
 CLUSTER_DEBUG_DIR="${WORK}/training"
 STUB_CRDS="trainjobs.trainer.kubeflow.org jobsets.jobset.x-k8s.io" collect_cluster_debug >/dev/null 2>&1
 check "TrainJobs are collected" yes "$(collected cr-trainjobs.yaml)"
-jobsets="$(cat "${CLUSTER_DEBUG_DIR}/cr-jobsets.json" 2>/dev/null)"
+jobsets="$(cat "${CLUSTER_DEBUG_DIR}/cr-jobsets.txt" 2>/dev/null)"
 for want in '"namespace": "team-a"' '"deletionTimestamp": "2026-12-18T00:00:00Z"' foregroundDeletion \
   '"kind": "TrainJob"' '"terminalState": "Completed"'; do
   check "JobSet state is collected: ${want}" yes "$([[ "${jobsets}" == *"${want}"* ]] && echo yes || echo no)"
@@ -78,6 +78,6 @@ check "JobSet pod templates are not collected" no "$([[ "${jobsets}" == *env-mus
 CLUSTER_DEBUG_DIR="${WORK}/inference"
 STUB_CRDS="dynamographdeployments.nvidia.com" collect_cluster_debug >/dev/null 2>&1
 check "the sweep ran without the JobSet CRD" yes "$(collected cr-dynamographdeployments.yaml)"
-check "JobSets are skipped when the CRD is absent" no "$(collected cr-jobsets.json)"
+check "JobSets are skipped when the CRD is absent" no "$(collected cr-jobsets.txt)"
 
 exit "${fail}"

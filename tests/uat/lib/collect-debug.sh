@@ -461,7 +461,7 @@ collect_cluster_debug() {
   # every namespace, and it does not explain a stuck deletion.
   res="jobsets.jobset.x-k8s.io"
   if _cd_bounded kubectl get crd "${res}" >/dev/null 2>&1; then
-    _cd_section "CR ${res} (metadata and status)" "cr-${res%%.*}.json" \
+    _cd_section "CR ${res} (metadata and status)" "cr-${res%%.*}.txt" \
       bash -c "kubectl get ${res} -A -o json | jq '.items[] | {metadata: (.metadata | del(.managedFields, .annotations)), status}'"
   fi
 
