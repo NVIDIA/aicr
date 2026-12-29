@@ -13,8 +13,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Unit harness for the nightly batch's cell loop and its one retry of a failed
-# main cell (#4552). Run directly: bash tools/uat-nightly-retry_test.sh
+# Unit harness for the nightly batch's cell loop: its one retry of a failed main
+# cell (#4552), and how it finds and waits for a dispatched run (#4758).
+# Run directly: bash tools/uat-nightly-retry_test.sh
 # Wired into CI via `make test` (test-shell target).
 #
 # Hermetic: extracts the drive step's script from uat-nightly-batch.yaml and
@@ -32,6 +33,7 @@ trap 'rm -rf "${STUB_DIR}"' EXIT
 BIN="${STUB_DIR}/bin"
 WORK="${STUB_DIR}/work"
 DISPATCHED="${STUB_DIR}/dispatched"
+WATCHED="${STUB_DIR}/watched"
 OUT="${STUB_DIR}/out"
 SUMMARY="${STUB_DIR}/summary"
 mkdir -p "${BIN}" "${WORK}"
@@ -43,9 +45,13 @@ if ! STEP="${STEP}" yq -r '.jobs.drive.steps[] | select(.name == strenv(STEP)) |
     exit 1
 fi
 
-# gh: `workflow run` appends "<key>|<title>" to DISPATCHED; `run list` lists
-# every dispatched title with id 1000+<line>; `run view` and `api .../jobs`
-# answer from OUTCOMES ("<key>=<conclusion>[:<jobs>[:<head sha>]]",
+# gh: `workflow run` appends "<key>|<title>" to DISPATCHED and prints the run's
+# URL unless NO_URL is set; `run list` lists every dispatched title with id
+# 1000+<line>, nothing when RUN_LIST=empty, and fails when RUN_LIST=err. Each
+# `run watch` appends its run id to WATCHED. `run view --json status` pops the
+# next word of STATUS_SEQ ("err" fails, the last one repeats; default
+# completed). Other `run view` calls and `api .../jobs` answer from OUTCOMES
+# ("<key>=<conclusion>[:<jobs>[:<head sha>]]",
 # comma-separated; default success, one job, sha "aaaa"). A conclusion of
 # "unreadable" or a job count of "err" makes that call fail. The failed-steps
 # query answers "run-aws / uat-aws > UAT - validate".
@@ -72,19 +78,30 @@ case "\$1 \$2" in
                 *) shift ;;
             esac
         done
-        echo "\${key}|UAT \${res} \${intent} @ \${ver:-main} #\${key}" >>"${DISPATCHED}" ;;
+        echo "\${key}|UAT \${res} \${intent} @ \${ver:-main} #\${key}" >>"${DISPATCHED}"
+        [ -n "\${NO_URL:-}" ] || echo "https://github.com/NVIDIA/aicr/actions/runs/\$(( 1000 + \$(wc -l <"${DISPATCHED}") ))" ;;
     "run list")
+        case "\${RUN_LIST:-}" in
+            empty) echo '[]'; exit 0 ;;
+            err) echo "gh: HTTP 502 from run list" >&2; exit 1 ;;
+        esac
         n=0; first=1; printf '['
         while IFS='|' read -r _ title; do
             n=\$((n + 1)); [ \$first -eq 1 ] || printf ','; first=0
             printf '{"databaseId":%d,"displayTitle":"%s","createdAt":"2026-12-21T04:00:%02dZ"}' "\$((1000 + n))" "\${title}" "\${n}"
         done <"${DISPATCHED}"
         printf ']\n' ;;
-    "run watch") exit 0 ;;
+    "run watch") echo "\$3" >>"${WATCHED}"; exit 0 ;;
     "run view")
         read -r c _ h <<<"\$(outcome_of "\$3")"
         case "\$*" in
             *headSha*) echo "\${h}" ;;
+            *"--json status"*)
+                n=\$(( \$(cat "${STUB_DIR}/status-calls" 2>/dev/null || echo 0) + 1 ))
+                echo "\${n}" >"${STUB_DIR}/status-calls"
+                read -r -a seq <<<"\${STATUS_SEQ:-completed}"
+                s="\${seq[\$(( n <= \${#seq[@]} ? n - 1 : \${#seq[@]} - 1 ))]}"
+                [ "\${s}" = err ] && { echo "gh: HTTP 404" >&2; exit 1; }; echo "\${s}" ;;
             *) [ "\${c}" = unreadable ] && { echo "gh: HTTP 502" >&2; exit 1; }; echo "\${c}" ;;
         esac ;;
     "api "*)
@@ -154,11 +171,13 @@ check() { # check <label> <expected> <actual>
 # Reports through RC, KEYS (dispatched keys, comma-joined in order), OUT and
 # SUMMARY.
 drive() {
-    : >"${DISPATCHED}" ; : >"${SUMMARY}" ; rm -f "${STUB_DIR}/date-calls"
+    : >"${DISPATCHED}" ; : >"${SUMMARY}" ; : >"${WATCHED}"
+    rm -f "${STUB_DIR}/date-calls" "${STUB_DIR}/status-calls"
     (
         cd "${WORK}" || exit 9
         PATH="${BIN}:${PATH}"
         export OUTCOMES="$1" DATE_SEQ="${2:-0}" SCHEDULE="${SCHEDULE:-${SCHEDULE_TWO}}"
+        export NO_URL="${NO_URL:-}" RUN_LIST="${RUN_LIST:-}" STATUS_SEQ="${STATUS_SEQ:-}"
         export GH_TOKEN=dummy REPO=NVIDIA/aicr REF=main RESERVATION=aws-h100
         export PREVIOUS_N=1 DEADLINE_OFFSET_HOURS=5 MAX_CELL_MINUTES=150 DRIVE_JOB_TIMEOUT_MINUTES=350
         export BATCH_START=0 COMPAT_FILE=tests/uat/compat.yaml IGNORE_FLOOR_LINES="" COMPAT_REJECTIONS_FILE=""
@@ -171,7 +190,7 @@ drive() {
 nonzero() { [ "$1" -ne 0 ] && echo nonzero || echo zero; }
 
 echo "title format:"
-# The gh stub resolves runs by the title the controller builds. Render
+# Without a run URL the controller finds the run by the title it builds. Render
 # uat-run.yaml's own run-name for a nightly helmfile dispatch, so a change on
 # either side fails here rather than only in a real nightly.
 RUN_NAME="$(yq -r '."run-name"' "${REPO_ROOT}/.github/workflows/uat-run.yaml")"
@@ -271,9 +290,43 @@ drive "900-1-aws-h100-1=cancelled:3"
 check "main cancelled with jobs: retried like a failure" \
     "900-1-aws-h100-1,900-1-aws-h100-retry-1,900-1-aws-h100-2" "${KEYS}"
 
+echo "finding the dispatched run:"
+BOTH="900-1-aws-h100-1,900-1-aws-h100-2"
+RUN_LIST=empty drive ""
+check "run missing from the list: leg passes" "0" "${RC}"
+check "run missing from the list: both cells dispatched" "${BOTH}" "${KEYS}"
+check "run missing from the list: watches the printed runs" "1001,1002" "$(paste -sd, - <"${WATCHED}")"
+NO_URL=1 drive ""
+check "no URL: falls back to the title" "0" "${RC}"
+check "no URL: watches the listed runs" "1001,1002" "$(paste -sd, - <"${WATCHED}")"
+NO_URL=1 RUN_LIST=empty drive ""
+check "neither finds it: leg fails" "nonzero" "$(nonzero "${RC}")"
+check "neither finds it: nothing more dispatched" "900-1-aws-h100-1" "${KEYS}"
+check "neither finds it: ::error:: says the list did not show it" "1" \
+    "$(grep -c '^::error::.*could not resolve its run id (0 of 24 run list calls failed' "${OUT}")"
+NO_URL=1 RUN_LIST=err drive ""
+check "list fails: leg fails" "nonzero" "$(nonzero "${RC}")"
+check "list fails: ::error:: says the calls failed" "1" \
+    "$(grep -c '^::error::.*could not resolve its run id (24 of 24 run list calls failed' "${OUT}")"
+check "list fails: gh's error is logged" "24" "$(grep -c 'HTTP 502 from run list' "${OUT}")"
+
+echo "waiting for the run:"
+STATUS_SEQ="err pending completed" drive ""
+check "early watch exit: leg passes" "0" "${RC}"
+check "early watch exit: watched until completed" "1001,1001,1001,1002" "$(paste -sd, - <"${WATCHED}")"
+STATUS_SEQ="$(printf 'err %.0s' {1..59})pending err completed" drive ""
+check "scattered read failures: leg passes" "0" "${RC}"
+check "scattered read failures: only consecutive ones count" "62" "$(grep -c '^1001$' "${WATCHED}")"
+STATUS_SEQ="err" drive ""
+check "status never readable: leg fails" "nonzero" "$(nonzero "${RC}")"
+check "status never readable: wait is bounded" "60" "$(grep -c '^1001$' "${WATCHED}")"
+check "status never readable: nothing more dispatched" "900-1-aws-h100-1" "${KEYS}"
+check "status never readable: ::error:: links the run" "1" \
+    "$(grep -c '^::error::Could not read the status of UAT aws-h100 training @ main #900-1-aws-h100-1 (https://github.com/NVIDIA/aicr/actions/runs/1001) 60 times in a row; stopping this reservation leg to preserve version ordering\.$' "${OUT}")"
+
 if [[ "${FAILED}" -eq 0 ]]; then
-    echo "PASS: uat-nightly-batch retry"
+    echo "PASS: uat-nightly-batch cell loop"
 else
-    echo "FAIL: uat-nightly-batch retry"
+    echo "FAIL: uat-nightly-batch cell loop"
 fi
 exit "${FAILED}"
