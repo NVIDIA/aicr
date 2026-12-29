@@ -3166,7 +3166,7 @@ helm template "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VERSION}" \
 
 Helm checks the chart's values schema and install-time guards when it renders, so both still apply. If a check fails, Helm prints the error and renders nothing.
 
-To upgrade, publish the new version and replace the parent Application. Argo CD then updates the others from it. Repeat every other `--set` you installed with.
+To upgrade, publish the new version and replace the parent Application. Argo CD then updates the others from it. Pass again every other `--set`, `--set-string` and values file you installed with, because the new render keeps nothing from the old one.
 
 ```shell
 CHART_REPO="ghcr.io/my-org/charts"  # replace with your OCI registry and path
@@ -3181,7 +3181,7 @@ helm template "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VERSION}" \
 
 In a script, run `set -o pipefail` first, because `kubectl replace` exits 0 when it receives nothing.
 
-Do not upgrade with `kubectl apply`, which can conflict with Argo CD or keep a `--set` value that you no longer pass. When the new version drops a component, the parent deletes that component's Application. The component itself can keep running.
+Do not upgrade with `kubectl apply`, which can conflict with Argo CD or keep a value that you no longer pass. When the new version drops a component, the parent deletes that component's Application. The component itself can keep running.
 
 No Helm release is created, so `helm list`, `helm upgrade`, `helm rollback` and `helm uninstall` do not cover the bundle:
 

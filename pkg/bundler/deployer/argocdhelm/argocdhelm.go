@@ -2547,12 +2547,14 @@ func writeVendoredInstallReadme(buf *strings.Builder, chartName string, dynamicS
 	buf.WriteString("- **Status:** `kubectl get applications -n argocd`.\n" +
 		"- **Upgrade:** publish the new chart version, then run step 2 with it\n" +
 		"  and with `kubectl replace -f -` in place of\n" +
-		"  `kubectl apply --server-side -f -`. Repeat every `--set` you\n" +
-		"  installed with. `kubectl apply` can conflict with Argo CD here, or\n" +
-		"  keep a value you no longer set. The parent deletes the Application\n" +
-		"  of a component the new version drops. The component itself can keep\n" +
-		"  running. In a script, run `set -o pipefail` first, because\n" +
-		"  `kubectl replace` exits 0 when it receives nothing.\n" +
+		"  `kubectl apply --server-side -f -`. Pass again every `--set`,\n" +
+		"  `--set-string` and values file you installed with, because the new\n" +
+		"  render keeps nothing from the old one. `kubectl apply` can conflict\n" +
+		"  with Argo CD here, or keep a value you no longer pass. The parent\n" +
+		"  deletes the Application of a component the new version drops. The\n" +
+		"  component itself can keep running. In a script, run\n" +
+		"  `set -o pipefail` first, because `kubectl replace` exits 0 when it\n" +
+		"  receives nothing.\n" +
 		"- **Uninstall:** see \"Bundle Uninstall\" in the AICR CLI reference.\n")
 }
 
