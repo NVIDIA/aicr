@@ -967,8 +967,8 @@ charts:
   `pins`. A `manifests` entry has no `rendered` list, so it needs at least
   one launched image. A component that deploys an external Helm chart uses
   `charts` only, a component with neither a chart nor a Kustomize source
-  uses `manifests` only, and the parser rejects a file that has both
-  lists. `make bom-docs`, `TestDeclaredImagesAnchored` and
+  uses `manifests` or `values`, and the parser rejects a file that has more
+  than one of these lists. `make bom-docs`, `TestDeclaredImagesAnchored` and
   `aicr mirror list` reject `manifests` entries on a component that
   deploys a chart, naming the chart.
 
@@ -1002,9 +1002,51 @@ charts:
   reads the file of every manifest-only component with a `--dynamic` path,
   so an invalid file fails that bundle with `ErrCodeInvalidRequest`, and an
   unreadable one with the read error.
+- A component can also deploy a resource that another component's operator
+  turns into workloads, with the images coming from inside that operator's
+  own image. It keys its entries on the value that picks them and on the
+  operator's version, in a top-level `values` list. The file belongs to the
+  component that holds the value, not to the operator's component.
+
+  ```yaml
+  component: example-serving
+  values:
+    - path: version
+      value: "1.23.0"
+      operatorComponent: example-operator
+      sourceVersion: v1.23.1
+      launched:
+        - image: registry.example.com/example/activator@sha256:<digest>
+          source: serving/1.23.0/core.yaml in the operator image.
+  ```
+
+  `path` is the dot-separated path of a value of this component, with the
+  same rules as a pin path, and `value` is the text that value prints as.
+  Quote both, since an unquoted `1.20` in `values.yaml` prints as `1.2`.
+  `operatorComponent` names the component whose Helm chart deploys the
+  operator, and `sourceVersion` that chart's version, where a leading `v`
+  does not count. An entry applies only when both the value and the
+  operator's version match, since an operator release can change what it
+  launches for the same value. All entries of a file name the same `path`
+  and `operatorComponent`. A file with `values` entries has no `charts` or
+  `manifests`. Only a component with neither a Helm chart nor a Kustomize
+  source uses them, which the lookup enforces and not the parser. Each entry
+  needs at least one `launched` image. Such an image can take `blockedBy`,
+  but not `pins`, `template` or `enabledBy`. To pin one, set its reference by
+  digest in the resource the operator reads.
+
+  Only `pkg/bom` reads `values` entries today. For a component in the
+  registry, `make bom-docs`, `make lint` (through `bom-pinning-check`) and
+  `TestDeclaredImagesAnchored` fail on a file that has them, and
+  `aicr mirror list` fails on it for any component. Support there follows in
+  [#3659](https://github.com/NVIDIA/aicr/issues/3659).
 - The file is parsed fail-closed. An unknown key, a second YAML document,
-  a `component` other than the directory name, both `charts` and
-  `manifests` entries, a duplicate entry or image,
+  a `component` other than the directory name, more than one of `charts`,
+  `manifests` and `values`, a duplicate entry or image, a `values` entry
+  with a missing key, a malformed `path`, the component itself as
+  `operatorComponent`, or a `path` or `operatorComponent` other than the
+  first entry's, a `values` entry with no launched image or with `pins`,
+  `template` or `enabledBy` on one,
   a `charts` entry with no launched or rendered image, a `manifests` entry
   with no launched image, no `operatorImage`, or an `operatorImage` with no
   tag or digest, a launched image with no tag or digest, a launched image
