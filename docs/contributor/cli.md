@@ -54,6 +54,7 @@ Subcommands registered in `pkg/cli/root.go` (`Commands:` slice on
 | `upgrade-check` | `upgrade_check.go` | Report whether moving between two recipes or bundles, or from what a cluster has installed (`--from cluster`), is safe to apply, with an advisory scan for live objects the upgrade could destroy (`--scan-cluster`). |
 | `diff` | `diff.go` | Compare two snapshots field-by-field, reporting added, removed, and modified readings (optionally failing on drift). |
 | `mirror` / `mirror list` | `mirror.go` | Discover the container images and Helm charts a recipe references and emit them (yaml, json, hauler, or zarf) for external air-gap mirroring tools. AICR does not push to a registry itself. |
+| `mirror check` | `mirror_check.go` | Report the images in exported pod lists that a `mirror list` file does not cover. |
 | `trust update` | `trust.go` | Refresh the Sigstore TUF trust root used by `verify` / `evidence verify`. |
 | `skill` | `skill.go` | Generate an agent skill file (Claude Code, Codex) from the live CLI command tree. |
 

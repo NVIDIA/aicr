@@ -39,6 +39,7 @@ func mirrorCmd() *cli.Command {
 		Usage:    "Discover container images and Helm charts for air-gapped mirroring.",
 		Commands: []*cli.Command{
 			mirrorListCmd(),
+			mirrorCheckCmd(),
 		},
 	}
 }

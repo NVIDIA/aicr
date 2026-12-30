@@ -147,6 +147,20 @@ func TestStability_RecipeResolution(t *testing.T) {
 	_ = component.Type
 	_ = component.Images
 	_ = component.Warnings
+
+	requireSignature[func(*aicr.Client, context.Context, aicr.MirrorCheckRequest) (*aicr.MirrorCheckReport, error)]((*aicr.Client).MirrorCheck)
+	requireSignature[func(*aicr.MirrorCheckReport, bool) bool]((*aicr.MirrorCheckReport).FailsRun)
+
+	_ = aicr.MirrorCheckRequest{MirrorList: "", Pods: []string{}}
+	_ = aicr.MirrorCheckReport{
+		Images: []aicr.MirrorImageCoverage{
+			{Image: "", Coverage: aicr.MirrorCovered, Reason: ""},
+			{Coverage: aicr.MirrorMismatch},
+			{Coverage: aicr.MirrorMissing},
+		},
+		EmptyPods:    []string{},
+		ListWarnings: []aicr.MirrorComponent{},
+	}
 	requireSignature[func(string) aicr.RecipeResolveOption](aicr.WithProfile)
 	requireSignature[func(string) aicr.RecipeResolveOption](aicr.WithAccountingMode)
 	requireSignature[func(...aicr.CriteriaDimension) aicr.RecipeResolveOption](aicr.WithSnapshotCriteriaRelaxation)

@@ -29,6 +29,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/fileformat"
+	"aicr.run/pkg/internal/boundedio"
 )
 
 // mirrorToolAPIVersions are the apiVersions of the hauler and zarf manifests
@@ -45,11 +46,12 @@ type CoverageReport struct {
 // CompareFiles compares the images the pods files request with mirrorList, a
 // file `aicr mirror list` wrote in its yaml or json format. Each of pods is a
 // file holding a `kubectl get pods -o json` list. It returns an error when a
-// required path is missing, an input cannot be read, parsed or compared, or no
-// pods file holds a container.
+// required path is missing or empty, an input cannot be read, parsed or
+// compared, or no pods file holds a container.
 func CompareFiles(ctx context.Context, mirrorList string, pods []string) (CoverageReport, error) {
-	if mirrorList == "" || len(pods) == 0 {
-		return CoverageReport{}, errors.New(errors.ErrCodeInvalidRequest, "-mirror-list and at least one -pods are required")
+	if mirrorList == "" || len(pods) == 0 || slices.Contains(pods, "") {
+		return CoverageReport{}, errors.New(errors.ErrCodeInvalidRequest,
+			"a mirror list file and at least one pods file are required, and no path may be empty")
 	}
 	paths := append([]string{mirrorList}, pods...)
 	data := make([][]byte, len(paths))
@@ -76,7 +78,7 @@ func CompareFiles(ctx context.Context, mirrorList string, pods []string) (Covera
 	}
 	if len(requested) == 0 {
 		return CoverageReport{}, errors.New(errors.ErrCodeInvalidRequest,
-			"no -pods input holds a container, so there is nothing to compare")
+			"no pods file holds a container, so there is nothing to compare")
 	}
 	images, err := CompareImages(listed, requested)
 	if err != nil {
@@ -85,46 +87,32 @@ func CompareFiles(ctx context.Context, mirrorList string, pods []string) (Covera
 	return CoverageReport{Images: images, EmptyInputs: empty, ListWarnings: warned}, nil
 }
 
-// readFile returns the contents of path. It returns an ErrCodeInvalidRequest
-// error when path holds more than limit bytes, an ErrCodeTimeout error when
-// the read takes longer than defaults.FileReadTimeout, such as on a stalled
-// network mount, and an ErrCodeCanceled error when ctx is canceled first.
+// readFile returns the contents of path, which may be a pipe. It returns an
+// ErrCodeInvalidRequest error when path cannot be read or holds more than limit
+// bytes, an ErrCodeTimeout error when the read takes longer than
+// defaults.FileReadTimeout, such as on a stalled network mount, and an
+// ErrCodeCanceled error when ctx is canceled first.
 func readFile(ctx context.Context, path string, limit int64) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
-	defer cancel()
-	type read struct {
-		data []byte
-		err  error
-	}
-	done := make(chan read, 1) // buffered so an abandoned read never blocks
-	go func() {
+	var data []byte
+	// Not boundedio.ReadFile, which refuses pipes and symlinks.
+	if err := boundedio.Do(ctx, path, func() error {
 		f, err := os.Open(path) //nolint:gosec // operator-supplied path, read as given
 		if err != nil {
-			done <- read{nil, err}
-			return
+			return errors.Wrap(errors.ErrCodeInvalidRequest, "read "+path, err)
 		}
 		defer f.Close() // read-only handle
-		data, err := io.ReadAll(io.LimitReader(f, limit+1))
-		done <- read{data, err}
-	}()
-	select {
-	case r := <-done:
-		// select picks at random when both are ready, so an ended context
-		// must win here too.
-		if ctx.Err() == nil {
-			if r.err != nil {
-				return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "read "+path, r.err)
-			}
-			if int64(len(r.data)) > limit {
-				return nil, errors.New(errors.ErrCodeInvalidRequest,
-					fmt.Sprintf("%s exceeds %d bytes", path, limit))
-			}
-			return r.data, nil
+		data, err = io.ReadAll(io.LimitReader(f, limit+1))
+		if err != nil {
+			return errors.Wrap(errors.ErrCodeInvalidRequest, "read "+path, err)
 		}
-	case <-ctx.Done():
+		if int64(len(data)) > limit {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("%s exceeds %d bytes", path, limit))
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	return nil, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout,
-		fmt.Sprintf("read %s within %s", path, defaults.FileReadTimeout))
+	return data, nil
 }
 
 // mirrorImages returns the images of data, an `aicr mirror list` document,

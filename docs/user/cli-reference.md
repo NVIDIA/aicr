@@ -4319,6 +4319,68 @@ aicr mirror list --recipe recipe.yaml --set-file gpuoperator:driver=driver.yaml
 
 ---
 
+### aicr mirror check
+
+Report the images a cluster's pods request that a mirror list does not cover.
+`aicr mirror check` compares a file `aicr mirror list` wrote with one or more
+exported pod lists. It checks the image of every regular, init and ephemeral
+container, injected ones included. It reads only those files and contacts no
+cluster or registry.
+
+The pod export holds inline environment values, so treat it as sensitive. For how
+to generate a list that matches a deployed bundle and which pods to export, see
+[Checking a Cluster Against the List](air-gap-mirror.md#checking-a-cluster-against-the-list).
+
+**Synopsis:**
+```text
+aicr mirror check --mirror-list <file> --pods <file> [--pods <file>...] [flags]
+```
+
+**Flags:**
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--mirror-list` | | string | | File `aicr mirror list` wrote with `--format yaml` or `json`. Required. |
+| `--pods` | | string[] | | File holding a `kubectl get pods -o json` list. Required. Repeatable, and each value is taken whole, commas included. A file with no container, such as the export of a mistyped namespace, is logged as a warning and fails the run only when every file is like it. |
+| `--fail-on-mismatch` | | bool | **true** | Exit non-zero when the list names an image only in a form a mirror may not serve as requested. A missing image fails either way. |
+
+**Output:** One tab-separated line on stdout per image the list does not cover,
+mismatches first. A covered image prints nothing.
+
+| Line | Meaning |
+|------|---------|
+| `missing<TAB>image` | The list does not name the image. |
+| `mismatch<TAB>image<TAB>reason` | The list names the image only in another form, such as with a digest when the pod pulls by tag. See [How images match](../contributor/component.md#how-images-match). |
+
+**Exit Codes:**
+
+| Code | Description |
+|------|-------------|
+| `0` | No image is missing, and none is a mismatch unless `--fail-on-mismatch=false` |
+| `1` | A flag could not be parsed, such as an unknown one |
+| `2` | An image is missing or a mismatch, **or** the input is invalid, such as a required flag not set, an unexpected argument, a file that cannot be read or parsed or is larger than 1 GiB, an image reference that is not valid, a mirror list with no images, or no container in any `--pods` file |
+| `5` | An input could not be read within 30 seconds |
+| `8` | The output could not be written |
+| `9` | The run was canceled |
+
+> **Note on CI gating:** A finding and invalid input both exit `2`. A finding prints at least one line on stdout, and invalid input prints none, so a script can tell them apart by whether stdout is empty.
+
+**Examples:**
+
+```shell
+# Check a cluster against the list its images were mirrored from
+aicr mirror list --recipe recipe.yaml --format json --output mirror.json
+kubectl get pods -A -o json > pods.json
+aicr mirror check --mirror-list mirror.json --pods pods.json
+
+# Check several exports, such as one per namespace
+aicr mirror check --mirror-list mirror.json --pods gpu.json --pods network.json
+
+# Fail only on an image the list does not name
+aicr mirror check --mirror-list mirror.json --pods pods.json --fail-on-mismatch=false
+```
+
+---
+
 ### aicr assess
 
 > **Preview.** The command and the `ImageAssessment` document it writes may change.

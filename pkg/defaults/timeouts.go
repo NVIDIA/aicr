@@ -1333,7 +1333,7 @@ const (
 	// allocate the whole file into memory.
 	MaxBOMBytes int64 = 8 * 1024 * 1024 // 8 MiB
 
-	// MaxClusterExportBytes caps each file tools/mirror-coverage reads, an
+	// MaxClusterExportBytes caps each file `aicr mirror check` reads, an
 	// `aicr mirror list` document or a `kubectl get pods -o json` export. A
 	// pod export runs about 14 KiB per pod, so 1 GiB holds roughly 75,000
 	// pods while bounding a path such as /dev/zero before it exhausts memory.

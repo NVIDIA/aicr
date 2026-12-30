@@ -437,6 +437,55 @@ whatever the override, and so is an image whose template does not resolve, with
 a warning. An override that turns off what the operator launches does not remove
 its declared images. Edit those entries in the list yourself.
 
+## Checking a Cluster Against the List
+
+After you deploy, `aicr mirror check` reports each image the cluster's pods
+request that the list does not cover, such as one an operator launches that no
+`images.yaml` declares. Run it where the images can still be pulled, such as a
+connected staging cluster, to find a gap before the air-gapped install meets
+it.
+
+```shell
+aicr mirror list --recipe recipe.yaml --format json --output mirror.json
+kubectl get pods -A -o json > pods.json
+aicr mirror check --mirror-list mirror.json --pods pods.json
+```
+
+The export needs `kubectl` and permission to list pods in the namespaces it
+covers.
+
+Generate the list with the `aicr` release, `--data` directory and overrides you
+bundled with. An image you overrode in the bundle and not in the list prints as
+missing. See
+[Running the comparison](../contributor/component.md#running-the-comparison)
+for every input that has to match.
+
+The check covers every pod in the export. With `-A`, that includes pods AICR
+did not deploy, such as the CNI and `kube-proxy`, whose images print as missing.
+To leave other namespaces out, export the ones you need one at a time and pass
+each file with its own `--pods`. A narrower export checks less:
+
+- Some components install into `kube-system`. The list's `charts` entries name
+  each chart's namespace. A component deployed from manifests alone has none.
+- Operators inject containers into workload pods, which run in namespaces of
+  their own.
+- A file with no container, which `kubectl` also writes for a mistyped
+  namespace, is logged as a warning and does not fail the run when another file
+  has one.
+
+A pod that is absent at export time is not checked, such as one of a Deployment
+or GPU node pool scaled to zero, or of a Helm hook Job deleted after it
+succeeds. The export holds pod specs, including inline environment values, so
+delete it afterward.
+
+Compare pods that name the upstream references. If an admission webhook such as
+Zarf's agent rewrites them, the check reports nearly every image. See
+[How images match](../contributor/component.md#how-images-match).
+
+The command prints nothing and exits 0 when the list covers every image. See
+[`aicr mirror check`](cli-reference.md#aicr-mirror-check) for the output and
+exit codes.
+
 ## Relationship to Container Image Inventory
 
 The [Container Image Inventory](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md) is a static reference
@@ -491,7 +540,7 @@ generate the deployment-specific manifest for a specific deployment.
 > `helm template`, which is a warning like any failed render. To find images a
 > running cluster uses that the list misses, such as ones an operator launches
 > that no `images.yaml` declares, see
-> [Checking a cluster's running images](../contributor/component.md#checking-a-clusters-running-images).
+> [Checking a Cluster Against the List](#checking-a-cluster-against-the-list).
 
 > **Run:ai recipes need steps that `mirror list` does not cover.** A run with
 > no warnings is still incomplete for a `--platform runai --intent inference`
