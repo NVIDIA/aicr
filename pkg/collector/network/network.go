@@ -258,7 +258,10 @@ func (c *Collector) collectViaDiscovery(ctx context.Context) (*measurement.Measu
 	defer context.AfterFunc(ctx, cancelDisc)()
 	discCtx = l8kui.WithOutput(discCtx, slogOutput{Output: l8kui.NewSilent()})
 
-	cfg, err := discoverReadOnly(discCtx, kc)
+	// A node outside the group, such as a cordoned one the daemon skips, can
+	// carry the same labels as the group. l8k then finds no selector that
+	// matches only the group and, without this option, returns no inventory.
+	cfg, err := discoverReadOnly(discCtx, kc, l8kdisc.WithReadOnlyAllowMissingNodeSelector())
 	if err != nil && ctx.Err() != nil {
 		// The parent expired or was canceled while l8k was running; report
 		// that rather than whatever l8k surfaced on the canceled context.

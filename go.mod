@@ -6,6 +6,7 @@ require (
 	github.com/CycloneDX/cyclonedx-go v0.12.0
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/Masterminds/sprig/v3 v3.3.0
+	github.com/Mellanox/nic-configuration-operator v1.3.2-0.20261027094742-6806232e532b
 	github.com/coreos/go-systemd/v22 v22.8.0
 	github.com/cyberphone/json-canonicalization v0.0.0-20261011152517-32a48195b9b2
 	github.com/distribution/reference v0.6.0
@@ -79,7 +80,6 @@ require (
 	github.com/IGLOU-EU/go-wildcard v1.0.3 // indirect
 	github.com/Masterminds/goutils v1.1.1 // indirect
 	github.com/Mellanox/network-operator v1.4.1-0.20260415085747-fd00b67fe97a // indirect
-	github.com/Mellanox/nic-configuration-operator v1.3.2-0.20261027094742-6806232e532b // indirect
 	github.com/NVIDIA/k8s-operator-libs v0.0.0-20261208203842-3e9c0ad1a015 // indirect
 	github.com/ProtonMail/go-crypto v1.5.2 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
