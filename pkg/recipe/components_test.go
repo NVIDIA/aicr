@@ -1454,6 +1454,7 @@ func TestLoadComponentRegistry_ReleaseNHeaders(t *testing.T) {
 		{name: "empty version", apiVersion: "", kind: ComponentRegistryKind, wantErr: true},
 		{name: "unknown version", apiVersion: "aicr.run/v9", kind: ComponentRegistryKind, wantErr: true},
 		{name: "wrong kind", apiVersion: ComponentRegistryAPIVersion, kind: "RecipeMetadata", wantErr: true},
+		{name: "second document", apiVersion: ComponentRegistryAPIVersion, kind: ComponentRegistryKind + "\n---", wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

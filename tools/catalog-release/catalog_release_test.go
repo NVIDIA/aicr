@@ -366,7 +366,9 @@ func readReport(t *testing.T, path string) map[string]string {
 
 func TestFetch(t *testing.T) {
 	staged := newFakeStaged(t)
+	t.Chdir(t.TempDir())
 	opts := fetchOptionsFor(t)
+	opts.out, opts.report = "catalog", "catalog-report.json"
 	if err := fetch(context.Background(), opts, fetchDepsFor(staged)); err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
@@ -424,13 +426,20 @@ func TestFetchSchemePrefixedReference(t *testing.T) {
 	}
 }
 
-func TestFetchRemovesOutOnFailureAfterExtraction(t *testing.T) {
-	deps := fetchDepsFor(newFakeStaged(t))
+func TestFetchRemovesOutAndReportOnFailureAfterExtraction(t *testing.T) {
+	staged := newFakeStaged(t)
+	deps := fetchDepsFor(staged)
 	opts := fetchOptionsFor(t)
-	opts.report = filepath.Join(t.TempDir(), "missing", "r.json")
+	// A directory at -report makes the write fail and leaves something there,
+	// as a write cut short by a full disk does.
+	deps.stage = func(context.Context, oci.RecipePullOptions) (stagedCatalog, error) {
+		return staged, os.Mkdir(opts.report, 0o700)
+	}
 	errorstest.WantError(t, fetch(context.Background(), opts, deps), errors.ErrCodeInternal, "write ")
-	if _, statErr := os.Stat(opts.out); !os.IsNotExist(statErr) {
-		t.Errorf("-out %s survived a failed fetch (stat error %v), so the next fetch refuses it", opts.out, statErr)
+	for _, path := range []string{opts.out, opts.report} {
+		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+			t.Errorf("%s survived a failed fetch (stat error %v), so the next fetch refuses it", path, statErr)
+		}
 	}
 }
 
@@ -447,6 +456,45 @@ func TestFetchRefusesWithoutAContentDigest(t *testing.T) {
 		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
 			t.Errorf("%s exists after a refused fetch (stat error %v)", path, statErr)
 		}
+	}
+}
+
+func TestFetchRefusesOutAndReportPaths(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{"file": nil, "sub/r.json": nil, "sub/dir/file": nil})
+	t.Chdir(dir)
+	for link, target := range map[string]string{"link": "missing", "other": "sub/dir"} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	absReport := filepath.Join(dir, "catalog", "r.json")
+	tests := []struct {
+		name    string
+		out     string
+		report  string
+		wantMsg string
+	}{
+		{"existing path past a symlink at report", "catalog", "other/../r.json", "-report other/../r.json already exists"},
+		{"absolute report inside a relative out", "catalog", absReport, "-report " + absReport + " is inside -out catalog"},
+		{"relative report inside a relative out", "catalog", "catalog/r.json", "-report catalog/r.json is inside -out catalog"},
+		{"relative out inside a relative report", "r/catalog", "r", "-out r/catalog is inside -report r"},
+		{"dangling symlink at out", "link/", "r.json", "-out link/ already exists"},
+		{"regular file at out", "file/", "r.json", "-out file/ already exists"},
+		{"out under a regular file", "file/catalog", "r.json", "-out file/catalog cannot be checked"},
+		{"root at report", "catalog", "/", "-report / already exists"},
+		{"empty out", "", "r.json", "-out must not be empty"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := fetchOptionsFor(t)
+			opts.out, opts.report = tt.out, tt.report
+			err := fetch(context.Background(), opts, fetchDeps{
+				stage: func(context.Context, oci.RecipePullOptions) (stagedCatalog, error) {
+					return nil, errors.New(errors.ErrCodeInternal, "staged a catalog for paths that fetch refuses")
+				},
+			})
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
+		})
 	}
 }
 
