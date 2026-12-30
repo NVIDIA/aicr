@@ -727,7 +727,7 @@ func (p *ComposedDataProvider) mergeValidatorCatalogs(ctx context.Context, index
 			return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest,
 				fmt.Sprintf("failed to parse %s from catalog %q", catalogFileName, c.name), unmarshalErr)
 		}
-		warnMultiDocumentCatalog(data, fmt.Sprintf("%s from catalog %q", catalogFileName, c.name))
+		WarnMultiDocumentCatalog(data, fmt.Sprintf("%s from catalog %q", catalogFileName, c.name))
 		// The validator loader requires apiVersion and kind only when the
 		// document carries metadata, so a catalog without a header is valid.
 		// The header comes from the first catalog that has one; a catalog

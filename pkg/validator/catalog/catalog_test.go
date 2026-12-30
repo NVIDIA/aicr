@@ -2001,3 +2001,34 @@ func TestLoadWithExternalCatalogScaleMerge(t *testing.T) {
 		t.Errorf("fixture beta envelope %v should exceed the operation budget", got)
 	}
 }
+
+func TestLoadExternalOnlyCatalogChecksDocuments(t *testing.T) {
+	const twoDocuments = `validators:
+  - {name: first-check, phase: deployment, image: example.com/first:v1.0.0}
+---
+validators:
+  - {name: second-check, phase: deployment, image: example.com/second:v1.0.0}
+`
+	dir := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml":        []byte(providertest.EmptyRegistryYAML),
+		recipe.CatalogFileName: []byte(twoDocuments),
+	})
+	dp, err := recipe.NewLayeredDataProvider(nil, recipe.LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checked []string
+	t.Cleanup(func() { warnMultiDocumentCatalog = recipe.WarnMultiDocumentCatalog })
+	warnMultiDocumentCatalog = func(data []byte, source string) { checked = append(checked, source, string(data)) }
+
+	cat, err := LoadWithDataProvider(t.Context(), dp, "", "")
+	if err != nil {
+		t.Fatalf("LoadWithDataProvider() error = %v", err)
+	}
+	if len(cat.Validators) != 1 || cat.Validators[0].Name != "first-check" {
+		t.Errorf("validators = %v, want first-check only", cat.Validators)
+	}
+	if want := []string{recipe.CatalogFileName, twoDocuments}; !slices.Equal(checked, want) {
+		t.Errorf("checked %q, want %q", checked, want)
+	}
+}

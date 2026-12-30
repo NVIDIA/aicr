@@ -353,7 +353,7 @@ func mergeCapturedCatalog(embedded, external map[string][]byte, origins map[stri
 		if err := yaml.Unmarshal(externalData, &overlay); err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode captured validator overlay", err)
 		}
-		warnMultiDocumentCatalog(externalData, externalValidatorCatalog)
+		WarnMultiDocumentCatalog(externalData, externalValidatorCatalog)
 		data, err := yaml.Marshal(mergeCatalogs(&base, &overlay))
 		if err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInternal, "encode captured validator catalog", err)

@@ -1148,10 +1148,10 @@ func multiDocumentCatalogNotice(source string) deprecation.Notice {
 	}
 }
 
-// warnMultiDocumentCatalog warns when data, the content of the validator
+// WarnMultiDocumentCatalog warns when data, the content of the validator
 // catalog source, holds more than one YAML document, counting an empty one
 // after a trailing marker or one that does not parse.
-func warnMultiDocumentCatalog(data []byte, source string) {
+func WarnMultiDocumentCatalog(data []byte, source string) {
 	found, _ := fileformat.DecodeOne(yaml.NewDecoder(bytes.NewReader(data)), new(yaml.Node), new(any))
 	if found == fileformat.ExtraDocument || found == fileformat.BadExtraDocument {
 		warnDeprecated(multiDocumentCatalogNotice(source))
@@ -1248,7 +1248,7 @@ func (p *LayeredDataProvider) getMergedCatalog(ctx context.Context) ([]byte, err
 		return mergeEmbeddedAndExternal(
 			ctx, p.embedded, p.externalDir, p.maxFileSize, p.allowSymlinks, catalogFileName, true,
 			func(data []byte, _ *catalogForMerge) error {
-				warnMultiDocumentCatalog(data, externalValidatorCatalog)
+				WarnMultiDocumentCatalog(data, externalValidatorCatalog)
 				return nil
 			},
 			mergeCatalogs,

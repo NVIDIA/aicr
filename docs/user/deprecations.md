@@ -756,10 +756,11 @@ Through v1.x such a file still loads its first document, and AICR logs a
 warning that names v2.0.0. This covers `--data`, `--with`, `AICR_DATA_DIR` and
 the Go SDK. From v2.0.0 AICR refuses the file with an `INVALID_REQUEST` error.
 
-This entry does not cover a catalog that is read on its own, with
-`--external-only`, `AICR_EXTERNAL_ONLY` or `ExternalFilesystemSource`. There
-the first document also loads and the rest is dropped, but no warning is logged
-and no release is set for a refusal.
+A catalog that is read on its own, with `--external-only` or
+`ExternalFilesystemSource`, is covered too. AICR reads its validators only when
+a command needs them, as `aicr validate` does, so the warning appears then and
+not in `aicr recipe`. An API server never reads them, so with
+`AICR_EXTERNAL_ONLY` it logs no warning.
 
 Go SDK callers see the warning through `slog`. No identifier is deprecated, so
 `staticcheck` reports nothing. A process that loads several `--data` catalogs
