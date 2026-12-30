@@ -156,16 +156,19 @@ func TestLayeredDataProvider_ValidatesRawExternalRegistryBeforeMerge(t *testing.
 	tests := []struct {
 		name       string
 		apiVersion string
-		wantErr    bool
+		trailing   string
+		wantErr    string
 	}{
 		{name: "target accepted", apiVersion: "aicr.run/v1beta1"},
-		{name: "unknown rejected", apiVersion: "aicr.run/v9", wantErr: true},
-		{name: "empty rejected", apiVersion: "", wantErr: true},
+		{name: "unknown rejected", apiVersion: "aicr.run/v9", wantErr: `apiVersion "aicr.run/v9"`},
+		{name: "empty rejected", apiVersion: "", wantErr: `apiVersion ""`},
+		{name: "second document rejected", apiVersion: "aicr.run/v1beta1", trailing: "---\ncomponents: []\n",
+			wantErr: "external registry.yaml contains more than one YAML document"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			registry := "apiVersion: " + tt.apiVersion + "\nkind: ComponentRegistry\ncomponents:\n" +
-				"  - name: external-only\n    displayName: External Only\n"
+				"  - name: external-only\n    displayName: External Only\n" + tt.trailing
 			tmpDir := providertest.WriteDir(t, map[string][]byte{
 				registryFileName: []byte(registry),
 			})
@@ -178,16 +181,8 @@ func TestLayeredDataProvider_ValidatesRawExternalRegistryBeforeMerge(t *testing.
 			}
 
 			data, err := provider.ReadFile(t.Context(), registryFileName)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatal("ReadFile() error = nil, want raw external header rejection")
-				}
-				if errorstest.ReportedCode(err) != aicrerrors.ErrCodeInvalidRequest {
-					t.Fatalf("error = %v, want ErrCodeInvalidRequest", err)
-				}
-				if observed := fmt.Sprintf("apiVersion %q", tt.apiVersion); !strings.Contains(err.Error(), observed) {
-					t.Errorf("error %q does not name observed header %q", err, observed)
-				}
+			if tt.wantErr != "" {
+				errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, tt.wantErr)
 				return
 			}
 			if err != nil {

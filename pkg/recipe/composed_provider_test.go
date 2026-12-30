@@ -413,6 +413,8 @@ func TestReadCatalogName(t *testing.T) {
 			wantErr: true},
 		{name: "not a registry", provider: mapCatalog("a", false, map[string]string{"registry.yaml": "kind: Other\n"}).Provider,
 			wantErr: true},
+		{name: "second document", provider: mapCatalog("a", false, map[string]string{"registry.yaml": registryDoc("a") + "---\n" + registryDoc("b")}).Provider,
+			wantErr: true},
 		{name: "nil provider", wantErr: true},
 	}
 	for _, tt := range tests {

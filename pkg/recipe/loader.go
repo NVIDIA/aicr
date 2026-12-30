@@ -25,6 +25,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/serializer"
+	"gopkg.in/yaml.v3"
 )
 
 // LoadFromFileWithProvider loads a recipe from the given path bound to an explicit DataProvider.
@@ -133,6 +134,13 @@ func LoadFromFileWithProviderProfile(
 	if rec.Kind == RecipeMetadataKind {
 		slog.Info("input is a RecipeMetadata overlay; auto-hydrating via recipe builder",
 			"file", path)
+
+		if sourceFormat == serializer.FormatYAML {
+			if parseErr := decodeOne(sourceData, false, new(yaml.Node), path); parseErr != nil {
+				return nil, errors.PropagateOrWrap(parseErr, errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("failed to parse overlay from %q", path))
+			}
+		}
 
 		var readerOpts []serializer.ReaderOption
 		if header.IsSupportedProfileAPIVersion(inputAPIVersion) {

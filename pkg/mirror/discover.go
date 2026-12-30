@@ -180,8 +180,9 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 // for that version, matches several entries from other repositories, or has
 // charts entries on a component that deploys no external Helm chart is a
 // warning on the component, except that a missing or ambiguous entry is not
-// when no entry lists launched images. A malformed one, or a read that is
-// canceled or times out, is a fatal error.
+// when no entry lists launched images. A malformed one, one with values
+// entries, which are not read yet, or a read that is canceled or times out, is
+// a fatal error.
 //
 // A component that deploys neither a chart nor a Kustomize source, and whose
 // images.yaml has manifests entries, contributes the container images its

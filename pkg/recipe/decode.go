@@ -27,6 +27,27 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// decodeOne decodes the one YAML document data holds into v, and strict rejects
+// a field v does not have. A second document is an ErrCodeInvalidRequest error
+// that names source. Empty data leaves v unchanged. The error of a first
+// document that does not decode is returned as is, for the caller to classify.
+func decodeOne(data []byte, strict bool, v any, source string) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(strict)
+	switch found, err := fileformat.DecodeOne(dec, v, new(any)); found {
+	case fileformat.BadDocument:
+		return err
+	case fileformat.ExtraDocument:
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("%s contains more than one YAML document, and only one is supported", source))
+	case fileformat.BadExtraDocument:
+		return errors.Wrap(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("%s contains more than one YAML document, and one after the first does not parse", source), err)
+	case fileformat.NoDocument, fileformat.OneDocument:
+	}
+	return nil
+}
+
 const extraDocumentRemovedIn = "v2.0.0"
 
 // extraDocumentNotice announces that a recipe with more than one document is

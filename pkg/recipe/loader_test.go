@@ -319,6 +319,13 @@ metadata:
 			wantErr:     true,
 			errContain:  `apiVersion "aicr.nvidia.com/v1alpha1"`,
 		},
+		{
+			name: "RecipeMetadata with a second document",
+			yamlContent: "kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata: {name: test}\n" +
+				"spec: {criteria: {service: eks}}\n---\nkind: RecipeMetadata\n",
+			wantErr:    true,
+			errContain: "recipe.yaml contains more than one YAML document",
+		},
 	}
 
 	for _, tt := range tests {
