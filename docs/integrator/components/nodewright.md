@@ -317,6 +317,39 @@ nothing. Two equivalent ways to opt out of it for bringup:
 
 Restore the budget before the cluster starts taking work.
 
+### GPU driver order on joining nodes
+
+On a first install, the tuning CR is applied before the GPU Operator, because
+`gpu-operator` depends on `nodewright-customizations`. Whether the install also
+waits for tuning to complete depends on the deployer.
+
+A GPU node that joins later has only the runtime-required taint to set the order,
+and under default flags that taint does not hold back the GPU driver. When
+`--accelerated-node-toleration` is not set, AICR gives the GPU Operator's
+DaemonSets a toleration for every taint, so the driver can start before tuning
+finishes and be interrupted by a tuning reboot. Workloads that do not tolerate
+the taint still wait for tuning.
+
+To make the driver wait, bundle with an explicit list:
+
+```shell
+aicr bundle --recipe recipe.yaml \
+  --accelerated-node-toleration nvidia.com/gpu:NoSchedule \
+  --output ./bundles
+```
+
+- Name every other taint your GPU nodes carry. The list also applies to the other
+  GPU-node components, and none of them run on a node with a taint they do not
+  tolerate.
+- Leave out the runtime-required taint, and do not pass `*`. Nodewright's own
+  package pods always tolerate the runtime-required taint.
+- Have your provisioner add the taint when the node registers. With
+  `autoTaintNewNodes` alone, the operator adds it shortly after the node joins,
+  and the driver can be scheduled first.
+
+AKS recipes whose tuning packages reboot the node already require an explicit
+list.
+
 ### GB300 host kernel granule
 
 `nvidia-gb300-performance` sizes its hugepage pools for a 64k-page ARM64 kernel
