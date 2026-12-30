@@ -787,7 +787,8 @@ repository, and in errors and logs that quoted the URL.
   or loaded, on every Kustomize component in it, enabled or not. That includes
   a `source` that comes from an overlay or a registry `defaultSource` in a
   `--data` or `AICR_DATA_DIR` catalog. A component that sets `tag` or `path`
-  counts as Kustomize whatever its `type`.
+  counts as Kustomize whatever its `type`. A `defaultSource` that no component
+  in the recipe uses is not checked.
 - **The GitOps repository URL.** `aicr bundle --repo`,
   `spec.bundle.deployment.repo`, the `repo` query on `POST /v1/bundle` and
   `BundleOptions.Repo` are rejected when the bundle is made, even with a
@@ -819,9 +820,13 @@ notice window.
   from the copy as they would from the original. A bundle that has no
   `bundle-info.yaml` does not record them, so neither command can pin or
   compare the names.
+- Remove a credential from the `--data` or `AICR_DATA_DIR` catalog itself.
+  The catalog's files are copied into the bundle's `data/` folder without this
+  check, `registry.yaml` included.
 - For the GitOps repository URL, give Argo CD, Flux or Fleet the repository
   credential in their own configuration, and write an ssh login as
-  `ssh://git@host/org/repo`.
+  `ssh://git@host/org/repo`. If you drop a user name from the URL, drop it from
+  the URL in the Argo CD repository Secret too, or the Secret no longer matches.
 
 ### `aicr validate` passing runs that strict results would fail
 

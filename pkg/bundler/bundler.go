@@ -193,7 +193,7 @@ func validateConfig(cfg *config.Config) error {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
 			"invalid bundler configuration")
 	}
-	if recipe.URLCarriesCredential(cfg.RepoURL()) || strings.ContainsAny(cfg.OCIParentNamespace(), "?@") {
+	if repoURLCarriesCredential(cfg.RepoURL()) || strings.ContainsAny(cfg.OCIParentNamespace(), "?@") {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"the GitOps repository URL (repo) or OCI parent namespace has a \"?\", or an \"@\" that is not a "+
 				"plain ssh login such as ssh://git@host/org/repo, so it is refused and not shown, "+
@@ -202,6 +202,18 @@ func validateConfig(cfg *config.Config) error {
 				"to Argo CD, Flux or Fleet instead")
 	}
 	return nil
+}
+
+// repoURLCarriesCredential reports whether raw, the GitOps repository URL, can
+// carry a credential. A login with no scheme also counts unless a ":" ends its
+// host, as in git@host:org/repo, since git reads no other such form as ssh.
+func repoURLCarriesCredential(raw string) bool {
+	if recipe.URLCarriesCredential(raw) {
+		return true
+	}
+	login, rest, found := strings.Cut(raw, "@")
+	host, _, _ := strings.Cut(rest, "/")
+	return found && !strings.Contains(login, "/") && !strings.Contains(host, ":")
 }
 
 // WithConfig sets the bundler configuration.

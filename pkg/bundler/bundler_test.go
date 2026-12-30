@@ -192,12 +192,14 @@ func TestNew(t *testing.T) {
 // URL or OCI parent namespace that can carry a credential, without quoting it,
 // and that New accepts a plain ssh login.
 func TestRepoURLCredentialRefused(t *testing.T) {
-	login := config.NewConfig(config.WithRepoURL("ssh://git@github.com/org/gitops.git"))
-	if _, err := New(WithConfig(login)); err != nil {
-		t.Errorf("New() with an ssh login = %v, want nil", err)
+	for _, login := range []string{"ssh://git@github.com/org/gitops.git", "git@github.com:org/gitops.git"} {
+		if _, err := New(WithConfig(config.NewConfig(config.WithRepoURL(login)))); err != nil {
+			t.Errorf("New() with the ssh login %q = %v, want nil", login, err)
+		}
 	}
 	for name, opt := range map[string]config.Option{
 		"repository password": config.WithRepoURL("https://zuser:ZFAKESECRET@git.example.com/org/gitops.git"),
+		"repository token":    config.WithRepoURL("ZFAKETOKEN@git.example.com/org/gitops.git"),
 		"namespace query":     config.WithOCIParentNamespace("oci://registry.example.com/org?token=ZFAKESECRET"),
 		"namespace user":      config.WithOCIParentNamespace("zuser@registry.example.com/org"),
 	} {
