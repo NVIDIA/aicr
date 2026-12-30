@@ -38,12 +38,14 @@
 # Privacy: no Kubernetes Secret objects are fetched, and `kubectl describe pods`
 # (which renders literal, non-Secret env values) is limited to the operator/check
 # namespaces in CLUSTER_DEBUG_LOG_NAMESPACES — every other namespace gets only
-# get/events. This is NOT a guarantee the bundle is credential-free: describe on
-# the allowlisted namespaces and pod logs (incl. --previous) can still contain
-# app-emitted credentials or PII. The bundle uploads as an Actions artifact on a
-# PUBLIC repo (downloadable per the repo's artifact access) — treat it as
-# sensitive. Redaction is deliberately not attempted (fragile); the namespace
-# allowlist is the primary mitigation.
+# get/events. Custom resources are dumped from every namespace, so they go through
+# CLUSTER_DEBUG_CR_FILTER, an allowlist of fields that carries no annotations,
+# env, args or free-form config. This is NOT a guarantee the bundle is
+# credential-free: describe on the allowlisted namespaces and pod logs (incl.
+# --previous) can still contain app-emitted credentials or PII. The bundle uploads
+# as an Actions artifact on a PUBLIC repo (downloadable per the repo's artifact
+# access) — treat it as sensitive. Redaction is deliberately not attempted
+# (fragile); the namespace and field allowlists are the primary mitigation.
 #
 # On a GPU-count shortfall the bundle also carries driver-level state obtained by
 # `kubectl exec` (read-only) into the on-node nvidia-dcgm pod: GPU UUIDs, PCI bus
@@ -105,9 +107,10 @@ CLUSTER_DEBUG_LOG_NAMESPACES="${CLUSTER_DEBUG_LOG_NAMESPACES:-nodewright skyhook
 
 # Cluster-scoped custom resources most relevant to a deployment-phase failure.
 # Skyhook is first: its status.status is the non-monotonic signal the readiness
-# gate keys off of, and its full YAML carries the per-package/per-node status
-# history that explains a re-tuning race. Best-effort — a kind absent on this
-# cloud/recipe just no-ops.
+# gate keys off of, and its status carries the per-package/per-node history that
+# explains a re-tuning race. Best-effort — a kind absent on this cloud/recipe
+# just no-ops. A resource added here is dumped as metadata and status only until
+# CLUSTER_DEBUG_CR_FILTER names its spec fields.
 CLUSTER_DEBUG_CLUSTER_RESOURCES="${CLUSTER_DEBUG_CLUSTER_RESOURCES:-nodewrights.nodewright.nvidia.com skyhooks.skyhook.nvidia.com clusterpolicies.nvidia.com nodefeatures.nfd.k8s-sigs.io resourceslices.resource.k8s.io deviceclasses.resource.k8s.io}"
 
 # Per-command wall-clock bound. A single slow/unreachable kubectl call (stale
@@ -142,6 +145,77 @@ _cd_bounded() {
   else
     "$@"
   fi
+}
+
+# Fields kept from a custom resource. An allowlist, so a field an operator adds
+# later stays out until it is named here. Not kept because they can hold a
+# literal credential: env, command and args, volumes, annotations, initializer
+# storage URIs, and free-form config (NodeWright package files, slurm.conf
+# fragments, opaque device parameters). Kinds with no spec branch keep only
+# metadata and status.
+# shellcheck disable=SC2016 # $k is a jq variable
+CLUSTER_DEBUG_CR_FILTER='
+def only(names): (. // {}) | with_entries(select(.key as $k | any(names; . == $k)));
+def container: only("name", "image", "resources");
+def pod_spec:
+  only("nodeSelector", "tolerations", "affinity", "schedulerName", "priorityClassName", "resourceClaims")
+  + {initContainers: [.initContainers[]? | container], containers: [.containers[]? | container]};
+def kept_spec($kind):
+  if $kind == "NodeWright" or $kind == "Skyhook" then
+    only("serial", "podNonInterruptLabels", "nodeSelectors", "deploymentPolicy", "deploymentPolicyOptions",
+      "interruptionBudget", "drainConfig", "additionalTolerations", "runtimeRequired",
+      "runtimeRequiredCordonAfter", "autoTaintNewNodes", "priority", "sequencing")
+    + {packages: ((.packages // {}) | map_values(
+        only("name", "version", "image", "containerSHA", "agentImageOverride", "interrupt", "configInterrupts",
+          "dependsOn", "resources", "gracefulShutdown", "stageTimeout", "uninstall")
+        + {configMap: (.configMap | only("service", "accelerator", "intent", "spcx_cc"))}))}
+  elif $kind == "ClusterPolicy" then
+    with_entries(select(.value | type == "object"))
+    | map_values(only("enabled", "repository", "image", "version", "resources", "hostNetwork",
+      "useNvidiaDriverCRD", "usePrecompiled", "useOpenKernelModules", "kernelModuleType", "rdma", "upgradePolicy",
+      "installDir", "driverInstallDir", "rootFS", "default", "nriPluginEnabled", "strategy",
+      "defaultRuntime", "runtimeClass", "defaultWorkload", "mode",
+      "tolerations", "priorityClassName", "updateStrategy", "rollingUpdate"))
+  elif $kind == "DynamoGraphDeployment" then
+    only("backendFramework", "priorityClassName", "restart", "topologyConstraint")
+    + {components: [.components[]? | only("name", "type", "replicas", "minAvailable", "multinode",
+        "sharedMemorySize", "modelRef", "topologyConstraint") + {podTemplate: {spec: (.podTemplate.spec | pod_spec)}}]}
+  elif $kind == "TrainJob" then
+    only("runtimeRef", "suspend", "activeDeadlineSeconds", "managedBy")
+    + {trainer: (.trainer | only("image", "numNodes", "numProcPerNode", "resourcesPerNode", "resourceClaimsPerNode"))}
+  elif $kind == "NodeSet" then
+    only("controllerRef", "replicas", "scalingMode", "updateStrategy", "minReadySeconds", "pinToNode",
+      "workloadDisruptionProtection", "pruneSlurmNodeRecords", "oversubscribeNode")
+    + {partition: (.partition | only("enabled")), slurmd: (.slurmd | container),
+       template: {spec: (.template.spec | pod_spec)}}
+  elif $kind == "NodeFeature" then
+    only("labels") + {features: {instances: (.features.instances | only("pci.device"))}}
+  elif $kind == "ResourceSlice" then
+    only("driver", "pool", "nodeName", "nodeSelector", "allNodes", "perDeviceNodeSelection", "sharedCounters", "devices")
+  elif $kind == "DeviceClass" then
+    only("selectors", "extendedResourceName")
+  else empty end;
+{items: [.items[] | reduce (.kind as $kind | .spec | try kept_spec($kind) catch "withheld: unexpected shape") as $spec (
+  only("apiVersion", "kind", "status")
+  + {metadata: (.metadata | only("name", "generateName", "namespace", "uid", "generation", "resourceVersion",
+      "creationTimestamp", "deletionTimestamp", "deletionGracePeriodSeconds", "finalizers", "ownerReferences", "labels"))};
+  .spec = $spec)]}'
+
+# _cd_cr prints every <resource> in the cluster through CLUSTER_DEBUG_CR_FILTER.
+# jq's own errors can quote the input, so they are dropped, not logged.
+_cd_cr() {
+  _cd_bounded kubectl get "$1" -A -o json | jq "${CLUSTER_DEBUG_CR_FILTER}" 2>/dev/null \
+    || echo "(${1}: could not be read or projected; the raw objects are withheld)"
+}
+
+# _cd_cr_section <resource> <outfile> is _cd_section for _cd_cr, a shell function
+# that `timeout` cannot invoke; it bounds its own kubectl.
+_cd_cr_section() {
+  {
+    echo "##### CR $1 (metadata, status, selected spec fields) #####"
+    _cd_cr "$1" 2>&1
+    echo
+  } | tee -a "${CLUSTER_DEBUG_DIR}/$2"
 }
 
 # _cd_node_reboot_fingerprint prints a one-line-per-node reboot fingerprint:
@@ -185,14 +259,13 @@ capture_skyhook_snapshot() {
       echo "# state at (or nearest to) the moment the check failed, not a re-converged"
       echo "# teardown-time reading."
       echo
-      echo "----- Skyhook CRs (full YAML: per-package/per-node status) -----"
+      echo "----- Skyhook CRs (per-package/per-node status) -----"
       # NodeWright first: from operator v0.18.0 it is the reconciled object and
       # the only one carrying status, while the mirrored Skyhook stays empty.
       # Both are dumped because either kind may be absent depending on the
-      # operator version, and `|| true` keeps a missing kind from ending the
-      # capture.
-      _cd_bounded kubectl get nodewrights.nodewright.nvidia.com -A -o yaml 2>&1 || true
-      _cd_bounded kubectl get skyhooks.skyhook.nvidia.com -A -o yaml 2>&1 || true
+      # operator version.
+      _cd_cr nodewrights.nodewright.nvidia.com 2>&1
+      _cd_cr skyhooks.skyhook.nvidia.com 2>&1
       echo
       echo "----- node reboot fingerprint (bootID / kernel / Ready transition / taints) -----"
       _cd_node_reboot_fingerprint
@@ -435,12 +508,11 @@ collect_cluster_debug() {
   _cd_section "pods not Running/Completed" pods-notready.txt \
     bash -c "kubectl get pods -A 2>/dev/null | grep -Ev '\\s+Running\\s+|\\s+Completed\\s+' || true"
 
-  # --- Tier 1: operator custom resources (full YAML) ------------------------
+  # --- Tier 1: operator custom resources ------------------------------------
   # Skyhook first — the status history that the readiness gate's status.status
-  # check reads. Full YAML captures per-package/per-node state + timestamps.
+  # check reads, with per-package/per-node state + timestamps.
   for res in ${CLUSTER_DEBUG_CLUSTER_RESOURCES}; do
-    _cd_section "CR ${res} (yaml)" "cr-${res%%.*}.yaml" \
-      kubectl get "${res}" -A -o yaml
+    _cd_cr_section "${res}" "cr-${res%%.*}.yaml"
   done
   # Platform workload CRs (Dynamo / Kubeflow / Slurm) if the CRD exists. The
   # platform set and its CRD names come from lib/platform-crd-map.sh, the same
@@ -451,18 +523,15 @@ collect_cluster_debug() {
   for platform in $(platform_workload_platforms); do
     res="$(platform_workload_crd "${platform}")" || continue
     _cd_bounded kubectl get crd "${res}" >/dev/null 2>&1 || continue
-    _cd_section "CR ${res} (yaml)" "cr-${res%%.*}.yaml" \
-      kubectl get "${res}" -A -o yaml
+    _cd_cr_section "${res}" "cr-${res%%.*}.yaml"
   done
   # JobSets sit between a TrainJob and its Jobs, so a TrainJob stuck in
   # foreground deletion is only explainable with them. Not in the platform map:
   # no platform is identified by this CRD, and the conformance gate reads that
-  # map. The spec is left out: its pod templates carry literal env values from
-  # every namespace, and it does not explain a stuck deletion.
+  # map. The spec is left out: it does not explain a stuck deletion.
   res="jobsets.jobset.x-k8s.io"
   if _cd_bounded kubectl get crd "${res}" >/dev/null 2>&1; then
-    _cd_section "CR ${res} (metadata and status)" "cr-${res%%.*}.txt" \
-      bash -c "kubectl get ${res} -A -o json | jq '.items[] | {metadata: (.metadata | del(.managedFields, .annotations)), status}'"
+    _cd_cr_section "${res}" "cr-${res%%.*}.txt"
   fi
 
   # --- Tier 2: per-namespace describe/events + operator/check-Job logs -------
