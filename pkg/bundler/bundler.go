@@ -2173,8 +2173,11 @@ func (b *DefaultBundler) resolveComponentValues(ctx context.Context, recipeResul
 // required values are missing. It returns an ErrCodeNotFound error when rec
 // has no such component, an ErrCodeInvalidRequest error when an override or
 // setting does not apply, and the load error when the values do not load. When
-// the component registry does not load, the only alias an override can use is
-// the name without hyphens.
+// the component registry does not load, it returns an error that holds the
+// registry's load error if b sizes memory, leaves the component's sizing to
+// install time or sets a shared storage class. Otherwise it returns no error
+// for the registry, but the only alias an override can use is the name without
+// hyphens, and b's scheduling and storage settings are not applied.
 func (b *DefaultBundler) ComponentValues(ctx context.Context, rec *recipe.RecipeResult, name string) (map[string]any, error) {
 	ref := rec.GetComponentRef(name)
 	if ref == nil {
