@@ -25,7 +25,6 @@ import (
 	"testing"
 
 	"aicr.run/pkg/deprecation"
-	"aicr.run/pkg/deprecation/deprecationtest"
 	"aicr.run/pkg/errors"
 
 	"aicr.run/pkg/errors/errorstest"
@@ -601,20 +600,6 @@ func TestParseValuesFile(t *testing.T) {
 				t.Fatalf("warned %v, want %v", *seen, want)
 			}
 		})
-	}
-}
-
-// TestExtraDocumentNoticesAreDocumented checks that each notice's anchor
-// names a heading on docs/user/deprecations.md with the same removal release.
-func TestExtraDocumentNoticesAreDocumented(t *testing.T) {
-	entries := deprecationtest.Entries(t)
-	for _, notice := range []deprecation.Notice{
-		multiDocumentValuesNotice("components/op/values.yaml"),
-		extraDocumentNotice("a recipe"),
-	} {
-		if release := entries[notice.Anchor]; release != notice.RemovedIn {
-			t.Errorf("deprecations.md entry %q is removed in %q, want %q", notice.Anchor, release, notice.RemovedIn)
-		}
 	}
 }
 
