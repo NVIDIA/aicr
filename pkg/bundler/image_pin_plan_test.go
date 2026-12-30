@@ -97,15 +97,15 @@ func planRender(images ...string) []byte {
 	return []byte(b.String())
 }
 
-func planItem(image string, pins ...*bom.ImagePin) bom.RenderedImage {
+func planItem(image string, pins ...*bom.ImagePin) bom.PinnableImage {
 	if len(pins) == 0 {
 		pins = []*bom.ImagePin{{Reference: pinPath(strings.ReplaceAll(path.Base(image), ":", "-") + ".image")}}
 	}
-	return bom.RenderedImage{Image: image, Pins: pins}
+	return bom.PinnableImage{Image: image, Pins: pins}
 }
 
-func planBlocked(image string) bom.RenderedImage {
-	return bom.RenderedImage{Image: image, BlockedBy: pinPath(planTestBlocker)}
+func planBlocked(image string) bom.PinnableImage {
+	return bom.PinnableImage{Image: image, BlockedBy: pinPath(planTestBlocker)}
 }
 
 // wantUnpinned is an unpinned image a test expects, with a substring its
@@ -121,7 +121,7 @@ func TestPlanImagePins(t *testing.T) {
 	lookupErr := errors.New(errors.ErrCodeNotFound, "resolve image "+planTestApp+": manifest unknown")
 	tests := []struct {
 		name         string
-		items        []bom.RenderedImage
+		items        []bom.PinnableImage
 		render       []byte
 		errs         map[string]error
 		digests      map[string]string
@@ -132,35 +132,35 @@ func TestPlanImagePins(t *testing.T) {
 	}{
 		{
 			name:  "an image rendered by digest needs nothing",
-			items: []bom.RenderedImage{planItem(pinTestImage)},
+			items: []bom.PinnableImage{planItem(pinTestImage)},
 			render: planRender(pinTestImage+"@"+pinTestDigest, pinTestRepo+"@"+pinTestOther,
 				"registry.example.com/example/unlisted@"+pinTestDigest),
 		},
 		{
 			name:   "an item with no tag matches no rendered image",
-			items:  []bom.RenderedImage{planItem("registry.example.com/example/app")},
+			items:  []bom.PinnableImage{planItem("registry.example.com/example/app")},
 			render: planRender("registry.example.com/example/app:latest"),
 			wantUnpinned: []wantUnpinned{{ref: "registry.example.com/example/app:latest", kind: unpinnedNotListed,
 				reason: "names no item"}},
 		},
 		{
 			name:   "a bare name with no tag and no registry host is in neither list",
-			items:  []bom.RenderedImage{planItem("busybox:latest")},
+			items:  []bom.PinnableImage{planItem("busybox:latest")},
 			render: planRender("busybox"),
 		},
 		{
 			name:  "a driver descriptor is in neither list",
-			items: []bom.RenderedImage{planItem("nvcr.io/nvidia/driver:570.86.16")},
+			items: []bom.PinnableImage{planItem("nvcr.io/nvidia/driver:570.86.16")},
 			render: []byte("apiVersion: nvidia.com/v1\nkind: ClusterPolicy\nmetadata:\n  name: cp\nspec:\n" +
 				"  driver:\n    repository: nvcr.io/nvidia\n    image: driver\n    version: \"570.86.16\"\n"),
 		},
 		{
 			name:  "an empty render gives an empty plan",
-			items: []bom.RenderedImage{planItem(pinTestImage)},
+			items: []bom.PinnableImage{planItem(pinTestImage)},
 		},
 		{
 			name:    "a lookup that returns an empty digest and no error leaves the image unpinned",
-			items:   []bom.RenderedImage{planItem(planTestApp)},
+			items:   []bom.PinnableImage{planItem(planTestApp)},
 			render:  planRender(planTestApp),
 			results: []oci.ImageDigest{{Reference: planTestApp}},
 			wantUnpinned: []wantUnpinned{{ref: planTestApp, kind: unpinnedLookupFailed,
@@ -169,14 +169,14 @@ func TestPlanImagePins(t *testing.T) {
 		},
 		{
 			name:      "a listed image with pins rendered by tag is pinned",
-			items:     []bom.RenderedImage{planItem(pinTestImage)},
+			items:     []bom.PinnableImage{planItem(pinTestImage)},
 			render:    planRender(pinTestImage),
 			wantPins:  []string{pinTestImage},
 			wantCalls: [][]string{{pinTestImage}},
 		},
 		{
 			name:   "a lookup that times out on its own leaves the image unpinned",
-			items:  []bom.RenderedImage{planItem(planTestApp)},
+			items:  []bom.PinnableImage{planItem(planTestApp)},
 			render: planRender(planTestApp),
 			errs: map[string]error{planTestApp: errors.New(errors.ErrCodeTimeout,
 				"resolve image "+planTestApp+": lookup timed out")},
@@ -186,7 +186,7 @@ func TestPlanImagePins(t *testing.T) {
 		},
 		{
 			name:   "a result with both an error and a digest leaves the image unpinned",
-			items:  []bom.RenderedImage{planItem(planTestApp)},
+			items:  []bom.PinnableImage{planItem(planTestApp)},
 			render: planRender(planTestApp),
 			results: []oci.ImageDigest{{Reference: planTestApp, Digest: planTestDigestOf(planTestApp),
 				Err: lookupErr}},
@@ -196,7 +196,7 @@ func TestPlanImagePins(t *testing.T) {
 		},
 		{
 			name:   "a failed lookup leaves the image unpinned",
-			items:  []bom.RenderedImage{planItem(planTestApp)},
+			items:  []bom.PinnableImage{planItem(planTestApp)},
 			render: planRender(planTestApp),
 			errs:   map[string]error{planTestApp: lookupErr},
 			wantUnpinned: []wantUnpinned{{ref: planTestApp, kind: unpinnedLookupFailed,
@@ -205,7 +205,7 @@ func TestPlanImagePins(t *testing.T) {
 		},
 		{
 			name:      "a lookup that returns a sha512 digest is pinned",
-			items:     []bom.RenderedImage{planItem(planTestApp)},
+			items:     []bom.PinnableImage{planItem(planTestApp)},
 			render:    planRender(planTestApp),
 			digests:   map[string]string{planTestApp: digest.SHA512.FromString(planTestApp).String()},
 			wantPins:  []string{planTestApp},
@@ -213,7 +213,7 @@ func TestPlanImagePins(t *testing.T) {
 		},
 		{
 			name:   "a failed lookup reports the image as the render spells it",
-			items:  []bom.RenderedImage{planItem("docker.io/library/busybox:1.36")},
+			items:  []bom.PinnableImage{planItem("docker.io/library/busybox:1.36")},
 			render: planRender("busybox:1.36"),
 			errs:   map[string]error{"docker.io/library/busybox:1.36": lookupErr},
 			wantUnpinned: []wantUnpinned{{ref: "busybox:1.36", kind: unpinnedLookupFailed,
@@ -222,21 +222,21 @@ func TestPlanImagePins(t *testing.T) {
 		},
 		{
 			name:   "a blocked image is not looked up",
-			items:  []bom.RenderedImage{planBlocked(planTestApp)},
+			items:  []bom.PinnableImage{planBlocked(planTestApp)},
 			render: planRender(planTestApp),
 			wantUnpinned: []wantUnpinned{{ref: planTestApp, kind: unpinnedBlockedUpstream,
 				reason: planTestBlocker}},
 		},
 		{
 			name:   "an image no item names is not listed",
-			items:  []bom.RenderedImage{planItem(pinTestImage)},
+			items:  []bom.PinnableImage{planItem(pinTestImage)},
 			render: planRender(planTestApp),
 			wantUnpinned: []wantUnpinned{{ref: planTestApp, kind: unpinnedNotListed,
 				reason: "names no item"}},
 		},
 		{
 			name: "a repository listed only at other tags is not listed",
-			items: []bom.RenderedImage{
+			items: []bom.PinnableImage{
 				planItem("registry.example.com/example/app:v1.1.0"), planItem("registry.example.com/example/app:v1.0.0"),
 			},
 			render: planRender(planTestApp),
@@ -245,19 +245,19 @@ func TestPlanImagePins(t *testing.T) {
 		},
 		{
 			name:   "a string that is not a valid image reference is unpinned",
-			items:  []bom.RenderedImage{planItem(pinTestImage)},
+			items:  []bom.PinnableImage{planItem(pinTestImage)},
 			render: planRender("registry.example.com/Example/App:v1"),
 			wantUnpinned: []wantUnpinned{{ref: "registry.example.com/Example/App:v1", kind: unpinnedInvalidReference,
 				reason: "not a valid image reference: invalid reference format: repository name (Example/App) must be lowercase"}},
 		},
 		{
 			name:   "a listed image the render does not show is ignored",
-			items:  []bom.RenderedImage{planItem(pinTestImage), planBlocked(planTestSidecar)},
+			items:  []bom.PinnableImage{planItem(pinTestImage), planBlocked(planTestSidecar)},
 			render: planRender("registry.example.com/example/other@" + pinTestDigest),
 		},
 		{
 			name: "a listed image the render does not show is not looked up",
-			items: []bom.RenderedImage{
+			items: []bom.PinnableImage{
 				planItem(planTestApp), planItem(pinTestImage), planBlocked(planTestSidecar),
 			},
 			render:    planRender(pinTestImage),
@@ -266,21 +266,21 @@ func TestPlanImagePins(t *testing.T) {
 		},
 		{
 			name:      "one image spelled two ways is looked up and pinned once",
-			items:     []bom.RenderedImage{planItem("busybox:1.36")},
+			items:     []bom.PinnableImage{planItem("busybox:1.36")},
 			render:    planRender("busybox:1.36", "docker.io/library/busybox:1.36"),
 			wantPins:  []string{"busybox:1.36"},
 			wantCalls: [][]string{{"busybox:1.36"}},
 		},
 		{
 			name:      "an item spelled in full matches the short spelling the render shows",
-			items:     []bom.RenderedImage{planItem("docker.io/library/busybox:1.36")},
+			items:     []bom.PinnableImage{planItem("docker.io/library/busybox:1.36")},
 			render:    planRender("busybox:1.36"),
 			wantPins:  []string{"docker.io/library/busybox:1.36"},
 			wantCalls: [][]string{{"docker.io/library/busybox:1.36"}},
 		},
 		{
 			name:      "a short item spelling matches the full spelling the render shows",
-			items:     []bom.RenderedImage{planItem("busybox:1.36")},
+			items:     []bom.PinnableImage{planItem("busybox:1.36")},
 			render:    planRender("docker.io/library/busybox:1.36"),
 			wantPins:  []string{"busybox:1.36"},
 			wantCalls: [][]string{{"busybox:1.36"}},
@@ -296,7 +296,7 @@ func TestPlanImagePins(t *testing.T) {
 		},
 		{
 			name:   "an empty list leaves every image rendered by tag not listed",
-			items:  []bom.RenderedImage{},
+			items:  []bom.PinnableImage{},
 			render: planRender(planTestSidecar, planTestApp),
 			wantUnpinned: []wantUnpinned{
 				{ref: planTestApp, kind: unpinnedNotListed, reason: "names no item"},
@@ -305,12 +305,12 @@ func TestPlanImagePins(t *testing.T) {
 		},
 		{
 			name:   "a render with no images gives an empty plan",
-			items:  []bom.RenderedImage{planItem(pinTestImage)},
+			items:  []bom.PinnableImage{planItem(pinTestImage)},
 			render: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: empty\ndata:\n  key: value\n"),
 		},
 		{
 			name: "a failed lookup in the middle keeps the other pins in list order",
-			items: []bom.RenderedImage{
+			items: []bom.PinnableImage{
 				planItem(planTestSidecar), planItem(planTestApp), planItem(pinTestImage),
 			},
 			render:   planRender(pinTestImage, planTestApp, planTestSidecar),
@@ -322,7 +322,7 @@ func TestPlanImagePins(t *testing.T) {
 		},
 		{
 			name: "pins follow the list and unpinned images are sorted by reference",
-			items: []bom.RenderedImage{
+			items: []bom.PinnableImage{
 				planItem("registry.example.com/z/last:v1"),
 				planBlocked("registry.example.com/b/blocked:v1"),
 				planItem("registry.example.com/a/first:v1"),
@@ -392,7 +392,7 @@ func TestPlanImagePinsKeepsBlockerAndLookupError(t *testing.T) {
 	lookupErr := errors.New(errors.ErrCodeUnauthorized, "resolve image "+planTestApp+": denied")
 	resolver := &fakeDigestResolver{errs: map[string]error{planTestApp: lookupErr}}
 	plan, err := planImagePins(context.Background(), "example",
-		[]bom.RenderedImage{planItem(planTestApp), planBlocked(planTestSidecar)},
+		[]bom.PinnableImage{planItem(planTestApp), planBlocked(planTestSidecar)},
 		planRender(planTestApp, planTestSidecar), resolver)
 	if err != nil {
 		t.Fatalf("planImagePins() error = %v", err)
@@ -415,7 +415,7 @@ func TestPlanImagePinsOtherForms(t *testing.T) {
 	twoPins := []*bom.ImagePin{{Tag: pinPath("controller.image.tag")}, {Tag: pinPath("worker.image.tag")}}
 	tests := []struct {
 		name       string
-		item       bom.RenderedImage
+		item       bom.PinnableImage
 		render     []byte
 		wantOther  []string
 		wantNotPin []string
@@ -472,7 +472,7 @@ func TestPlanImagePinsOtherForms(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			plan, err := planImagePins(context.Background(), "example", []bom.RenderedImage{tt.item}, tt.render,
+			plan, err := planImagePins(context.Background(), "example", []bom.PinnableImage{tt.item}, tt.render,
 				&fakeDigestResolver{})
 			if err != nil {
 				t.Fatalf("planImagePins() error = %v", err)
@@ -495,7 +495,7 @@ func TestPlanImagePinsOtherForms(t *testing.T) {
 }
 
 func TestPlanImagePinsContextEnds(t *testing.T) {
-	items := []bom.RenderedImage{planItem(pinTestImage), planItem(planTestApp)}
+	items := []bom.PinnableImage{planItem(pinTestImage), planItem(planTestApp)}
 	render := planRender(pinTestImage, planTestApp)
 	tests := []struct {
 		name string
@@ -574,11 +574,11 @@ func TestPlanImagePinsContextEnds(t *testing.T) {
 }
 
 func TestPlanImagePinsNilResolver(t *testing.T) {
-	_, err := planImagePins(context.Background(), "example", []bom.RenderedImage{planItem(pinTestImage)},
+	_, err := planImagePins(context.Background(), "example", []bom.PinnableImage{planItem(pinTestImage)},
 		planRender(pinTestImage), nil)
 	errorstest.WantError(t, err, errors.ErrCodeInternal, "no digest resolver")
 
-	plan, err := planImagePins(context.Background(), "example", []bom.RenderedImage{planBlocked(pinTestImage)},
+	plan, err := planImagePins(context.Background(), "example", []bom.PinnableImage{planBlocked(pinTestImage)},
 		planRender(pinTestImage, planTestApp), nil)
 	if err != nil {
 		t.Fatalf("planImagePins() with no lookup error = %v", err)
@@ -591,7 +591,7 @@ func TestPlanImagePinsNilResolver(t *testing.T) {
 func TestPlanImagePinsRefuses(t *testing.T) {
 	tests := []struct {
 		name     string
-		items    []bom.RenderedImage
+		items    []bom.PinnableImage
 		render   []byte
 		results  []oci.ImageDigest
 		wantCode errors.ErrorCode
@@ -625,7 +625,7 @@ func TestPlanImagePinsRefuses(t *testing.T) {
 		},
 		{
 			name:     "an item that does not parse",
-			items:    []bom.RenderedImage{planItem("registry.example.com/Example/App:v1")},
+			items:    []bom.PinnableImage{planItem("registry.example.com/Example/App:v1")},
 			wantCode: errors.ErrCodeInvalidRequest,
 			wantText: `plan image pins for component "example": rendered image ` +
 				`"registry.example.com/Example/App:v1" is not a valid image reference: ` +
@@ -633,7 +633,7 @@ func TestPlanImagePinsRefuses(t *testing.T) {
 		},
 		{
 			name:     "a resolver that returns too few results",
-			items:    []bom.RenderedImage{planItem(pinTestImage)},
+			items:    []bom.PinnableImage{planItem(pinTestImage)},
 			render:   planRender(pinTestImage),
 			results:  []oci.ImageDigest{},
 			wantCode: errors.ErrCodeInternal,
@@ -641,7 +641,7 @@ func TestPlanImagePinsRefuses(t *testing.T) {
 		},
 		{
 			name:   "a resolver that returns too many results",
-			items:  []bom.RenderedImage{planItem(pinTestImage)},
+			items:  []bom.PinnableImage{planItem(pinTestImage)},
 			render: planRender(pinTestImage),
 			results: []oci.ImageDigest{
 				{Reference: pinTestImage, Digest: pinTestDigest}, {Reference: pinTestImage, Digest: pinTestOther},
@@ -651,7 +651,7 @@ func TestPlanImagePinsRefuses(t *testing.T) {
 		},
 		{
 			name:   "a resolver that returns results out of order",
-			items:  []bom.RenderedImage{planItem(pinTestImage), planItem(planTestApp)},
+			items:  []bom.PinnableImage{planItem(pinTestImage), planItem(planTestApp)},
 			render: planRender(pinTestImage, planTestApp),
 			results: []oci.ImageDigest{
 				{Reference: planTestApp, Digest: pinTestOther}, {Reference: pinTestImage, Digest: pinTestDigest},
@@ -690,7 +690,7 @@ func TestPlanImagePinsQuotesOnlyReferences(t *testing.T) {
 	resolver := &fakeDigestResolver{errs: map[string]error{
 		planTestApp: errors.New(errors.ErrCodeUnavailable, "resolve image "+planTestApp+": registry unavailable"),
 	}}
-	items := []bom.RenderedImage{planItem(pinTestImage), planItem(planTestApp), planBlocked(planTestSidecar)}
+	items := []bom.PinnableImage{planItem(pinTestImage), planItem(planTestApp), planBlocked(planTestSidecar)}
 	plan, err := planImagePins(context.Background(), "example", items, []byte(readable), resolver)
 	if err != nil {
 		t.Fatalf("planImagePins() error = %v", err)
@@ -739,15 +739,15 @@ func TestPlanImagePinsPinsAreWritable(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			plan, err := planImagePins(context.Background(), "example",
-				[]bom.RenderedImage{planItem(pinTestImage, tt.pin)}, planRender(pinTestImage), &fakeDigestResolver{})
+				[]bom.PinnableImage{planItem(pinTestImage, tt.pin)}, planRender(pinTestImage), &fakeDigestResolver{})
 			if err != nil {
 				t.Fatalf("planImagePins() error = %v", err)
 			}
 			if len(plan.Pins) != 1 {
 				t.Fatalf("pins = %+v, want one", plan.Pins)
 			}
-			if err := pinRenderedImage(map[string]any{}, plan.Pins[0].Item, plan.Pins[0].Digest); err != nil {
-				t.Errorf("pinRenderedImage() error = %v", err)
+			if err := pinImage(map[string]any{}, plan.Pins[0].Item, plan.Pins[0].Digest); err != nil {
+				t.Errorf("pinImage() error = %v", err)
 			}
 		})
 	}
@@ -755,7 +755,7 @@ func TestPlanImagePinsPinsAreWritable(t *testing.T) {
 
 // TestPlanImagePinsDeclaredLists plans each recorded rendered list against a
 // render that shows its images by tag, and checks that every item with pins
-// is pinned in a form pinRenderedImage accepts and every blocked item is
+// is pinned in a form pinImage accepts and every blocked item is
 // blocked.
 func TestPlanImagePinsDeclaredLists(t *testing.T) {
 	files, err := fs.Glob(recipes.FS, "components/*/"+bom.DeclaredImagesFile)
@@ -779,11 +779,13 @@ func TestPlanImagePinsDeclaredLists(t *testing.T) {
 			}
 			t.Run(component+"@"+chart.SourceVersion, func(t *testing.T) {
 				var images []string
+				var items []bom.PinnableImage
 				for _, item := range chart.Rendered {
 					images = append(images, item.Image)
+					items = append(items, item.PinnableImage())
 				}
 				resolver := &fakeDigestResolver{}
-				plan, err := planImagePins(context.Background(), component, chart.Rendered, planRender(images...),
+				plan, err := planImagePins(context.Background(), component, items, planRender(images...),
 					resolver)
 				if err != nil {
 					t.Fatalf("planImagePins() error = %v", err)
@@ -803,8 +805,8 @@ func TestPlanImagePinsDeclaredLists(t *testing.T) {
 					}
 				}
 				for _, p := range plan.Pins {
-					if err := pinRenderedImage(map[string]any{}, p.Item, p.Digest); err != nil {
-						t.Errorf("pinRenderedImage(%q) error = %v", p.Item.Image, err)
+					if err := pinImage(map[string]any{}, p.Item, p.Digest); err != nil {
+						t.Errorf("pinImage(%q) error = %v", p.Item.Image, err)
 					}
 				}
 				if pinned > 0 && len(resolver.calls) != 1 {

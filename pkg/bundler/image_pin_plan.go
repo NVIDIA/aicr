@@ -83,7 +83,7 @@ type imagePinPlan struct {
 // check the value at each path before writing, and plan the render made after
 // writing, where an image still planned as a pin stays on its tag.
 type plannedPin struct {
-	Item   bom.RenderedImage
+	Item   bom.PinnableImage
 	Digest string
 	// OtherForms holds, for an item with more than one pin, each reference
 	// the render shows for the item's repository other than Item.Image, as
@@ -117,9 +117,9 @@ type unpinnedImage struct {
 // shows. rendered must be the chart rendered with the values the bundle
 // ships, since overlays and user overrides can drop a listed image, add one
 // the list does not name, change a tag, or set a digest. An empty rendered
-// gives an empty plan. items must be the rendered list bom.ParseDeclaredImages
-// returns for the chart, and is not checked again. A nil or empty items
-// records no image.
+// gives an empty plan. items must come from the rendered list
+// bom.ParseDeclaredImages returns for the chart, and is not checked again. A
+// nil or empty items records no image.
 //
 // References are compared in normalized form, so busybox:1.36 and
 // docker.io/library/busybox:1.36 are one image, and a reference with no tag
@@ -145,14 +145,14 @@ type unpinnedImage struct {
 //
 // Errors and reasons quote no content of rendered other than image
 // references, since a render can hold secrets.
-func planImagePins(ctx context.Context, component string, items []bom.RenderedImage, rendered []byte,
+func planImagePins(ctx context.Context, component string, items []bom.PinnableImage, rendered []byte,
 	resolver imageDigestResolver) (*imagePinPlan, error) {
 
 	scope := fmt.Sprintf("plan image pins for component %q", component)
 	if err := ctx.Err(); err != nil {
 		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, scope)
 	}
-	listed, err := indexRenderedItems(scope, items)
+	listed, err := indexItems(scope, items)
 	if err != nil {
 		return nil, err
 	}
@@ -182,8 +182,8 @@ func planImagePins(ctx context.Context, component string, items []bom.RenderedIm
 
 // classifyRenderedImages divides images, which must be sorted, between the
 // unpinned images of plan and the items to pin, keyed by item index.
-func classifyRenderedImages(images []string, items []bom.RenderedImage,
-	listed renderedItemIndex) (plan *imagePinPlan, toPin map[int]pendingPin) {
+func classifyRenderedImages(images []string, items []bom.PinnableImage,
+	listed itemIndex) (plan *imagePinPlan, toPin map[int]pendingPin) {
 
 	plan = &imagePinPlan{}
 	toPin = map[int]pendingPin{}
@@ -265,7 +265,7 @@ func (f renderedForms) other(ref bom.NormalizedImageRef) []string {
 // resolver call, and adds each to plan.Pins in item order, or to
 // plan.Unpinned when its lookup fails. It returns an error when ctx ends or
 // the resolver's results do not match the references it was given.
-func resolvePins(ctx context.Context, scope string, items []bom.RenderedImage, toPin map[int]pendingPin,
+func resolvePins(ctx context.Context, scope string, items []bom.PinnableImage, toPin map[int]pendingPin,
 	resolver imageDigestResolver, plan *imagePinPlan) error {
 
 	if len(toPin) == 0 {
@@ -315,8 +315,8 @@ func resolvePins(ctx context.Context, scope string, items []bom.RenderedImage, t
 	return nil
 }
 
-// renderedItemIndex indexes a rendered list by normalized image.
-type renderedItemIndex struct {
+// itemIndex indexes items by normalized image.
+type itemIndex struct {
 	// names holds the normalized image of each item, by item index.
 	names []bom.NormalizedImageRef
 	// byImage maps each normalized image to its item's index.
@@ -325,11 +325,11 @@ type renderedItemIndex struct {
 	tagsByName map[string][]string
 }
 
-// indexRenderedItems indexes items. An item with neither a tag nor a digest
+// indexItems indexes items. An item with neither a tag nor a digest
 // matches no rendered image. It returns an ErrCodeInvalidRequest error when
 // the image of an item is not a valid reference.
-func indexRenderedItems(scope string, items []bom.RenderedImage) (renderedItemIndex, error) {
-	idx := renderedItemIndex{names: make([]bom.NormalizedImageRef, len(items)), byImage: map[string]int{},
+func indexItems(scope string, items []bom.PinnableImage) (itemIndex, error) {
+	idx := itemIndex{names: make([]bom.NormalizedImageRef, len(items)), byImage: map[string]int{},
 		tagsByName: map[string][]string{}}
 	for i, item := range items {
 		ref, err := bom.ParseNormalizedImageRef(item.Image)
@@ -352,7 +352,7 @@ func indexRenderedItems(scope string, items []bom.RenderedImage) (renderedItemIn
 
 // notListedReason says that no item names ref, which must be tagged, and
 // which tags the list names its repository at, if any.
-func (idx renderedItemIndex) notListedReason(ref bom.NormalizedImageRef) string {
+func (idx itemIndex) notListedReason(ref bom.NormalizedImageRef) string {
 	tags := idx.tagsByName[ref.Name]
 	if len(tags) == 0 {
 		return "the rendered list names no item for it"
