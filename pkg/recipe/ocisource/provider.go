@@ -335,6 +335,18 @@ func (p *Provider) ExternalFiles() []string {
 	return nil
 }
 
+// ReadFileLayers returns the embedded catalog's copy and the artifact's copy of
+// a component file, as recipe.ReadFileLayers describes, while the owned
+// materialization is open.
+func (p *Provider) ReadFileLayers(ctx context.Context, name string) (recipe.FileLayers, error) {
+	delegate, err := p.beginIO()
+	if err != nil {
+		return recipe.FileLayers{}, err
+	}
+	defer p.inflight.Done()
+	return recipe.ReadFileLayers(ctx, delegate, name)
+}
+
 // ArtifactVerification returns a copy of the record of the check construction
 // ran: who signed the artifact, what was extracted, and the warnings logged.
 func (p *Provider) ArtifactVerification() *catalog.ArtifactVerification {

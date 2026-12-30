@@ -951,6 +951,13 @@ func TestProviderCloseDrainsReadAndWalk(t *testing.T) {
 			},
 		},
 		{
+			name: "file layers",
+			run: func(ctx context.Context, provider *Provider) error {
+				_, err := provider.ReadFileLayers(ctx, "components/x/images.yaml")
+				return err
+			},
+		},
+		{
 			name: "walk",
 			run: func(ctx context.Context, provider *Provider) error {
 				return provider.WalkDir(ctx, "", func(string, fs.DirEntry, error) error { return nil })
@@ -1143,6 +1150,44 @@ func TestProviderListsExternalFiles(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProviderReadsFileLayers(t *testing.T) {
+	const name = "components/grove/values.yaml"
+	embedded := testEmbeddedProvider()
+	base, err := embedded.ReadFile(t.Context(), name)
+	if err != nil {
+		t.Fatalf("read embedded file: %v", err)
+	}
+	delegate, err := recipe.NewLayeredDataProvider(embedded, recipe.LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			recipe.RegistryFileName: []byte(providertest.EmptyRegistryYAML),
+			name:                    []byte("oci: true\n"),
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider() error = %v", err)
+	}
+	provider, err := newWithDependencies(
+		t.Context(), embedded, testConfig(),
+		successfulDependencies(&fakeStagedArtifact{}, delegate))
+	if err != nil {
+		t.Fatalf("newWithDependencies() error = %v", err)
+	}
+
+	// Through the package function, which has to find the provider's method.
+	got, err := recipe.ReadFileLayers(t.Context(), provider, name)
+	if err != nil {
+		t.Fatalf("ReadFileLayers() error = %v", err)
+	}
+	if want := (recipe.FileLayers{Base: base, External: []byte("oci: true\n")}); !reflect.DeepEqual(got, want) {
+		t.Errorf("ReadFileLayers() = %q, want %q", got, want)
+	}
+	if closeErr := provider.Close(); closeErr != nil {
+		t.Fatalf("Close() error = %v", closeErr)
+	}
+	_, err = recipe.ReadFileLayers(t.Context(), provider, name)
+	assertErrorCode(t, err, apperrors.ErrCodeUnavailable)
 }
 
 const (
