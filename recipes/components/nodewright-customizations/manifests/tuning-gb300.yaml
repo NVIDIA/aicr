@@ -102,10 +102,12 @@ spec:
   # nodewright-customizations in its dependencyRefs — so this CR is applied
   # BEFORE the label can exist on a greenfield cluster. Selecting on it would
   # match zero nodes at bringup and only start matching after the GPU driver
-  # stack is already up, inverting the tune-then-driver ordering that
-  # runtimeRequired and the provisioner's runtime-required pre-taint exist to
-  # enforce. tuning-rke2.yaml is safe because Vera Rubin NVL72 is a deliberate day-2 flow
+  # stack is already up, so a first install would tune after the driver.
+  # tuning-rke2.yaml is safe because Vera Rubin NVL72 is a deliberate day-2 flow
   # on an already-labeled cluster (docs/integrator/rke2-vera-rubin-nvl72-setup.md).
+  # On a node that joins later, the runtime-required taint holds the driver back
+  # only when --accelerated-node-toleration is set: the default tolerates every
+  # taint (docs/integrator/components/nodewright.md).
   {{- if $cust.acceleratedNodeSelector }}
   nodeSelectors:
     matchLabels:
