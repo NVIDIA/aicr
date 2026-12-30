@@ -2300,7 +2300,7 @@ func (r *bundleRun) filterAndValidateRecipe(ctx context.Context, recipeResult *r
 	// the generated bundle cannot take effect. Reject it rather than drop
 	// it on the floor. Runs immediately after filtering, so the "present"
 	// set is exactly what will be rendered.
-	if overrideErr := r.rejectOverridesForAbsentComponents(recipeResult, selection.emitted, selection.excluded); overrideErr != nil {
+	if overrideErr := r.rejectOverridesForAbsentComponents(recipeResult, selection.emitted, selection.excluded, "bundle"); overrideErr != nil {
 		return nil, nil, overrideErr
 	}
 
@@ -2447,8 +2447,24 @@ func (r *bundleRun) filterEnabledComponents(ctx context.Context, recipeResult *r
 	}, nil
 }
 
-// platformEnabledComponents returns the recipe's enabled refs minus those
+// platformEnabledComponents is enabledComponents with a log line and the
+// bundle's warnings for each component it leaves out.
+func (r *bundleRun) platformEnabledComponents(ctx context.Context, recipeResult *recipe.RecipeResult) ([]recipe.ComponentRef, map[string]string, error) {
+	return r.enabledComponents(recipeResult, func(name string, disabledBySet bool) {
+		msg, how := "skipping disabled component", "disabled by the recipe"
+		if disabledBySet {
+			msg, how = "skipping component disabled via --set", "disabled via --set"
+		}
+		slog.Info(msg, "component", name)
+		r.warnExcludedDriverInstaller(recipeResult, name, how)
+		r.warnExcludedToolkitHardening(ctx, recipeResult, name, how)
+	})
+}
+
+// enabledComponents returns the recipe's enabled refs minus those
 // --set <c>:enabled=false removes, and why each other component was dropped.
+// It calls onExcluded for each dropped component, with whether an override
+// disables it.
 //
 // Bundle-time --set can disable a component the recipe enabled
 // (--set <c>:enabled=false), but it cannot re-enable a component the recipe
@@ -2456,13 +2472,13 @@ func (r *bundleRun) filterEnabledComponents(ctx context.Context, recipeResult *r
 // already provides it (e.g. a CSP-managed cert-manager on OKE), so re-enabling
 // would install a conflicting second copy and there is no authored deployment
 // order for it. Such an attempt is rejected with ErrCodeInvalidRequest.
-func (r *bundleRun) platformEnabledComponents(ctx context.Context, recipeResult *recipe.RecipeResult) ([]recipe.ComponentRef, map[string]string, error) {
+func (b *DefaultBundler) enabledComponents(recipeResult *recipe.RecipeResult, onExcluded func(name string, disabledBySet bool)) ([]recipe.ComponentRef, map[string]string, error) {
 	enabledRefs := make([]recipe.ComponentRef, 0, len(recipeResult.ComponentRefs))
 	// excludedReasons records, per dropped component, the reason phrase
 	// rejectOverridesForAbsentComponents quotes back to the operator.
 	excludedReasons := make(map[string]string)
 	for _, ref := range recipeResult.ComponentRefs {
-		setEnabled, ok, overrideErr := r.EnabledOverride(ref.Name, recipeResult.DataProvider())
+		setEnabled, ok, overrideErr := b.EnabledOverride(ref.Name, recipeResult.DataProvider())
 		if overrideErr != nil {
 			return nil, nil, overrideErr
 		}
@@ -2474,7 +2490,6 @@ func (r *bundleRun) platformEnabledComponents(ctx context.Context, recipeResult 
 						"--set %s:%s=true", ref.Name, ref.Name, config.ComponentEnabledKey))
 			}
 			if !setEnabled {
-				slog.Info("skipping component disabled via --set", "component", ref.Name)
 				// A redundant enabled=false on a component the recipe
 				// already disables keeps the recipe-disabled reason — it
 				// is the more fundamental one, and the override merely
@@ -2484,16 +2499,13 @@ func (r *bundleRun) platformEnabledComponents(ctx context.Context, recipeResult 
 				} else {
 					excludedReasons[ref.Name] = "the recipe disables it"
 				}
-				r.warnExcludedDriverInstaller(recipeResult, ref.Name, "disabled via --set")
-				r.warnExcludedToolkitHardening(ctx, recipeResult, ref.Name, "disabled via --set")
+				onExcluded(ref.Name, true)
 				continue
 			}
 			// setEnabled && recipeEnabled: explicit --set enabled=true is a no-op.
 		} else if !recipeEnabled {
-			slog.Info("skipping disabled component", "component", ref.Name)
 			excludedReasons[ref.Name] = "the recipe disables it"
-			r.warnExcludedDriverInstaller(recipeResult, ref.Name, "disabled by the recipe")
-			r.warnExcludedToolkitHardening(ctx, recipeResult, ref.Name, "disabled by the recipe")
+			onExcluded(ref.Name, false)
 			continue
 		}
 		enabledRefs = append(enabledRefs, ref)
@@ -2501,24 +2513,31 @@ func (r *bundleRun) platformEnabledComponents(ctx context.Context, recipeResult 
 	return enabledRefs, excludedReasons, nil
 }
 
-// RejectOverridesForUndeclaredComponents returns an ErrCodeInvalidRequest error
-// when a value override or dynamic declaration names a component that rec does
-// not declare, by name or by registry alias, or when a typed override names the
-// reserved deployer key. A component that rec declares and disables is accepted.
-func (b *DefaultBundler) RejectOverridesForUndeclaredComponents(rec *recipe.RecipeResult) error {
+// RejectIneffectiveOverrides returns an ErrCodeInvalidRequest error when a
+// value override or dynamic declaration names, by name or by registry alias, a
+// component that rec does not declare, that rec disables, or that an
+// enabled=false override removes. That override itself is accepted on a
+// component rec declares. A typed override of the reserved deployer key is an
+// error too. output names what the caller generates from rec, such as "bundle",
+// in the error for a component rec declares. It must not be empty.
+func (b *DefaultBundler) RejectIneffectiveOverrides(rec *recipe.RecipeResult, output string) error {
 	if b.Config != nil && len(b.Config.ValueOverridesTyped()[config.DeployerOverrideKey]) > 0 {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"deployer options are not component values and do not support --set-json/--set-file")
 	}
-	return b.rejectOverridesForAbsentComponents(rec, rec.ComponentRefs, nil)
+	enabledRefs, excludedReasons, err := b.enabledComponents(rec, func(string, bool) {})
+	if err != nil {
+		return err
+	}
+	return b.rejectOverridesForAbsentComponents(rec, enabledRefs, excludedReasons, output)
 }
 
 // rejectOverridesForAbsentComponents rejects a value override
 // (--set / --set-json / --set-file, and the equivalent REST `set`
 // parameters) whose component key names something that will not appear
-// in the generated bundle. Such an override is silently discarded
-// otherwise: the operator asked for a configuration change and got a
-// bundle that does not contain it, exit 0, no warning. The likeliest
+// in what is generated. Such an override is silently discarded
+// otherwise: the operator asked for a configuration change and got an
+// output that does not contain it, exit 0, no warning. The likeliest
 // causes are a typo in the component name or alias, and a
 // misunderstanding of what `--set <c>:enabled=false` removed —
 // `--set nv-sentinel:enabled=false --set nv-sentinel:labeler.x=true` is
@@ -2533,14 +2552,14 @@ func (b *DefaultBundler) RejectOverridesForUndeclaredComponents(rec *recipe.Reci
 //
 //   - The reserved `deployer:` key carries Argo deployer options rather
 //     than component values, so it is never a component name.
-//   - A component present in the bundle accepts every path, as before.
+//   - A component present in the output accepts every path.
 //   - On an ABSENT but recipe-declared component, the `enabled` path
 //     itself is still accepted: `--set <c>:enabled=false` is the
 //     supported way to remove a component, and it is also accepted (as a
 //     no-op that agrees with reality) on one the recipe already
 //     disabled. Only the OTHER paths on such a component are rejected.
 //     `--set <c>:enabled=true` on a recipe-disabled component never
-//     reaches here — filterEnabledComponents rejects it first — so the
+//     reaches here, because enabledComponents rejects it first. The
 //     two errors cannot double-report.
 //   - On a name the recipe does not declare at all, every path is
 //     rejected including `enabled`: nothing can act on it. The message
@@ -2550,10 +2569,14 @@ func (b *DefaultBundler) RejectOverridesForUndeclaredComponents(rec *recipe.Reci
 // Alias resolution matches the bundler's own: an override supplied under
 // a registry alias (gpuoperator, nv-sentinel) resolves to its canonical
 // component exactly as extractComponentValues would resolve it.
+//
+// output names what is generated, such as "bundle", in the error for a
+// component the recipe declares.
 func (b *DefaultBundler) rejectOverridesForAbsentComponents(
 	recipeResult *recipe.RecipeResult,
 	enabledRefs []recipe.ComponentRef,
 	excludedReasons map[string]string,
+	output string,
 ) error {
 
 	if b.Config == nil {
@@ -2596,21 +2619,21 @@ func (b *DefaultBundler) rejectOverridesForAbsentComponents(
 			// one the recipe already disables). enabled=TRUE on an
 			// absent component is a discarded request — reachable when
 			// the bundlers filter removed the component, since
-			// filterEnabledComponents treats enabled=true as a no-op and
+			// enabledComponents treats enabled=true as a no-op and
 			// the positive filter then drops the component AFTER it
 			// (recipe-disabled re-enables never get here; they are
-			// rejected in filterEnabledComponents first).
+			// rejected in enabledComponents first).
 			if valuePath == config.ComponentEnabledKey && expressesDisable {
 				return nil
 			}
 			reason := excludedReasons[canonical]
 			if reason == "" {
-				reason = "it is not in the generated bundle"
+				reason = "it is not in the generated " + output
 			}
 			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"%s %s:%s cannot take effect: component %q is not in the generated bundle "+
-					"because %s. Drop the override, or keep the component in the bundle",
-				flag, overrideKey, valuePath, canonical, reason))
+				"%s %s:%s cannot take effect: component %q is not in the generated %s "+
+					"because %s. Drop the override, or keep the component in the %s",
+				flag, overrideKey, valuePath, canonical, output, reason, output))
 		}
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"%s %s:%s cannot take effect: unknown component %q; recipe declares: %s",
@@ -2619,7 +2642,7 @@ func (b *DefaultBundler) rejectOverridesForAbsentComponents(
 
 	// expressesDisable resolver — scalar --set ONLY: strconv.ParseBool,
 	// matching EnabledOverride. An unparseable value on a declared
-	// component never reaches here (filterEnabledComponents rejects it
+	// component never reaches here (enabledComponents rejects it
 	// first), and on an undeclared name every path is rejected anyway.
 	// The typed sources get no exemption: "enabled" is valid only on
 	// scalar --set (config.ComponentEnabledKey's contract — the typed

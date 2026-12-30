@@ -59,7 +59,8 @@ Accepts recipe input the same two ways as other commands:
 
 Use --set to override values that affect which images appear (e.g.,
 enabling/disabling sub-components), and --set-json or --set-file for a list, an
-object or a value that holds a comma. Pass the overrides you bundle with. A
+object or a value that holds a comma. Pass the overrides you bundle with. An
+override of a component that is not listed is an error, as it is for bundle. A
 declared image with a template is listed at the reference the template resolves
 to in the chart render, so it follows them. One with no template, or whose
 template does not resolve, is listed at the reference its images.yaml names,

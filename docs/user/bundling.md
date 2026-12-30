@@ -971,7 +971,9 @@ one, and it is also accepted on a component the recipe already disables.
 rejected like any other ineffective override, and the `enabled` key is
 never honored from `--set-json`/`--set-file` (present or absent — the
 typed path would write a literal `enabled:` chart value instead of
-toggling the component).
+toggling the component). `aicr mirror list` applies this rule to its
+`--set`, `--set-json` and `--set-file` overrides. It has no `bundlers=`
+filter.
 
 **`--dynamic` on a component rendered at bundle time is rejected.** Every
 deployer that accepts a manifest-only or Kustomize component, except
