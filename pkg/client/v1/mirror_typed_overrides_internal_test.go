@@ -47,6 +47,14 @@ func typedOverrideRecipe(registry string) *RecipeResult {
 	return rec
 }
 
+// disabledComponentRecipe returns a recipe that declares and disables name.
+// Discovery resolves no values for it, so nothing past MirrorInventory would
+// refuse an override of it.
+func disabledComponentRecipe(name string) *RecipeResult {
+	return newRecipeResultForBundleTest(nil, []recipe.ComponentRef{{
+		Name: name, Type: recipe.ComponentTypeHelm, Overrides: map[string]any{"enabled": false}}}, nil)
+}
+
 func TestMirrorInventoryTypedOverrides(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -96,6 +104,7 @@ func TestMirrorInventoryTypedOverrides(t *testing.T) {
 func TestMirrorInventoryAnnouncesTypedEarlierTunedAccelerator(t *testing.T) {
 	const component, path = "nodewright-customizations", "accelerator"
 	earlier, current := "vr200", "vera-rubin-nvl72"
+	rec := disabledComponentRecipe(component)
 	tests := []struct {
 		name   string
 		scalar string
@@ -118,7 +127,7 @@ func TestMirrorInventoryAnnouncesTypedEarlierTunedAccelerator(t *testing.T) {
 				typed = append(typed, MirrorTypedValueOverride{Component: component, Path: path, Value: value})
 			}
 			notices, _ := captureOutputNotices(t)
-			_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), newRecipeResultForBundleTest(nil, nil, nil),
+			_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), rec,
 				WithMirrorValueOverrides(scalar), WithMirrorTypedValueOverrides(typed))
 			if err != nil {
 				t.Fatalf("MirrorInventory() error = %v", err)
@@ -133,11 +142,21 @@ func TestMirrorInventoryAnnouncesTypedEarlierTunedAccelerator(t *testing.T) {
 	}
 }
 
-func TestMirrorInventoryRejectsTypedEnabled(t *testing.T) {
-	// Discovery resolves no values for a component with no chart, manifest or
-	// declared image, so nothing past MirrorInventory would refuse the override.
-	rec := newRecipeResultForBundleTest(nil, []recipe.ComponentRef{{Name: "op", Type: recipe.ComponentTypeHelm}}, nil)
-	_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), rec, WithMirrorTypedValueOverrides(
-		[]MirrorTypedValueOverride{{Component: "op", Path: "enabled", Value: false}}))
-	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "must be set with WithMirrorValueOverrides")
+func TestMirrorInventoryRejectsTypedOverride(t *testing.T) {
+	rec := disabledComponentRecipe("op")
+	for name, tt := range map[string]struct {
+		override MirrorTypedValueOverride
+		wantMsg  string
+	}{
+		"enabled": {MirrorTypedValueOverride{Component: "op", Path: "enabled", Value: false},
+			"must be set with WithMirrorValueOverrides"},
+		"a component the recipe does not declare": {MirrorTypedValueOverride{Component: "typo", Path: "a", Value: "b"},
+			`unknown component "typo"; recipe declares: op`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), rec,
+				WithMirrorTypedValueOverrides([]MirrorTypedValueOverride{tt.override}))
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
+		})
+	}
 }

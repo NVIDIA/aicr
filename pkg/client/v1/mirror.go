@@ -162,7 +162,7 @@ func WithMirrorValueOverrides(overrides []MirrorValueOverride) MirrorInventoryOp
 // key, and a list or scalar replaces what is there. The last override with the
 // same Component and Path wins, and one under a component's name wins over one
 // under its alias. MirrorInventory returns an ErrCodeInvalidRequest error when
-// one has the path "enabled".
+// one has the path "enabled" or names a component the recipe does not declare.
 func WithMirrorTypedValueOverrides(overrides []MirrorTypedValueOverride) MirrorInventoryOption {
 	return func(o *mirrorInventoryOptions) {
 		o.typedOverrides = overrides
@@ -273,9 +273,10 @@ func (c *Client) MirrorInventory(
 // mirrorValueResolver returns the bundler that resolves rec's component values
 // with the overrides of settings. It announces an override that sets the tuning
 // accelerator in its earlier spelling. It returns an error when a typed
-// override sets a component's enabled toggle, and when there are overrides and
-// rec is not valid or its component registry does not load, since the registry
-// holds the aliases an override can name a component by.
+// override sets a component's enabled toggle or names a component rec does not
+// declare, and when there are overrides and rec is not valid or its component
+// registry does not load, since the registry holds the aliases an override can
+// name a component by.
 func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, settings *mirrorInventoryOptions) (*bundler.DefaultBundler, error) {
 	typed := make([]bundlerconfig.TypedComponentPath, 0, len(settings.typedOverrides))
 	for _, override := range settings.typedOverrides {
@@ -288,9 +289,9 @@ func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, settings
 		}
 		typed = append(typed, bundlerconfig.TypedComponentPath(override))
 	}
+	withTyped := bundlerconfig.WithValueOverridesTypedPaths(typed)
 	cfg := bundlerconfig.NewConfig(
-		bundlerconfig.WithValueOverridePaths(toInternalOverrides(settings.valueOverrides)),
-		bundlerconfig.WithValueOverridesTypedPaths(typed))
+		bundlerconfig.WithValueOverridePaths(toInternalOverrides(settings.valueOverrides)), withTyped)
 	if set := cfg.ValueOverrides(); len(set) > 0 || len(typed) > 0 {
 		// Validation changes the recipe, so it runs on a copy.
 		validated := *rec
@@ -314,6 +315,12 @@ func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, settings
 		if _, err := recipe.GetComponentRegistryFor(rec.DataProvider()); err != nil && len(rec.ComponentRefs) > 0 {
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to resolve component aliases for mirror overrides")
+		}
+		// A scalar override of a component rec does not declare is ignored, so
+		// only the typed ones are checked.
+		typedOnly := &bundler.DefaultBundler{Config: bundlerconfig.NewConfig(withTyped)}
+		if err := typedOnly.RejectOverridesForUndeclaredComponents(rec); err != nil {
+			return nil, err
 		}
 	}
 	return bundler.New(bundler.WithConfig(cfg))

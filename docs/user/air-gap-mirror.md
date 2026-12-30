@@ -346,8 +346,10 @@ aicr mirror list --recipe recipe.yaml \
 For a list or an object, use `--set-json` or `--set-file`. Their values merge as
 on [`aicr bundle`](cli-reference.md#list-and-object-value-overrides). What this
 page says about a `--set` override holds for them too, except that only `--set`
-turns a component off. On `mirror list` a comma separates two `--set` overrides,
-so a value that holds a comma needs `--set-json`.
+turns a component off, and that a `--set-json` or `--set-file` override which
+names a component the recipe does not declare is an error. On `mirror list` a
+comma separates two `--set` overrides, so a value that holds a comma needs
+`--set-json`.
 
 The GPU driver, GDRCopy, GDS, vGPU Manager and DOCA driver images are listed
 with the tag the operator pulls on a node: `<version>-<os><os-version>` for the
