@@ -3193,7 +3193,7 @@ No Helm release is created, so `helm list`, `helm upgrade`, `helm rollback` and 
 - **Uninstall:** see [Bundle Uninstall](#bundle-uninstall).
 - **Moving from `helm install`:** if the bundle is already installed as a Helm release, save its values with `helm get values aicr-bundle -n argocd -o yaml > release-values.yaml`, which includes those kept by `helm upgrade --reuse-values`. Run the upgrade command above with `-f release-values.yaml` added to `helm template`. Then delete the release record with `kubectl delete secret -n argocd -l owner=helm,name=aicr-bundle`. Replace `argocd` and `aicr-bundle` with the release's namespace and name, as `helm list -A` shows them. Do not run `helm uninstall`, which deletes the Applications.
 
-If your own root Application deploys the published chart with `deployer.includeRootApp=false`, publish the bundle and skip these commands. Before an upgrade from v1.5 or earlier, still review the values that Application sets, as described above.
+If your own root Application deploys the published chart with `deployer.includeRootApp=false`, publish the bundle and skip these commands. To upgrade, publish the new version, then set the `targetRevision` of that Application's source to it. If the Application also passes the chart's `targetRevision` value, change that too. Before an upgrade from v1.5 or earlier, first review the values it sets, as described above.
 
 #### Readiness Gates
 
