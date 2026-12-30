@@ -1328,13 +1328,13 @@ func TestDiscover_RegistryFailureWithoutOverridesIsNotFatal(t *testing.T) {
 // (recipe.GetManifestContentWithContext treats a nil dp as embedded fallback).
 // We use a real embedded manifest path to keep the test hermetic.
 func TestDiscover_NilDataProviderFallsBackToEmbedded(t *testing.T) {
-	const embeddedManifest = "components/network-operator/manifests/talos-namespace.yaml"
+	const embeddedManifest = "components/slinky-drainer-crds/manifests/drainrequest-crd.yaml"
 
 	rec := &recipe.RecipeResult{
 		APIVersion: recipe.RecipeResultAPIVersion,
 		ComponentRefs: []recipe.ComponentRef{
 			{
-				Name:          "network-operator",
+				Name:          "slinky-drainer-crds",
 				Type:          recipe.ComponentTypeHelm,
 				ManifestFiles: []string{embeddedManifest},
 			},
@@ -1349,7 +1349,7 @@ func TestDiscover_NilDataProviderFallsBackToEmbedded(t *testing.T) {
 	}
 
 	for _, c := range result.Components {
-		if c.Component == "network-operator" && len(c.Warnings) > 0 {
+		if c.Component == "slinky-drainer-crds" && len(c.Warnings) > 0 {
 			t.Errorf("unexpected warnings reading embedded manifest: %v", c.Warnings)
 		}
 	}
