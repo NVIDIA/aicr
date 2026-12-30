@@ -2143,9 +2143,9 @@ func (b *DefaultBundler) resolveComponentValues(ctx context.Context, recipeResul
 // setting does not apply, and the load error when the values do not load. When
 // the component registry does not load, it returns an error that holds the
 // registry's load error if b sizes memory, leaves the component's sizing to
-// install time or sets a shared storage class. Otherwise, a registry that does
-// not load only limits the aliases an override can use to the name without
-// hyphens.
+// install time or sets a shared storage class. Otherwise it returns no error
+// for the registry, but the only alias an override can use is the name without
+// hyphens, and b's scheduling and storage settings are not applied.
 func (b *DefaultBundler) ComponentValues(ctx context.Context, rec *recipe.RecipeResult, name string) (map[string]any, error) {
 	ref := rec.GetComponentRef(name)
 	if ref == nil {
