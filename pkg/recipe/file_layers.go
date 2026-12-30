@@ -43,9 +43,9 @@ type fileLayersReader interface {
 //   - Base, for a file only the built-in catalog ships.
 //   - External, for a file only a --data directory, an OCI catalog or another
 //     catalog of a composition ships.
-//   - Both, for a file a --data directory or an OCI catalog ships over one that
-//     the catalog under it serves. Base is then the copy that catalog serves,
-//     which can be a partner's.
+//   - Both, for a file a --data directory or an OCI catalog ships over one in
+//     the catalog under it. Base is then the External copy of that catalog when
+//     it has one, such as a partner's, and its Base copy otherwise.
 //
 // A file in no layer gives a zero FileLayers and no error, and an empty file
 // gives a non-nil slice. The caller owns the returned bytes. An
@@ -59,9 +59,9 @@ type fileLayersReader interface {
 //
 // It returns an ErrCodeInvalidRequest error when name is not a clean path
 // under components/, or is a renamed manifest, which a layer can hold under
-// either of two paths. A layered or composed provider gives an ErrCodeInternal
-// error, which does not match fs.ErrNotExist, for a file it had when it was
-// opened and that is gone when it is read.
+// either of two paths. A layered, composed or OCI provider gives an
+// ErrCodeInternal error, which does not match fs.ErrNotExist, for a file that
+// any layer in it had when it was opened and that is gone when it is read.
 func ReadFileLayers(ctx context.Context, dp DataProvider, name string) (FileLayers, error) {
 	_, renamed := renamedCatalogFile(name)
 	if renamed || !fs.ValidPath(name) || !strings.HasPrefix(name, "components/") {
@@ -86,42 +86,33 @@ func ReadFileLayers(ctx context.Context, dp DataProvider, name string) (FileLaye
 		if p.externalOnly {
 			break
 		}
-		if !p.externalFiles[name] {
-			return ReadFileLayers(ctx, p.embedded, name)
+		layers, err := ReadFileLayers(ctx, p.embedded, name)
+		if err != nil || !p.externalFiles[name] {
+			return layers, err
 		}
 		external, err := p.ReadExternalFile(ctx, name)
 		if err != nil {
 			return FileLayers{}, readError(name, err)
 		}
-		base, err := readLayer(ctx, p.embedded, name)
-		if err != nil {
-			return FileLayers{}, err
+		if layers.External != nil {
+			layers.Base = layers.External
 		}
-		return FileLayers{Base: base, External: external}, nil
+		layers.External = external
+		return layers, nil
 	}
-	data, err := readLayer(ctx, dp, name)
+	data, err := GetManifestContentWithContext(ctx, dp, name)
+	if isNotFoundReadError(err) && !indexesFile(dp, name) {
+		return FileLayers{}, nil
+	}
 	if err != nil {
-		return FileLayers{}, err
+		return FileLayers{}, readError(name, err)
 	}
+	// A provider may return nil for an empty file.
+	data = append([]byte{}, data...)
 	if dp.Source(name) == sourceExternal {
 		return FileLayers{External: data}, nil
 	}
 	return FileLayers{Base: data}, nil
-}
-
-// readLayer returns the content of name in dp, or nil when dp has no such file.
-// It returns an error when dp had the file and it is gone.
-func readLayer(ctx context.Context, dp DataProvider, name string) ([]byte, error) {
-	data, err := GetManifestContentWithContext(ctx, dp, name)
-	switch {
-	case err == nil:
-		// A provider may return nil for an empty file.
-		return append([]byte{}, data...), nil
-	case isNotFoundReadError(err) && !indexesFile(dp, name):
-		return nil, nil
-	default:
-		return nil, readError(name, err)
-	}
 }
 
 // readError returns the error of a failed read of name, which is err unless the
@@ -135,12 +126,12 @@ func readError(name string, err error) error {
 		fmt.Sprintf("file %q is gone since the catalog was opened: %v", name, err))
 }
 
-// indexesFile reports whether a layer or a composition in dp had name when it
-// was opened.
+// indexesFile reports whether dp, an external-only directory or a composition,
+// had name when it was opened.
 func indexesFile(dp DataProvider, name string) bool {
 	switch p := dp.(type) {
 	case *LayeredDataProvider:
-		return p.externalFiles[name] || indexesFile(p.embedded, name)
+		return p.externalFiles[name]
 	case *ComposedDataProvider:
 		return p.CatalogOf(name) != ""
 	}

@@ -1183,6 +1183,29 @@ func TestProviderReadsFileLayers(t *testing.T) {
 	if want := (recipe.FileLayers{Base: base, External: []byte("oci: true\n")}); !reflect.DeepEqual(got, want) {
 		t.Errorf("ReadFileLayers() = %q, want %q", got, want)
 	}
+
+	over, err := recipe.NewLayeredDataProviderOver(provider, recipe.LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			recipe.RegistryFileName: []byte(providertest.EmptyRegistryYAML),
+			name:                    []byte("user: true\n"),
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProviderOver() error = %v", err)
+	}
+	got, err = recipe.ReadFileLayers(t.Context(), over, name)
+	if err != nil {
+		t.Fatalf("ReadFileLayers() over the provider, error = %v", err)
+	}
+	if want := (recipe.FileLayers{Base: []byte("oci: true\n"), External: []byte("user: true\n")}); !reflect.DeepEqual(got, want) {
+		t.Errorf("ReadFileLayers() over the provider = %q, want %q", got, want)
+	}
+	if removeErr := os.Remove(filepath.Join(delegate.ExternalDir(), name)); removeErr != nil {
+		t.Fatal(removeErr)
+	}
+	_, err = recipe.ReadFileLayers(t.Context(), over, name)
+	assertErrorCode(t, err, apperrors.ErrCodeInternal)
+
 	if closeErr := provider.Close(); closeErr != nil {
 		t.Fatalf("Close() error = %v", closeErr)
 	}

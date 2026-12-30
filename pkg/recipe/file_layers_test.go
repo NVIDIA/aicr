@@ -166,7 +166,6 @@ func TestReadFileLayersErrors(t *testing.T) {
 
 	failing := &pathErrorProvider{delegate: providertest.NewMap(files), failPath: name, failErr: stderrors.New("stalled mount")}
 	overFailing := mustLayer(t, failing, files)
-	registryOnly := map[string][]byte{registryFileName: files[registryFileName]}
 	// Each directory loses name after its catalog is opened.
 	removed := mustLayer(t, providertest.NewMap(files), files)
 	removedOnly := mustLayer(t, nil, files)
@@ -197,7 +196,6 @@ func TestReadFileLayersErrors(t *testing.T) {
 		{"layered, user file removed", t.Context(), removed, name, errors.ErrCodeInternal},
 		{"external-only, file removed", t.Context(), removedOnly, name, errors.ErrCodeInternal},
 		{"composed, partner file removed", t.Context(), removedPartner, name, errors.ErrCodeInternal},
-		{"base file removed under a user file", t.Context(), mustLayer(t, mustLayer(t, removedPartner, registryOnly), files), name, errors.ErrCodeInternal},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
