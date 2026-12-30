@@ -120,6 +120,9 @@ images the chart renders by tag and every values path that renders each,
 and update that file. `TestDeclaredImagesAnchored` fails `make test` until
 the file has an entry for the new version, but it checks only that the
 entry exists and parses, not that what it lists matches the new version.
+A bump of the chart that a `values` entry names as its `operatorComponent`
+needs the same update, in the `images.yaml` of the component that holds the
+entry and not of the bumped one.
 `make bom-docs` checks which images a `rendered` list names and, for each
 image value it extracts from the render, that writing every rendered pin
 together sets that value only to its own image's digest, for each version
@@ -173,7 +176,7 @@ If a Renovate PR's checks are still pinned to a stale SHA after the refresh comm
 
 This is guidance for a Renovate-owned branch. `AGENTS.md`'s branch-hygiene rule — rebase from the CLI, never the **Update branch** button — governs a PR you authored, where the point is to keep inline-comment anchors and history intact. Neither concern applies to a bot branch on a squash-merge-only repo.
 
-A `kubernetes` manager PR that changes the tag or digest of an operator image in `recipes/components/<name>/manifests/` that a `manifests` entry of `recipes/components/<name>/images.yaml` names as its `operatorImage`, or a `helm-values` manager PR that changes the value in `recipes/components/<name>/values.yaml` those manifests render that image from, must also re-read the images that operator launches at the new image and update `images.yaml`. `TestDeclaredImagesAnchored` fails `make test` until `images.yaml` has an entry for the new operator image, and once no deployment runs the old image, until its entry is gone, so the PR replaces the old image's entry with the new one. The test checks only that the entry exists and parses, not that what it lists matches. The golden refresh above regenerates only the golden, so a human updates `images.yaml`.
+A `kubernetes` manager PR that changes the tag or digest of an operator image in `recipes/components/<name>/manifests/` that a `manifests` entry of `recipes/components/<name>/images.yaml` names as its `operatorImage`, or a `helm-values` manager PR that changes the value in `recipes/components/<name>/values.yaml` those manifests render that image from, must also re-read the images that operator launches at the new image and update `images.yaml`. `TestDeclaredImagesAnchored` fails `make test` until `images.yaml` has an entry for the new operator image, and once no deployment runs the old image, until its entry is gone, so the PR replaces the old image's entry with the new one. The test checks only that the entry exists and parses, not that what it lists matches. The golden refresh above regenerates only the golden, so a human updates `images.yaml`. A `helm-values` manager PR that changes the value a `values` entry keys on must also re-read the images the operator launches for the new value and update the `images.yaml` that holds the entry.
 
 ## Digest updates and the release-age cooldown
 

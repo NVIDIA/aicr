@@ -1035,9 +1035,9 @@ charts:
   but not `pins`, `template` or `enabledBy`. To pin one, set its reference by
   digest in the resource the operator reads.
 
-  Only `pkg/bom` reads `values` entries today. For a component in the
-  registry, `make bom-docs`, `make lint` (through `bom-pinning-check`) and
-  `TestDeclaredImagesAnchored` fail on a file that has them, and
+  `TestDeclaredImagesAnchored` checks `values` entries, as described below.
+  For a component in the registry, `make bom-docs` and `make lint` (through
+  `bom-pinning-check`) fail on a file that has them, and
   `aicr mirror list` fails on it for any component. Support there follows in
   [#3659](https://github.com/NVIDIA/aicr/issues/3659).
 - The file is parsed fail-closed. An unknown key, a second YAML document,
@@ -1255,7 +1255,22 @@ one pin without the others. These are manual checks:
   is absent.
 - Check that no pin sets a label, which cannot hold a digest.
 
-The entry for the old pin or image goes in the same change
+For a file with `values` entries, the test looks up each deployment of the
+component by its value at `path` and the chart version of the
+`operatorComponent` deployed with it. It does not read the images its
+manifests run, so the namespace, file location and Flux render checks above
+do not apply. The registry's deployment has the component's `values.yaml` and
+the registry's chart versions, and a leaf's has the values and chart versions
+the recipe resolves to. The test fails when a deployment resolves to no
+entry, when no deployment selects an entry, when only a leaf's deployment
+selects one, since `make bom-docs` surveys only the registry's deployment and
+would omit its launched images, when `operatorComponent` is not a Helm
+component of the registry, and when the component has no registry entry. A
+change of the value or a bump of the operator's chart therefore cannot merge
+until the file has an entry for the new pair. Re-read what the operator
+launches for that pair first.
+
+The entry for the old pin, image or pair goes in the same change
 once nothing deploys it. The test reads the recipes and the registry only.
 In CI it runs in the `Race + coverage` job of the merge gate's `tests` job,
 which runs for every change outside `docs/`, Markdown and `LICENSE`, so a
