@@ -702,7 +702,8 @@ type ComponentBundle struct {
 	// Manifests are rendered manifest bytes. Non-nil for
 	// Kustomize components, and also non-nil for Helm components
 	// whose recipe attaches supplemental manifestFiles. nil when
-	// the component has no manifest files of its own.
+	// the component has no manifest files of its own, or when its only
+	// one is the nodewright ServiceMonitor and that is turned off.
 	Manifests []byte
 }
 
