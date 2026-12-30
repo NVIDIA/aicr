@@ -15,6 +15,7 @@
 package recipe
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	stderrors "errors"
@@ -33,6 +34,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/yamlalias"
 	"gopkg.in/yaml.v3"
 )
@@ -1130,6 +1132,32 @@ type catalogForMerge struct {
 	Scale []validatorEntry `yaml:"scale,omitempty"`
 }
 
+const (
+	externalValidatorCatalog      = "external " + catalogFileName
+	multiDocumentCatalogRemovedIn = "v2.0.0"
+)
+
+// multiDocumentCatalogNotice announces that source, a validator catalog with
+// more than one YAML document, is refused from v2.0.0.
+func multiDocumentCatalogNotice(source string) deprecation.Notice {
+	return deprecation.Notice{
+		Subject:     "reading only the first YAML document of " + source,
+		Replacement: "one YAML document per validator catalog",
+		RemovedIn:   multiDocumentCatalogRemovedIn,
+		Anchor:      "validator-catalogs-with-more-than-one-yaml-document",
+	}
+}
+
+// warnMultiDocumentCatalog warns when data, the content of the validator
+// catalog source, holds more than one YAML document, counting an empty one
+// after a trailing marker or one that does not parse.
+func warnMultiDocumentCatalog(data []byte, source string) {
+	found, _ := fileformat.DecodeOne(yaml.NewDecoder(bytes.NewReader(data)), new(yaml.Node), new(any))
+	if found == fileformat.ExtraDocument || found == fileformat.BadExtraDocument {
+		warnDeprecated(multiDocumentCatalogNotice(source))
+	}
+}
+
 // validatorEntry is one validator as its catalog wrote it. Merging replaces
 // whole entries by name and never edits one, so each is kept as its YAML node
 // and written back unchanged: a generic map would reread an unquoted scalar
@@ -1219,7 +1247,11 @@ func (p *LayeredDataProvider) getMergedCatalog(ctx context.Context) ([]byte, err
 	return p.mergedCatalog.get(func() ([]byte, error) {
 		return mergeEmbeddedAndExternal(
 			ctx, p.embedded, p.externalDir, p.maxFileSize, p.allowSymlinks, catalogFileName, true,
-			nil, mergeCatalogs,
+			func(data []byte, _ *catalogForMerge) error {
+				warnMultiDocumentCatalog(data, externalValidatorCatalog)
+				return nil
+			},
+			mergeCatalogs,
 		)
 	})
 }

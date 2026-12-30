@@ -2826,8 +2826,8 @@ you get the deprecation channel for free with no AICR-specific tooling.
 
 A deprecated behavior has no identifier to mark, so it warns through `slog` at
 run time instead. `staticcheck` reports nothing for it, so keep `slog` warnings
-from the SDK visible. Four are active. The first three fail from v2.0.0, and
-the fourth does with the exceptions its bullet names:
+from the SDK visible. These are four of them. The first three fail from v2.0.0,
+and the fourth does with the exceptions its bullet names:
 
 - `NewClient` and `NewClientContext` still load a `--data` directory the
   startup capture refuses. See

@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1378,6 +1379,66 @@ func TestLayeredDataProvider_ValidatorCatalogRemainsOutsideADR022Gate(t *testing
 			}
 			if !strings.Contains(string(data), "adr-022-scope-boundary") {
 				t.Fatal("merged catalog omitted external validator")
+			}
+		})
+	}
+}
+
+func TestValidatorCatalogDocuments(t *testing.T) {
+	captured := func(t *testing.T, catalog string) (string, error) {
+		files, err := mergeCapturedCatalog(map[string][]byte{catalogFileName: []byte(validatorsDoc("nv-check"))},
+			map[string][]byte{catalogFileName: []byte(catalog)}, map[string]string{})
+		return string(files[catalogFileName]), err
+	}
+	layered := func(t *testing.T, catalog string) (string, error) {
+		provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+			LayeredProviderConfig{ExternalDir: setupCatalogTestDir(t, catalog)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := provider.ReadFile(t.Context(), catalogFileName)
+		return string(data), err
+	}
+	composed := func(t *testing.T, catalog string) (string, error) {
+		provider, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(),
+			mapCatalog("./acme", false, map[string]string{registryFileName: registryDoc("acme"), catalogFileName: catalog})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := provider.ReadFile(t.Context(), catalogFileName)
+		return string(data), err
+	}
+	tests := []struct {
+		name       string
+		merge      func(t *testing.T, catalog string) (string, error)
+		tail       string
+		wantSource string // empty for no warning
+	}{
+		{name: "captured --data, one document", merge: captured},
+		{name: "layered --data, one document", merge: layered},
+		{name: "captured --data, second document", merge: captured, tail: "---\nvalidators:\n  - name: second-check\n",
+			wantSource: "external validators/catalog.yaml"},
+		{name: "layered --data, empty second document", merge: layered, tail: "---\n",
+			wantSource: "external validators/catalog.yaml"},
+		{name: "--with, second document that does not parse", merge: composed, tail: "---\n[",
+			wantSource: `validators/catalog.yaml from catalog "acme"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seen := observeDeprecations(t)
+			got, err := tt.merge(t, "---\n"+validatorsDoc("first-check")+tt.tail)
+			if err != nil {
+				t.Fatalf("merge error = %v", err)
+			}
+			if !strings.Contains(got, "first-check") || strings.Contains(got, "second-check") {
+				t.Errorf("merged catalog = %s, want the first document only", got)
+			}
+			var want []deprecation.Notice
+			if tt.wantSource != "" {
+				want = []deprecation.Notice{multiDocumentCatalogNotice(tt.wantSource)}
+			}
+			if !slices.Equal(*seen, want) {
+				t.Errorf("warned %v, want %v", *seen, want)
 			}
 		})
 	}
