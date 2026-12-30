@@ -169,16 +169,12 @@ type ChartPuller interface {
 // pending; will be supplemented by an SDKChartPuller when approved.
 //
 // Auth for private repositories:
-//   - HTTP(S): the upstream helm CLI does NOT read
-//     HELM_REPOSITORY_USERNAME / HELM_REPOSITORY_PASSWORD for
-//     `helm pull --repo <url>` (verified against helm v4.2.3: the
-//     subprocess sends no Authorization header on either the index or
-//     tarball GETs). Private HTTP repositories therefore require an
-//     out-of-band mechanism today — either a `helm repo add --username
-//     --password` performed before the subprocess runs, or the SDK
-//     puller when licensing clears. The vendor path's own index.yaml
-//     pre-check consumes these env vars only when EnvHelmRepositoryHost
-//     gates the attachment — see attachHelmBasicAuth.
+//   - HTTP(S): the credential in defaults.EnvHelmRepositoryUsername and
+//     defaults.EnvHelmRepositoryPassword, sent only where
+//     helmRepositoryCredentials allows it. In helm v4.3.3, helm reads neither
+//     variable itself, sends neither value when one is empty, and does not
+//     authenticate the index request of `helm pull --repo <url>` from an entry
+//     that `helm repo add` made.
 //   - OCI: standard docker config (~/.docker/config.json or
 //     $DOCKER_CONFIG), exactly like `helm pull oci://...`. This IS
 //     honored by helm's OCI code path.
@@ -230,7 +226,9 @@ func (p *CLIChartPuller) Pull(ctx context.Context, c Component) ([]byte, VendorR
 	//
 	//   - DNS rebinding between the pre-check and helm's own re-resolution
 	//   - helm's HTTP redirects during tarball fetch (subprocess is not
-	//     intercepted)
+	//     intercepted). In an authenticated pull, helm keeps the credential
+	//     when the target is another port, a subdomain or plain http of the
+	//     allowed host
 	//   - OCI registry redirects and blob-GETs (protocol not intercepted)
 	//   - Resolver divergence: selectChartURLs re-implements helm's semver
 	//     constraint resolution. helm re-fetches the index and re-resolves
@@ -243,7 +241,8 @@ func (p *CLIChartPuller) Pull(ctx context.Context, c Component) ([]byte, VendorR
 	//     `1.2` or `1.2.x` actually take the constraint slow path today —
 	//     the full-constraint divergence surface is regex-gated out of
 	//     the production request path and only becomes reachable if the
-	//     regex is loosened.
+	//     regex is loosened. In an authenticated pull only the resolvers can
+	//     differ, since helm reads the index that was checked here.
 	//
 	// A follow-up will move the tarball fetch in-process to close all four.
 	if err := checkEgressPolicy(ctx, c.Repository); err != nil {
@@ -251,7 +250,8 @@ func (p *CLIChartPuller) Pull(ctx context.Context, c Component) ([]byte, VendorR
 			"component", c.Name, "repository", redactURL(c.Repository), "error", err)
 		return nil, VendorRecord{}, "", err
 	}
-	if err := resolveAndValidateHTTPIndex(ctx, c); err != nil {
+	index, err := resolveAndValidateHTTPIndex(ctx, c)
+	if err != nil {
 		return nil, VendorRecord{}, "", err
 	}
 
@@ -262,7 +262,11 @@ func (p *CLIChartPuller) Pull(ctx context.Context, c Component) ([]byte, VendorR
 	}
 	defer os.RemoveAll(tmpDir)
 
-	args := chartPullArgs(c, tmpDir)
+	authenticated, err := writeRepositoryConfig(c, index, tmpDir)
+	if err != nil {
+		return nil, VendorRecord{}, "", err
+	}
+	args := chartPullArgs(c, tmpDir, authenticated)
 
 	stderr := &bytes.Buffer{}
 	cmd := exec.CommandContext(ctx, p.helmBinary(), args...) //nolint:gosec // helm binary path is config-controlled; chart args are validated upstream and passed as exec args (no shell expansion).
@@ -628,10 +632,11 @@ func disallowedIPReason(ip net.IP) string {
 }
 
 // fetchIndexYAML is swappable at the package level for tests. Production
-// uses a hardened HTTP client (bounded body, redirect-validated) with
-// helm's own basic-auth env vars if set. Tests inject canned bytes so the
-// URL-validation logic can exercise realistic index.yaml payloads without
-// depending on the developer's system resolver or network reachability.
+// uses a hardened HTTP client (bounded body, redirect-validated) that sends
+// the operator's credential where helmRepositoryCredentials allows it. Tests
+// inject canned bytes so the URL-validation logic can exercise realistic
+// index.yaml payloads without depending on the developer's system resolver or
+// network reachability.
 var fetchIndexYAML = defaultFetchIndexYAML
 
 // fetchIndexYAMLAttempt is the single-attempt HTTP GET function, wrapped by
@@ -767,22 +772,9 @@ func defaultFetchIndexYAML(ctx context.Context, indexURL string) ([]byte, error)
 // permanent failures.
 func doFetchIndexYAMLAttempt(ctx context.Context, indexURL string) ([]byte, error) {
 	client := &http.Client{
-		Transport: defaults.NewHTTPTransport(),
-		Timeout:   defaults.HelmChartIndexPreCheckTimeout,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= defaults.HelmChartIndexMaxRedirects {
-				return errors.New(errors.ErrCodeInvalidRequest,
-					fmt.Sprintf("vendor-charts: index pre-check exceeded %d redirects",
-						defaults.HelmChartIndexMaxRedirects))
-			}
-			if err := checkFetchTargetURL(req.Context(), req.URL.String()); err != nil {
-				slog.WarnContext(req.Context(), "vendor-charts: egress policy rejected index redirect target",
-					"redirect_target", redactURL(req.URL.String()),
-					"hop", len(via), "error", err)
-				return err
-			}
-			return nil
-		},
+		Transport:     defaults.NewHTTPTransport(),
+		Timeout:       defaults.HelmChartIndexPreCheckTimeout,
+		CheckRedirect: checkIndexRedirect,
 	}
 	defer client.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, indexURL, nil)
@@ -794,9 +786,8 @@ func doFetchIndexYAMLAttempt(ctx context.Context, indexURL string) ([]byte, erro
 	// Sending HELM_REPOSITORY_USERNAME/PASSWORD indiscriminately would leak
 	// the operator's helm credentials to any caller-supplied repository
 	// URL. Attach only when scheme is HTTPS AND request host equals the
-	// configured allowed host. Go's http.Client strips Authorization on
-	// cross-origin redirects, so this env-var gate is the initial-URL
-	// control. See defaults.EnvHelmRepositoryHost.
+	// configured allowed host. checkIndexRedirect holds a redirect to the
+	// same rule. See defaults.EnvHelmRepositoryHost.
 	attachHelmBasicAuth(req)
 	resp, err := client.Do(req)
 	if err != nil {
@@ -846,31 +837,51 @@ func doFetchIndexYAMLAttempt(ctx context.Context, indexURL string) ([]byte, erro
 	return body, nil
 }
 
-// attachHelmBasicAuth sets EnvHelmRepositoryUsername /
-// EnvHelmRepositoryPassword on req only when: (a) the operator has opted
-// in by setting EnvHelmRepositoryHost, (b) the request scheme is HTTPS
-// (never leak creds in cleartext), and (c) the request host equals the
-// configured allowed host. Any mismatch suppresses the credentials
-// silently — a WARN log would be too chatty on the redirect path where
-// suppression is expected. Go's stdlib http.Client separately strips
-// Authorization on cross-origin redirects; this function is the
-// initial-URL gate that stops the leak at the source.
+// checkIndexRedirect is the http.Client CheckRedirect hook of the index
+// pre-check. It bounds the number of redirects, applies the egress policy to
+// the target, and removes the operator's credential from a request that
+// helmRepositoryCredentials does not allow it on.
+func checkIndexRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= defaults.HelmChartIndexMaxRedirects {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("vendor-charts: index pre-check exceeded %d redirects",
+				defaults.HelmChartIndexMaxRedirects))
+	}
+	if err := checkFetchTargetURL(req.Context(), req.URL.String()); err != nil {
+		slog.WarnContext(req.Context(), "vendor-charts: egress policy rejected index redirect target",
+			"redirect_target", redactURL(req.URL.String()),
+			"hop", len(via), "error", err)
+		return err
+	}
+	// Go keeps the header for a subdomain, and for the same host name on
+	// another port or over plain http.
+	if _, _, ok := helmRepositoryCredentials(req.URL.String()); !ok {
+		req.Header.Del("Authorization")
+	}
+	return nil
+}
+
+// attachHelmBasicAuth sets the operator's chart repository credential on req
+// when helmRepositoryCredentials allows it.
 func attachHelmBasicAuth(req *http.Request) {
-	user := os.Getenv(defaults.EnvHelmRepositoryUsername)
-	if user == "" {
-		return
+	if user, password, ok := helmRepositoryCredentials(req.URL.String()); ok {
+		req.SetBasicAuth(user, password)
 	}
+}
+
+// helmRepositoryCredentials returns the operator's chart repository user name
+// and password, and reports whether they may be sent to rawURL. They may only
+// when both are set, the scheme is https, and the host, with any port, equals
+// defaults.EnvHelmRepositoryHost.
+func helmRepositoryCredentials(rawURL string) (user, password string, ok bool) {
+	user, password = os.Getenv(defaults.EnvHelmRepositoryUsername), os.Getenv(defaults.EnvHelmRepositoryPassword)
 	allowed := os.Getenv(defaults.EnvHelmRepositoryHost)
-	if allowed == "" {
-		return
+	u, err := url.Parse(rawURL)
+	if err != nil || user == "" || password == "" || allowed == "" || u.Scheme != "https" || !strings.EqualFold(u.Host, allowed) {
+		// No log line, since a mismatch is expected for every public repository.
+		return "", "", false
 	}
-	if req.URL.Scheme != "https" {
-		return
-	}
-	if !strings.EqualFold(req.URL.Host, allowed) {
-		return
-	}
-	req.SetBasicAuth(user, os.Getenv(defaults.EnvHelmRepositoryPassword))
+	return user, password, true
 }
 
 // helmIndexEntry captures just the fields the index pre-check reads
@@ -894,16 +905,17 @@ type helmIndex struct {
 // vendor path. It fetches the repository's index.yaml via fetchIndexYAML,
 // finds the entry matching the requested chart+version, resolves any
 // relative URLs against the repository, and runs checkEgressPolicy on
-// each. Any disallowed URL fails the request as InvalidRequest.
+// each. Any disallowed URL fails the request as InvalidRequest. It returns the
+// index it checked.
 //
 // No-op for OCI components (c.IsOCI): OCI resolution goes through the
 // OCI distribution protocol (manifest → blob GETs) which this pre-check
 // does not intercept. The operational control for OCI is a Kubernetes
 // NetworkPolicy or an egress firewall on the aicrd pod; see the
 // deployment docs.
-func resolveAndValidateHTTPIndex(ctx context.Context, c Component) error {
+func resolveAndValidateHTTPIndex(ctx context.Context, c Component) ([]byte, error) {
 	if c.IsOCI || c.Repository == "" {
-		return nil
+		return nil, nil
 	}
 	chartName := c.ChartName
 	if chartName == "" {
@@ -912,11 +924,11 @@ func resolveAndValidateHTTPIndex(ctx context.Context, c Component) error {
 	indexURL := strings.TrimRight(c.Repository, "/") + "/index.yaml"
 	body, err := fetchIndexYAML(ctx, indexURL)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var idx helmIndex
 	if unmarshalErr := yaml.Unmarshal(body, &idx); unmarshalErr != nil {
-		return errors.Wrap(errors.ErrCodeInvalidRequest,
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("vendor-charts: index at %s is not valid YAML", redactURL(indexURL)), unmarshalErr)
 	}
 	entries, ok := idx.Entries[chartName]
@@ -925,20 +937,20 @@ func resolveAndValidateHTTPIndex(ctx context.Context, c Component) error {
 		// repo) or an attacker probing. Return NotFound with the exact
 		// coordinates so operators can distinguish it from the egress
 		// rejection cases below.
-		return errors.New(errors.ErrCodeNotFound,
+		return nil, errors.New(errors.ErrCodeNotFound,
 			fmt.Sprintf("vendor-charts: repo %s has no entry for chart %q",
 				redactURL(c.Repository), chartName))
 	}
 	matched, resolvedVersion, err := selectChartURLs(entries, chartName, c.Version)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(matched) == 0 {
 		// A matched entry with an empty urls list is a malformed index —
 		// helm would then fail with no tarball to fetch. Reject up-front
 		// with the same NotFound class as "no matching entry" so the
 		// operator distinguishes broken index from wrong version.
-		return errors.New(errors.ErrCodeNotFound,
+		return nil, errors.New(errors.ErrCodeNotFound,
 			fmt.Sprintf("vendor-charts: chart %q@%q resolved to an index entry with no tarball URLs",
 				chartName, resolvedVersion))
 	}
@@ -954,7 +966,7 @@ func resolveAndValidateHTTPIndex(ctx context.Context, c Component) error {
 		// Drop the parse err from the cause chain: net/url.Parse embeds
 		// the raw URL in its error, which would re-emit any credentials
 		// caller-supplied Repository carries. See checkEgressPolicy.
-		return errors.New(errors.ErrCodeInvalidRequest,
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("vendor-charts: cannot parse repository URL %q", redactURL(c.Repository)))
 	}
 	for _, raw := range matched {
@@ -963,7 +975,7 @@ func resolveAndValidateHTTPIndex(ctx context.Context, c Component) error {
 			// Drop the parse err from the cause chain: net/url.Parse
 			// embeds the raw URL (from the index entry) in its error,
 			// which is caller-influenced when the repo is caller-supplied.
-			return errors.New(errors.ErrCodeInvalidRequest,
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("vendor-charts: chart %q@%q has malformed URL %q in index",
 					chartName, resolvedVersion, redactURL(raw)))
 		}
@@ -981,12 +993,12 @@ func resolveAndValidateHTTPIndex(ctx context.Context, c Component) error {
 			// an actual policy rejection (already coded InvalidRequest)
 			// stays as InvalidRequest. Wrap-with-InvalidRequest would
 			// mis-classify transient upstream failure as a client error.
-			return errors.PropagateOrWrap(egressErr, errors.ErrCodeInvalidRequest,
+			return nil, errors.PropagateOrWrap(egressErr, errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("vendor-charts: chart %q@%q index at %s lists disallowed tarball URL %s",
 					chartName, resolvedVersion, redactURL(indexURL), redactURL(resolved)))
 		}
 	}
-	return nil
+	return body, nil
 }
 
 // anyExactMatch reports whether at least one entry's Version string
@@ -1315,7 +1327,43 @@ func shouldVendor(c Component) bool {
 	return true
 }
 
-func chartPullArgs(c Component, tmpDir string) []string {
+// repositoryConfigName is the repository name an authenticated pull gives helm.
+const repositoryConfigName = "aicr"
+
+// repositoryConfigFile is the helm repository config an authenticated pull
+// writes into its private temp dir.
+const repositoryConfigFile = "repositories.yaml"
+
+// writeRepositoryConfig gives helm the operator's chart repository credential
+// in a repository config under tmpDir, beside the already checked index, and
+// reports whether it did. It writes nothing for a repository that may not
+// receive the credential. The credential goes in a file because other processes
+// can read helm's arguments.
+func writeRepositoryConfig(c Component, index []byte, tmpDir string) (bool, error) {
+	user, password, ok := helmRepositoryCredentials(c.Repository)
+	if !ok {
+		return false, nil
+	}
+	config, err := yaml.Marshal(map[string]any{"repositories": []map[string]string{{
+		"name": repositoryConfigName, "url": c.Repository, "username": user, "password": password,
+	}}})
+	if err != nil {
+		return false, errors.Wrap(errors.ErrCodeInternal, "vendor-charts: encode helm repository config", err)
+	}
+	for name, data := range map[string][]byte{
+		repositoryConfigFile:                 config,
+		repositoryConfigName + "-index.yaml": index,
+	} {
+		if err := os.WriteFile(filepath.Join(tmpDir, name), data, 0o600); err != nil {
+			return false, errors.Wrap(errors.ErrCodeInternal, "vendor-charts: write helm repository config", err)
+		}
+	}
+	return true, nil
+}
+
+// chartPullArgs returns the helm arguments that pull c into tmpDir. When
+// authenticated is set, they read what writeRepositoryConfig wrote there.
+func chartPullArgs(c Component, tmpDir string, authenticated bool) []string {
 	chartName := c.ChartName
 	if chartName == "" {
 		chartName = c.Name
@@ -1323,11 +1371,16 @@ func chartPullArgs(c Component, tmpDir string) []string {
 
 	// Build argv. `helm pull` accepts:
 	//   helm pull <chart> --repo <url> --version <ver> --destination <dir>     (HTTP(S))
+	//   helm pull <repo name>/<chart> --version <ver> --destination <dir>      (HTTP(S), configured repository)
 	//   helm pull oci://<host>/<path>/<chart> --version <ver> --destination .. (OCI)
 	args := []string{"pull"}
-	if c.IsOCI {
+	switch {
+	case c.IsOCI:
 		args = append(args, strings.TrimRight(c.Repository, "/")+"/"+chartName)
-	} else {
+	case authenticated:
+		args = append(args, repositoryConfigName+"/"+chartName,
+			"--repository-config", filepath.Join(tmpDir, repositoryConfigFile), "--repository-cache", tmpDir)
+	default:
 		args = append(args, chartName, "--repo", c.Repository)
 	}
 	args = append(args, "--version", helmutil.ChartVersion(c.Repository, c.Version), "--destination", tmpDir)

@@ -495,10 +495,11 @@ an overlay's `componentRef` names it via a
 values → `valuesFile` → inline `overrides`. For a Kustomize component, the
 deployable source is built from the registry entry's `defaultSource` /
 `defaultPath` / `defaultTag` (overridable per `componentRef`) — there is no
-implicit `kustomization.yaml` pickup. The source a component resolves to is
-rejected if it holds a `?` or an `@`, since either can carry a credential. One
-`@` that ends a plain ssh login, such as `git@host:org/repo`, is accepted. A
-`defaultSource` that no component in the recipe uses is not checked. Remove a
+implicit `kustomization.yaml` pickup. The source or chart a component, Helm
+or Kustomize, resolves to is rejected if it holds a `?` or an `@`, since either
+can carry a credential. One `@` that ends a plain ssh login, such as
+`git@host:org/repo`, is accepted. A `defaultSource` or `defaultRepository` that
+no component in the recipe uses is not checked. Remove a
 credential from the catalog itself, since `aicr bundle --data` copies the
 catalog's files into the bundle's `data/` folder without this check.
 

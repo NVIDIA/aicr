@@ -238,8 +238,8 @@ duplicated here.
 | `PORT` | 8080 | HTTP server port |
 | `AICR_SERVER_ADDRESS` | (unset = all interfaces) | Listen address. Unset binds every interface (required for the in-tree Kubernetes Deployment: kubelet livenessProbe/readinessProbe and kube-proxy both dial the pod IP directly, not loopback). Set to `127.0.0.1` for a loopback-only bind on a sidecar or bare-host deployment fronted by a same-pod reverse proxy. Set to a specific interface to constrain listener binding. |
 | `AICR_ALLOW_VENDOR_CHARTS` | `false` | Opt-in for `POST /v1/bundle?vendor-charts=true`. When off (default) the vendor path is rejected with 400 — this endpoint drives server-side `helm pull` against a caller-supplied URL and must not be exposed on an unauthenticated network. Parsed by Go's `strconv.ParseBool`: accepts `1`/`t`/`T`/`TRUE`/`true`/`True` to enable (or the matching false values to disable); any other value (including `yes`, `on`, or a typo) is treated as disabled and logged as a warning. |
-| `AICR_HELM_REPOSITORY_HOST` | (unset = no credentials attached) | The single repository host the vendor-charts index pre-check may send `HELM_REPOSITORY_USERNAME`/`HELM_REPOSITORY_PASSWORD` to. Attaches credentials ONLY when: this env is set, the request scheme is `https`, and the request host case-insensitively matches this value. Any mismatch suppresses credentials silently so a caller-supplied `Repository` URL cannot exfiltrate the operator's helm credentials. Leave unset unless you need the index pre-check to authenticate against a specific private HTTP repo. |
-| `HELM_REPOSITORY_USERNAME` / `HELM_REPOSITORY_PASSWORD` | (unset) | Basic-auth credentials for the vendor-charts index pre-check. Gated by `AICR_HELM_REPOSITORY_HOST` above — no credentials fly unless that host allowlist is set. The upstream `helm pull --repo` subprocess does NOT itself consume these vars; private HTTP repos require an out-of-band `helm repo add --username --password` in the aicrd image. |
+| `AICR_HELM_REPOSITORY_HOST` | (unset = no credentials attached) | The single repository host the vendor-charts path may send `HELM_REPOSITORY_USERNAME`/`HELM_REPOSITORY_PASSWORD` to, with its port if the repository URL has one. Attaches credentials ONLY when: this env is set, the repository scheme is `https`, and the repository host case-insensitively matches this value. Any mismatch suppresses credentials silently so a caller-supplied `Repository` URL cannot exfiltrate the operator's helm credentials. Leave unset unless the server vendors from a specific private HTTPS repo. |
+| `HELM_REPOSITORY_USERNAME` / `HELM_REPOSITORY_PASSWORD` | (unset) | Basic-auth credentials for a private HTTPS chart repository, used for the vendor-charts index pre-check and the chart pull. The server sends them only to the host that `AICR_HELM_REPOSITORY_HOST` above names. For what `helm` does on a redirect, see the residual risks below. Set both, since neither is sent when one is empty. Set the password from a Kubernetes Secret with `valueFrom.secretKeyRef`. Requires helm v3.18.0 or later, since earlier versions can send them to another host that the repository's index or a redirect names. The server passes them to `helm` in a temporary file with mode `0600`, not in its arguments. Every client that may call `POST /v1/bundle?vendor-charts=true` can then get charts from that host. |
 | `SHUTDOWN_TIMEOUT_SECONDS` | 30 | Graceful-shutdown drain timeout (seconds) |
 | `AICR_LOG_LEVEL` | info | Logging level: debug, info, warn, error |
 | `AICR_ALLOWED_ACCELERATORS` | (unset = all) | Comma-separated allowlist of accelerator types (e.g. `h100,l40`) |
@@ -282,7 +282,9 @@ controls keep this endpoint safe by default:
   it actually fetches (helm re-resolves without exposing the resolved IP to
   us).
 - **HTTP redirects during helm's tarball fetch** — helm is a subprocess and
-  its redirect hops are not visible to the pre-check.
+  its redirect hops are not visible to the pre-check. When the server
+  authenticates to the repository, helm also sends the credential to a redirect
+  target on another port, a subdomain or plain `http` of the allowed host.
 - **OCI protocol** — the OCI distribution redirect chain (manifest → blob
   GETs, which registries commonly redirect to a CDN URL) is not intercepted.
 - **Resolver divergence** — the pre-check re-implements Helm's semver
@@ -292,7 +294,8 @@ controls keep this endpoint safe by default:
   pre-check egress-validated can differ from the URL Helm pulls if the
   index changes between calls or if the two resolvers pick differently
   under ambiguous inputs — a defense-in-depth check that can bit-rot as
-  Helm evolves.
+  Helm evolves. When the server authenticates to the repository, Helm reads
+  the index the pre-check fetched, and only the resolvers can differ.
 
 For all four, the operational control is a Kubernetes `NetworkPolicy` on
 the aicrd pod or an equivalent egress firewall that allow-lists only the
