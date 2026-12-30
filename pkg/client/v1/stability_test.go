@@ -120,6 +120,12 @@ func TestStability_RecipeResolution(t *testing.T) {
 	_ = override.Component
 	_ = override.Path
 	_ = override.Value
+	requireSignature[func([]aicr.MirrorTypedValueOverride) aicr.MirrorInventoryOption](aicr.WithMirrorTypedValueOverrides)
+
+	var typedOverride aicr.MirrorTypedValueOverride
+	_ = typedOverride.Component
+	_ = typedOverride.Path
+	_ = typedOverride.Value
 	requireSignature[func(string) aicr.MirrorInventoryOption](aicr.WithMirrorKubeVersion)
 
 	var inventory aicr.MirrorInventory
