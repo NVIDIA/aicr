@@ -51,8 +51,9 @@
 //     value that turns on what deploys it.
 //     GateOn reports whether that value is on, and GateValues gives the
 //     values that turn it on.
-//     DeclaredImage.PinValues and RenderedImage.PinValues give the values
-//     that pin an image to a digest.
+//     DeclaredImage.PinnableImage and RenderedImage.PinnableImage give either
+//     kind as a PinnableImage, whose PinValues gives the values that pin it to
+//     a digest.
 //   - IndexRenderedContainers indexes the containers of rendered YAML, and
 //     DeclaredImage.Resolve rebuilds a declared image's reference from them
 //     with its template.

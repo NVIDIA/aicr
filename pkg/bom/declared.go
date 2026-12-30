@@ -138,11 +138,9 @@ type DeclaredImage struct {
 	BlockedBy *string     `yaml:"blockedBy,omitempty"`
 }
 
-// PinValues returns the values that pin i.Image to dgst through all of its
-// pins, keyed by path. It returns nil when i has no pins, and skips a nil pin
-// and a pin that names no form.
-func (i DeclaredImage) PinValues(dgst string) map[string]string {
-	return pinValues(i.Image, i.Pins, dgst)
+// PinnableImage returns i's image with what it records about pinning it.
+func (i DeclaredImage) PinnableImage() PinnableImage {
+	return PinnableImage{Image: i.Image, Pins: i.Pins, BlockedBy: i.BlockedBy, EnabledBy: i.EnabledBy}
 }
 
 // checkPinsOrBlocker returns the paths i's pins write, each with its pin. It

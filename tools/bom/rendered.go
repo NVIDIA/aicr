@@ -91,7 +91,7 @@ func verifyRenderedPins(ctx context.Context, repoRoot string, c component, r hel
 	var problems []string
 	rendered := normalizedSet(defaults)
 	listed := sets.New[string]()
-	var probed []bom.RenderedImage
+	var probed []bom.PinnableImage
 	for _, item := range entry.Rendered {
 		want := parseRenderedRef(item.Image)
 		listed.Insert(want.normalized)
@@ -100,7 +100,7 @@ func verifyRenderedPins(ctx context.Context, repoRoot string, c component, r hel
 			problems = append(problems, fmt.Sprintf("image %q is listed but the chart does not render it. "+
 				"Remove its item, or correct the image to the reference the chart renders", item.Image))
 		case len(item.Pins) > 0:
-			probed = append(probed, item)
+			probed = append(probed, item.PinnableImage())
 		}
 	}
 	// The render can spell one image several ways, such as busybox:1.36 and
@@ -164,7 +164,7 @@ type probePin struct {
 // of them is not a single pin's, the last line names every pin. It returns the
 // error of a render that times out or is canceled.
 func probeProblems(ctx context.Context, repoRoot string, c component, r helm.Renderer,
-	probed []bom.RenderedImage, defaultRender []byte) ([]string, error) {
+	probed []bom.PinnableImage, defaultRender []byte) ([]string, error) {
 
 	defaultSites, err := bom.ExtractImageSitesFromYAML(defaultRender)
 	if err != nil {
@@ -386,14 +386,14 @@ func shown(ref string) string {
 
 // probeValues returns the values that write each pin's own probe digest
 // through every pin of items, and those pins.
-func probeValues(items []bom.RenderedImage) (map[string]any, []probePin) {
+func probeValues(items []bom.PinnableImage) (map[string]any, []probePin) {
 	values := map[string]any{}
 	var pins []probePin
 	for _, item := range items {
 		want := parseRenderedRef(item.Image)
 		for i, pin := range item.Pins {
 			p := probePin{image: item.Image, want: want, pin: pin, digest: probeDigest(item.Image, i)}
-			one := bom.RenderedImage{Image: item.Image, Pins: []*bom.ImagePin{pin}}
+			one := bom.PinnableImage{Image: item.Image, Pins: []*bom.ImagePin{pin}}
 			for valuePath, v := range one.PinValues(p.digest) {
 				pkgcomponent.SetValueByPath(values, valuePath, v)
 			}
