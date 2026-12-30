@@ -2545,11 +2545,14 @@ func writeVendoredInstallReadme(buf *strings.Builder, chartName string, dynamicS
 	buf.WriteString("There is no Helm release, so `helm list`, `helm upgrade` and\n" +
 		"`helm uninstall` do not cover this bundle:\n\n")
 	buf.WriteString("- **Status:** `kubectl get applications -n argocd`.\n" +
-		"- **Upgrade:** publish the new chart version, then run step 2 with it\n" +
-		"  and with `kubectl replace -f -` in place of\n" +
-		"  `kubectl apply --server-side -f -`. Set `targetRevision` to the new\n" +
-		"  version, and pass again every other value the running bundle was\n" +
-		"  given, because the new render keeps nothing from the old one.\n" +
+		"- **Upgrade:** build the new version and publish it. Keep the\n" +
+		"  `aicr bundle` settings of this one, such as `--app-name` and\n" +
+		"  `--argocd-name-prefix`, because they become the new chart's\n" +
+		"  defaults. Then run step 2 with `kubectl replace -f -` in place of\n" +
+		"  `kubectl apply --server-side -f -`. Set `--version` and\n" +
+		"  `targetRevision` to the new version, and pass again every other\n" +
+		"  value the running bundle was given, because the new render keeps\n" +
+		"  nothing from the old one.\n" +
 		"  `kubectl apply` can conflict with Argo CD here, or keep a value you\n" +
 		"  no longer pass. The parent deletes the Application of a component\n" +
 		"  the new version drops. The component itself can keep running. In a\n" +
