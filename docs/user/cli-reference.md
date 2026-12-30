@@ -2980,7 +2980,9 @@ string** at that path, which the bundler rejects with an invalid-request error
 - **CLI-only**: `--set-json` / `--set-file` have no `AICRConfig`
   (`spec.bundle.deployment.set`) or HTTP API (`?set=`) equivalent — those
   surfaces remain scalar-only. To set a list or object value outside the CLI,
-  use a recipe overlay or `componentRefs[].overrides`.
+  use a recipe overlay or `componentRefs[].overrides`. The Go SDK takes them for
+  `MirrorInventory` through `WithMirrorTypedValueOverrides`, and for `MakeBundle`
+  through a `BundleOptions.Config` built with `config.WithValueOverridesTypedPaths`.
 - **Not for `enabled`**: the special `enabled` component toggle is honored only
   via scalar `--set`; passing it through `--set-json` / `--set-file` is rejected
   with an error (it would not toggle the component and would leak a stray
@@ -4218,18 +4220,18 @@ The list also includes the images a component declares in
 `recipes/components/<name>/images.yaml` for the chart version it deploys, such
 as the operands the Run:ai operator starts. With `--data`,
 `components/<name>/images.yaml` in the overlay replaces the embedded one. A declared image
-is listed at the reference the file names, whatever the `--set` overrides, unless it has a
+is listed at the reference the file names, whatever the value overrides, unless it has a
 `template` in its `images.yaml` entry. An image with a
 template is listed at the reference the template resolves to in the chart render, so it
-follows `--set`. A template that does not resolve lists its image at the reference the file
+follows a value override. A template that does not resolve lists its image at the reference the file
 names with a warning. A deployed chart
 version with no entry omits that component's declared images with a warning, unless
 no entry in the file lists `launched` images, since then no declared image is omitted.
 For a component with no chart or Kustomize source whose `images.yaml` has `manifests`
 entries, the list includes the container images its manifests run, rendered with the
-recipe's values and any `--set` override, and the `launched` images of each entry whose
+recipe's values and any value override, and the `launched` images of each entry whose
 operator image is one of them. Manifests that run no container add no `launched` image.
-An operator image you put in place of a declared one, through `--set`, `--data` or an
+An operator image you put in place of a declared one, through a value override, `--data` or an
 edited recipe, is listed without the `launched` images of the entry for the image it
 replaces, and with a warning because the images it launches are unknown. As a known
 limit, there is no warning when it comes from another repository path and another
@@ -4262,7 +4264,9 @@ aicr mirror list [flags]
 | `--profile` | | string | | Profile selection in exact `name=value` form when resolving from criteria. Cannot be combined with `--recipe`. |
 | `--inherit-from` | | string | | Prior recipe file, or bundle directory, whose component namespace, chart, source, path, manifest files and pre-manifest files the resolved recipe keeps instead of re-deriving them from the registry; a bundle directory also supplies its object names. When both artifacts state a deployment type and they differ, such as a Helm to Kustomize change, only the namespace is kept for that component and `aicr upgrade-check` reports the type move. Applies to criteria-based resolution only, and cannot be combined with `--recipe`, because that file already records the identity it resolved to. See [Upgrading a Deployed Stack](upgrading.md#pinning-the-namespaces-you-already-deployed-into). |
 | `--inherit` | | string | `all` | Select what to keep from `--inherit-from`: `all` preserves full component identity; `namespace` preserves only namespaces and rebinds health checks, leaving chart, source, path, manifest sets and object names as newly resolved. Requires `--inherit-from`; cannot be combined with `--recipe`. |
-| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. For a component with no chart or Kustomize source, an override that changes the operator image its manifests run also changes which entry's images are listed. Otherwise an override changes a declared image only through the image's `template`. |
+| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. A comma separates two overrides, so a value that holds a comma needs `--set-json`. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. For a component with no chart or Kustomize source, an override that changes the operator image its manifests run also changes which entry's images are listed. Otherwise an override changes a declared image only through the image's `template`. |
+| `--set-json` | | string[] | | Override values with a JSON-encoded scalar, list or object (format: `component:path.to.field=<json>`). Repeatable, and each value is taken whole, commas included. The value merges as on `aicr bundle` (see [List and Object Value Overrides](#list-and-object-value-overrides)) and changes the listed images as `--set` does, except that it cannot set `enabled` and that naming a component the recipe does not declare is an error. |
+| `--set-file` | | string[] | | Override values with a JSON or YAML value read from a file (format: `component:path.to.field=<filepath>`). Otherwise the same as `--set-json`, which wins on the same path. |
 | `--data` | | string | | External data directory to overlay on embedded data. Overlay-provided component values, manifests and `images.yaml` files feed image discovery (see [External Data](#external-data-directory)). |
 | `--external-only` | | bool | false | Use only `--data`, without embedded catalog merging or fallback |
 | `--with` | | string[] | | Compose catalogs by graph union. Repeat the flag to add a catalog; each value is taken whole, commas included. Each is `nvidia` or a catalog directory declaring `metadata.name`, and exactly one composed catalog supplies `overlays/base.yaml` (see [Composing catalogs](../integrator/data-extension.md#composing-catalogs)). Not with `--external-only` |
@@ -4288,6 +4292,9 @@ aicr mirror list --recipe recipe.yaml --format zarf --output zarf.yaml
 
 # Override a value that affects image discovery
 aicr mirror list --recipe recipe.yaml --set gpuoperator:driver.enabled=false
+
+# Override an object value, read from a file
+aicr mirror list --recipe recipe.yaml --set-file gpuoperator:driver=driver.yaml
 ```
 
 ---
