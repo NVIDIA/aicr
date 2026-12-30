@@ -3137,8 +3137,9 @@ use Bash and `yq` v4 to save the release's collector names and the Secret
 names from its `nktp-cert-cleanup` Role. The Secret list includes `nktp-internal-ca`,
 the client and server TLS Secrets, and the allocator and operator certificates.
 The block stops if either list is missing or empty. It deletes only the
-release's collectors while the operator still runs, then uninstalls without
-hooks. NKTP 0.2.0 has no certificate cleanup Role.
+release's collectors while the operator still runs, then uninstalls `nktp-post`,
+the release that holds the [nodewright monitor](#nodewright-operator-memory), and
+`nktp` without hooks. NKTP 0.2.0 has no certificate cleanup Role.
 
 ```shell
 NAMESPACE="nktp"  # replace with nktp's namespace: privileged-nktp with the os-talos mixin
@@ -3155,6 +3156,9 @@ NAMESPACE="nktp"  # replace with nktp's namespace: privileged-nktp with the os-t
   test -s nktp-cert-secrets.txt
   xargs kubectl delete opentelemetrycollectors.opentelemetry.io -n "${NAMESPACE}" \
     --ignore-not-found --wait --timeout=5m < nktp-collectors.txt
+  if helm status nktp-post -n "${NAMESPACE}" > /dev/null 2>&1; then
+    helm uninstall nktp-post -n "${NAMESPACE}"
+  fi
   helm uninstall nktp -n "${NAMESPACE}" --no-hooks
 )
 ```
@@ -3173,7 +3177,8 @@ Other deployers remove `nktp` through their own resource. Follow step 2 of the
 `nktp` in place of `k8s-aibom` in every release, Application, `HelmRelease`,
 Bundle, and HelmOp name, and `nktp` in place of the `k8s-aibom-system`
 namespace. Skip its step 3. Those AIBOM and CRD deletions belong to
-`k8s-aibom`, and NKTP keeps its CRDs on uninstall.
+`k8s-aibom`, and NKTP keeps its CRDs on uninstall. Remove `nktp-post` the same
+way, before `nktp`. A `--fleet-mode helmop` bundle has no `nktp-post`.
 
 Uninstall also leaves the namespace with its `pod-security.kubernetes.io/enforce`
 label, and, from NKTP 0.5.0, the namespace-labeling hook's ServiceAccount,
@@ -3188,6 +3193,43 @@ SELECTOR="app.kubernetes.io/name=nktp-namespace-labeling,nktp.nvidia.io/release-
 kubectl delete clusterrolebinding,clusterrole -l "${SELECTOR}" --ignore-not-found
 kubectl delete serviceaccount -n "${NAMESPACE}" -l "${SELECTOR}" --ignore-not-found
 ```
+
+### Nodewright operator memory
+
+`nktp` ships a ServiceMonitor for the `nodewright-operator` manager, so NKTP
+collects `process_resident_memory_bytes` from each replica. The leader is the
+replica whose `leader_election_master_status` is `1` for the
+`3c22c1ae.nvidia.com` lease. The monitor keeps only the `process_*`, `go_*`,
+and leader-election series.
+
+The endpoint requires a bearer token. NKTP's node collector is already allowed
+to read it. For another Prometheus Operator compatible scraper to use the
+monitor, configure it to select the `nodewright-operator` ServiceMonitor in
+NKTP's namespace (`nktp`, or `privileged-nktp` with the `os-talos` mixin). The
+monitor has no `release` label. Then bind the scraper's service account when you
+build the bundle:
+
+```shell
+SCRAPER_NAMESPACE="monitoring"       # replace with your scraper's namespace
+SCRAPER_SERVICE_ACCOUNT="prometheus" # replace with its service account
+aicr bundle -r recipe.yaml \
+  --set nodewright:metrics.addServiceAccountBinding=true \
+  --set "nodewright:metrics.serviceAccountName=${SCRAPER_SERVICE_ACCOUNT}" \
+  --set "nodewright:metrics.serviceAccountNamespace=${SCRAPER_NAMESPACE}" \
+  -o ./bundle
+```
+
+The monitor looks for nodewright only in the namespace the recipe gives
+`nodewright-operator`. It is left out when the recipe or the bundle disables
+that component, and from `--fleet-mode helmop` bundles, which cannot deploy raw
+manifests. To leave it out otherwise, set
+`--set nktp:nodewrightServiceMonitor.enabled=false`. Whenever the monitor is left
+out, an Argo CD bundle still has an empty `nktp-post` Application, so that Argo CD
+removes a monitor it already installed.
+
+`nktp` itself needs the `monitoring.coreos.com` CRDs, with or without this
+monitor. Keep `prometheus-operator-crds` enabled, or install those CRDs another
+way before `nktp`.
 
 ## Workload Map
 
@@ -5310,8 +5352,9 @@ If the cleanup Jobs cannot schedule, follow the
 [NKTP cleanup procedure](#nktp-telemetry-pipeline) to save the certificate
 Secret names before uninstalling without hooks.
 
-Otherwise, run `helm uninstall nktp -n nktp` (use `privileged-nktp` with the
-`os-talos` mixin) or remove NKTP through your deployer. The uninstall keeps
+Otherwise, run `helm uninstall nktp-post -n nktp`, if that release exists, and
+then `helm uninstall nktp -n nktp` (use `privileged-nktp` with the `os-talos`
+mixin), or remove `nktp-post` and `nktp` through your deployer. The uninstall keeps
 the namespace, the `opentelemetry.io` CRDs, the namespace-labeling hook's
 ServiceAccount and RBAC from NKTP 0.5.0, and the `/var/lib/nktp/log-checkpoints`
 directory on each node. When retiring NKTP, remove that directory from each
