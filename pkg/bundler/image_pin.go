@@ -27,7 +27,7 @@ import (
 	"aicr.run/pkg/valuepath"
 )
 
-// pinRenderedImage pins item.Image to dgst by writing each string of
+// pinImage pins item.Image to dgst by writing each string of
 // item.PinValues(dgst) into values at its dotted path, creating missing
 // intermediate maps. item must come from bom.ParseDeclaredImages, which checks
 // its image and that its paths are well formed and overlap no other path of
@@ -50,7 +50,7 @@ import (
 //     that another of item's paths writes.
 //
 // Errors never quote a value from values.
-func pinRenderedImage(values map[string]any, item bom.RenderedImage, dgst string) error {
+func pinImage(values map[string]any, item bom.PinnableImage, dgst string) error {
 	refuse := func(reason string) error {
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("pin image %q: %s", item.Image, reason))
 	}

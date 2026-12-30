@@ -37,14 +37,14 @@ const (
 
 func pinPath(p string) *string { return &p }
 
-func pinItem(pins ...*bom.ImagePin) bom.RenderedImage {
-	return bom.RenderedImage{Image: pinTestImage, Pins: pins}
+func pinItem(pins ...*bom.ImagePin) bom.PinnableImage {
+	return bom.PinnableImage{Image: pinTestImage, Pins: pins}
 }
 
-func TestPinRenderedImageWrites(t *testing.T) {
+func TestPinImageWrites(t *testing.T) {
 	tests := []struct {
 		name   string
-		item   bom.RenderedImage
+		item   bom.PinnableImage
 		values map[string]any
 		want   map[string]any
 	}{
@@ -112,7 +112,7 @@ func TestPinRenderedImageWrites(t *testing.T) {
 		},
 		{
 			name: "a tag that looks like a number is written as a string over a number",
-			item: bom.RenderedImage{
+			item: bom.PinnableImage{
 				Image: "registry.example.com/example/app:1.10",
 				Pins:  []*bom.ImagePin{{Tag: pinPath("app.tag")}, {Digest: pinPath("hook.digest"), ClearTag: pinPath("hook.tag")}},
 			},
@@ -163,8 +163,8 @@ func TestPinRenderedImageWrites(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := pinRenderedImage(tt.values, tt.item, pinTestDigest); err != nil {
-				t.Fatalf("pinRenderedImage() error = %v", err)
+			if err := pinImage(tt.values, tt.item, pinTestDigest); err != nil {
+				t.Fatalf("pinImage() error = %v", err)
 			}
 			if !reflect.DeepEqual(tt.values, tt.want) {
 				t.Errorf("values = %#v, want %#v", tt.values, tt.want)
@@ -179,7 +179,7 @@ func TestPinRenderedImageWrites(t *testing.T) {
 	}
 }
 
-func TestPinRenderedImageRefuses(t *testing.T) {
+func TestPinImageRefuses(t *testing.T) {
 	valid := pinItem(&bom.ImagePin{Reference: pinPath("operator.image")})
 	// Two keys holding one map, as no YAML decode produces but Go code can.
 	shared := map[string]any{"value": "v1"}
@@ -189,7 +189,7 @@ func TestPinRenderedImageRefuses(t *testing.T) {
 		nilValues bool
 		values    map[string]any
 		before    map[string]any
-		item      bom.RenderedImage
+		item      bom.PinnableImage
 		dgst      string
 		want      string
 	}{
@@ -208,13 +208,13 @@ func TestPinRenderedImageRefuses(t *testing.T) {
 		},
 		{
 			name: "blocked item",
-			item: bom.RenderedImage{Image: pinTestImage, BlockedBy: pinPath("https://example.com/issues/1")},
+			item: bom.PinnableImage{Image: pinTestImage, BlockedBy: pinPath("https://example.com/issues/1")},
 			dgst: pinTestDigest,
 			want: "blocked upstream",
 		},
 		{
 			name: "blocked item that also has pins",
-			item: bom.RenderedImage{
+			item: bom.PinnableImage{
 				Image:     pinTestImage,
 				Pins:      []*bom.ImagePin{{Reference: pinPath("operator.image")}},
 				BlockedBy: pinPath("https://example.com/issues/1"),
@@ -224,13 +224,13 @@ func TestPinRenderedImageRefuses(t *testing.T) {
 		},
 		{
 			name: "nil pins",
-			item: bom.RenderedImage{Image: pinTestImage},
+			item: bom.PinnableImage{Image: pinTestImage},
 			dgst: pinTestDigest,
 			want: "lists no pins",
 		},
 		{
 			name: "empty pins",
-			item: bom.RenderedImage{Image: pinTestImage, Pins: []*bom.ImagePin{}},
+			item: bom.PinnableImage{Image: pinTestImage, Pins: []*bom.ImagePin{}},
 			dgst: pinTestDigest,
 			want: "lists no pins",
 		},
@@ -448,7 +448,7 @@ func TestPinRenderedImageRefuses(t *testing.T) {
 			if before == nil && values != nil {
 				before = component.DeepCopyMap(values)
 			}
-			err := pinRenderedImage(values, tt.item, tt.dgst)
+			err := pinImage(values, tt.item, tt.dgst)
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
 			if err == nil {
 				return
@@ -466,17 +466,17 @@ func TestPinRenderedImageRefuses(t *testing.T) {
 	}
 }
 
-// TestPinRenderedImageNamesFirstSortedPath repeats the call because a single
+// TestPinImageNamesFirstSortedPath repeats the call because a single
 // call misses an unsorted loop about one time in eight, when map iteration
 // over the two keys happens to start at the sorted-first key.
-func TestPinRenderedImageNamesFirstSortedPath(t *testing.T) {
+func TestPinImageNamesFirstSortedPath(t *testing.T) {
 	item := pinItem(&bom.ImagePin{Tag: pinPath("z.tag")}, &bom.ImagePin{Reference: pinPath("a.image")})
 	for range 64 {
 		values := map[string]any{
 			"a": map[string]any{"image": map[string]any{"token": pinTestSecret}},
 			"z": map[string]any{"tag": map[string]any{"token": pinTestSecret}},
 		}
-		err := pinRenderedImage(values, item, pinTestDigest)
+		err := pinImage(values, item, pinTestDigest)
 		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `path "a.image" holds a map or a list`)
 		if t.Failed() {
 			return
@@ -484,19 +484,19 @@ func TestPinRenderedImageNamesFirstSortedPath(t *testing.T) {
 	}
 }
 
-// TestPinRenderedImageRefusesValuesHoldingThemselves stands apart from the
+// TestPinImageRefusesValuesHoldingThemselves stands apart from the
 // refusal table, whose DeepCopyMap of the values would recurse forever here.
-func TestPinRenderedImageRefusesValuesHoldingThemselves(t *testing.T) {
+func TestPinImageRefusesValuesHoldingThemselves(t *testing.T) {
 	values := map[string]any{}
 	values["x"] = values
-	err := pinRenderedImage(values, pinItem(&bom.ImagePin{Reference: pinPath("x.image")}), pinTestDigest)
+	err := pinImage(values, pinItem(&bom.ImagePin{Reference: pinPath("x.image")}), pinTestDigest)
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `the values root and "x" are the same map`)
 	if len(values) != 1 {
 		t.Errorf("values has %d keys after a refusal, want only x", len(values))
 	}
 }
 
-func TestPinRenderedImageRepeats(t *testing.T) {
+func TestPinImageRepeats(t *testing.T) {
 	item := pinItem(
 		&bom.ImagePin{Reference: pinPath("operator.image")},
 		&bom.ImagePin{Digest: pinPath("webhook.digest"), ClearTag: pinPath("webhook.tag")},
@@ -520,11 +520,11 @@ func TestPinRenderedImageRepeats(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			values := map[string]any{"webhook": map[string]any{"tag": "v1.2.0"}}
-			if err := pinRenderedImage(values, item, pinTestDigest); err != nil {
-				t.Fatalf("first pinRenderedImage() error = %v", err)
+			if err := pinImage(values, item, pinTestDigest); err != nil {
+				t.Fatalf("first pinImage() error = %v", err)
 			}
-			if err := pinRenderedImage(values, item, tt.second); err != nil {
-				t.Fatalf("second pinRenderedImage() error = %v", err)
+			if err := pinImage(values, item, tt.second); err != nil {
+				t.Fatalf("second pinImage() error = %v", err)
 			}
 			if want := pinned(tt.second); !reflect.DeepEqual(values, want) {
 				t.Errorf("values = %#v, want %#v", values, want)
