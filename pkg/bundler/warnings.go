@@ -63,6 +63,7 @@ const (
 	warnNVSentinelDatastorePrerequisitesUnverified  warningCode = "NVSENTINEL_DATASTORE_PREREQUISITES_UNVERIFIED"
 	warnSnapshotSharedStorageClassUnresolved        warningCode = "SNAPSHOT_SHARED_STORAGE_CLASS_UNRESOLVED"
 	warnMariaDBOperatorOwnershipUnverified          warningCode = "MARIADB_OPERATOR_OWNERSHIP_UNVERIFIED"
+	warnNodewrightMonitorOmitted                    warningCode = "NODEWRIGHT_MONITOR_OMITTED"
 	warnValidationWarning                           warningCode = "VALIDATION_WARNING"
 )
 
@@ -99,6 +100,7 @@ var warningCatalog = map[warningCode]string{
 	warnNVSentinelDatastorePrerequisitesUnverified:  "The prerequisites of NVSentinel's datastore cannot be verified at bundle time.",
 	warnSnapshotSharedStorageClassUnresolved:        "The shared storage class the snapshot component needs is not set.",
 	warnMariaDBOperatorOwnershipUnverified:          "The bundle cannot verify which installation owns the MariaDB operator.",
+	warnNodewrightMonitorOmitted:                    "The deployer cannot install the ServiceMonitor for nodewright-operator, so NKTP does not collect its metrics.",
 	warnValidationWarning:                           "A component validation without its own code reported a warning; for directory output the bundle's Note: block carries its text.",
 }
 
