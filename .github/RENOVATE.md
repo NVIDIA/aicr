@@ -28,6 +28,7 @@ Policy choices (schedule, cooldown, auto-merge scope, group consolidation) are d
 | `recipes/components/*/manifests/*.yaml` image references | `kubernetes` (digest rotations share the `component-manifest-digests` group) |
 | `recipes/components/*/manifests/*.yaml` digests in CRD fields (NicClusterPolicy `version: sha256:<hex>`, Skyhook Package `containerSHA`) | dedicated `crd-digest` customManager: digest PRs only, never auto-merged. A NicClusterPolicy digest needs a `# renovate: datasource=docker depName=<image> tag=<tag>` line directly above it, because the digest replaces the tag; change `tag=` and the digest together, or the next rotation moves the digest back to the tag the line still names. `recipes/manifest_digest_renovate_test.go` fails on a digest the manager cannot read, and on a `network-operator-v*` tag that differs from the chart pin |
 | `tools/mdx/package.json` | `npm` (non-major bumps share the `mdx-tools` group) |
+| `fern/fern.config.json` (Fern CLI) | dedicated `npm` customManager; own PR, never auto-merged |
 | `recipes/registry.yaml` (35 chart pins) | custom regex manager (`# renovate:` annotations) — **report-only**, see [Registry drift report](#registry-drift-report) |
 | `.settings.yaml` (39 tool entries) | custom regex manager (`# renovate:` annotations) |
 | `.settings.yaml` `nvkind` SHA | dedicated git-refs digest customManager (`# renovate-digest:`) |
@@ -133,6 +134,9 @@ one pin without the others. These are manual checks:
 - Check that no pin sets a value another image reads only when its own pin
   is absent.
 - Check that no pin sets a label, which cannot hold a digest.
+- Check the `rendered` list of an entry for a repository other than the
+  registry's, since `make bom-docs` renders every version it surveys from
+  the registry's repository.
 
 Unlike the `.settings.yaml` manager, these annotations carry `registryUrl`
 inline:
