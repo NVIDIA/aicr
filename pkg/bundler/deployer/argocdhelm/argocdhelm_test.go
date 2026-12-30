@@ -1628,8 +1628,10 @@ func TestHelmTemplate_VendoredInstallTimeValues(t *testing.T) {
 
 	t.Run("parent forwards the values unchanged", func(t *testing.T) {
 		source := helmSource(t, "aicr-stack", "--set-string", "gpuoperator.vendored-chart.driver.version=600")
-		if got, _ := valuepath.Get(source, "valuesObject.gpuoperator.driver.version"); got != "580" {
-			t.Errorf("forwarded driver.version = %v, want 580", got)
+		want := driver("version", "580")
+		want[dependency] = map[string]any{"driver": map[string]any{"version": "600"}}
+		if got := mapAt(t, source, "valuesObject", "gpuoperator"); !reflect.DeepEqual(got, want) {
+			t.Errorf("forwarded values = %v, want %v", got, want)
 		}
 	})
 }
