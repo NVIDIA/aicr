@@ -577,6 +577,36 @@ func objectNameReport(t *testing.T) *Report {
 	})
 }
 
+// notComparedReport has two renamed manifests whose renderings could not be
+// compared. One counts as unchanged (kappa-operator), and one is reported as
+// changed (lambda-operator).
+func notComparedReport(t *testing.T) *Report {
+	t.Helper()
+	from := map[string]Identity{
+		"kappa-operator":  {Version: "1.0.0", ManifestFiles: []string{"kappa-new.yaml"}},
+		"lambda-operator": {Version: "2.0.0", PreManifestFiles: []string{"lambda-old.yaml"}},
+	}
+	to := map[string]Identity{
+		"kappa-operator":  {Version: "1.0.0", ManifestFiles: []string{"kappa-new.yaml"}},
+		"lambda-operator": {Version: "2.0.0", PreManifestFiles: []string{"lambda-new.yaml"}},
+	}
+	return NewReport(MatchIdentities(Set{}, from, to), ReportOptions{
+		From: "./bundles-v1.5.0",
+		To:   "./bundles-v1.6.0",
+		NotCompared: []ReportNotCompared{
+			{
+				Component: "kappa-operator", Field: fieldManifestFiles, From: "kappa-old.yaml", To: "kappa-new.yaml",
+				Reason: "the bundle at ./bundles-v1.5.0 holds the manifest as more than one file",
+			},
+			{
+				Component: "lambda-operator", Field: fieldPreManifestFiles, From: "lambda-old.yaml", To: "lambda-new.yaml",
+				Reason: "the rendering at 009-lambda-operator-pre/templates/lambda-old.yaml in the bundle " +
+					"at ./bundles-v1.5.0 holds an alias on line 4 that refers to a node containing it",
+			},
+		},
+	})
+}
+
 func TestWriteTableGolden(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -587,6 +617,7 @@ func TestWriteTableGolden(t *testing.T) {
 		{"identity", "report-identity.golden", identityReport},
 		{"object names", "report-objectnames.golden", objectNameReport},
 		{"replacement", "report-replacement.golden", replacementReport},
+		{"not compared", "report-not-compared.golden", notComparedReport},
 		{"no changes", "report-empty.golden", func(*testing.T) *Report {
 			return NewReport(nil, ReportOptions{From: "a.yaml", To: "b.yaml"})
 		}},
@@ -771,6 +802,10 @@ func TestWriteTableEscapesArtifactControlCharacters(t *testing.T) {
 	}}
 	report := NewReport(results, ReportOptions{
 		From: "from\nFORGED HEADER", To: "to\x1b[1m", Deployer: "helm",
+		NotCompared: []ReportNotCompared{{
+			Component: "grove", Field: fieldManifestFiles,
+			From: "old\x1b.yaml\nFORGED FROM", To: "new\r.yaml\nFORGED TO", Reason: "\x07reason\nFORGED REASON",
+		}},
 	})
 
 	var sb strings.Builder
@@ -788,11 +823,16 @@ func TestWriteTableEscapesArtifactControlCharacters(t *testing.T) {
 			t.Errorf("%s survived into table output:\n%s", bad.name, got)
 		}
 	}
-	// The injected newline must not start a line of its own.
-	if strings.Contains(got, "\nFORGED HEADER") {
-		t.Errorf("an injected newline forged a header line:\n%s", got)
+	// An injected newline must not start a line of its own.
+	if strings.Contains(got, "\nFORGED") {
+		t.Errorf("an injected newline forged a line:\n%s", got)
 	}
-	for _, want := range []string{`\n`, `\t`, `\r`, `\x1b`} {
+	for _, want := range []string{`old\x1b.yaml\nFORGED`, `new\r.yaml\nFORGED`, `\x07reason\nFORGED REASON`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the entry for a manifest that was not compared does not show %q:\n%s", want, got)
+		}
+	}
+	for _, want := range []string{`\n`, `\t`, `2.0.0\r`, `\x1b`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("control character not rendered visibly as %q:\n%s", want, got)
 		}

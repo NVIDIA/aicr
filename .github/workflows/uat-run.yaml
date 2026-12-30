@@ -15,8 +15,8 @@
 name: UAT Run
 
 # A distinct run title per dispatch so the nightly controller can identify the
-# run it dispatched — `gh workflow run` does not return a run id, so the
-# controller matches on this display title. The controller supplies a unique
+# run it dispatched: when `gh workflow run` prints no run URL, the controller
+# matches on this display title. The controller supplies a unique
 # dispatch_key (its run id + cell index) that is appended here, so a concurrent
 # manual dispatch of the same reservation/version can never be mistaken for the
 # controller's run. A manual dispatch omits the key and the suffix is dropped.
@@ -377,13 +377,16 @@ jobs:
           # Fail closed on an nvsentinel_remediation the dispatched cell cannot
           # honor, for the same publish-last reason as the platform gate. Each
           # bound has a cause:
-          #   - training only: the inference budget has no room for the longer
-          #     faultinject step, and a serving workload left on the node would
-          #     hold node-drainer for up to its deleteAfterTimeoutMinutes, past
-          #     the budget, so janitor would not reboot it in time.
+          #   - training only: remediation sets this bound. With the serve step
+          #     live, its 55m faultinject step takes AWS inference past the job
+          #     cap, and a serving workload left on the node would hold
+          #     node-drainer for up to its deleteAfterTimeoutMinutes, so janitor
+          #     would not reboot it in time. Quarantine (15m, no reboot) would
+          #     fit, but is held to the same bound.
           #   - nightly only: quarantine leaves the node cordoned with the fault
           #     set, which a held daytime cluster would keep.
-          #   - helmfile only: the argocd budget has no room either.
+          #   - helmfile only: remediation takes argocd training past the job
+          #     cap too. Quarantine would fit, but is held to the same bound.
           #   - built from source: phase_prep composes the mixin onto the leaf
           #     overlay in this checkout, which must match the binary.
           #   - aws/azure/gcp only, and gcp quarantine only: janitor's GPU reset

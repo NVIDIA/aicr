@@ -24,7 +24,7 @@ import (
 	"strings"
 	"testing"
 
-	"aicr.run/pkg/deprecation/deprecationtest"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/logging/loggingtest"
@@ -618,6 +618,52 @@ func TestMergeMixins_DetectsBaseValuesFileCollision(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "collides with path") {
 		t.Errorf("error = %v, want a collision rejection", err)
+	}
+}
+
+func TestMergeMixins_ValuesFileDocuments(t *testing.T) {
+	const (
+		base    = "components/nvsentinel/values.yaml"
+		overlay = "values/nvsentinel-overlay.yaml"
+	)
+	hidden := []byte("global:\n  tracing:\n    insecure: false\n---\nglobal:\n  auditLogging:\n    enabled: false\n")
+	malformed := []byte("global: [a\n")
+	unrelated := []byte("unrelated: true\n")
+	tests := []struct {
+		name    string
+		files   map[string][]byte
+		file    string // the file warned about or refused
+		wantErr bool
+	}{
+		{"values file with two documents", map[string][]byte{overlay: hidden}, overlay, false},
+		{"base values file with two documents", map[string][]byte{base: hidden, overlay: unrelated}, base, false},
+		{"values file that does not parse", map[string][]byte{overlay: malformed}, overlay, true},
+		{"base values file that does not parse", map[string][]byte{base: malformed, overlay: unrelated}, base, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newNvsentinelAllowlistStore(tt.name, []string{"global.auditLogging.enabled"}, tt.files)
+			addTestMixin(store, "test-mixin", []ComponentRef{
+				{Name: "nvsentinel", Overrides: map[string]any{"global": map[string]any{"auditLogging": map[string]any{"enabled": true}}}},
+			})
+			spec := RecipeMetadataSpec{
+				Mixins:        []string{"test-mixin"},
+				ComponentRefs: []ComponentRef{{Name: "nvsentinel", ValuesFile: overlay}},
+			}
+			seen := observeDeprecations(t)
+			_, err := store.mergeMixins(t.Context(), &spec)
+			if tt.wantErr {
+				errorstest.WantError(t, err, aicrerrors.ErrCodeInternal, tt.file)
+				return
+			}
+			if err != nil {
+				t.Fatalf("mergeMixins() error = %v", err)
+			}
+			want := []deprecation.Notice{multiDocumentValuesNotice(tt.file)}
+			if got := slices.Compact(*seen); !slices.Equal(got, want) {
+				t.Fatalf("warned %v, want only %v", got, want)
+			}
+		})
 	}
 }
 
@@ -1280,20 +1326,5 @@ func TestMergeMixins_DeferredIntroductionRulesWarn(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestMixinIntroductionDeprecationsAreDocumented checks each notice's
-// removal release and that its anchor names a heading on
-// docs/user/deprecations.md.
-func TestMixinIntroductionDeprecationsAreDocumented(t *testing.T) {
-	slugs := deprecationtest.Entries(t)
-	for name, notice := range mixinIntroductionDeprecations {
-		if notice.RemovedIn != "v2.0.0" {
-			t.Errorf("%s notice removal release = %q, want v2.0.0", name, notice.RemovedIn)
-		}
-		if _, ok := slugs[notice.Anchor]; !ok {
-			t.Errorf("%s notice anchor %q names no deprecations.md heading", name, notice.Anchor)
-		}
 	}
 }

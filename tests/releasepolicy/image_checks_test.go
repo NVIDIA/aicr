@@ -50,7 +50,8 @@ func fakeBin(t *testing.T, name, body string) string {
 	return dir + string(os.PathListSeparator) + os.Getenv("PATH")
 }
 
-// runStep runs a step script in dir with env and returns its outputs and error.
+// runStep runs a step script in dir with env and returns its outputs, multiline
+// ones included, its log and its error.
 func runStep(t *testing.T, script, dir string, env ...string) (map[string]string, string, error) {
 	t.Helper()
 	output := filepath.Join(t.TempDir(), "outputs")
@@ -60,8 +61,18 @@ func runStep(t *testing.T, script, dir string, env ...string) (map[string]string
 	log, err := cmd.CombinedOutput()
 	outputs := map[string]string{}
 	if data, readErr := os.ReadFile(output); readErr == nil {
-		for _, line := range strings.Split(string(data), "\n") {
-			if key, value, ok := strings.Cut(line, "="); ok {
+		lines := strings.Split(string(data), "\n")
+		for i := 0; i < len(lines); i++ {
+			if key, delimiter, ok := strings.Cut(lines[i], "<<"); ok && !strings.Contains(key, "=") {
+				end := slices.Index(lines[i+1:], delimiter)
+				if end < 0 {
+					t.Fatalf("output %s has no closing %s", key, delimiter)
+				}
+				outputs[key] = strings.Join(lines[i+1:i+1+end], "\n")
+				i += end + 1
+				continue
+			}
+			if key, value, ok := strings.Cut(lines[i], "="); ok {
 				outputs[key] = value
 			}
 		}

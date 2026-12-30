@@ -20,6 +20,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -491,7 +492,8 @@ func deleteCRECertification(ctx context.Context, client dynamic.Interface, names
 // cannot have one that old — the age exceeds the whole serial path it is
 // allowed, Certification wait plus measurement finalize plus teardown — so the
 // bound is what keeps a concurrent validator in the same namespace from having
-// its run deleted out from under it. The cost of waiting that long is bounded
+// its run deleted out from under it. Only the evidence read can come later, once
+// teardown has given up. The cost of waiting that long is bounded
 // too: until the orphan is reclaimed its TrainJobs hold the qualified nodes,
 // and the next run selects those same nodes and fails on its own timeout.
 //
@@ -579,15 +581,15 @@ func teardownCRECertification(
 	_, seedErr := tracker.observe(tdCtx, client, namespace, name)
 
 	if err := deleteCREResourceWithin(tdCtx, client, certificationGVR, "Certification", namespace, name); err != nil {
-		return creTeardownFailure(err, namespace, name, tracker)
+		return creTeardownFailure(ctx, client, clientset, err, namespace, name, tracker)
 	}
 	if seedErr != nil {
-		return creTeardownFailure(aicrErrors.Wrap(aicrErrors.ErrCodeInternal,
+		return creTeardownFailure(ctx, client, clientset, aicrErrors.Wrap(aicrErrors.ErrCodeInternal,
 			"could not enumerate the Certification's workloads to confirm they stopped", seedErr),
 			namespace, name, tracker)
 	}
 	if err := waitForCREWorkloadsGone(tdCtx, client, clientset, namespace, name, tracker); err != nil {
-		return creTeardownFailure(err, namespace, name, tracker)
+		return creTeardownFailure(ctx, client, clientset, err, namespace, name, tracker)
 	}
 	return nil
 }
@@ -601,14 +603,29 @@ func teardownCRECertification(
 // are usable again. The tracked names are whatever the seed recorded, so they
 // are available on all of those paths.
 //
+// It also records what still holds those workloads: in full on stdout, and as
+// a shorter form in the message.
+//
 // The cause keeps its code, since callers and exit codes switch on it.
-func creTeardownFailure(cause error, namespace, name string, tracker *creWorkloadTracker) error {
+func creTeardownFailure(
+	ctx context.Context,
+	client dynamic.Interface,
+	clientset kubernetes.Interface,
+	cause error,
+	namespace, name string,
+	tracker *creWorkloadTracker,
+) error {
+
 	tracked := tracker.jobNames()
 	message := "Certification " + namespace + "/" + name + " teardown could not be confirmed"
 	errCtx := map[string]any{keyNamespace: namespace, "certification": name}
 	if len(tracked) > 0 {
 		message += "; GPU work may still be running under " + strings.Join(tracked, ", ")
 		errCtx["trackedJobs"] = strings.Join(tracked, ",")
+
+		evidence := creTeardownEvidence(ctx, client, clientset, namespace, tracked)
+		evidence.writeTo(os.Stdout, "CRE teardown evidence for Certification "+namespace+"/"+name)
+		message += "; state: " + evidence.summary(defaults.WaitEvidenceErrorMaxBytes)
 	}
 	return aicrErrors.WrapWithContext(creErrorCode(cause), message, cause, errCtx)
 }

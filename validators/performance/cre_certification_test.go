@@ -43,6 +43,7 @@ func creDynamicListKinds() map[schema.GroupVersionResource]string {
 		workflowGVR:      "WorkflowList",
 		creJobGVR:        "JobList",
 		trainJobGVR:      "TrainJobList",
+		jobSetGVR:        "JobSetList",
 	}
 }
 

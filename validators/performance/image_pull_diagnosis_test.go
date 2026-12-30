@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	v1 "k8s.io/api/core/v1"
@@ -103,5 +104,20 @@ func TestImagePullTimeoutError(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The cause of a failed pull is at the end of the message, so it must survive
+// the masking of a signed URL.
+func TestImagePullFailureMasksSignedURL(t *testing.T) {
+	pod := pullTestPod("p", nil, "ErrImagePull")
+	pod.Status.ContainerStatuses[0].State.Waiting.Message = "failed to copy: " + strings.Repeat("x", defaults.ValidatorMaxStdoutLineLength) +
+		` Get "https://cdn.example.com/layer?X-Amz-Signature=beef": 403 Forbidden`
+	got := imagePullFailure(pod)
+	if strings.Contains(got, "beef") {
+		t.Errorf("message carries the signature: %q", got)
+	}
+	if want := `"https://cdn.example.com/layer?[redacted]": 403 Forbidden`; !strings.Contains(got, want) {
+		t.Errorf("message %q does not contain %q", got, want)
 	}
 }

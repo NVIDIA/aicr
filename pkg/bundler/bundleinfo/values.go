@@ -442,7 +442,7 @@ func readBounded(dir, rel string) ([]byte, bool, error) {
 	path, joinErr := deployer.SafeJoin(dir, rel)
 	if joinErr != nil {
 		return nil, false, errors.PropagateOrWrap(joinErr, errors.ErrCodeInvalidRequest,
-			"unsafe bundle values path")
+			"unsafe bundle file path")
 	}
 	if linkErr := rejectSymlinkedParents(dir, rel); linkErr != nil {
 		return nil, false, linkErr
@@ -458,21 +458,21 @@ func readBounded(dir, rel string) ([]byte, bool, error) {
 		if os.IsNotExist(err) {
 			return nil, false, nil
 		}
-		return nil, false, errors.Wrap(errors.ErrCodeInternal, "failed to open bundle values", err)
+		return nil, false, errors.Wrap(errors.ErrCodeInternal, "failed to open bundle file", err)
 	}
 	defer func() { _ = f.Close() }()
 
 	opened, err := f.Stat()
 	if err != nil {
-		return nil, false, errors.Wrap(errors.ErrCodeInternal, "failed to inspect opened bundle values", err)
+		return nil, false, errors.Wrap(errors.ErrCodeInternal, "failed to inspect opened bundle file", err)
 	}
 	if !opened.Mode().IsRegular() {
-		return nil, false, errors.New(errors.ErrCodeInvalidRequest, "bundle values is not a regular file: "+path)
+		return nil, false, errors.New(errors.ErrCodeInvalidRequest, "bundle path is not a regular file: "+path)
 	}
 
 	data, err := io.ReadAll(io.LimitReader(f, defaults.MaxBundleValuesBytes+1))
 	if err != nil {
-		return nil, false, errors.Wrap(errors.ErrCodeInternal, "failed to read bundle values", err)
+		return nil, false, errors.Wrap(errors.ErrCodeInternal, "failed to read bundle file", err)
 	}
 	if int64(len(data)) > defaults.MaxBundleValuesBytes {
 		return nil, false, errors.New(errors.ErrCodeInvalidRequest,

@@ -297,7 +297,7 @@ func resolveTypedOverrides(cmd *cli.Command) ([]bundlercfg.TypedComponentPath, e
 
 	// The top-level "enabled" key is the bundler's component include/exclude
 	// toggle, not a Helm chart value — it is honored only via scalar --set
-	// (getSetEnabledOverride) and stripped before reaching chart values.
+	// (EnabledOverride) and stripped before reaching chart values.
 	// Routing it through the typed flags would neither toggle the component nor
 	// strip the key: it would silently write a stray literal `enabled:` into the
 	// component's values and ship a component the operator believed disabled.
@@ -318,9 +318,9 @@ func resolveTypedOverrides(cmd *cli.Command) ([]bundlercfg.TypedComponentPath, e
 
 // componentEnabledKey is the special value-override path that toggles whether a
 // component is included in the bundle. It is consumed by the bundler's
-// getSetEnabledOverride and is valid only on scalar --set (see #1161). Aliased
-// to the bundler config's canonical constant so the CLI early-reject and the
-// bundler's below-the-boundary guard never drift.
+// EnabledOverride and is valid only on scalar --set. Aliased to the bundler
+// config's canonical constant so the CLI early-reject and the bundler's
+// below-the-boundary guard never drift.
 const componentEnabledKey = bundlercfg.ComponentEnabledKey
 
 // decodeSetFileValue reads the value file at path (bounded to

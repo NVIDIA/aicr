@@ -870,6 +870,9 @@ bytes, so edits after construction are not seen. The capture takes at most
 is permitted to read. Without an artifact inventory, a directory it refuses still loads
 until v2.0.0: the Client reads its files as they are needed, so later edits
 can reach it, recipes carry no `metadata.catalog`, and a warning is logged.
+An unreadable base values file under an overlay values file is the exception
+and fails from v1.6.0. See
+[A base values file that cannot be read under an overlay values file](../user/deprecations.md#a-base-values-file-that-cannot-be-read-under-an-overlay-values-file).
 `ExternalFilesystemSource` behaves the same way, except on a
 case-insensitive filesystem such as the macOS default, where, without an
 active artifact inventory, it is read as files are needed and records no
@@ -1271,6 +1274,12 @@ if report.FailsRun() {
 - Object names are compared only when `From` is a bundle directory, because
   only a bundle records the merged values. `report.ObjectNamesCompared` says
   whether they were, and `ObjectNamesSkipped` says why not.
+- `report.NotCompared` names the renamed manifests whose renderings in the
+  two bundles could not be compared, with the reason. One that no row
+  reports as a change counts as unchanged, with a `slog` warning, and fails
+  the run from v2.0.0. It leaves out a manifest that one side holds no
+  rendering of, such as a templated one in a `flux` bundle, or any when
+  `From` or `To` is a recipe file or `To` is empty. Not in v1.5.0 or earlier.
 - `ScanAtRisk` (`*bool`) controls the two advisory cluster checks: the scan
   for objects the crossed records name that carry no deployer ownership
   marker, and the CRD owner check, which lists the CRDs the target installs

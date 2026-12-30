@@ -145,7 +145,9 @@ files as they are needed. Recipes resolved from it carry no
 `metadata.catalog`, and each command warns once, naming the reason. From
 v2.0.0 the command fails instead. Go SDK callers see the warning through
 `slog` when `NewClient` or `NewClientContext` falls back; no identifier is
-deprecated, so `staticcheck` reports nothing.
+deprecated, so `staticcheck` reports nothing. An unreadable base values file
+under an overlay values file is the exception and fails from v1.6.0. See
+[A base values file that cannot be read under an overlay values file](#a-base-values-file-that-cannot-be-read-under-an-overlay-values-file).
 
 **What to do.** Point `--data` at a directory that holds only the catalog: no
 `.git/`, build output or other files, and every file readable. See
@@ -370,10 +372,12 @@ still found for the renamed recipes, as historical evidence.
 
 `aicr upgrade-check` reads a renamed manifest's earlier and current paths as
 one manifest, so an upgrade across the rename reports no change for it. The
-one exception is when it compares two bundle directories that both hold the
-rendered manifest and the two differ: then your own copy of the file changed
-along with its name, and the manifest list is reported as changed. Comments
-are ignored.
+exception is when it compares two bundle directories that both hold the
+rendered manifest. If the two renderings differ, your own copy of the file
+changed along with its name, and the manifest list is reported as changed.
+Comments are ignored. If a rendering cannot be compared, the report names the
+manifest and the reason. See
+[Renamed manifests `aicr upgrade-check` could not compare](#renamed-manifests-aicr-upgrade-check-could-not-compare).
 
 A file in your `--data` directory at the current path of a renamed manifest
 replaces the stock manifest, as a file at any stock path does. A file still
@@ -381,7 +385,8 @@ at the earlier path keeps replacing it too, with a warning.
 
 A recipe, overlay or mixin that names one of the renamed manifests by both
 its earlier and its current path is rejected: the two are one file now. Keep
-the current path.
+the current path. From v1.6.0 `aicr upgrade-check` rejects one too, with an
+`INVALID_REQUEST` error, as `aicr bundle` already does.
 
 The earlier value is no longer listed in the CLI help, in shell completion, in
 the error for an invalid value, in the OpenAPI enums, or in the generated JSON
@@ -607,9 +612,49 @@ reads the bundle, not the cluster, so it holds only once every one of those
 nothing managing them, which `--from cluster` then reports as `added` rather
 than installed, and an Argo CD cascading delete removes the workloads too.
 
+### Renamed manifests `aicr upgrade-check` could not compare
+
+**Surface:** `aicr upgrade-check` exit code, Go SDK (`Client.UpgradeCheck`) ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+When `aicr upgrade-check` compares two bundle directories across the rename of
+a [Vera Rubin manifest](#earlier-vera-rubin-accelerator-value) and both hold a
+rendering of it, it compares the two renderings. It cannot when one cannot be
+read, is not YAML, or is held as more than one file. A rendering cannot be read
+when it, or the `bundle-info.yaml` that locates it, is a symlink, is not a
+regular file, is larger than 1 MiB, or cannot be opened or parsed.
+
+Through v1.x such a manifest counts as unchanged, so the check can exit `0`
+without comparing it. It logs a warning that names the component, the manifest
+and the reason, and warns once per process that this ends in v2.0.0. The report
+names each one above the table, and `--format json` and `--format yaml` carry
+them as `notCompared`. Go SDK callers see both warnings through `slog`, and the
+list in `UpgradeReport.NotCompared`. No identifier is deprecated, so
+`staticcheck` reports nothing.
+
+From v2.0.0 the component's manifest list is reported as changed. The row's
+verdict is `unknown`, unless a transition record already makes it `manual` or
+`blocked`, so by default the run exits non-zero.
+
+**What to do.** Fix what the reason names, or rebuild the bundle it names, then
+re-run the check. Rebuild a deployed bundle only with the release that built
+it. A later release writes the manifest under its current path, so the check
+passes without comparing what you deployed. Or compare the two renderings
+yourself. If they hold the same objects, the rename changes nothing that runs.
+To fail a pipeline on one now, run the check with v1.6.0 or later and check
+that `notCompared` is absent from the JSON report. An earlier release never
+writes `notCompared`, so its absence there shows nothing.
+
+`notCompared` also leaves out a manifest that one side holds no rendering of, so
+its absence does not show that such a manifest was compared. Examples of such a
+side are a `flux` bundle that keeps the manifest as a template, as the stock
+ones do, a recipe file, an omitted `--to`, and a bundle with no
+`bundle-info.yaml`. Such a manifest counts as unchanged with no warning, and
+still does from v2.0.0. Compare the two manifests yourself.
+
 ### Flux `--dynamic` on a manifest-only component with `manifests` entries
 
-**Surface:** CLI, Go SDK, aicrd serving an `AICR_DATA_DIR` catalog ·
+**Surface:** CLI, Go SDK, aicrd ·
 **Deprecated in:** none (closes a fail-open path) ·
 **Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
 
@@ -624,10 +669,18 @@ invalid or cannot be read. An invalid file is `INVALID_REQUEST`, so the
 CLI exits 2 and `POST /v1/bundle` returns HTTP 400, also when the file is
 in the server's own catalog. A file that cannot be read fails the CLI with
 the read error. The server reads its whole catalog when it starts, so a
-file it cannot read stops it from starting and never reaches a request. No
-component in the embedded catalog has `manifests` entries or an invalid
-`images.yaml`, so only a catalog from `--data`, `--with` or `AICR_DATA_DIR`
-that adds such a file is affected.
+file it cannot read stops it from starting and never reaches a request. In
+the embedded catalog, only `kubeflow-training-operator` has `manifests`
+entries, and no component has an invalid `images.yaml`. The Run:ai training
+recipes are the only embedded recipes that deploy it, and `flux` already
+rejects them while `runai-cluster` is on, because of its install-time secret.
+The refusal therefore reaches three cases:
+
+- A Run:ai training bundle without `runai-cluster`, which is turned off with
+  `--set runai:enabled=false` or left out of the `bundlers` parameter of
+  `POST /v1/bundle`.
+- A recipe of your own that deploys the operator.
+- A catalog from `--data`, `--with` or `AICR_DATA_DIR` that adds such a file.
 
 A `manifests` entry lists the images an operator launches at run time, and
 the operator image the component's manifests run chooses the entry. Flux
@@ -763,6 +816,64 @@ admits the catalog's publisher, or use the official catalog, signed by AICR's
 release workflow. See
 [Catalog rules](artifact-verification.md#catalog-rules) and
 [Who published an OCI catalog](../integrator/go-library.md#who-published-an-oci-catalog).
+
+### Values files with more than one YAML document
+
+**Surface:** CLI, Go SDK, aicrd serving an `AICR_DATA_DIR` catalog ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+A component values file is read as one YAML document. A file with a second
+document after a `---` marker loads its first document only and drops the
+rest, so a bundle built from it lacks values the file sets. Helm 4 reads every
+document of such a file, so `helm template -f` with the same file renders
+values the bundle never had. A final `---` with nothing after it counts as a
+second document, and so does a second document that does not parse.
+
+Through v1.x such a file still loads its first document, and AICR logs a
+warning that names the file and v2.0.0, once per file per run. It warns
+wherever it reads component values, which covers resolving a component's
+values, the check that a mixin's overrides do not collide with a values file,
+and binding an artifact image into a values file. From v2.0.0 AICR refuses the
+file with an `INVALID_REQUEST` error that names it. Go SDK callers see the
+warning through `slog`. A process that loads several catalogs warns once for
+each path relative to the catalog root, so files at the same path in two
+catalogs share one warning. No identifier is deprecated, so `staticcheck`
+reports nothing. An API server logs the warning in its own log, once per file
+while it runs, and responses carry no `Deprecation` or `Link` header for it.
+Every values file in the embedded catalog holds one document, so only a values
+file that an external catalog supplies, such as one under `--data` or
+`AICR_DATA_DIR`, is affected.
+
+A values file whose first document does not parse, or whose top level is not a
+mapping, is refused as before, with the same error code.
+
+**What to do.** Merge the documents into one mapping. Remove a final `---`
+that has nothing after it.
+
+### A base values file that cannot be read under an overlay values file
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+When a component reference names a values file other than the component's
+`components/<name>/values.yaml`, AICR reads that base file first and lays
+the named file over it. A base file that is missing still leaves the named
+file to stand alone. A base file that exists but cannot be read, such as one
+under `--data` without read permission, was treated the same way, so its
+values were dropped without an error. Resolving the component's values now
+fails with the read error, which names the file. The check that a mixin's
+overrides do not collide with a values file already refused such a base
+file, so the two readers disagreed. Under
+[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+this aligns the permissive reader with the stricter one, so it has no notice
+window. It is an exception to
+[`--data` directories the startup capture refuses](#--data-directories-the-startup-capture-refuses).
+Through v1.x such a directory still loads, but resolving the values of a
+component whose base values file it may not read now fails.
+
+**What to do.** Make the base values file readable, or remove it if the
+component has no base values.
 
 ## Removed
 

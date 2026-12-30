@@ -45,7 +45,7 @@ const declaredManifestRereadHint = "Add a manifests entry whose operatorImage is
 // that no render of their chart or manifests shows. A component belongs here
 // only if every entry of its images.yaml must list launched images. A
 // component whose entries hold only rendered images must not be added.
-var launchingComponents = []string{"agentgateway", "grove", "runai-cluster"}
+var launchingComponents = []string{"agentgateway", "grove", "kubeflow-training-operator", "runai-cluster"}
 
 // LaunchingComponents returns the components whose operators launch images
 // that no render of their chart or manifests shows. ParseDeclaredImages
@@ -384,6 +384,24 @@ func (d *DeclaredImages) invalid(msg string) error {
 		fmt.Sprintf("declared images of component %q: %s", d.Component, msg))
 }
 
+// undeclaredOperatorError reports manifests that run an operator image no
+// manifests entry names.
+type undeclaredOperatorError string
+
+func (e undeclaredOperatorError) Error() string { return string(e) }
+
+// IsUndeclaredOperator reports whether err was caused by manifests that run an
+// operator image no manifests entry names.
+func IsUndeclaredOperator(err error) bool {
+	_, ok := stderrors.AsType[undeclaredOperatorError](err)
+	return ok
+}
+
+func (d *DeclaredImages) undeclaredOperator(msg string) error {
+	return errors.Wrap(errors.ErrCodeInvalidRequest,
+		fmt.Sprintf("declared images of component %q", d.Component), undeclaredOperatorError(msg))
+}
+
 // repositoryKey returns repository with every trailing slash removed, the
 // form pkg/helm renders an OCI chart from, so spellings that render the same
 // chart compare equal.
@@ -487,7 +505,9 @@ func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredC
 // entry names to the repository an entry's OperatorImage names, such as
 // another tag, digest, letter case or Docker Hub spelling, or to that
 // repository's path at another registry, unless that operator still runs or,
-// for another tag or digest, its repository does.
+// for another tag or digest, its repository does. For no matching entry and
+// for such a reference, IsUndeclaredOperator reports true and the error comes
+// with the entries whose OperatorImage is in images.
 func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, error) {
 	if len(d.Manifests) == 0 && len(d.Charts) > 0 {
 		return nil, d.invalid("charts entries do not apply to a component that deploys manifests and no chart. " +
@@ -496,10 +516,14 @@ func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, err
 	if len(images) == 0 {
 		return nil, d.invalid("its manifests run no container, so no manifests entry can match them")
 	}
+	var out []*DeclaredManifest
 	declared := map[string]bool{}
 	repositories := map[string]bool{}
 	paths := map[string][]string{}
-	for _, m := range d.Manifests {
+	for i, m := range d.Manifests {
+		if slices.Contains(images, m.OperatorImage) {
+			out = append(out, &d.Manifests[i])
+		}
 		declared[m.OperatorImage] = true
 		repositories[imageRepository(m.OperatorImage)] = true
 		p := repositoryPath(m.OperatorImage)
@@ -507,25 +531,19 @@ func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, err
 	}
 	for _, image := range images {
 		if !declared[image] && repositories[imageRepository(image)] {
-			return nil, d.invalid(fmt.Sprintf("no entry for operator image %s, which its manifests deploy. %s",
+			return out, d.undeclaredOperator(fmt.Sprintf("no entry for operator image %s, which its manifests deploy. %s",
 				image, declaredManifestRereadHint))
 		}
 		if repositories[imageRepository(image)] {
 			continue
 		}
 		if op, moved := movedOperator(image, paths[repositoryPath(image)], images); moved {
-			return nil, d.invalid(fmt.Sprintf("its manifests deploy %s, the repository of operator image %s at "+
+			return out, d.undeclaredOperator(fmt.Sprintf("its manifests deploy %s, the repository of operator image %s at "+
 				"another registry, so no manifests entry names the images it launches", image, op))
 		}
 	}
-	var out []*DeclaredManifest
-	for i := range d.Manifests {
-		if slices.Contains(images, d.Manifests[i].OperatorImage) {
-			out = append(out, &d.Manifests[i])
-		}
-	}
 	if len(out) == 0 {
-		return nil, d.invalid(fmt.Sprintf("no entry for an operator image among the images its manifests deploy, %q. %s",
+		return nil, d.undeclaredOperator(fmt.Sprintf("no entry for an operator image among the images its manifests deploy, %q. %s",
 			slices.Compact(slices.Sorted(slices.Values(images))), declaredManifestRereadHint))
 	}
 	return out, nil
@@ -548,8 +566,9 @@ type DeployedComponent struct {
 // component they are those of the charts entry ChartFor selects, and for a
 // TypeManifest component those of every manifests entry ManifestsFor selects,
 // in file order. It returns the ErrCodeInvalidRequest error ChartFor or
-// ManifestsFor returns, and an ErrCodeInvalidRequest error for a
-// TypeKustomize component or any other Type.
+// ManifestsFor returns, the latter with the images of the entries that come
+// with it, and an ErrCodeInvalidRequest error for a TypeKustomize component or
+// any other Type.
 func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, error) {
 	switch c.Type {
 	case TypeHelm:
@@ -560,14 +579,11 @@ func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, erro
 		return entry.Launched, nil
 	case TypeManifest:
 		entries, err := d.ManifestsFor(c.ManifestImages)
-		if err != nil {
-			return nil, err
-		}
 		var launched []DeclaredImage
 		for _, e := range entries {
 			launched = append(launched, e.Launched...)
 		}
-		return launched, nil
+		return launched, err
 	case TypeKustomize:
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"component %q declares images in %s, which does not support a Kustomize source", d.Component,

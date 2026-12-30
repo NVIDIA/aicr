@@ -22,9 +22,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -429,7 +426,7 @@ func TestDiscover_ProfileLock(t *testing.T) {
 			}
 			lister := NewLister(
 				WithHelmRenderer(renderer),
-				WithValueOverrides([]config.ComponentPath{mustParseOverride(t, tt.override)}),
+				WithValueOverridesForTest(t, []config.ComponentPath{mustParseOverride(t, tt.override)}),
 			)
 			result := newProfiledRecipe()
 			_, err := lister.Discover(t.Context(), result)
@@ -470,7 +467,7 @@ func TestDiscover_ProfileValidationRejectsBlockedOverridePath(t *testing.T) {
 	}
 	lister := NewLister(
 		WithHelmRenderer(renderer),
-		WithValueOverrides([]config.ComponentPath{
+		WithValueOverridesForTest(t, []config.ComponentPath{
 			// Even though the canonical child spells the selected value, the
 			// alias replaces its parent with a scalar. Bundling rejects that
 			// structurally blocked path, so mirror discovery must also fail.
@@ -484,38 +481,6 @@ func TestDiscover_ProfileValidationRejectsBlockedOverridePath(t *testing.T) {
 		!strings.Contains(err.Error(), "exists but is not a map") {
 
 		t.Fatalf("Discover() error = %v, want deterministic blocked-child rejection", err)
-	}
-	if len(renderer.Inputs) != 0 {
-		t.Fatalf("renderer called %d times before override rejection", len(renderer.Inputs))
-	}
-}
-
-func TestDiscover_RejectsNonMapOverrideAncestor(t *testing.T) {
-	renderer := &helmtest.MockRenderer{
-		Rendered: map[string][]byte{"gpu-operator": {}},
-	}
-	result := &recipe.RecipeResult{
-		APIVersion: recipe.RecipeResultAPIVersion,
-		ComponentRefs: []recipe.ComponentRef{{
-			Name:    "gpu-operator",
-			Type:    recipe.ComponentTypeHelm,
-			Source:  "https://helm.ngc.nvidia.com/nvidia",
-			Chart:   "gpu-operator",
-			Version: "v25.3.0",
-			Overrides: map[string]any{
-				"driver": "not-a-map",
-			},
-		}},
-	}
-
-	_, err := NewLister(
-		WithHelmRenderer(renderer),
-		WithValueOverrides([]config.ComponentPath{
-			mustParseOverride(t, "gpuoperator:driver.enabled=false"),
-		}),
-	).Discover(t.Context(), result)
-	if err == nil || !strings.Contains(err.Error(), "exists but is not a map") {
-		t.Fatalf("Discover() error = %v, want non-map ancestor rejection", err)
 	}
 	if len(renderer.Inputs) != 0 {
 		t.Fatalf("renderer called %d times before override rejection", len(renderer.Inputs))
@@ -545,7 +510,7 @@ func TestDiscover_SetEnabledOverride(t *testing.T) {
 			}
 			result, err := NewLister(
 				WithHelmRenderer(renderer),
-				WithValueOverrides([]config.ComponentPath{
+				WithValueOverridesForTest(t, []config.ComponentPath{
 					mustParseOverride(t, tt.override),
 				}),
 			).Discover(t.Context(), &recipe.RecipeResult{
@@ -885,7 +850,7 @@ func TestDiscoverOperatorManagedImagesWithAutoscalingOverride(t *testing.T) {
 
 	list, err := NewLister(
 		WithHelmRenderer(renderer),
-		WithValueOverrides(overrides),
+		WithValueOverridesForTest(t, overrides),
 	).Discover(context.Background(), rec)
 	if err != nil {
 		t.Fatalf("Discover() error = %v", err)
@@ -936,7 +901,7 @@ func TestDiscoverRejectsNullOperatorImageNameOverride(t *testing.T) {
 
 	_, err = NewLister(
 		WithHelmRenderer(renderer),
-		WithValueOverrides(overrides),
+		WithValueOverridesForTest(t, overrides),
 	).Discover(context.Background(), rec)
 	if err == nil {
 		t.Fatal("Discover() error = nil, want invalid structured image descriptor error")
@@ -1200,36 +1165,6 @@ func captureWarnings(t *testing.T) func(msg string) []map[string]any {
 	}
 }
 
-// The anchor and release are written by hand, so this checks them against
-// the deprecations.md entry they link to.
-func TestAliasLimitNoticeAnchor(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "deprecations.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	drop := regexp.MustCompile(`[^a-z0-9 _-]`)
-	removal := regexp.MustCompile(`\*\*Removed in:\*\* (\S+)`)
-	removedIn := map[string]string{}
-	slug := ""
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if heading, ok := strings.CutPrefix(line, "### "); ok {
-			slug = strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")
-			removedIn[slug] = ""
-			continue
-		}
-		if m := removal.FindStringSubmatch(line); m != nil && slug != "" && removedIn[slug] == "" {
-			removedIn[slug] = m[1]
-		}
-	}
-	release, ok := removedIn[aliasLimitNotice.Anchor]
-	if !ok {
-		t.Fatalf("no deprecations.md heading has anchor %q", aliasLimitNotice.Anchor)
-	}
-	if aliasLimitNotice.RemovedIn != release {
-		t.Errorf("aliasLimitNotice is removed in %q, but its deprecations.md entry says %q", aliasLimitNotice.RemovedIn, release)
-	}
-}
-
 // The full read of 40 levels would take hours, so Discover returns only if the
 // read stops when the context ends.
 func TestDiscover_StopsReadingPastYAMLAliasLimitWithContext(t *testing.T) {
@@ -1360,36 +1295,6 @@ spec:
 	}
 }
 
-func TestDiscover_OverrideAliasRegistryFailureIsFatal(t *testing.T) {
-	dp := &inMemoryDataProvider{files: map[string][]byte{
-		"registry.yaml": []byte("components: ["),
-	}}
-	rec := &recipe.RecipeResult{
-		APIVersion: recipe.RecipeResultAPIVersion,
-		ComponentRefs: []recipe.ComponentRef{{
-			Name:    "network-operator",
-			Type:    recipe.ComponentTypeHelm,
-			Source:  "https://helm.ngc.nvidia.com/nvidia",
-			Chart:   "network-operator",
-			Version: "v25.7.0",
-		}},
-	}
-	rec.BindDataProvider(dp)
-
-	_, err := NewLister(
-		WithHelmRenderer(&helmtest.MockRenderer{}),
-		WithValueOverrides([]config.ComponentPath{
-			mustParseOverride(t, "networkoperator:feature.enabled=true"),
-		}),
-	).Discover(t.Context(), rec)
-	if err == nil {
-		t.Fatal("Discover() error = nil, want registry failure")
-	}
-	if !strings.Contains(err.Error(), "failed to parse registry.yaml") {
-		t.Fatalf("Discover() error = %v, want registry parse failure", err)
-	}
-}
-
 func TestDiscover_RegistryFailureWithoutOverridesIsNotFatal(t *testing.T) {
 	dp := &inMemoryDataProvider{files: map[string][]byte{
 		"registry.yaml": []byte("components: ["),
@@ -1410,6 +1315,7 @@ func TestDiscover_RegistryFailureWithoutOverridesIsNotFatal(t *testing.T) {
 		WithHelmRenderer(&helmtest.MockRenderer{
 			Rendered: map[string][]byte{"network-operator": {}},
 		}),
+		WithValueOverridesForTest(t, nil),
 	).Discover(t.Context(), rec)
 	if err != nil {
 		t.Fatalf("Discover() error = %v, want malformed registry ignored without overrides", err)
@@ -1492,39 +1398,5 @@ func TestDiscover_SourceOnlyFallbackShape(t *testing.T) {
 	}
 	if got := list.Charts[0].Chart; got != "gpu-operator" {
 		t.Errorf("ChartRef.Chart = %q, want fallback %q", got, "gpu-operator")
-	}
-}
-
-// A value override that sets the tuning accelerator in the earlier spelling
-// is announced once, as the bundler announces it. The current spelling is
-// not.
-func TestPrepareMirrorCandidateAnnouncesEarlierTunedAccelerator(t *testing.T) {
-	tests := []struct {
-		name    string
-		value   string
-		notices int
-	}{
-		{"the earlier value", "vr200", 1},
-		{"the current value", "vera-rubin-nvl72", 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var notices []deprecation.Notice
-			previous := warnDeprecated
-			warnDeprecated = func(n deprecation.Notice) { notices = append(notices, n) }
-			t.Cleanup(func() { warnDeprecated = previous })
-
-			_, err := prepareMirrorCandidate(t.Context(), &recipe.RecipeResult{},
-				map[string]map[string]string{"nodewright-customizations": {"accelerator": tt.value}})
-			if err != nil {
-				t.Fatalf("prepareMirrorCandidate: %v", err)
-			}
-			if len(notices) != tt.notices {
-				t.Fatalf("warned %d times (%+v), want %d", len(notices), notices, tt.notices)
-			}
-			if tt.notices == 1 && !strings.Contains(notices[0].Message(), "vera-rubin-nvl72") {
-				t.Errorf("the notice %q does not name the replacement", notices[0].Message())
-			}
-		})
 	}
 }

@@ -15,7 +15,14 @@
 package aicr
 
 import (
+	"strings"
 	"testing"
+
+	"aicr.run/pkg/deprecation"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
 )
 
 // Option forwarding is tested here, inside the package, because the honest
@@ -100,5 +107,67 @@ func TestMirrorInventoryOptions_NilOptionIsSkipped(t *testing.T) {
 	if settings.kubeVersion != "1.30.0" {
 		t.Errorf("kubeVersion = %q, want the non-nil option to still apply",
 			settings.kubeVersion)
+	}
+}
+
+func TestMirrorInventory_RejectsOverrideThatDoesNotApply(t *testing.T) {
+	rec := newRecipeResultForBundleTest(nil, []recipe.ComponentRef{{
+		Name:      "gpu-operator",
+		Type:      recipe.ComponentTypeHelm,
+		Source:    "https://helm.ngc.nvidia.com/nvidia",
+		Chart:     "gpu-operator",
+		Version:   "v25.3.0",
+		Overrides: map[string]any{"driver": "not-a-map"},
+	}}, nil)
+
+	value := "false"
+	got, err := newClientForBundleTest(t).MirrorInventory(t.Context(), rec, WithMirrorValueOverrides(
+		[]MirrorValueOverride{{Component: "gpuoperator", Path: "driver.enabled", Value: &value}}))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "failed to apply --set value overrides")
+	if got != nil {
+		t.Errorf("inventory = %+v, want nil on error", got)
+	}
+}
+
+func TestDiscover_OverrideAliasRegistryFailureIsFatal(t *testing.T) {
+	rec := newRecipeResultForBundleTest(nil, []recipe.ComponentRef{{
+		Name:    "network-operator",
+		Type:    recipe.ComponentTypeHelm,
+		Source:  "https://helm.ngc.nvidia.com/nvidia",
+		Chart:   "network-operator",
+		Version: "v25.7.0",
+	}}, nil)
+	rec.internal.BindDataProvider(providertest.NewMap(map[string][]byte{
+		"registry.yaml": []byte("components: ["),
+	}))
+
+	value := "true"
+	_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), rec, WithMirrorValueOverrides(
+		[]MirrorValueOverride{{Component: "networkoperator", Path: "feature.enabled", Value: &value}}))
+	if err == nil {
+		t.Fatal("MirrorInventory() error = nil, want registry failure")
+	}
+	if !strings.Contains(err.Error(), "failed to parse registry.yaml") {
+		t.Fatalf("MirrorInventory() error = %v, want registry parse failure", err)
+	}
+}
+
+// A value override that sets the tuning accelerator in the earlier spelling is
+// announced once.
+func TestPrepareMirrorCandidateAnnouncesEarlierTunedAccelerator(t *testing.T) {
+	var notices []deprecation.Notice
+	previous := warnDeprecation
+	warnDeprecation = func(n deprecation.Notice) { notices = append(notices, n) }
+	t.Cleanup(func() { warnDeprecation = previous })
+
+	value := "vr200"
+	_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), newRecipeResultForBundleTest(nil, nil, nil),
+		WithMirrorValueOverrides([]MirrorValueOverride{
+			{Component: "nodewright-customizations", Path: "accelerator", Value: &value}}))
+	if err != nil {
+		t.Fatalf("MirrorInventory: %v", err)
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0].Message(), "vera-rubin-nvl72") {
+		t.Errorf("notices = %+v, want one that names the replacement", notices)
 	}
 }

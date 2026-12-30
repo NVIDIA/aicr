@@ -104,23 +104,24 @@ jobs:
     if: always() && github.repository == 'nvidia/aicr'
     runs-on: ubuntu-24.04
     # Budget = uncapped non-UAT steps (build, validator image push, EKS
-    # provisioning, evidence upload ~30m) + UAT phase steps + ~8 failure-path
+    # provisioning, evidence upload ~40m) + UAT phase steps + ~8 failure-path
     # debug collection + ~8 LoadBalancer cleanup (the pre-teardown step's own
     # cap; it runs on every nightly cell) + the always()-run Destroy Cluster
     # teardown (up to 3 retries × ~18m real destroy, plus the two 30s backoffs
     # between attempts = up to ~55m). The teardown MUST fit in this
     # cap: a job-level timeout cancels pending always() steps, so an undersized
     # cap would skip teardown and leak the GPU node / capacity reservation
-    # even after a LATE failure. Only one of train/serve runs per intent, so
-    # the UAT phase-step count uses the larger.
+    # even after a LATE failure. Only training runs a CUJ step (train 25): the
+    # inference serve step (40) is commented out below (#3301), so the
+    # inference rows count none and say what they become once it is live.
     #
     # UAT-phase-step budgets by (deployer, intent), using the current
     # timeout-minutes on each step below (install is deployer-conditional;
     # readiness is the post-install gate, 65 on both deployers):
     #   helmfile+training:  prep 15 + install 25 + readiness 65 + validate 50 + train 25 + verify 5 + faultinject 10 = 195
-    #   helmfile+inference: prep 15 + install 25 + readiness 65 + validate 50 + serve 40 + verify 5 + faultinject 10 = 210
+    #   helmfile+inference: prep 15 + install 25 + readiness 65 + validate 50 + verify 5 + faultinject 10            = 170   (210 with serve)
     #   argocd+training:    prep 15 + install 45 + readiness 65 + validate 50 + train 25 + verify 5 + faultinject 10 = 215   (issue #2194, aws-h100 only)
-    #   argocd+inference:   not shipped today; would be 15 + 45 + 65 + 50 + 40 + 5 + 10 = 230
+    #   argocd+inference:   not shipped today; would be 15 + 45 + 65 + 50 + 5 + 10 = 190   (230 with serve)
     #   helmfile+training with nvsentinel_remediation=remediation (manual, #2625, #3089):
     #                       faultinject 55 instead of 10, for the post-reboot
     #                       DCGM diagnostic before uncordon                    = 240
@@ -134,9 +135,9 @@ jobs:
     # GitHub-hosted job maximum, leaves ~9m of teardown headroom;
     # argocd+training is ~326. The diagnostic (#3089) cannot be trimmed from a
     # run that asserts the uncordon after it. The "not shipped today"
-    # argocd+inference row would be ~341, inside this cap. The cap cannot be
-    # raised further, so if this grows the lever is trimming bounded work
-    # above.
+    # argocd+inference row would be ~301, or ~341 with serve, inside this cap.
+    # The cap cannot be raised further, so if this grows the lever is trimming
+    # bounded work above.
     timeout-minutes: 360
     permissions:
       contents: read
@@ -451,7 +452,7 @@ jobs:
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
       - name: Set up Docker Buildx
         if: inputs.aicr_version == '' && inputs.skip_tests != true && inputs.lifecycle != 'daytime-down'
-        uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003  # v4.4.0
+        uses: ./.github/actions/setup-buildx
 
       # Main cell only: release cells use the released validator images the
       # released binary self-resolves to (skipped when aicr_version is set).
@@ -989,6 +990,9 @@ jobs:
         # before validate (CENSUS_STABILITY_TIMEOUT_SECONDS, 5m cap; seconds
         # when the census is already settled). A check at its catalog ceiling
         # is already a failing step, so the budget is sized for a passing run.
+        # The catalog ceilings are not meant to fit here: inference-perf alone
+        # is 65m (recipes/validators/catalog.yaml), so a hung check can be
+        # ended by this step before its own timeout.
         # The H100 training cells also run nccl-cre-all-reduce-bw and
         # cre-training-goodput, which h100-eks- and h100-aks-ubuntu-training-
         # kubeflow declare. On aks x h100 (2026-12-04, shipped bundle) they took
@@ -1041,18 +1045,14 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: ./tests/uat/aws/run train "${TEST_CONFIG}"
 
-      # TEMPORARILY DISABLED (step commented out below). The vLLM workload run is
-      # excluded from UAT for now because the Frontend component pulls the full
-      # ~12GB vllm-runtime image on a fresh (non-GPU) node and never finishes
-      # within the 30m readiness budget: the decode worker reuses the GPU node's
-      # cached image (`already present on machine`), but the Frontend lands on a
-      # different node and pulls from scratch, wedging in ContainerCreating until
-      # the phase times out. The inference STACK (dynamo + KAI scheduler + DRA
-      # driver) is still stood up and validated by prep/install/conformance/verify;
-      # only the served-workload run is skipped (the Serve summary row is a static
-      # `disabled`). Re-enable by uncommenting the step once the pull is addressed
-      # (pre-pull/image cache, or pin the Frontend to the GPU node so it reuses
-      # the cached image). Kept in lockstep with uat-gcp.yaml. Tracked by #1644.
+      # TEMPORARILY DISABLED (step commented out below); re-enabling it is tracked
+      # by #3301. The Frontend used to cold-pull the ~12GB vllm-runtime image on
+      # a non-GPU node and never became ready within the 30m readiness budget.
+      # phase_serve now selects the GPU pool for both graph components (#1644),
+      # which is proven on GCP, where the step is live, but not here. The
+      # inference STACK (dynamo + KAI scheduler + DRA driver) is still stood up
+      # and validated by prep/install/conformance/verify; only the served-workload
+      # run is skipped (the Serve summary row is a static `disabled`).
       # The intent-only `if` below is not enough on re-enable: it must also
       # skip recipes without dynamo-platform (aws-l4), which `run all` gives no
       # CUJ and where the DynamoGraphDeployment has no CRD to land on.

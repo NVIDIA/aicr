@@ -20,8 +20,7 @@
 # no NATS relay in the 1.4+ default path.
 #
 # Worker GPU wiring is MODE-DISPATCHED (capability-driven, issue #1327): on
-# nodes with usable full-GPU DRA the workers bind a DRA ResourceClaimTemplate
-# (kai-scheduler rejects scalar GPU requests on nodes bearing raw node-local GPU ResourceSlices);
+# nodes with usable full-GPU DRA the workers bind a DRA ResourceClaimTemplate;
 # elsewhere they carry device-plugin nvidia.com/gpu limits, which need no
 # gpu.nvidia.com DeviceClass.
 #

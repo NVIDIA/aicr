@@ -926,13 +926,23 @@ charts:
         - digest: cache.image.digest
   ```
 
-  Only the parser reads `enabledBy` today. Until the BOM,
-  `TestDeclaredImagesAnchored` and `aicr mirror list` read it, which
-  follows in [#3659](https://github.com/NVIDIA/aicr/issues/3659) and
-  [#3662](https://github.com/NVIDIA/aicr/issues/3662),
-  `TestDeclaredImagesAnchored` and `aicr mirror list` fail on a file with
-  an `enabledBy` that has a value, and so does `make bom-docs` for a
-  component in the registry.
+  `make bom-docs` lists a `launched` image with `enabledBy` like any other
+  launched image of the chart version, since it runs whenever a deployment
+  turns the value on. It resolves the image's template against the chart
+  and the component's manifests rendered with the component's `values.yaml`
+  and that value set to `true`, one render for each value, and fails when
+  the chart does not render that way, or when `values.yaml` sets the value
+  to anything but a bool or sets a value on its path that is not a map.
+  That render only resolves templates. An image that only it runs, such as
+  the workload of a subchart that `values.yaml` turns off, is not added to
+  the BOM.
+  `make bom-docs` still fails on a `rendered` item whose `enabledBy` has a
+  value, since its rendered pin check does not read the key yet, and
+  `aicr mirror list` fails on any item whose `enabledBy` has a value, so
+  `TestDeclaredImagesAnchored` reports a file that has one. Reading the
+  key in `aicr mirror list` follows in
+  [#3659](https://github.com/NVIDIA/aicr/issues/3659), and in the rendered
+  pin check in [#3662](https://github.com/NVIDIA/aicr/issues/3662).
 - A component that deploys vendored manifests and neither a Helm chart nor
   a Kustomize source keys its entries on its operator image instead, in a
   top-level `manifests` list. Each entry names `operatorImage`, the
@@ -1095,7 +1105,11 @@ registry, when a manifest of such a component does not render, uses what
 that rule refuses, or renders a template directive,
 `helm.sh/hook` or YAML that Kubernetes does not decode, such as a workload whose containers are not a valid pod spec or a
 container with no image, when the file is invalid, when a `manifests` entry has a
-template, when a Kustomize component has the file, or when a component in
+template, when a `rendered` item has an `enabledBy` with a value, when a
+surveyed `launched` item has an `enabledBy` that the component's
+`values.yaml` does not parse, sets to a value that is not a bool, or sets a
+value on the path to that is not a map, when a Kustomize
+component has the file, or when a component in
 `launchingComponents` in `pkg/bom/declared.go` has no file. A Helm
 component with only `manifests` entries fails with an error that names its
 chart, and a manifest component with only `charts` entries fails with an
@@ -1103,7 +1117,8 @@ error that says to replace them with `manifests` entries.
 An entry of a component in `launchingComponents` that lists no `launched`
 images makes the file invalid. `make bom-docs` also fails when a template
 does not resolve to its `image`, or reads a value from one of the
-component's manifests.
+component's manifests, and when the chart does not render with the
+`enabledBy` of a templated `launched` item set to `true`.
 
 `TestDeclaredImagesAnchored` in `tools/bom` fails `make test` when the file
 no longer matches the chart pins and manifests AICR ships. It looks up each
@@ -1157,7 +1172,8 @@ post-render or decode that way, when a rendered manifest does not read as
 or names no kind, which Helm rejects, or a line that starts with `---` and
 goes on with anything but blanks or a comment, which kubectl's decoder
 rejects though Helm splits there,
-when the file is invalid, when a manifest component deploys a
+when the file is invalid, when an item has an `enabledBy` with a value,
+which `aicr mirror list` does not read yet, when a manifest component deploys a
 manifest that is not a `.yaml` or `.yml` file in its own `manifests`
 directory, when a deployment of one
 names no namespace, or when a component in `launchingComponents` has no
@@ -1211,14 +1227,23 @@ component and any `--set` override, through the `pkg/componentfiles` code
 changes the operator's image changes the entries it lists. It lists the
 rendered container images too, since the scan of the files as written does
 not see an image a value supplies. Manifests that run no container run no
-operator, so they add no `launched` image. The command fails, naming the
-component, when no entry matches, when a container image is another tag or
-digest of a declared operator, or a declared operator moved to another
-registry as described above, when a manifest cannot be read, does not render
-or does not decode, when a manifest uses a form the template rule above
-refuses, renders a template directive or mentions `helm.sh/hook`, when the
-deployment names no namespace, and when Flux would render other container
-images.
+operator, so they add no `launched` image. An operator image no entry names
+is not an error here, unlike in `make bom-docs` and
+`TestDeclaredImagesAnchored`. Those two hold the embedded manifests to the
+embedded `images.yaml`, so in `mirror list` such an image is one the user put
+in place of a declared one, through `--set`, `--data` or an edited recipe. It
+is listed without the `launched` images of the entry for the image it
+replaces, which were recorded for that image. The images it launches itself
+are unknown, so the component gets a warning, and `aicr assess` counts it as
+incomplete. As a known limit, there is no warning when the replacement comes
+from another repository path and another declared operator still runs. An entry
+whose operator the manifests still run adds its images as usual. The command
+fails, naming the component, when a container image of a component with
+`manifests` entries is not a valid reference, when a manifest cannot be
+read, does not render or does not decode, when a manifest uses a form the
+template rule above refuses, renders a template directive or mentions
+`helm.sh/hook`, when the deployment names no namespace, and when Flux would
+render other container images.
 
 A file that is invalid, as described above, a `manifests` entry with a
 `template`, a file with `manifests` entries on a component that deploys a
