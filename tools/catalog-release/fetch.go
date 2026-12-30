@@ -15,16 +15,21 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	stderrors "errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/Masterminds/semver/v3"
 
 	bundleattest "aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/bundler/verifier"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/lexpath"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe/catalog"
 )
@@ -85,8 +90,28 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInvalidRequest, "-aicr-version must be SemVer", err)
 	}
-	if _, statErr := os.Stat(o.out); statErr == nil {
-		return errors.New(errors.ErrCodeInvalidRequest, "-out "+o.out+" already exists")
+	for _, p := range []struct{ flag, path string }{{"-out", o.out}, {"-report", o.report}} {
+		if p.path == "" {
+			return errors.New(errors.ErrCodeInvalidRequest, p.flag+" must not be empty")
+		}
+		// A trailing slash makes Lstat follow a symlink.
+		switch _, statErr := os.Lstat(cmp.Or(strings.TrimRight(p.path, "/"), "/")); {
+		case statErr == nil:
+			return errors.New(errors.ErrCodeInvalidRequest, p.flag+" "+p.path+" already exists")
+		case !stderrors.Is(statErr, os.ErrNotExist):
+			return errors.Wrap(errors.ErrCodeInvalidRequest, p.flag+" "+p.path+" cannot be checked", statErr)
+		}
+	}
+	absOut, outErr := filepath.Abs(o.out)
+	absReport, reportErr := filepath.Abs(o.report)
+	if err = cmp.Or(outErr, reportErr); err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "compare -report "+o.report+" with -out "+o.out, err)
+	}
+	if lexpath.Contains(absOut, absReport) {
+		return errors.New(errors.ErrCodeInvalidRequest, "-report "+o.report+" is inside -out "+o.out)
+	}
+	if lexpath.Contains(absReport, absOut) {
+		return errors.New(errors.ErrCodeInvalidRequest, "-out "+o.out+" is inside -report "+o.report)
 	}
 
 	work, err := os.MkdirTemp("", "catalog-fetch-")
@@ -139,12 +164,13 @@ func fetch(ctx context.Context, o fetchOptions, deps fetchDeps) error {
 			": the catalog is extracted under TMPDIR, which is on a case-insensitive filesystem; "+
 			"set TMPDIR to a directory on a case-sensitive filesystem")
 	}
-	// -out did not exist before this run, so a failure from here on removes
-	// it: a half-written catalog must not be used, nor block the next fetch.
+	// -out and -report did not exist before this run, so a failure from here on
+	// removes both. A half-written one must not be used, nor block the next fetch.
 	keep := false
 	defer func() {
 		if !keep {
 			_ = os.RemoveAll(o.out) //nolint:gosec // G703: -out is the operator's own path, refused above if it existed
+			_ = os.Remove(o.report) //nolint:gosec // G703: -report is the operator's own path, refused above if it existed
 		}
 	}()
 	if err = os.CopyFS(o.out, os.DirFS(extracted)); err != nil {
