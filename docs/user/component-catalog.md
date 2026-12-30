@@ -3223,7 +3223,9 @@ The monitor looks for nodewright only in the namespace the recipe gives
 `nodewright-operator`. It is left out when the recipe or the bundle disables
 that component, and from `--fleet-mode helmop` bundles, which cannot deploy raw
 manifests. To leave it out otherwise, set
-`--set nktp:nodewrightServiceMonitor.enabled=false`.
+`--set nktp:nodewrightServiceMonitor.enabled=false`. Whenever the monitor is left
+out, an Argo CD bundle still has an empty `nktp-post` Application, so that Argo CD
+removes a monitor it already installed.
 
 `nktp` itself needs the `monitoring.coreos.com` CRDs, with or without this
 monitor. Keep `prometheus-operator-crds` enabled, or install those CRDs another

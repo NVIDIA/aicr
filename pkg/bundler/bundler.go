@@ -382,7 +382,7 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if ownershipErr := r.enforceNodewrightMonitorOwnership(recipeResult); ownershipErr != nil {
 		return nil, ownershipErr
 	}
-	r.omitNodewrightMonitorForHelmOp(recipeResult)
+	monitorOmitted := r.omitNodewrightMonitorForHelmOp(recipeResult)
 	// Before values are extracted, so an operator on the wrong deployer
 	// hears that first rather than a required-value hint to declare the
 	// secret --dynamic, which that deployer would then refuse.
@@ -436,6 +436,11 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	}
 	if monitorErr := InjectNodewrightMonitorNamespace(recipeResult.DataProvider(), platformRefs, componentValues); monitorErr != nil {
 		return nil, monitorErr
+	}
+	if monitorOmitted {
+		if warnErr := r.warnNodewrightMonitorOmission(ctx, recipeResult, componentValues); warnErr != nil {
+			return nil, warnErr
+		}
 	}
 	if nicErr := r.checkNFDNICLabelMismatch(componentValues, dynamicValues); nicErr != nil {
 		return nil, nicErr

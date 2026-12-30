@@ -15,6 +15,7 @@
 package bundler
 
 import (
+	"context"
 	"fmt"
 	"slices"
 
@@ -38,11 +39,13 @@ const (
 
 // omitNodewrightMonitorForHelmOp drops the monitor from nktp when the bundle
 // is for Fleet HelmOps, which can deploy only repository charts. Without this
-// the optional monitor would make every recipe with nktp unbundlable there.
-func (r *bundleRun) omitNodewrightMonitorForHelmOp(recipeResult *recipe.RecipeResult) {
+// the optional monitor would make every recipe with nktp unbundlable there. It
+// reports whether it dropped the manifest, for warnNodewrightMonitorOmission.
+func (r *bundleRun) omitNodewrightMonitorForHelmOp(recipeResult *recipe.RecipeResult) bool {
 	if r.Config.Deployer() != config.DeployerFleet || r.Config.FleetMode() != config.FleetModeHelmOp {
-		return
+		return false
 	}
+	omitted := false
 	for i := range recipeResult.ComponentRefs {
 		ref := &recipeResult.ComponentRefs[i]
 		if ref.Name != nktpComponentName || !slices.Contains(ref.ManifestFiles, nodewrightMonitorManifestPath) {
@@ -51,10 +54,41 @@ func (r *bundleRun) omitNodewrightMonitorForHelmOp(recipeResult *recipe.RecipeRe
 		// Cloned because the caller's recipe shares the slice.
 		ref.ManifestFiles = slices.DeleteFunc(slices.Clone(ref.ManifestFiles),
 			func(path string) bool { return path == nodewrightMonitorManifestPath })
-		r.appendWarning(warnNodewrightMonitorOmitted, nktpComponentName,
-			"--fleet-mode helmop cannot deploy raw manifests, so this bundle leaves out the ServiceMonitor for "+
-				nodewrightOperatorComponentName+" and NKTP does not collect its metrics; use --fleet-mode gitrepo to keep it")
+		omitted = true
 	}
+	return omitted
+}
+
+// warnNodewrightMonitorOmission warns that omitNodewrightMonitorForHelmOp
+// dropped the monitor, unless the monitor would have rendered nothing. values
+// are the component values after InjectNodewrightMonitorNamespace.
+func (r *bundleRun) warnNodewrightMonitorOmission(
+	ctx context.Context,
+	recipeResult *recipe.RecipeResult,
+	values map[string]map[string]any,
+) error {
+
+	ref := recipeResult.GetComponentRef(nktpComponentName)
+	if ref == nil {
+		return nil
+	}
+	provider := recipeResult.DataProvider()
+	content, err := recipe.GetManifestContentWithContext(ctx, provider, nodewrightMonitorManifestPath)
+	if err != nil {
+		return errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+			"failed to read manifest "+nodewrightMonitorManifestPath)
+	}
+	rendered, err := RenderNodewrightMonitor(provider, *ref, values[nktpComponentName], nodewrightMonitorManifestPath, content)
+	if err != nil {
+		return err
+	}
+	if len(rendered) == 0 {
+		return nil
+	}
+	r.appendWarning(warnNodewrightMonitorOmitted, nktpComponentName,
+		"--fleet-mode helmop cannot deploy raw manifests, so this bundle leaves out the ServiceMonitor for "+
+			nodewrightOperatorComponentName+" and NKTP does not collect its metrics; use --fleet-mode gitrepo to keep it")
+	return nil
 }
 
 // enforceNodewrightMonitorOwnership rejects --set, --set-json, --set-file, and

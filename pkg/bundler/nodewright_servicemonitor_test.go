@@ -75,6 +75,13 @@ func bundledNodewrightMonitors(t *testing.T, rr *recipe.RecipeResult, opts ...co
 	if _, err = b.Make(t.Context(), rr, dir); err != nil {
 		t.Fatalf("Make: %v", err)
 	}
+	return nodewrightMonitorsIn(t, dir)
+}
+
+// nodewrightMonitorsIn returns every ServiceMonitor named nodewright-operator
+// in the bundle at dir.
+func nodewrightMonitorsIn(t *testing.T, dir string) []nodewrightMonitorManifest {
+	t.Helper()
 	paths, err := filepath.Glob(filepath.Join(dir, "*", "templates", "*.yaml"))
 	if err != nil {
 		t.Fatalf("glob: %v", err)
@@ -217,9 +224,76 @@ func TestNodewrightServiceMonitor(t *testing.T) {
 	}
 }
 
+// TestNodewrightMonitorArgoCDAllowEmpty bundles for both Argo CD deployers with
+// the monitor on and off. Turning it off leaves the nktp-post chart empty, and
+// Argo CD prunes the live monitor only when that Application allows it. No
+// other Application may.
+func TestNodewrightMonitorArgoCDAllowEmpty(t *testing.T) {
+	leaves, err := recipe.ResolveLeaves(t.Context(), recipe.ResolveLeavesOptions{Version: "v0.0.0-test"})
+	if err != nil {
+		t.Fatalf("ResolveLeaves: %v", err)
+	}
+	i := slices.IndexFunc(leaves, func(l recipe.ResolvedLeaf) bool { return l.Entry.Name == nodewrightMonitorLeaf })
+	if i < 0 || leaves[i].Err != nil {
+		t.Fatalf("leaf %s did not resolve", nodewrightMonitorLeaf)
+	}
+	set := func(component, path string) config.Option {
+		return config.WithValueOverrides(map[string]map[string]string{component: {path: "false"}})
+	}
+	// Where each deployer writes its child Applications.
+	applications := map[config.DeployerType]string{
+		config.DeployerArgoCD:     filepath.Join("*", "application.yaml"),
+		config.DeployerArgoCDHelm: filepath.Join("templates", "*.yaml"),
+	}
+	tests := []struct {
+		name         string
+		opts         []config.Option
+		wantMonitors int
+	}{
+		{"monitor on", nil, 1},
+		{"monitor turned off", []config.Option{set(nktpComponentName, nodewrightMonitorKey+".enabled")}, 0},
+		{"nodewright disabled", []config.Option{set(nodewrightOperatorComponentName, config.ComponentEnabledKey)}, 0},
+	}
+	for deployer, pattern := range applications {
+		for _, tt := range tests {
+			t.Run(string(deployer)+"/"+tt.name, func(t *testing.T) {
+				b, err := New(WithConfig(config.NewConfig(append(tt.opts, config.WithDeployer(deployer))...)))
+				if err != nil {
+					t.Fatalf("New: %v", err)
+				}
+				dir := t.TempDir()
+				if _, err = b.Make(t.Context(), leaves[i].Result, dir); err != nil {
+					t.Fatalf("Make: %v", err)
+				}
+				if got := len(nodewrightMonitorsIn(t, dir)); got != tt.wantMonitors {
+					t.Errorf("bundle has %d nodewright monitors, want %d", got, tt.wantMonitors)
+				}
+				paths, err := filepath.Glob(filepath.Join(dir, pattern))
+				if err != nil {
+					t.Fatalf("glob: %v", err)
+				}
+				var allowed []string
+				for _, path := range paths {
+					raw, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatalf("read %s: %v", path, err)
+					}
+					if strings.Contains(string(raw), "allowEmpty: true") {
+						allowed = append(allowed, path)
+					}
+				}
+				if len(allowed) != 1 || !strings.Contains(allowed[0], "nktp-post") {
+					t.Errorf("Applications with allowEmpty = %v of %d, want only nktp-post", allowed, len(paths))
+				}
+			})
+		}
+	}
+}
+
 // TestNodewrightMonitorFleetHelmOp bundles a stock leaf whose components all
 // come from chart repositories. HelmOps cannot deploy raw manifests, so the
-// monitor must be left out, with a warning, rather than fail the bundle.
+// monitor must be left out, with a warning, rather than fail the bundle. A
+// bundle that had no monitor to leave out gets no warning.
 func TestNodewrightMonitorFleetHelmOp(t *testing.T) {
 	leaves, err := recipe.ResolveLeaves(t.Context(), recipe.ResolveLeavesOptions{Version: "v0.0.0-test"})
 	if err != nil {
@@ -231,10 +305,26 @@ func TestNodewrightMonitorFleetHelmOp(t *testing.T) {
 		t.Fatalf("leaf %s did not resolve", name)
 	}
 	rr := leaves[i].Result
-	for _, mode := range []string{config.FleetModeHelmOp, config.FleetModeGitRepo} {
-		t.Run(mode, func(t *testing.T) {
-			b, err := New(WithConfig(config.NewConfig(
-				config.WithDeployer(config.DeployerFleet), config.WithFleetMode(mode))))
+	set := func(component, path string) config.Option {
+		return config.WithValueOverrides(map[string]map[string]string{component: {path: "false"}})
+	}
+	tests := []struct {
+		name     string
+		mode     string
+		opts     []config.Option
+		wantWarn bool
+	}{
+		{"helmop", config.FleetModeHelmOp, nil, true},
+		{"helmop with the monitor turned off", config.FleetModeHelmOp,
+			[]config.Option{set(nktpComponentName, nodewrightMonitorKey+".enabled")}, false},
+		{"helmop with nodewright disabled", config.FleetModeHelmOp,
+			[]config.Option{set(nodewrightOperatorComponentName, config.ComponentEnabledKey)}, false},
+		{"gitrepo", config.FleetModeGitRepo, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, err := New(WithConfig(config.NewConfig(append(tt.opts,
+				config.WithDeployer(config.DeployerFleet), config.WithFleetMode(tt.mode))...)))
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
@@ -250,12 +340,12 @@ func TestNodewrightMonitorFleetHelmOp(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read bundle-info.yaml: %v", err)
 			}
-			omitted := mode == config.FleetModeHelmOp
+			omitted := tt.mode == config.FleetModeHelmOp
 			if (len(posts) == 0) != omitted {
 				t.Errorf("nktp-post folders = %v, want none: %v", posts, omitted)
 			}
-			if warned := strings.Contains(string(info), string(warnNodewrightMonitorOmitted)); warned != omitted {
-				t.Errorf("bundle-info.yaml has %s = %v, want %v", warnNodewrightMonitorOmitted, warned, omitted)
+			if warned := strings.Contains(string(info), string(warnNodewrightMonitorOmitted)); warned != tt.wantWarn {
+				t.Errorf("bundle-info.yaml has %s = %v, want %v", warnNodewrightMonitorOmitted, warned, tt.wantWarn)
 			}
 			if !slices.Contains(rr.GetComponentRef(nktpComponentName).ManifestFiles, nodewrightMonitorManifestPath) {
 				t.Error("bundling changed the caller's recipe")
