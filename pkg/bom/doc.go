@@ -42,12 +42,13 @@
 //     tag, and digest components.
 //   - ParseDeclaredImages reads a component's images.yaml, the images its
 //     operator launches that no render shows, recorded against the chart
-//     version or the vendored operator image they were read for, and, when
-//     recorded for a chart version, the images its chart renders by tag, each
-//     with the values paths that pin it or the upstream issue that blocks
-//     pinning it. A launched image may record its pin the same way, except
-//     on a manifests entry, which takes no pins. An image of a chart version
-//     may name the chart value that turns on what deploys it.
+//     version, the vendored operator image or the component value and operator
+//     version they were read for, and, when recorded for a chart version, the
+//     images its chart renders by tag, each with the values paths that pin it
+//     or the upstream issue that blocks pinning it. A launched image may
+//     record its pin the same way, except on a manifests or values entry,
+//     which takes no pins. An image of a chart version may name the chart
+//     value that turns on what deploys it.
 //     GateOn reports whether that value is on, and GateValues gives the
 //     values that turn it on.
 //     DeclaredImage.PinValues and RenderedImage.PinValues give the values
