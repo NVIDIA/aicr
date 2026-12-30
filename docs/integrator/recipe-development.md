@@ -1306,6 +1306,47 @@ spec:
   componentRefs: []
 ```
 
+#### HGX B200 and B300 with containerized DOCA-OFED
+
+Read this before adding a B200 or B300 recipe that deploys `network-operator`
+with `ofedDriver` in its `NicClusterPolicy` and lets `gpu-operator` install the
+GPU driver.
+
+The GPU Operator team lists a
+[known issue](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/release-notes.html#v26-7-2-known-issues)
+for GPU nodes with NVLink 5 or later, "such as NVIDIA HGX B200 and HGX B300
+systems". There the GPU driver container starts the NVLink Subnet Manager
+(`nvlsm`) beside Fabric Manager. `nvlsm` holds the `ib_umad` kernel module, so
+the DOCA-OFED container cannot install, and a DOCA-OFED upgrade can stall with
+the node cordoned.
+
+Choose one, in the order NVIDIA recommends:
+
+1. Install DOCA-OFED on the host, and leave `ofedDriver` out of the policy.
+2. Use the operating system's inbox drivers, and leave `ofedDriver` out of the
+   policy.
+3. Keep both drivers in containers and carry the workaround in the recipe. It
+   needs GPU Operator v26.7.2 or later and the DMA-BUF prerequisites:
+   - Set `driver.nvidiaDriverCRD.enabled: true`,
+     `driver.nvidiaDriverCRD.deployDefaultCR: false` and
+     `driver.rdma.enabled: false` in the `gpu-operator` values.
+   - Ship an `NVIDIADriver` with `spec.default: false` and
+     `network.nvidia.com/operator.mofed.wait: "false"` in its `nodeSelector`.
+     No other `NVIDIADriver` may be the default: it would keep the GPU driver
+     pod running during the DOCA-OFED update.
+
+   No AICR recipe carries this workaround yet.
+
+GB300 NVL72 also uses NVLink 5, but its NVSwitches are in separate switch trays.
+The driver container starts `nvlsm` only when an InfiniBand device on the node
+has `SW_MNG` in its PCI vital product data, and GB300 NVL72 compute nodes have
+none. To check other hardware, run this on a GPU node; any output means the node
+is affected:
+
+```bash
+sudo grep -l SW_MNG /sys/class/infiniband/*/device/vpd
+```
+
 ### Updating Recipes
 
 **Updating versions:** bump the component's registry default in

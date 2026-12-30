@@ -74,7 +74,7 @@ plus Kubeflow Trainer through the `platform-kubeflow` mixin.
   NicClusterPolicy therefore carries `secondaryNetwork.multus` and
   `cniPlugins`; the NVKE image contract is OVN-Kubernetes only, and multus is
   the recipe's to install. It runs multus **thick** (`deploymentType: thick`,
-  which is why the leaf pins network-operator 26.10.0): the thick daemon reads
+  first available in network-operator 26.10.0): the thick daemon reads
   the service-account token kubelet rotates. Thin multus would not work here.
   It copies the token into `multus.kubeconfig` once, under
   `--skip-config-watch`, and NVKE's API server runs
@@ -384,7 +384,7 @@ versions, except `nodewright-operator` at v0.20.0.
   [Upgrade Notes: `nvidia-dra-driver-gpu` 0.5.0 to
   0.5.1](../user/component-catalog.md#nvidia-dra-driver-gpu-050-to-051)).
 - No published evidence yet.
-- Thick multus (network-operator 26.10.0) has not yet been run on an NVKE
+- Thick multus (network-operator 26.10.0 or later) has not yet been run on an NVKE
   tenant: no measurement yet shows pods still starting more than an hour
   after multus starts.
 - No `inference-perf` floor on the Dynamo leaf: nothing has measured Dynamo

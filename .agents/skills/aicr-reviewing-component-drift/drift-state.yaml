@@ -321,12 +321,14 @@ reviews:
     verdict: take
     reviewed: 2026-12-21
     reason: >-
-      Via #4358. No values path lost, same 20 CRDs, NVLink 5 DOCA-OFED known
-      issue handled by keeping gb300-generic at 26.7.1. #4358 is
-      CONFLICTING (101 behind), misses the rdmaSharedDevicePlugin tag #4518
-      added to the Vera Rubin NicClusterPolicy at v26.10.0, and has open
-      review items (CHANGES_REQUESTED 12-14, CodeRabbit upgrades.yaml:508).
-    revisit_when: "#4358 is rebased and merged"
+      Via #4358. No values path lost, same 20 CRDs. 26.10.1 differs from
+      26.10.0 in image tags only, and its maintenance-operator image carries
+      the Pod-cache fix (Mellanox/maintenance-operator#277) that 26.10.0
+      lacks. The NVLink 5 DOCA-OFED known issue (nvlsm holds ib_umad)
+      affects HGX B200 and B300, not GB300 NVL72 compute nodes, which do not
+      run nvlsm.
+    revisit_when: >-
+      #4308 lands
   - component: nktp
     from: 0.4.0
     to: 0.5.0

@@ -23,6 +23,10 @@
 # override this floor without dropping its inherited checks.
 #
 # See docs/contributor/recipe.md#criteria-wildcard-overlays for details.
+#
+# Adding a leaf that runs both the GPU driver and DOCA-OFED in containers?
+# HGX B200 needs a GPU Operator workaround for that pair: see
+# docs/integrator/recipe-development.md#hgx-b200-and-b300-with-containerized-doca-ofed
 
 kind: RecipeMetadata
 apiVersion: aicr.run/v1beta1

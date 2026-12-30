@@ -32,6 +32,9 @@ spec:
     namespace: nvidia-network-operator
     source: oci://cr.eu-north1.nebius.cloud/marketplace/nebius/nvidia-network-operator/chart
     chart: network-operator
+    # Bumping this can reload the DOCA driver, which can stall on HGX B300 while
+    # the GPU driver pod runs; see
+    # docs/integrator/recipe-development.md#hgx-b200-and-b300-with-containerized-doca-ofed
     version: 25.7.0
     valuesFile: components/network-operator/values-mk8s-b300.yaml
     dependencyRefs: []
