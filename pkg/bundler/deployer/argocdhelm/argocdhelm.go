@@ -616,9 +616,6 @@ func vendoredPathPrefix(result *recipe.RecipeResult, component string, vendorCha
 // profile-owned path under a vendored chart's dependency name. The profile
 // lock would reject its stub in the root values.yaml on every render.
 func (g *Generator) validateVendoredProfilePaths() error {
-	if g.RecipeResult.Metadata.SelectedProfile == nil {
-		return nil
-	}
 	lockSet := g.RecipeResult.EffectiveLockSet()
 	for _, name := range slices.Sorted(maps.Keys(g.DynamicValues)) {
 		prefix := vendoredPathPrefix(g.RecipeResult, name, g.VendorCharts)

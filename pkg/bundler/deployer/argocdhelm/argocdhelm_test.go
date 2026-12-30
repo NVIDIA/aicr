@@ -780,12 +780,10 @@ func TestHelmTemplate_ProfileLockDynamicSiblings(t *testing.T) {
 	}
 }
 
-// TestProfileLockVendored covers --vendor-charts: a profile-owned path is
-// also rejected under the wrapper chart's dependency name, at install time and
-// as a --dynamic path.
+// TestProfileLockVendored checks that, with --vendor-charts, a profile-owned
+// path is also rejected under the wrapper chart's dependency name, at install
+// time and as a --dynamic path.
 func TestProfileLockVendored(t *testing.T) {
-	helmtest.RequireBinary(t)
-
 	const dependency = "vendored-chart"
 	newGenerator := func(dynamicPath string) *Generator {
 		g := driverOwnershipGenerator("gpu-operator")
@@ -826,6 +824,7 @@ func TestProfileLockVendored(t *testing.T) {
 		})
 	}
 
+	helmtest.RequireBinary(t)
 	outputDir := t.TempDir()
 	if _, err := newGenerator("").Generate(t.Context(), outputDir); err != nil {
 		t.Fatalf("Generate() error = %v", err)
@@ -1611,9 +1610,12 @@ func TestHelmTemplate_VendoredInstallTimeValues(t *testing.T) {
 	g := driverOwnershipGenerator("gpu-operator")
 	g.RecipeResult.ComponentRefs[0].Chart = dependency
 	g.ComponentValues = map[string]map[string]any{
-		"gpu-operator": {"driver": map[string]any{"version": "580", "rdma": true}},
+		"gpu-operator": {"driver": map[string]any{"version": "580", "rdma": true, "args": []any{"a"}}},
 	}
-	g.DynamicValues = map[string][]string{"gpu-operator": {"driver.version", "driver.rdma"}}
+	g.ComponentPostManifests = map[string]map[string][]byte{
+		"gpu-operator": {"extra.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: extra\n")},
+	}
+	g.DynamicValues = map[string][]string{"gpu-operator": {"driver.version", "driver.rdma", "driver.args"}}
 	g.VendorCharts = true
 	g.Puller = localformattest.StubPuller{}
 	outputDir := t.TempDir()
@@ -1636,35 +1638,50 @@ func TestHelmTemplate_VendoredInstallTimeValues(t *testing.T) {
 		}
 		return app
 	}
-	driver := func(version, rdma any) map[string]any {
-		return map[string]any{"driver": map[string]any{"version": version, "rdma": rdma}}
+	helmValues := func(t *testing.T, manifest string, args ...string) map[string]any {
+		t.Helper()
+		raw, _ := valuepath.Get(render(t, manifest, args...), "spec.source.helm.values")
+		text, ok := raw.(string)
+		if !ok {
+			t.Fatalf("helm.values = %v, want a string", raw)
+		}
+		var values map[string]any
+		if err := yaml.Unmarshal([]byte(text), &values); err != nil {
+			t.Fatalf("parse helm.values: %v\n%s", err, text)
+		}
+		return values
+	}
+	// driver returns the bundle's defaults with one of them replaced.
+	driver := func(key string, value any) map[string]any {
+		values := map[string]any{"version": "580", "rdma": true, "args": []any{"a"}}
+		values[key] = value
+		return map[string]any{"driver": values}
 	}
 	for _, tt := range []struct {
 		name string
 		args []string
 		want map[string]any
 	}{
-		{name: "bundle defaults", want: driver("580", true)},
-		{name: "flag the README prints", args: []string{"--set-string", "gpuoperator.driver.version=590"}, want: driver("590", true)},
-		{name: "path under the dependency name", args: []string{"--set-string", "gpuoperator.vendored-chart.driver.version=600"}, want: driver("600", true)},
-		{name: "false under the dependency name", args: []string{"--set", "gpuoperator.vendored-chart.driver.rdma=false"}, want: driver("580", false)},
-		{name: "null under the dependency name", args: []string{"--set-json", "gpuoperator.vendored-chart.driver.rdma=null"}, want: driver("580", nil)},
+		{name: "bundle defaults", want: driver("version", "580")},
+		{name: "flag the README prints", args: []string{"--set-string", "gpuoperator.driver.version=590"}, want: driver("version", "590")},
+		{name: "path under the dependency name", args: []string{"--set-string", "gpuoperator.vendored-chart.driver.version=600"}, want: driver("version", "600")},
+		{name: "false under the dependency name", args: []string{"--set", "gpuoperator.vendored-chart.driver.rdma=false"}, want: driver("rdma", false)},
+		{name: "null under the dependency name", args: []string{"--set-json", "gpuoperator.vendored-chart.driver.rdma=null"}, want: driver("rdma", nil)},
+		{name: "empty list under the dependency name", args: []string{"--set-json", "gpuoperator.vendored-chart.driver.args=[]"}, want: driver("args", []any{})},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			raw, _ := valuepath.Get(render(t, "gpu-operator.yaml", tt.args...), "spec.source.helm.values")
-			values, ok := raw.(string)
-			if !ok {
-				t.Fatalf("helm.values = %v, want a string", raw)
-			}
-			var got map[string]any
-			if err := yaml.Unmarshal([]byte(values), &got); err != nil {
-				t.Fatalf("parse helm.values: %v\n%s", err, values)
-			}
-			if want := map[string]any{dependency: tt.want}; !reflect.DeepEqual(got, want) {
+			got, want := helmValues(t, "gpu-operator.yaml", tt.args...), map[string]any{dependency: tt.want}
+			if !reflect.DeepEqual(got, want) {
 				t.Errorf("helm.values = %v, want %v", got, want)
 			}
 		})
 	}
+
+	t.Run("post folder is not a wrapper", func(t *testing.T) {
+		if got, want := helmValues(t, "gpu-operator-post.yaml"), driver("version", "580"); !reflect.DeepEqual(got, want) {
+			t.Errorf("helm.values = %v, want %v", got, want)
+		}
+	})
 
 	t.Run("parent forwards the values unchanged", func(t *testing.T) {
 		parent := render(t, "aicr-stack.yaml", "--set-string", "gpuoperator.vendored-chart.driver.version=600")
