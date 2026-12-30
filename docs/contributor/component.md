@@ -1292,8 +1292,7 @@ image of a container its manifests run. It renders the `manifestFiles` and
 component and any value override, through the `pkg/componentfiles` code
 `make bom-docs` and `TestDeclaredImagesAnchored` call, so an override that
 changes the operator's image changes the entries it lists. It lists the
-rendered container images too, since the scan of the files as written does
-not see an image a value supplies. Manifests that run no container run no
+rendered container images too. Manifests that run no container run no
 operator, so they add no `launched` image. An operator image no entry names
 is not an error here, unlike in `make bom-docs` and
 `TestDeclaredImagesAnchored`. Those two hold the embedded manifests to the

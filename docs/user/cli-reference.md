@@ -4145,10 +4145,13 @@ CRD / PVC cleanup follows the **helm** walkthrough above.
 ### aicr mirror list
 
 Discover container images and Helm charts referenced by a recipe for air-gapped
-mirroring. Renders each component's Helm chart with recipe-resolved values and
-scans referenced manifests to produce a deduplicated image and chart list. When
-the recipe was resolved with `--data <dir>`, both values and manifests are read
-through the overlay so overlay-shadowed paths take precedence over embedded.
+mirroring. Renders each component's Helm chart with recipe-resolved values, and
+scans referenced manifests as those values render them, to produce a
+deduplicated image and chart list. An image written in a manifest that the
+values leave out stays listed, so the list can name one that a given bundle does
+not deploy. A manifest that does not render fails the command. When the recipe
+was resolved with `--data <dir>`, both values and manifests are read through the
+overlay so overlay-shadowed paths take precedence over embedded.
 An image a container passes to its process as a whole `args`, `command` or
 `env` value, or as the part after the first `=` in an `args` or `command`
 element that starts with `-` such as `--flag=value`, is listed too. It needs a
@@ -4158,8 +4161,12 @@ tag or digest and a registry host that contains a `.` or is `localhost`
 hand).
 Recognized mapping-valued image descriptors with null, empty, or non-scalar
 members are rejected so the command cannot succeed with a known-incomplete
-image set, as is a YAML alias inside the node it refers to in a manifest file
-or in YAML embedded in a string value. In a chart template, such an alias fails
+image set. One that only a value makes invalid in a manifest, and a manifest image
+that is not a valid reference, are warnings on the component and fail the command
+from v2.0.0 (see
+[Deprecations](deprecations.md#invalid-images-in-a-manifest-aicr-mirror-list-reads)).
+A YAML alias inside the node it refers to in a manifest file or in YAML embedded in a
+string value is rejected too. In a chart template, such an alias fails
 `helm template`, which is a warning on the component. A chart render or
 manifest whose aliases lead to more than 100,000 nodes is read in full with a
 warning, and fails the command from v2.0.0 (see
@@ -4191,7 +4198,7 @@ limit, there is no warning when it comes from another repository path and anothe
 declared operator still runs. An entry applies only when its `operatorImage` is written
 exactly as the container's image, tag and digest included (see
 [Air-Gapped Mirroring](air-gap-mirror.md)). For such a component, manifests that cannot
-be read, do not render or run a container image that is not a valid reference fail the
+be read or run a container image that is not a valid reference fail the
 command. So do `manifests` entries on a component that deploys a chart or Kustomize
 source, a `template` on an image of a `manifests` entry, a malformed `images.yaml`, and
 one with an `enabledBy` that has a value, which `mirror list` does not read yet (see

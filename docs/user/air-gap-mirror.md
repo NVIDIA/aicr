@@ -9,8 +9,8 @@ the static image inventory across all registered components, see
 ## Overview
 
 `aicr mirror list` renders each component's Helm chart with recipe-resolved
-values, scans referenced manifests, adds the images each component declares
-in its `images.yaml`, and produces a deduplicated list of
+values, scans referenced manifests as those values render them, adds the images
+each component declares in its `images.yaml`, and produces a deduplicated list of
 container images and chart references. Manifest reads honor the data source
 resolved for the `mirror list` invocation itself: pass `--data <dir>` to
 `aicr mirror list` and an overlay manifest shadowing an embedded path is used
@@ -20,7 +20,7 @@ you must supply `--data` again on each `mirror list` run that needs the
 overlay. The output is available in four formats — two general-purpose
 (YAML, JSON) and two tool-specific (Hauler, Zarf).
 
-An image is found in a rendered container's `image:` field, and in its
+An image is found in a container's `image:` field, and in its
 `args`, `command` and `env` values. Such a value is listed when it is a whole
 image reference. In `args` and `command`, the part after the first `=` in an
 element that starts with `-` is also checked, such as kube-prometheus-stack's
@@ -29,12 +29,35 @@ whole, and one that a later entry of the same name always replaces is
 skipped. The reference must carry a tag or digest, and its registry host must
 contain a `.` or be `localhost`, optionally with a port. A chart passes an
 operator an image it launches at run time as such an argument or environment
-value. Every component's manifests are scanned as written, before values
-render them. An image a value supplies to a manifest is listed only when it is
-a container's `image:` in a component that deploys manifests and no chart and
-whose `images.yaml` has `manifests` entries. Outside such a container, a
-mapping-valued `image` descriptor that a value makes invalid in a manifest
-does not stop the command.
+value.
+
+An image in a manifest is listed as the recipe's values and any value override
+render it. An image written in a manifest that those values replace is not
+listed, and its replacement is. One that they leave out stays listed. So the
+list names what the recipe's manifests can deploy and what the render adds, and
+it can name an image a given bundle does not deploy. A replaced image also stays
+listed when AICR cannot match it to its replacement, as when the object's name
+or namespace comes from a template, or when it is an argument, an environment
+value or an operator's driver. A manifest that does not render fails the
+command. So does a manifest file that itself holds an invalid mapping-valued
+`image` or `scalingPodImage` descriptor. When only a value makes such a
+descriptor invalid, the component gets a warning, and the list holds the images
+that file holds as written, without the ones its values supply. An image that is
+not a valid reference is left out with a warning. From v2.0.0 both fail the
+command (see
+[Deprecations](deprecations.md#invalid-images-in-a-manifest-aicr-mirror-list-reads)).
+A template directive that the render leaves in place, for Helm to resolve at
+install, hides the image it names from the list, or fails the command for a
+component whose `images.yaml` has `manifests` entries. No manifest AICR ships
+has one.
+
+Manifests are rendered with AICR's own renderer, as every deployer but `flux`
+renders them, also for a recipe you bundle for `flux`. Besides the functions
+built into Go templates, it has `default`, `fail`, `nindent`, `quote`, `replace`,
+`toString`, `toYaml`, `trimSuffix` and `trunc`. It provides `.Values`,
+`.Chart.Name`, `.Chart.Version`, `.Release.Namespace` and `.Release.Service`. A
+template that uses anything else, such as `include` or `.Release.Name`, does not
+render.
 
 An `args`, `command` or `env` value with neither a tag nor a digest is not
 listed, nor is one such as `registry:5000/team/app:v1` or
@@ -121,7 +144,7 @@ An entry applies only when its `operatorImage` is written exactly as the
 container's image in the rendered manifest, tag and digest included. The same
 image with a digest added, or spelled another way, counts as replaced.
 
-Manifests that cannot be read, do not render or run a container image that is
+Manifests that cannot be read or run a container image that is
 not a valid reference fail the command when the component's `images.yaml` has
 `manifests` entries. So do `manifests` entries on a component that deploys a
 chart or Kustomize source, a `template` on an image of a `manifests` entry, a
@@ -383,8 +406,9 @@ entry's images are listed. Give `mirror list` the overrides you give
 `aicr bundle`, including the ones a config file sets for the bundle, which
 `mirror list` does not apply. The bundle also changes component values through
 flags such as `--system-node-selector`, `--nodes` and `--storage-class`, and `--dynamic`
-leaves a value to be set at install time. When one of those changes that
-operator image, the list still names the operator the recipe's values and your
+leaves a value to be set at install time. An image that only one of those
+supplies to a manifest is not listed, so add it yourself. When one of those
+changes that operator image, the list still names the operator the recipe's values and your
 overrides choose. Before you copy the images, check that the listed operator
 image is the one your deployment runs. When it is not, add the operator image it
 runs and the `launched` images of that image's entry in
@@ -412,9 +436,11 @@ Use the inventory for security audit and compliance. Use `mirror list` to
 generate the deployment-specific manifest for a specific deployment.
 
 > **Completeness caveat:** discovery is best-effort, not all-or-nothing. A
-> per-component failure to load values, render the chart (`helm template`), or
+> per-component failure to render the chart (`helm template`) or to
 > extract images from a manifest, a driver tag the recipe does not determine
-> (see above), or an `images.yaml` that cannot be read or has no entry for the
+> (see above), an invalid image in a manifest (see
+> [Deprecations](deprecations.md#invalid-images-in-a-manifest-aicr-mirror-list-reads)),
+> or an `images.yaml` that cannot be read or has no entry for the
 > deployed chart version or operator image, is **non-fatal**. Only the images
 > that step would have found are omitted (for an undetermined driver tag, that
 > driver image), the failure is recorded as a warning, and the command still
@@ -434,14 +460,16 @@ generate the deployment-specific manifest for a specific deployment.
 > images an operator launches are also missing with no warning when the operator
 > you put in place of a declared one comes from another repository path and
 > another declared operator still runs. Invalid members in a recognized
-> mapping-valued `image` or `scalingPodImage` descriptor, a YAML alias inside
-> the node it refers to in a manifest file or in YAML embedded in a string
-> value, a malformed `images.yaml`, an `images.yaml` with an `enabledBy` that
-> has a value, `manifests` entries on a component that deploys a chart or
-> Kustomize source, a `template` on an image of a `manifests` entry, manifests
-> that cannot be read, do not render or run a container image that is not a
-> valid reference on a component with `manifests` entries, and an `images.yaml`
-> read that times out or is canceled, are the exception.
+> mapping-valued `image` or `scalingPodImage` descriptor of a chart render or of
+> a manifest file as written, a YAML alias inside the node it refers to in a
+> manifest file or in YAML embedded in a string value, a malformed
+> `images.yaml`, an `images.yaml` with an `enabledBy` that has a value,
+> `manifests` entries on a component that deploys a chart or Kustomize source, a
+> `template` on an image of a `manifests` entry, a manifest that does not
+> render, manifests that cannot be read or run a container image that is not a
+> valid reference on a component with `manifests` entries, component values that
+> do not load, a value override that does not apply, and an `images.yaml` read
+> that times out or is canceled, are the exception.
 > For these, `mirror list` exits nonzero instead of emitting a known-incomplete
 > image set. In a chart template, such an alias fails
 > `helm template`, which is a warning like any failed render. To find images a

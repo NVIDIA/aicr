@@ -1026,7 +1026,9 @@ renderer cannot evaluate, such as one in an external `--data` directory that
 uses `.Release.Name`, `include` or `required`, is logged as not checked and
 left for Flux to render. The other deployers render with AICR's renderer when
 the bundle is built, so they refuse a manifest it cannot evaluate, but not
-one that reads through a missing key. The check also leaves out a
+one that reads through a missing key. `aicr mirror list` and `aicr assess`
+refuse a manifest that renderer cannot evaluate too, whichever deployer you use
+(see [Air-Gapped Mirroring](air-gap-mirror.md#overview)). The check also leaves out a
 file whose name starts with `_`, which Helm treats as a partial and does not
 render on its own; the other deployers render it like any other manifest.
 

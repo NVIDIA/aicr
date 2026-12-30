@@ -770,6 +770,84 @@ for example `--node-selector nvidia.com/gpu.product=NVIDIA-H100-80GB-HBM3`,
 `spec.validate.agent.nodeSelector`, or `WithValidationNodeSelector`. See
 [Where the NCCL workers run](validation.md#where-the-nccl-workers-run).
 
+### `aicr mirror list` passing manifests it did not render
+
+**Surface:** `aicr mirror list`, Go SDK (`Client.MirrorInventory`) ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+From v1.6.0, `aicr mirror list` renders each manifest file of a component with
+the component's values, and lists the images of that render, with those the file
+holds as written that the values leave out. In v1.5 it only scanned the file as
+written, and exited 0 with a list that could lack an image the bundle deploys.
+`Client.MirrorInventory` finds images the same way, and so do `aicr assess` and
+`Client.Assess`, which are new in v1.6. All of them fail in these cases:
+
+- A manifest does not render. The error is `INVALID_REQUEST` and names the
+  component and the file.
+- The values of a component that deploys manifests and no chart do not load, or
+  a value override does not apply to them, such as one that sets a field below a
+  string. In v1.5 the command ignored both unless the recipe's profile covers
+  the component or the recipe records its artifact inputs.
+
+Every recipe in the embedded catalog passes both, so only a manifest or value
+from `--data` or `--with`, or a value override, is affected.
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+both align the permissive path with the strict ones, so they have no notice
+window. In v1.5 the `helm`, `helmfile`, `terraform`, `argocd`,
+`argocd-helm` and `fleet` deployers already fail `aicr bundle` on a manifest that
+does not render, and every deployer fails it on the values and the override. The
+`flux` deployer fails on such a manifest only when its template calls `fail`. For
+a template that does not parse or execute, `flux` logs a warning and writes the
+bundle.
+
+**What to do.** Fix the template, or supply the value it needs. Pass
+`aicr mirror list` the same `--set`, `--set-json` and `--set-file` overrides as
+`aicr bundle`, since a manifest can need a value that only an override sets.
+Also pass the ones a config file sets for the bundle, which `aicr mirror list`
+does not apply. `aicr assess` takes no override at all, so for it, put the value
+in the recipe or the catalog. Pass a value that a `flux` bundle leaves to
+`--dynamic` with `--set`.
+
+A manifest has to render with AICR's own renderer, even one you only bundle for
+`flux`. Rewrite a template that uses a function or field it lacks, such as
+`include` or `.Release.Name`. The [air-gap mirroring guide](air-gap-mirror.md#overview)
+lists the ones it has.
+
+### Invalid images in a manifest `aicr mirror list` reads
+
+**Surface:** CLI, Go SDK (`pkg/client/v1`) ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+`aicr mirror list` and `aicr assess`, and `Client.MirrorInventory` and
+`Client.Assess` in the Go SDK, find an image in a manifest that is not valid in
+two forms:
+
+- An image given as separate fields that the component's values make invalid,
+  such as a `repository` whose value is unset, or a `version` that holds a
+  truncated digest.
+- An image reference that does not parse, such as
+  `registry.example.com/app@sha256:abc`, from a value or in the file itself.
+
+Through v1.x each adds a warning to the component, `aicr mirror list` exits 0,
+and `aicr assess` counts the component as incomplete. For the first form, the
+list holds the images the manifest file holds as written. Images that values
+supply to that file are missing, and an image they replace can be listed. For
+the second, only that image is left out. v1.5 listed the same images for the
+first form with no warning, and listed the invalid reference of the second. The
+command also warns once per process that v2.0.0 rejects such an image. Go SDK
+callers see that warning through `slog`. No identifier is deprecated, so
+`staticcheck` reports nothing. From v2.0.0 both fail with an `INVALID_REQUEST`
+error.
+
+Two cases fail already. One is an image given as separate fields that is
+invalid in the manifest file itself. The other is a container image that does
+not parse, on a component whose `images.yaml` has `manifests` entries.
+
+**What to do.** Correct the value or the manifest file the warning names. A
+digest is `sha256:` and 64 lowercase hexadecimal characters.
+
 ### `aicr validate` passing runs that strict results would fail
 
 **Surface:** `aicr validate` exit code ·
