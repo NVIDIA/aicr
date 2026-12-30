@@ -191,7 +191,7 @@ On Argo CD 3.4.1 or later, publish that revision the same way as the original an
 ```bash
 APP="nvidia-stack"  # replace with the parent Application: --app-name, default nvidia-stack (argocd) or aicr-stack (argocd-helm)
 CHILD="nfd"         # prepend the --argocd-name-prefix, if the bundle set one
-# With argocd-helm, a helm install --set appName=... or --set deployer.namePrefix=... overrides both names.
+# With argocd-helm, Helm's --set appName=... or --set deployer.namePrefix=... at install time overrides both names.
 argocd app set "${APP}" --sync-policy none
 argocd app delete "${CHILD}" --cascade
 ```
@@ -2677,7 +2677,7 @@ CRDs underneath it.
    ```bash
    APP="nvidia-stack"  # the parent Application: --app-name, default nvidia-stack (argocd) or aicr-stack (argocd-helm)
    CHILD="k8s-aibom"   # prepend the deployer namePrefix, if the bundle set one
-   # With argocd-helm, helm install --set appName=... renames APP, and --set deployer.namePrefix=... prefixes CHILD.
+   # With argocd-helm, Helm's --set appName=... at install time renames APP, and --set deployer.namePrefix=... prefixes CHILD.
    argocd app set "${APP}" --sync-policy none
    argocd app delete "${CHILD}" --cascade
    ```

@@ -214,7 +214,7 @@ provenance is required.
 | Deployer | Where the dynamic value is overridden at install time |
 |----------|-------------------------------------------------------|
 | `helm` (default) / `helmfile` | Edit `cluster-values.yaml`; `install.sh` / helmfile applies it last (`-f values.yaml -f cluster-values.yaml`, last wins). |
-| `argocd-helm` | `dynamic` pre-populates paths in the chart's root `values.yaml`; override at install via `helm install … --set <key>=<value>`. |
+| `argocd-helm` | `dynamic` pre-populates paths in the chart's root `values.yaml`; override at install time through Helm's `--set <key>=<value>`. |
 | `argocd` | **Not supported.** A `dynamic` declaration with `deployer: argocd` is rejected — use `argocd-helm` for install-time values. |
 | `flux` | Dynamic paths go into a per-component `configmap-values.yaml`, referenced by the HelmRelease via `spec.valuesFrom` (merged before inline values). |
 | `terraform` | Edit `cluster-values.yaml`; the component's module call lists it after `values.yaml` in `values_files`, so it wins at `terraform apply`. |

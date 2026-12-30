@@ -103,9 +103,9 @@ rejected. A Go SDK caller passing `deployer:` entries in
 `BundleOptions.ValueOverrides` gets the same warning; use
 `BundleOptions.ArgoCD` instead.
 
-The argocd-helm install-time values are unaffected:
-`helm install --set deployer.namePrefix=...` (a dot, not a colon) is a chart
-value, not this bundle-time option.
+The argocd-helm install-time values are unaffected. Helm's
+`--set deployer.namePrefix=...` (a dot, not a colon) sets a chart value, not
+this bundle-time option.
 
 The spelling is on frozen v1 surfaces, so it keeps working through v1.x and
 is removed in v2.0.0, per the

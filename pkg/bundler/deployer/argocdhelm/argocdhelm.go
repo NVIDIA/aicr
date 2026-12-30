@@ -261,7 +261,7 @@ type Generator struct {
 	// ("aicr-stack") via `{{ .Values.appName | default ... }}`. When set,
 	// the value is written into the bundle's root values.yaml so it is
 	// the chart's default at install time; operators can still override
-	// it on the command line with `helm install --set appName=...`. This
+	// it at install time through Helm's `--set appName=...`. This
 	// is the multi-bundle collision fix — see issue #1011.
 	AppName string
 
@@ -274,7 +274,7 @@ type Generator struct {
 	// NamePrefix is prepended to every child Application metadata.name.
 	// The parent Application name is covered by AppName. Written into
 	// the bundle's root values.yaml as an install-time default; operators
-	// override with `helm install --set deployer.namePrefix=...`.
+	// override with Helm's `--set deployer.namePrefix=...`.
 	// Composed names are validated as DNS-1123 subdomains at generation
 	// time. See #1625.
 	NamePrefix string
@@ -283,7 +283,7 @@ type Generator struct {
 	// Applications only; empty falls back to
 	// argocd.DefaultDestinationServer. Written into the bundle's root
 	// values.yaml as an install-time default; operators override with
-	// `helm install --set deployer.destinationServer=...`. The parent
+	// Helm's `--set deployer.destinationServer=...`. The parent
 	// stays on the control-plane cluster — Application CRs are reconciled
 	// only from the cluster running Argo CD. See #1625.
 	DestinationServer string
@@ -291,7 +291,7 @@ type Generator struct {
 	// Project overrides spec.project on child Applications only; empty
 	// falls back to argocd.DefaultProject. Written into the bundle's root
 	// values.yaml as an install-time default; operators override with
-	// `helm install --set deployer.project=...`. The parent stays in
+	// Helm's `--set deployer.project=...`. The parent stays in
 	// "default" — a project able to create Applications in the Argo CD
 	// namespace is effectively admin. See #1625.
 	Project string
@@ -1027,7 +1027,7 @@ func (g *Generator) writeValuesFiles(outputDir string, output *deployer.Output) 
 	// non-default name. The parent App template reads `.Values.appName`
 	// with the DefaultAppName fallback, so omitting the key on default
 	// bundles keeps values.yaml empty when no other dynamic values exist.
-	// Install-time `helm install --set appName=...` still overrides this.
+	// Helm's `--set appName=...` at install time still overrides this.
 	if g.AppName != "" {
 		dynamicOnlyValues[rootValuesAppNameKey] = g.AppName
 	}
@@ -1059,7 +1059,7 @@ func (g *Generator) writeValuesFiles(outputDir string, output *deployer.Output) 
 
 // deployerValues builds the root values.yaml `deployer:` map. Baked
 // values become the chart's install-time defaults; every key is
-// overridable with `helm install --set deployer.<key>=...`. cascadeDelete
+// overridable with Helm's `--set deployer.<key>=...`. cascadeDelete
 // is intentionally absent — finalizers is a list field that cannot be
 // round-tripped as a template expression, so it is bundle-time only.
 func (g *Generator) deployerValues() map[string]any {
@@ -1571,7 +1571,7 @@ func writeRootValuesFile(values map[string]any, outputDir string, sized bool) (s
 //
 // The parent App's helm.valuesObject forwards .Values through, so when
 // Argo subsequently renders the chart from OCI it sees the same per-
-// cluster overrides the user passed at helm install — keeping the
+// cluster overrides the user passed at install time — keeping the
 // dynamic-values story working end-to-end.
 //
 // # Two render shapes, dispatched on repoURL scheme

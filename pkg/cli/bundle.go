@@ -354,8 +354,8 @@ func parseBundleCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*bundleCmdOption
 	// of treating the value as a Git remote.
 	//
 	// argocd-helm is intentionally excluded: that bundle is URL-portable
-	// by design — the publish location is supplied at `helm install`
-	// time via `--set repoURL=...`, and the bundler's --repo flag is a
+	// by design — the publish location is supplied at install
+	// time through Helm's `--set repoURL=...`, and the bundler's --repo flag is a
 	// no-op for it (the helper logs `--repo is ignored with --deployer
 	// argocd-helm`). Auto-filling repoURL here would surface that
 	// "ignored" warning even when the user never passed --repo, which
