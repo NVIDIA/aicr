@@ -120,11 +120,19 @@ images the chart renders by tag and every values path that renders each,
 and update that file. `TestDeclaredImagesAnchored` fails `make test` until
 the file has an entry for the new version, but it checks only that the
 entry exists and parses, not that what it lists matches the new version.
-`make bom-docs` checks which images a `rendered` list names and that each
-rendered pin pins its own image, for each version it surveys. Re-reading
-the launched images and the values paths their `pins` name, and confirming
-that no pin path also sets a workload of another image, are still done by
-hand.
+`make bom-docs` checks which images a `rendered` list names and, for each
+image value it extracts from the render, that writing every rendered pin
+together sets that value only to its own image's digest, for each version
+it surveys. It does not check a `launched` item's `pins`, compare driver
+descriptors, resolve a `launched` template with the pins written, or write
+one pin without the others. These are manual checks:
+
+- Re-read the launched images and the values paths their `pins` name.
+- Check that no pin changes a driver descriptor or what a `launched`
+  template resolves to.
+- Check that no pin sets a value another image reads only when its own pin
+  is absent.
+- Check that no pin sets a label, which cannot hold a digest.
 
 Unlike the `.settings.yaml` manager, these annotations carry `registryUrl`
 inline:

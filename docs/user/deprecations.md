@@ -700,6 +700,44 @@ on an `images.yaml` with `manifests` entries, which it reads from v1.6.
 and `--system-node-toleration`. See
 [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
 
+### A second document in an overlay, mixin or `registry.yaml`
+
+**Surface:** CLI, Go SDK, artifact schemas, aicrd serving an `AICR_DATA_DIR` catalog ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+An overlay, a mixin and a `registry.yaml` each hold one document. Through v1.5
+the paths that load them read the first document and dropped anything after a
+`---` line, with no error and no warning. From v1.6.0 a second document is
+rejected with `INVALID_REQUEST`, also when it is empty or does not parse. This
+covers:
+
+- a `v1beta1` overlay, a mixin or a `registry.yaml` in a catalog from
+  `--data`, `--with`, `AICR_DATA_DIR` or the Go SDK, which fails the whole
+  catalog load, so aicrd does not start
+- a `v1beta1` overlay passed to a command, such as `aicr bundle -r`,
+  `aicr validate -r` or `aicr query -r`
+
+A JSON overlay passed to a command is rejected the same way when it has content
+after its first value, which `aicr recipe validate` in v1.5 already rejects.
+
+An `aicr.run/v1beta2` overlay was already held to one document, with one
+exception that v1.6.0 also closes. An overlay in a `--with` catalog was not
+checked when a `--data` file at the same path added values to its profile.
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+this aligns the permissive paths with the strict one, so it has no notice
+window. In v1.5 `aicr recipe validate` rejects a second document in an
+overlay, mixin or `registry.yaml` file passed to it. No ADR governs this
+check, so this entry records the rationale.
+
+**What to do.** Delete every document after the first, and a `---` line that
+ends the file. That keeps the v1.5 result, since v1.5 never read them. To use
+an overlay or mixin that sat in a later document, move it to a file of its own.
+It then takes effect for the first time and can change the recipes you
+resolve. Registry entries belong in the `components` list of the first
+document instead, since a catalog reads one `registry.yaml`.
+
 ### NCCL checks on GPU nodes with mixed or partial `nvidia.com/gpu.product` labels
 
 **Surface:** CLI, config file, Go SDK ·

@@ -31,6 +31,7 @@ import (
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/recipe/providertest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -957,11 +958,23 @@ func TestArtifactExistingCapturePathReplay(t *testing.T) {
 }
 
 func TestArtifactRebindingRejectsTrailingDocuments(t *testing.T) {
-	for _, tail := range []string{"---\n{}\n", "---\ninvalid: ["} {
-		t.Run(tail, func(t *testing.T) {
+	embeddedNone := map[string][]byte{}
+	embeddedRegistry := map[string][]byte{registryFileName: []byte(providertest.EmptyRegistryYAML)}
+	for _, tt := range []struct {
+		name     string
+		embedded map[string][]byte
+		file     string
+		tail     string
+	}{
+		{"overlay", embeddedNone, "overlays/runner.yaml", "---\n{}\n"},
+		{"overlay, malformed", embeddedNone, "overlays/runner.yaml", "---\ninvalid: ["},
+		{"external-only registry", embeddedNone, registryFileName, "---\n{}\n"},
+		{"layered registry", embeddedRegistry, registryFileName, "---\n{}\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			files, inventory := artifactCatalogFixture()
-			files["overlays/runner.yaml"] = append(files["overlays/runner.yaml"], []byte(tail)...)
-			_, composeErr := composeCapturedArtifacts(t.Context(), map[string][]byte{}, files, inventory, artifact.Options{})
+			files[tt.file] = append(files[tt.file], []byte(tt.tail)...)
+			_, composeErr := composeCapturedArtifacts(t.Context(), tt.embedded, files, inventory, artifact.Options{})
 			errorstest.WantReportedCode(t, composeErr, errors.ErrCodeInvalidRequest)
 		})
 	}
