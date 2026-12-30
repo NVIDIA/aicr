@@ -14,9 +14,11 @@ this recipe over another operator installation without resolving ownership first
 
 Both drivers run in containers here, and the recipe creates a default
 `NVIDIADriver`, so it does not carry the GPU Operator workaround for HGX B300.
-A DOCA driver update can stall while the GPU driver pod runs. Read
+A DOCA driver reload can stall with the node cordoned while the GPU driver pod
+runs. Read
 [HGX B200 and B300 with containerized DOCA-OFED](recipe-development.md#hgx-b200-and-b300-with-containerized-doca-ofed)
-before changing the DOCA driver version.
+before changing the DOCA driver version or upgrading Network Operator: either
+can reload the DOCA driver.
 
 GPU Operator advertises whole GPUs as `nvidia.com/gpu`. Standalone DRA enables
 ComputeDomains only. This recipe does not validate full-GPU DRA allocation or
