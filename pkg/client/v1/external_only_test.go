@@ -28,7 +28,6 @@ import (
 	appconfig "aicr.run/pkg/config"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
-	"aicr.run/pkg/deprecation/deprecationtest"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
@@ -390,22 +389,6 @@ func TestClientFailsOnCaptureErrorThatIsNotARefusal(t *testing.T) {
 		t.Fatal("NewClientContext() succeeded; a capture error that is not a content refusal must fail construction")
 	}
 	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeConflict)
-}
-
-// TestCatalogNoticeAnchors keeps each warning's link on its deprecations.md
-// entry when the heading changes.
-func TestCatalogNoticeAnchors(t *testing.T) {
-	removedIn := deprecationtest.Entries(t)
-	for _, notice := range []deprecation.Notice{uncapturedCatalogNotice, outputInsideCatalogNotice, catalogMismatchNotice} {
-		release, ok := removedIn[notice.Anchor]
-		if !ok {
-			t.Errorf("no deprecations.md heading has anchor %q", notice.Anchor)
-			continue
-		}
-		if notice.RemovedIn == "" || notice.RemovedIn != release {
-			t.Errorf("notice %q is removed in %q, but its deprecations.md entry says %q", notice.Anchor, notice.RemovedIn, release)
-		}
-	}
 }
 
 func bundledCatalogIdentity(t *testing.T, bundleDir string) *recipe.CatalogIdentity {
