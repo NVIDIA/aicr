@@ -21,7 +21,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -630,8 +629,8 @@ func TestVerify_WarnsOnExtraRecipeDocument(t *testing.T) {
 	if got := verifyBundle(t, dir).Exit; got != ExitValidPassed {
 		t.Errorf("Exit = %d, want %d", got, ExitValidPassed)
 	}
-	want := "reading only the first document of the recipe of evidence " + strconv.Quote(dir)
-	if got := strings.ReplaceAll(logs.String(), `\"`, `"`); !strings.Contains(got, want) {
+	want := `reading only the first document of the recipe of evidence \"` + dir + `\"`
+	if got := logs.String(); !strings.Contains(got, want) {
 		t.Errorf("logs = %s, want %s", got, want)
 	}
 }

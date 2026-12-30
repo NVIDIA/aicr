@@ -20,7 +20,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -615,17 +614,15 @@ func TestValidateBundleProfileCoherence(t *testing.T) {
 func TestLoadOnDiskBundle_WarnsOnExtraRecipeDocument(t *testing.T) {
 	dir := emitUnsignedBundle(t)
 	path := filepath.Join(dir, SummaryBundleDirName, RecipeFilename)
-	if err := os.WriteFile(path, append(mustReadFile(t, path), "---\nkind: Other\n"...), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustWrite(t, path, append(mustReadFile(t, path), "---\nkind: Other\n"...))
 	logs := loggingtest.CaptureText(t, slog.LevelWarn)
 
 	bundle, _, err := loadOnDiskBundle(t.Context(), dir)
 	if err != nil {
 		t.Fatalf("loadOnDiskBundle() error = %v", err)
 	}
-	want := "reading only the first document of evidence recipe " + strconv.Quote(bundle.RecipeName) + " in " + strconv.Quote(path)
-	if got := strings.ReplaceAll(logs.String(), `\"`, `"`); !strings.Contains(got, want) {
+	want := `reading only the first document of evidence recipe \"` + bundle.RecipeName + `\" in \"` + path + `\"`
+	if got := logs.String(); !strings.Contains(got, want) {
 		t.Errorf("logs = %s, want %s", got, want)
 	}
 }
