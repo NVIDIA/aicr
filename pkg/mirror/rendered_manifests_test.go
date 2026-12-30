@@ -18,6 +18,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"aicr.run/pkg/bom"
@@ -103,6 +104,9 @@ func TestDiscover_RenderedManifests(t *testing.T) {
 			wantWarn: "manifest image extraction failed " + renderedPath + " (rendered): "},
 		{name: "manifest that does not render", manifest: `{{ index .Values.other "a" "b" }}`,
 			wantMsg: `the manifests of component "op" do not render with its values: [INVALID_REQUEST] render ` + renderedPath},
+		{name: "manifest a value gives a cyclic YAML alias",
+			manifest: podManifest("image: "+image) + "x: {{ .Values.op.cycle }}\n",
+			wantMsg:  `cyclic YAML alias in component "op" manifest "` + renderedPath + ` (rendered)"`},
 		{name: "image descriptor a value makes invalid",
 			manifest: podManifest("image: "+image) + "---\nkind: Op\nspec:\n  image:\n    repository: '{{ .Values.op.repository }}'\n    tag: v1\n",
 			want:     map[string][]ImageUse{image: podUse},
@@ -121,7 +125,8 @@ func TestDiscover_RenderedManifests(t *testing.T) {
 
 			ref := recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm, ManifestFiles: []string{renderedPath},
 				Overrides: map[string]any{"image": image, "sidecar": "example.com/op/sidecar:v1",
-					"init": "example.com/op/init:v1", "doca": "doca3.2.0", "pod": "p", "off": false, "broken": "["}}
+					"init": "example.com/op/init:v1", "doca": "doca3.2.0", "pod": "p", "off": false, "broken": "[",
+					"cycle": "&l [*l]"}}
 			rec := &recipe.RecipeResult{APIVersion: recipe.RecipeResultAPIVersion, ComponentRefs: []recipe.ComponentRef{ref}}
 			rec.BindDataProvider(&inMemoryDataProvider{files: map[string][]byte{renderedPath: []byte(tt.manifest)}})
 
@@ -219,9 +224,19 @@ func TestDiscover_ListsPartitionImageOfGB200GKERecipe(t *testing.T) {
 }
 
 // TestDiscover_EveryEmbeddedLeaf checks that every shipped leaf recipe passes
-// discovery's manifest checks, under its default profile and under the one that
-// turns the GKE driver installer on.
+// discovery's manifest checks and runs no manifest image that v2.0.0 refuses,
+// under its default profile and under the one that turns the GKE driver
+// installer on.
 func TestDiscover_EveryEmbeddedLeaf(t *testing.T) {
+	var invalidImage atomic.Bool // Discover reads components concurrently
+	previous := warnDeprecated
+	warnDeprecated = func(n deprecation.Notice) {
+		if n == invalidImageNotice {
+			invalidImage.Store(true)
+		}
+	}
+	t.Cleanup(func() { warnDeprecated = previous })
+
 	store, err := recipe.LoadMetadataStoreFor(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("LoadMetadataStoreFor() error = %v", err)
@@ -254,6 +269,9 @@ func TestDiscover_EveryEmbeddedLeaf(t *testing.T) {
 			checked++
 			if _, err := lister.Discover(t.Context(), leaf.Result); err != nil {
 				t.Errorf("Discover(%s, %q) error = %v", leaf.Entry.Name, profile, err)
+			}
+			if invalidImage.Swap(false) {
+				t.Errorf("Discover(%s, %q) finds a manifest image that is not valid", leaf.Entry.Name, profile)
 			}
 		}
 		if checked == 0 {

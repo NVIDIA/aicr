@@ -1303,13 +1303,14 @@ replaces, which were recorded for that image. The images it launches itself
 are unknown, so the component gets a warning, and `aicr assess` counts it as
 incomplete. As a known limit, there is no warning when the replacement comes
 from another repository path and another declared operator still runs. An entry
-whose operator the manifests still run adds its images as usual. The command
-fails, naming the component, when a container image of a component with
-`manifests` entries is not a valid reference, when a manifest cannot be
-read, does not render or does not decode, when a manifest uses a form the
-template rule above refuses, renders a template directive or mentions
-`helm.sh/hook`, when the deployment names no namespace, and when Flux would
-render other container images.
+whose operator the manifests still run adds its images as usual. For any
+component, the command fails when its values do not load, when a value override
+does not apply to them, and when one of its manifests does not render. For a
+component with `manifests` entries it also fails, naming the component, when a
+container image is not a valid reference, when a manifest cannot be read or
+does not decode, when a manifest uses a form the template rule above refuses,
+renders a template directive or mentions `helm.sh/hook`, when the deployment
+names no namespace, and when Flux would render other container images.
 
 A file that is invalid, as described above, a `manifests` entry with a
 `template`, a file with `manifests` entries on a component that deploys a

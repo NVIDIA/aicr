@@ -808,7 +808,10 @@ bundle.
 `aicr mirror list` the same `--set`, `--set-json` and `--set-file` overrides as
 `aicr bundle`, since a manifest can need a value that only an override sets.
 Also pass the ones a config file sets for the bundle, which `aicr mirror list`
-does not apply. `aicr assess` takes no override at all, so for it, put the value
+does not apply. A manifest can also need a value that `aicr bundle` takes from a
+flag of its own, such as `--storage-class`, `--nodes` or
+`--system-node-selector`, or from its default tolerations. Pass such a value with
+`--set-json`. `aicr assess` takes no override at all, so for it, put the value
 in the recipe or the catalog. Pass a value that a `flux` bundle leaves to
 `--dynamic` with `--set`.
 
@@ -827,8 +830,8 @@ lists the ones it has.
 two forms:
 
 - An image given as separate fields that the component's values make invalid,
-  such as a `repository` whose value is unset, or a `version` that holds a
-  truncated digest.
+  such as an unset `repository` inside an `image` mapping, or a `version` beside
+  `image` that holds a truncated digest.
 - An image reference that does not parse, such as
   `registry.example.com/app@sha256:abc`, from a value or in the file itself.
 
@@ -837,11 +840,14 @@ and `aicr assess` counts the component as incomplete. For the first form, the
 list holds the images the manifest file holds as written. Images that values
 supply to that file are missing, and an image they replace can be listed. For
 the second, only that image is left out. v1.5 listed the same images for the
-first form with no warning, and listed the invalid reference of the second. The
-command also warns once per process that v2.0.0 rejects such an image. Go SDK
-callers see that warning through `slog`. No identifier is deprecated, so
-`staticcheck` reports nothing. From v2.0.0 both fail with an `INVALID_REQUEST`
-error.
+first form with no warning, and listed the invalid reference of the second when
+the file itself held it. The command also warns once per process that v2.0.0
+rejects such an image. Go SDK callers see that warning through `slog`. No
+identifier is deprecated, so `staticcheck` reports nothing. From v2.0.0 both
+fail with an `INVALID_REQUEST` error.
+
+Some images that lost a part to an unset value are in neither form, and get no
+warning. The [air-gap mirroring guide](air-gap-mirror.md#overview) lists them.
 
 Two cases fail already. One is an image given as separate fields that is
 invalid in the manifest file itself. The other is a container image that does

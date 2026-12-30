@@ -43,9 +43,21 @@ command. So does a manifest file that itself holds an invalid mapping-valued
 `image` or `scalingPodImage` descriptor. When only a value makes such a
 descriptor invalid, the component gets a warning, and the list holds the images
 that file holds as written, without the ones its values supply. An image that is
-not a valid reference is left out with a warning. From v2.0.0 both fail the
-command (see
+not a valid reference is left out with a warning, except one that starts with
+`/`. From v2.0.0 both fail the command (see
 [Deprecations](deprecations.md#invalid-images-in-a-manifest-aicr-mirror-list-reads)).
+
+An `image` that lost a part to an unset value can be missing or wrong in the
+list with no warning, so check that every value a manifest's images use is set:
+
+- One that starts with `/`, such as `/app:v1` with its registry unset, is not
+  listed.
+- One with no tag, digest or registry host, such as `nvidia/app`, is not listed,
+  even when the manifest is written that way.
+- When `repository` is a field beside `image`, as in a `ClusterPolicy`, and is
+  unset, `image` is listed alone. `dcgm` with a `version` of `v1` is listed as
+  `dcgm:v1`, which is an image on Docker Hub.
+
 A template directive that the render leaves in place, for Helm to resolve at
 install, hides the image it names from the list, or fails the command for a
 component whose `images.yaml` has `manifests` entries. No manifest AICR ships
