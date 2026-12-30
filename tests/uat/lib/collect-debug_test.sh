@@ -83,7 +83,8 @@ serve clusterpolicies.nvidia.com nvidia.com/v1 ClusterPolicy '{
     "args": ["must-not-appear"], "manager": {'"${ENV}"'}, '"${ENV}"'},
   "toolkit": {"installDir": "kept-dir", '"${ENV}"'},
   "operator": {"defaultRuntime": "kept-runtime", "annotations": {"a": "must-not-appear"}},
-  "daemonsets": {"tolerations": [{"key": "kept-taint"}], "annotations": {"a": "must-not-appear"}}
+  "daemonsets": {"tolerations": [{"key": "kept-taint"}], "annotations": {"a": "must-not-appear"}},
+  "sectionAddedLater": {"image": "must-not-appear"}
 }' '{"state": "kept-status"}'
 serve nodefeatures.nfd.k8s-sigs.io nfd.k8s-sigs.io/v1alpha1 NodeFeature '{
   "labels": {"feature": "kept-feature"}, "features": {

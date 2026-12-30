@@ -170,7 +170,10 @@ def kept_spec($kind):
           "dependsOn", "resources", "gracefulShutdown", "stageTimeout", "uninstall")
         + {configMap: (.configMap | only("service", "accelerator", "intent", "spcx_cc"))}))}
   elif $kind == "ClusterPolicy" then
-    with_entries(select(.value | type == "object"))
+    only("operator", "daemonsets", "hostPaths", "driver", "toolkit", "devicePlugin", "dcgm", "dcgmExporter",
+      "nodeStatusExporter", "gfd", "mig", "migManager", "validator", "gds", "gdrcopy", "cdi", "psa", "psp",
+      "sandboxWorkloads", "sandboxDevicePlugin", "vfioManager", "vgpuManager", "vgpuDeviceManager", "ccManager",
+      "kataManager", "kataSandboxDevicePlugin")
     | map_values(only("enabled", "repository", "image", "version", "resources", "hostNetwork",
       "useNvidiaDriverCRD", "usePrecompiled", "useOpenKernelModules", "kernelModuleType", "rdma", "upgradePolicy",
       "installDir", "driverInstallDir", "rootFS", "default", "nriPluginEnabled", "strategy",
