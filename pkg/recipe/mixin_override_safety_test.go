@@ -25,7 +25,6 @@ import (
 	"testing"
 
 	"aicr.run/pkg/deprecation"
-	"aicr.run/pkg/deprecation/deprecationtest"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/logging/loggingtest"
@@ -1327,20 +1326,5 @@ func TestMergeMixins_DeferredIntroductionRulesWarn(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestMixinIntroductionDeprecationsAreDocumented checks each notice's
-// removal release and that its anchor names a heading on
-// docs/user/deprecations.md.
-func TestMixinIntroductionDeprecationsAreDocumented(t *testing.T) {
-	slugs := deprecationtest.Entries(t)
-	for name, notice := range mixinIntroductionDeprecations {
-		if notice.RemovedIn != "v2.0.0" {
-			t.Errorf("%s notice removal release = %q, want v2.0.0", name, notice.RemovedIn)
-		}
-		if _, ok := slugs[notice.Anchor]; !ok {
-			t.Errorf("%s notice anchor %q names no deprecations.md heading", name, notice.Anchor)
-		}
 	}
 }

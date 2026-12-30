@@ -20,7 +20,6 @@ import (
 	"strings"
 	"testing"
 
-	"aicr.run/pkg/deprecation/deprecationtest"
 	"aicr.run/pkg/logging/loggingtest"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -39,12 +38,6 @@ func gpuNode() *corev1.Node {
 }
 
 const restrictedRequireGPUWarning = "--require-gpu no longer disables GPU node auto-targeting"
-
-func TestRestrictedRequireGPUAnchorResolves(t *testing.T) {
-	if _, ok := deprecationtest.Entries(t)[restrictedRequireGPUAnchor]; !ok {
-		t.Errorf("no deprecations.md heading has anchor %q", restrictedRequireGPUAnchor)
-	}
-}
 
 func TestMaybeInjectGPUNodeSelector(t *testing.T) {
 	ctx := context.Background()

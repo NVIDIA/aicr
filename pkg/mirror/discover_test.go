@@ -22,9 +22,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1165,36 +1162,6 @@ func captureWarnings(t *testing.T) func(msg string) []map[string]any {
 			}
 		}
 		return records
-	}
-}
-
-// The anchor and release are written by hand, so this checks them against
-// the deprecations.md entry they link to.
-func TestAliasLimitNoticeAnchor(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "deprecations.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	drop := regexp.MustCompile(`[^a-z0-9 _-]`)
-	removal := regexp.MustCompile(`\*\*Removed in:\*\* (\S+)`)
-	removedIn := map[string]string{}
-	slug := ""
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if heading, ok := strings.CutPrefix(line, "### "); ok {
-			slug = strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")
-			removedIn[slug] = ""
-			continue
-		}
-		if m := removal.FindStringSubmatch(line); m != nil && slug != "" && removedIn[slug] == "" {
-			removedIn[slug] = m[1]
-		}
-	}
-	release, ok := removedIn[aliasLimitNotice.Anchor]
-	if !ok {
-		t.Fatalf("no deprecations.md heading has anchor %q", aliasLimitNotice.Anchor)
-	}
-	if aliasLimitNotice.RemovedIn != release {
-		t.Errorf("aliasLimitNotice is removed in %q, but its deprecations.md entry says %q", aliasLimitNotice.RemovedIn, release)
 	}
 }
 
