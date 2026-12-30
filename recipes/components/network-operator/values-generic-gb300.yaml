@@ -35,8 +35,8 @@ maintenanceOperator:
 maintenance-operator-chart:
   operator:
     # The subchart's default limit is below the operator's working set,
-    # which scales with node count (about 5.1Gi peak at 2500 nodes, #3148).
-    # The limit covers this leaf's 26.7.1 controllers until its pin lifts;
+    # which scales with node count (about 5.1Gi peak at 2500 nodes, measured
+    # before 26.10, #3148). The limit stays until 26.10.1 is measured (#4309);
     # the request stays sized for small clusters.
     resources:
       limits:
@@ -78,8 +78,8 @@ ofedDriver:
 # injection (registry nodeScheduling) — no hardcoded affinity here.
 #
 # The working set grows with node count (about 7.9Gi peak at 2500 nodes,
-# #3148). The limit covers this leaf's 26.7.1 controllers until its pin
-# lifts; the request stays sized for small clusters.
+# measured before 26.10, #3148). The limit stays until 26.10.1 is measured
+# (#4309); the request stays sized for small clusters.
 operator:
   resources:
     limits:

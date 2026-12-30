@@ -324,12 +324,11 @@ reviews:
       Via #4358. No values path lost, same 20 CRDs. 26.10.1 differs from
       26.10.0 in image tags only, and its maintenance-operator image carries
       the Pod-cache fix (Mellanox/maintenance-operator#277) that 26.10.0
-      lacks. gb300-generic-ubuntu-training holds at 26.7.1, because its
-      bundle does not carry the GPU Operator workaround for the NVLink 5
-      DOCA-OFED known issue (nvlsm holds ib_umad).
+      lacks. The NVLink 5 DOCA-OFED known issue (nvlsm holds ib_umad)
+      affects HGX B200 and B300, not GB300 NVL72 compute nodes, which do not
+      run nvlsm.
     revisit_when: >-
-      #4308 lands; then lift the gb300-generic-ubuntu-training pin once its
-      bundle carries the GPU Operator workaround
+      #4308 lands
   - component: nktp
     from: 0.4.0
     to: 0.5.0
