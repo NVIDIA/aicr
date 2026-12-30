@@ -2715,7 +2715,8 @@ CRDs underneath it.
 
    ```bash
    VERSION="1.2.3"  # the chart version you just pushed
-   # Repeat every --set from your last install or upgrade, such as appName and deployer.*.
+   # Repeat every other value the release uses, such as appName and deployer.*.
+   # List them with: helm get values aicr-bundle -n argocd
    helm upgrade aicr-bundle oci://ghcr.io/myorg/aicr-bundle --version "${VERSION}" -n argocd \
      --set repoURL=oci://ghcr.io/myorg \
      --set targetRevision="${VERSION}"

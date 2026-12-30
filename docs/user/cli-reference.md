@@ -3166,7 +3166,7 @@ helm template "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VERSION}" \
 
 Helm checks the chart's values schema and install-time guards when it renders, so both still apply. If a check fails, Helm prints the error and renders nothing.
 
-To upgrade, publish the new version and replace the parent Application. Argo CD then updates the others from it. Pass again every other `--set`, `--set-string` and values file that your last install or upgrade used, because the new render keeps nothing from the old one.
+To upgrade, publish the new version and replace the parent Application. Argo CD then updates the others from it. Pass again every other `--set`, `--set-string` and values file that the running bundle uses, because the new render keeps nothing from the old one.
 
 ```shell
 CHART_REPO="ghcr.io/my-org/charts"  # replace with your OCI registry and path
@@ -3187,7 +3187,7 @@ No Helm release is created, so `helm list`, `helm upgrade`, `helm rollback` and 
 
 - **Status:** `kubectl get applications -n argocd`.
 - **Uninstall:** see [Bundle Uninstall](#bundle-uninstall).
-- **Moving from `helm install`:** if the bundle is already installed as a Helm release, use the upgrade command above. Then delete the release record with `kubectl delete secret -n argocd -l owner=helm,name=aicr-bundle`. Replace `argocd` and `aicr-bundle` with the release's namespace and name, as `helm list -A` shows them. Do not run `helm uninstall`, which deletes the Applications.
+- **Moving from `helm install`:** if the bundle is already installed as a Helm release, save its values with `helm get values aicr-bundle -n argocd -o yaml > release-values.yaml`, which includes those kept by `helm upgrade --reuse-values`. Run the upgrade command above with `-f release-values.yaml` added to `helm template`. Then delete the release record with `kubectl delete secret -n argocd -l owner=helm,name=aicr-bundle`. Replace `argocd` and `aicr-bundle` with the release's namespace and name, as `helm list -A` shows them. Do not run `helm uninstall`, which deletes the Applications.
 
 If your own root Application deploys the published chart with `deployer.includeRootApp=false`, publish the bundle and skip these commands.
 
