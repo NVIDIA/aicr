@@ -802,6 +802,10 @@ func TestWriteTableEscapesArtifactControlCharacters(t *testing.T) {
 	}}
 	report := NewReport(results, ReportOptions{
 		From: "from\nFORGED HEADER", To: "to\x1b[1m", Deployer: "helm",
+		NotCompared: []ReportNotCompared{{
+			Component: "grove", Field: fieldManifestFiles,
+			From: "old\x1b.yaml\nFORGED FROM", To: "new\r.yaml\nFORGED TO", Reason: "\x07reason\nFORGED REASON",
+		}},
 	})
 
 	var sb strings.Builder
@@ -819,11 +823,16 @@ func TestWriteTableEscapesArtifactControlCharacters(t *testing.T) {
 			t.Errorf("%s survived into table output:\n%s", bad.name, got)
 		}
 	}
-	// The injected newline must not start a line of its own.
-	if strings.Contains(got, "\nFORGED HEADER") {
-		t.Errorf("an injected newline forged a header line:\n%s", got)
+	// An injected newline must not start a line of its own.
+	if strings.Contains(got, "\nFORGED") {
+		t.Errorf("an injected newline forged a line:\n%s", got)
 	}
-	for _, want := range []string{`\n`, `\t`, `\r`, `\x1b`} {
+	for _, want := range []string{`old\x1b.yaml\nFORGED`, `new\r.yaml\nFORGED`, `\x07reason\nFORGED REASON`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the entry for a manifest that was not compared does not show %q:\n%s", want, got)
+		}
+	}
+	for _, want := range []string{`\n`, `\t`, `2.0.0\r`, `\x1b`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("control character not rendered visibly as %q:\n%s", want, got)
 		}
