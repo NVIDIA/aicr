@@ -1362,16 +1362,16 @@ charts:
 	}
 }
 
-func TestDeclaredImagePinValues(t *testing.T) {
+func TestDeclaredImagePinnableImage(t *testing.T) {
 	dgst := "sha256:" + strings.Repeat("1", 64)
 	pinned := DeclaredImage{Image: "nvcr.io/a/agent:3.0.26", Template: `{{env "A"}}`,
 		Pins: []*ImagePin{{Tag: new("a.tag")}, {Reference: new("b.image")}}}
 	want := map[string]string{"a.tag": "3.0.26@" + dgst, "b.image": "nvcr.io/a/agent@" + dgst}
-	if got := pinned.PinValues(dgst); !maps.Equal(got, want) {
+	if got := pinned.PinnableImage().PinValues(dgst); !maps.Equal(got, want) {
 		t.Errorf("PinValues() = %#v, want %#v", got, want)
 	}
 	blocked := DeclaredImage{Image: "example.com/a:1", BlockedBy: new("https://example.com/1")}
-	if got := blocked.PinValues(dgst); got != nil {
+	if got := blocked.PinnableImage().PinValues(dgst); got != nil {
 		t.Errorf("PinValues() of a blocked image = %#v, want nil", got)
 	}
 }
@@ -1386,8 +1386,8 @@ func TestParseDeclaredImagesSharedPinValues(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ParseDeclaredImages() error = %v", err)
 			}
-			launched := got.Charts[0].Launched[0].PinValues(dgst)
-			rendered := got.Charts[0].Rendered[0].PinValues(dgst)
+			launched := got.Charts[0].Launched[0].PinnableImage().PinValues(dgst)
+			rendered := got.Charts[0].Rendered[0].PinnableImage().PinValues(dgst)
 			if len(launched) == 0 || !maps.Equal(launched, rendered) {
 				t.Errorf("launched PinValues() = %#v, rendered PinValues() = %#v, want equal and not empty", launched, rendered)
 			}
