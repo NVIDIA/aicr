@@ -249,8 +249,9 @@ is turned off (`timeout.reconciliation: 0`), refresh the child yourself.
 
 `enabled: false`, the only gate that suppresses the CR on
 `tuning-oke-gb300.yaml`, instead drops the whole component from the bundle. That
-does not retract the CR on every deployer: with Argo CD the CR stays unless the
-installed bundle was built with `--argocd-cascade-delete`.
+does not retract the CR on every deployer. With `helm` and `helmfile` it stays
+until you uninstall the `nodewright-customizations` release. With Argo CD it
+stays unless the installed bundle was built with `--argocd-cascade-delete`.
 
 One-time Flux migration: a cluster that was **already** running a pre-hook-removal
 bundle created the `tuning` Skyhook as a Helm hook (outside the release
