@@ -47,6 +47,10 @@ var fakePinnedImage = "example.com/op/pinned:1.0.0@sha256:" + strings.Repeat("a"
 //     as the whole reference, and otherwise twin2.tag.
 //   - sidecar reads sidecar.tag.
 //   - agent reads agent.digest, and agent.tag unless it is empty.
+//   - hexed reads hexed.sha as bare hex, writing sha256: before it, and
+//     hexed.tag.
+//   - hexdropper reads hexdropper.sha as bare hex, writing sha256: before it,
+//     and drops the tag when it is set.
 //   - logger1 and logger2 render example.com/op/logger, reading logger.a.tag
 //     and logger.b.tag.
 //   - x and y both read global.tag.
@@ -145,6 +149,15 @@ func (f *fakeChart) Render(_ context.Context, in helm.ChartInput) ([]byte, error
 					image = "example.com/op/agent:" + tag + "@" + d
 				}
 			}
+		case "hexed":
+			image = "example.com/op/hexed:" + value("hexed.tag", "1.0.0")
+			if sha := value("hexed.sha", ""); sha != "" {
+				image += "@sha256:" + sha
+			}
+		case "hexdropper":
+			if sha := value("hexdropper.sha", ""); sha != "" {
+				image = "example.com/op/hexdropper@sha256:" + sha
+			}
 		case "logger1":
 			image = "example.com/op/logger:" + value("logger.a.tag", "1.0.0")
 		case "logger2":
@@ -227,6 +240,7 @@ const (
 	appItem     = `{image: "example.com/op/app:1.0.0", pins: [{reference: app.image}]}`
 	sidecarItem = `{image: "example.com/op/sidecar:1.0.0", pins: [{tag: sidecar.tag}]}`
 	agentItem   = `{image: "example.com/op/agent:1.0.0", pins: [{digest: agent.digest, clearTag: agent.tag}]}`
+	hexedItem   = `{image: "example.com/op/hexed:1.0.0", pins: [{sha256Hex: hexed.sha}]}`
 	blockedItem = `{image: "example.com/op/blocked:1.0.0", blockedBy: "https://github.com/example/op/issues/1"}`
 )
 
@@ -263,6 +277,7 @@ func TestVerifyRenderedPins(t *testing.T) {
 	appProbe := probeDigest("example.com/op/app:1.0.0", 0)
 	sidecarProbe := probeDigest("example.com/op/sidecar:1.0.0", 0)
 	agentProbe := probeDigest("example.com/op/agent:1.0.0", 0)
+	hexedProbe := probeDigest("example.com/op/hexed:1.0.0", 0)
 	loggerProbe0 := probeDigest("example.com/op/logger:1.0.0", 0)
 	loggerProbe1 := probeDigest("example.com/op/logger:1.0.0", 1)
 	app2Probe := probeDigest("example.com/op/app2:1.0.0", 0)
@@ -295,9 +310,10 @@ func TestVerifyRenderedPins(t *testing.T) {
 	}{
 		{
 			name:   "complete list with each pin form and a blockedBy item",
-			file:   renderedFixture(appItem, sidecarItem, agentItem, blockedItem),
-			images: baseImages,
+			file:   renderedFixture(appItem, sidecarItem, agentItem, hexedItem, blockedItem),
+			images: append([]string{"hexed"}, baseImages...),
 			wantProbe: map[string]any{
+				"hexed":   map[string]any{"sha": strings.TrimPrefix(hexedProbe, "sha256:")},
 				"app":     map[string]any{"image": "example.com/op/app@" + appProbe},
 				"sidecar": map[string]any{"tag": "1.0.0@" + sidecarProbe},
 				"agent":   map[string]any{"digest": agentProbe, "tag": ""},
@@ -589,6 +605,30 @@ func TestVerifyRenderedPins(t *testing.T) {
 			wantOnce: "the pins written: ",
 		},
 		{
+			name:       "digest form on a value the chart adds sha256: to",
+			file:       renderedFixture(`{image: "example.com/op/hexed:1.0.0", pins: [{digest: hexed.sha}]}`),
+			images:     []string{"hexed"},
+			wantRender: 1,
+			wantMsgs: []string{`image "example.com/op/hexed:1.0.0" with pin digest hexed.sha: writing probe digest ` + hexedProbe +
+				" does not render the image at that digest"},
+		},
+		{
+			name:       "sha256Hex form on a value that holds the whole digest",
+			file:       renderedFixture(`{image: "example.com/op/agent:1.0.0", pins: [{sha256Hex: agent.digest}]}`),
+			images:     []string{"agent"},
+			wantRender: 1,
+			wantMsgs: []string{`image "example.com/op/agent:1.0.0" with pin sha256Hex agent.digest: writing probe digest ` + agentProbe +
+				" does not render the image at that digest"},
+		},
+		{
+			name:       "sha256Hex form on a value that holds the tag",
+			file:       renderedFixture(`{image: "example.com/op/hexed:1.0.0", pins: [{sha256Hex: hexed.tag}]}`),
+			images:     []string{"hexed"},
+			wantRender: 1,
+			wantMsgs: []string{`image "example.com/op/hexed:1.0.0" with pin sha256Hex hexed.tag: writing probe digest ` + hexedProbe +
+				" does not render the image at that digest"},
+		},
+		{
 			name:       "reference form on a value that holds the tag of a short name",
 			file:       renderedFixture(`{image: "busybox:1.36", pins: [{reference: hub.tag}]}`),
 			images:     []string{"hub"},
@@ -648,6 +688,12 @@ func TestVerifyRenderedPins(t *testing.T) {
 			name:       "digest form on a chart that drops the tag",
 			file:       renderedFixture(`{image: "example.com/op/dropper:1.0.0", pins: [{digest: dropper.digest}]}`),
 			images:     []string{"dropper"},
+			wantRender: 1,
+		},
+		{
+			name:       "sha256Hex form on a chart that drops the tag",
+			file:       renderedFixture(`{image: "example.com/op/hexdropper:1.0.0", pins: [{sha256Hex: hexdropper.sha}]}`),
+			images:     []string{"hexdropper"},
 			wantRender: 1,
 		},
 		{

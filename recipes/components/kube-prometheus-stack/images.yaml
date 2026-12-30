@@ -12,8 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Images this component deploys that no rendered `image:` field names. See
-# "Declared Images" in docs/contributor/component.md.
+# Images this component deploys that no rendered `image:` field names, and the
+# values paths that pin the images its chart renders. See "Declared Images" in
+# docs/contributor/component.md.
 component: kube-prometheus-stack
 charts:
   - repository: https://prometheus-community.github.io/helm-charts
@@ -26,3 +27,19 @@ charts:
           such as the one Run:ai creates. It joins the default of the
           operator's --prometheus-default-base-image flag, which the chart
           does not set with these values, and its default Prometheus version.
+    rendered:
+      - image: quay.io/prometheus-operator/prometheus-operator:v0.96.0
+        pins:
+          - sha256Hex: prometheusOperator.image.sha
+      - image: quay.io/prometheus-operator/prometheus-config-reloader:v0.96.0
+        pins:
+          - sha256Hex: prometheusOperator.prometheusConfigReloader.image.sha
+      - image: quay.io/thanos/thanos:v0.42.5
+        pins:
+          - sha256Hex: prometheusOperator.thanosImage.sha
+      # prometheus.prometheusSpec.image.tag also sets spec.version of the
+      # Prometheus resource when prometheus.prometheusSpec.version is unset, so
+      # a digest there gives the operator a version it cannot parse.
+      - image: quay.io/prometheus/prometheus:v3.17.0-distroless
+        pins:
+          - sha256Hex: prometheus.prometheusSpec.image.sha

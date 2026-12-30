@@ -1172,7 +1172,7 @@ charts:
 		{"empty pins beside a blockedBy", launchedDoc(`[{image: "a:1", pins: [], blockedBy: "https://example.com/1", source: s}]`, ""),
 			`chart r c@1: launched image "a:1" has both pins and blockedBy`},
 		{"pin with no form", launchedDoc(`[{image: "a:1", pins: [{}], source: s}]`, ""),
-			`chart r c@1: launched image "a:1" pin 1 names no form. Give one of reference, digest or tag`},
+			`chart r c@1: launched image "a:1" pin 1 names no form. Give one of reference, digest, sha256Hex or tag`},
 		{"null pin", launchedDoc(`[{image: "a:1", pins: [null], source: s}]`, ""),
 			`chart r c@1: launched image "a:1" pin 1 names no form`},
 		{"pin with several forms", launchedDoc(`[{image: "a:1", pins: [{tag: a.tag, reference: a.image}], source: s}]`, ""),

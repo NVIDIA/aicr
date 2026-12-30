@@ -59,22 +59,26 @@ type PinnableImage struct {
 }
 
 // ImagePin names one chart value that pins an image by digest, in exactly one
-// of three forms. Each path is a dot-separated path of map keys into the
+// of four forms. Each path is a dot-separated path of map keys into the
 // chart's values. It cannot index a list or escape a dot.
 //   - Reference holds the whole reference, pinned as <repository>@<digest>.
 //   - Digest holds the digest alone. ClearTag, when set, is set to the empty
 //     string.
+//   - SHA256Hex holds the hex of a sha256 digest without its sha256: prefix,
+//     which the chart adds.
 //   - Tag holds the tag, pinned as <tag>@<digest>.
 type ImagePin struct {
 	Reference *string `yaml:"reference"`
 	Digest    *string `yaml:"digest"`
 	ClearTag  *string `yaml:"clearTag"`
+	SHA256Hex *string `yaml:"sha256Hex"`
 	Tag       *string `yaml:"tag"`
 }
 
 // PinValues returns the values that pin i.Image to dgst through all of its
 // pins, keyed by path. It returns nil when i has no pins, and skips a nil pin
-// and a pin that names no form.
+// and a pin that names no form. dgst must be a sha256 digest when a pin has
+// the SHA256Hex form.
 func (i PinnableImage) PinValues(dgst string) map[string]string {
 	if len(i.Pins) == 0 {
 		return nil
@@ -91,6 +95,8 @@ func (i PinnableImage) PinValues(dgst string) map[string]string {
 			if p.ClearTag != nil {
 				values[*p.ClearTag] = ""
 			}
+		case p.SHA256Hex != nil:
+			values[*p.SHA256Hex] = strings.TrimPrefix(dgst, "sha256:")
 		case p.Tag != nil:
 			values[*p.Tag] = tag + "@" + dgst
 		}
@@ -107,6 +113,8 @@ func (p *ImagePin) Form() (form, path string) {
 		return "reference", *p.Reference
 	case p.Digest != nil:
 		return "digest", *p.Digest
+	case p.SHA256Hex != nil:
+		return "sha256Hex", *p.SHA256Hex
 	case p.Tag != nil:
 		return "tag", *p.Tag
 	}
@@ -303,19 +311,19 @@ func pinPaths(pins []*ImagePin, blockedBy *string, noPinsHint string) ([]written
 // one form and uses clearTag only with digest.
 func (p *ImagePin) paths() ([]string, error) {
 	if p == nil {
-		return nil, stderrors.New("names no form. Give one of reference, digest or tag")
+		return nil, stderrors.New("names no form. Give one of reference, digest, sha256Hex or tag")
 	}
 	var paths []string
-	for _, f := range []*string{p.Reference, p.Digest, p.Tag} {
+	for _, f := range []*string{p.Reference, p.Digest, p.SHA256Hex, p.Tag} {
 		if f != nil {
 			paths = append(paths, *f)
 		}
 	}
 	switch {
 	case len(paths) == 0:
-		return nil, stderrors.New("names no form. Give one of reference, digest or tag")
+		return nil, stderrors.New("names no form. Give one of reference, digest, sha256Hex or tag")
 	case len(paths) > 1:
-		return nil, stderrors.New("names several forms. Give one of reference, digest or tag")
+		return nil, stderrors.New("names several forms. Give one of reference, digest, sha256Hex or tag")
 	case p.ClearTag != nil && p.Digest == nil:
 		return nil, stderrors.New("sets clearTag without digest")
 	case p.ClearTag != nil:

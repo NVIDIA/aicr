@@ -37,7 +37,7 @@ import (
 // whatever it held. It returns an ErrCodeInvalidRequest error naming the image,
 // and leaves values unchanged, when:
 //   - values is nil,
-//   - digestform.IsAccepted refuses dgst,
+//   - the pins of item cannot hold dgst, as digestProblem reports,
 //   - item has a blockedBy or no pins,
 //   - a pin names no form,
 //   - the pins name a path twice, or a path their form does not write, such
@@ -57,8 +57,8 @@ func pinImage(values map[string]any, item bom.PinnableImage, dgst string) error 
 	if values == nil {
 		return refuse("the values are nil")
 	}
-	if !digestform.IsAccepted(dgst) {
-		return refuse(fmt.Sprintf("%q is not a digest AICR accepts, such as sha256:<64 lowercase hex>", dgst))
+	if reason := digestProblem(item, dgst); reason != "" {
+		return refuse(reason)
 	}
 	if item.BlockedBy != nil {
 		return refuse("the image is blocked upstream, because no values path can pin it or make bom-docs cannot verify its pin")
@@ -71,7 +71,7 @@ func pinImage(values map[string]any, item bom.PinnableImage, dgst string) error 
 		if form, _ := p.Form(); form == "" {
 			return refuse(fmt.Sprintf("pin %d names no form", i+1))
 		}
-		for _, path := range []*string{p.Reference, p.Digest, p.ClearTag, p.Tag} {
+		for _, path := range []*string{p.Reference, p.Digest, p.ClearTag, p.SHA256Hex, p.Tag} {
 			if path != nil {
 				named++
 			}
@@ -128,6 +128,21 @@ func pinImage(values map[string]any, item bom.PinnableImage, dgst string) error 
 		return errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("pin image %q", item.Image), err)
 	}
 	return nil
+}
+
+// digestProblem returns why the pins of item cannot hold dgst, or the empty
+// string when they can. They cannot when digestform.IsAccepted refuses dgst,
+// or when a pin has the sha256Hex form and dgst is not a sha256 digest.
+func digestProblem(item bom.PinnableImage, dgst string) string {
+	if !digestform.IsAccepted(dgst) {
+		return fmt.Sprintf("%q is not a digest AICR accepts, such as sha256:<64 lowercase hex>", dgst)
+	}
+	for _, p := range item.Pins {
+		if p != nil && p.SHA256Hex != nil && !digestform.IsSHA256(dgst) {
+			return fmt.Sprintf("path %q takes the hex of a sha256 digest, and %q is not one", *p.SHA256Hex, dgst)
+		}
+	}
+	return ""
 }
 
 // ancestorName names an ancestor prefix in an error, calling the empty prefix
