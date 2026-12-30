@@ -24,6 +24,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/fingerprint"
+	"aicr.run/pkg/internal/termtext"
 )
 
 // RenderMarkdown produces the PR-comment-shaped summary. Signed
@@ -370,6 +371,11 @@ func writeFailureCause(b *strings.Builder, c *FailureCause) {
 // items are single-line.
 var flattenLines = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
 
+// oneLine flattens s and escapes the control characters left in it.
+func oneLine(s string) string {
+	return termtext.Escape(flattenLines.Replace(s))
+}
+
 // markdownEscaper neutralizes HTML and inline links and images. Emphasis, code spans and brackets are left alone: they cannot
 // inject anything, and the summary is also read unrendered in a terminal. It
 // replaces in one pass, so no output is escaped twice.
@@ -385,7 +391,7 @@ var pipeRun = regexp.MustCompile(`\\*\|`)
 // table cell. It must not be used inside a code span, where its escapes would
 // show; see codeSpan.
 func escapeMD(s string) string {
-	s = markdownEscaper.Replace(flattenLines.Replace(s))
+	s = markdownEscaper.Replace(oneLine(s))
 	return pipeRun.ReplaceAllStringFunc(s, func(run string) string {
 		return strings.Repeat(`\`, 2*len(run)-1) + "|"
 	})
@@ -401,7 +407,7 @@ func escapeMD(s string) string {
 // URL, which GitHub's autolink can swallow, or a span in a cell holding an
 // escaped pipe, the rest of s is escaped as ordinary text.
 func escapeDetail(s string, cell bool) string {
-	s = flattenLines.Replace(s)
+	s = oneLine(s)
 	var b strings.Builder
 	done := 0 // s[:done] is already written to b
 	// s[:checked] holds no URL in the token that reaches checked, so each check
@@ -493,7 +499,7 @@ func (r runEnds) after(from, n int) int {
 // codeSpan renders s as a single-line code span that s cannot close: the
 // delimiter is one backtick longer than the longest run in s.
 func codeSpan(s string) string {
-	s = flattenLines.Replace(s)
+	s = oneLine(s)
 	longest, run := 0, 0
 	for _, c := range s {
 		if c != '`' {

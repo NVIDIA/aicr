@@ -27,6 +27,7 @@ import (
 	bundleattest "aicr.run/pkg/bundler/attestation"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/internal/termtext"
 )
 
 // assumeYesFlag builds the shared --yes / --assume-yes bypass flag for the
@@ -69,11 +70,11 @@ func keylessOIDCPathIsInteractive(opts bundleattest.ResolveOptions) bool {
 // or the public-good defaults) and calls out the irreversible, world-readable
 // consequence only when the public-good Rekor is the destination.
 func buildKeylessSigningBanner(opts bundleattest.ResolveOptions) string {
-	fulcioURL := opts.FulcioURL
+	fulcioURL := termtext.Escape(opts.FulcioURL)
 	if fulcioURL == "" {
 		fulcioURL = defaults.SigstoreFulcioURL
 	}
-	rekorURL := opts.RekorURL
+	rekorURL := termtext.Escape(opts.RekorURL)
 	if rekorURL == "" {
 		rekorURL = defaults.SigstoreRekorURL
 	}

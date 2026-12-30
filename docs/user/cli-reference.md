@@ -39,6 +39,7 @@ AICR supports three logging modes:
 1. **CLI Mode (default)**: Minimal user-friendly output
    - Just message text without timestamps or metadata
    - Error messages display in red (ANSI color)
+   - Extra lines of a multi-line message are indented
    - Example: `Snapshot captured successfully`
 
 2. **Text Mode (`--debug`)**: Debug output with full metadata
@@ -48,6 +49,8 @@ AICR supports three logging modes:
 3. **JSON Mode (`--log-json`)**: Structured JSON for automation
    - Machine-readable format for log aggregation
    - Example: `{"time":"2025-01-06T10:30:00.123Z","level":"INFO","msg":"snapshot started"}`
+
+In CLI Mode messages and in text tables and reports, control characters from a file or a cluster, such as terminal escape sequences, print escaped (`\x1b`). The value from `aicr query --selector` and the log lines of the snapshot agent pod print as they are.
 
 **Examples:**
 ```shell

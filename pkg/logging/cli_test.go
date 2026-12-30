@@ -16,6 +16,7 @@ package logging
 
 import (
 	"bytes"
+	stderrors "errors"
 	"log/slog"
 	"os"
 	"strings"
@@ -246,6 +247,57 @@ func TestCLIHandler_IncludesAttributes(t *testing.T) {
 	}
 	if !strings.Contains(output, "key2=value2") {
 		t.Errorf("output should contain key2=value2, got: %q", output)
+	}
+}
+
+func TestCLIHandler_EscapesText(t *testing.T) {
+	t.Setenv(logPrefixEnvVar, "")
+	tests := []struct {
+		name string
+		msg  string
+		args []any
+		want string
+	}{
+		{
+			name: "nothing to escape",
+			msg:  "saved — ok",
+			args: []any{"path", `C:\new dir`, "count", 2},
+			want: `[cli] saved — ok: path=C:\new dir count=2`,
+		},
+		{
+			name: "value",
+			msg:  "failed",
+			args: []any{"error", stderrors.New("a\x1b[2K\r\n[cli] forged\u202e"), "exitCode", 2},
+			want: `[cli] failed: error=a\x1b[2K\r` + "\n" + `    [cli] forged\u202e exitCode=2`,
+		},
+		{
+			name: "message",
+			msg:  "a\x1b[2K\n[cli] forged",
+			want: `[cli] a\x1b[2K` + "\n" + `    [cli] forged`,
+		},
+		{
+			name: "key",
+			msg:  "failed",
+			args: []any{"a\x1b[2K\n[cli] forged", 1},
+			want: `[cli] failed: a\x1b[2K` + "\n" + `    [cli] forged=1`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			handler := newCLIHandler(&buf, slog.LevelInfo)
+			slog.New(handler).Info(tt.msg, tt.args...)
+			if got, want := buf.String(), tt.want+"\n"; got != want {
+				t.Errorf("without color:\ngot  %q\nwant %q", got, want)
+			}
+
+			buf.Reset()
+			handler.color = true
+			slog.New(handler).Info(tt.msg, tt.args...)
+			if got, want := buf.String(), colorGreen+tt.want+colorReset+"\n"; got != want {
+				t.Errorf("with color:\ngot  %q\nwant %q", got, want)
+			}
+		})
 	}
 }
 
