@@ -33,6 +33,7 @@ import (
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/measurement"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
@@ -4199,5 +4200,31 @@ func TestBundleComponents_NodewrightTunedAccelerator(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the recipe has no nodewright-customizations component; the check above did not run")
+	}
+}
+
+// TestResolveRecipe_InheritFromExtraDocumentWarnsOnce checks namespace
+// inheritance, which decodes the prior recipe and then loads it.
+func TestResolveRecipe_InheritFromExtraDocumentWarnsOnce(t *testing.T) {
+	prior := filepath.Join(t.TempDir(), "prior.yaml")
+	const content = `kind: RecipeResult
+apiVersion: aicr.run/v1
+componentRefs:
+  - {name: gpu-operator, type: Helm, namespace: prior, chart: c, source: "https://charts.invalid/prior", version: 1.0.0}
+---
+kind: Other
+`
+	if err := os.WriteFile(prior, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logs := loggingtest.CaptureText(t, slog.LevelWarn)
+
+	req := inheritTestRequest(prior)
+	req.Inherit = "namespace"
+	if _, err := inheritTestClient(t).ResolveRecipe(t.Context(), req); err != nil {
+		t.Fatalf("ResolveRecipe() error = %v", err)
+	}
+	if got := strings.Count(logs.String(), `msg="reading only the first document`); got != 1 {
+		t.Errorf("warned %d times, want once; logs: %s", got, logs.String())
 	}
 }
