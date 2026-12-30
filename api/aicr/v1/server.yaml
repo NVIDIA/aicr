@@ -820,7 +820,10 @@ paths:
         accelerator value, or the overlay and manifest names built from it,
         is deprecated in favor of `vera-rubin-nvl72`: it is still accepted
         through v1, its bundle uses the current names, and the response then
-        carries a Link header with rel="deprecation".
+        carries a Link header with rel="deprecation". An aicr.run/v1 recipe
+        with a second document is deprecated. Through v1.x the
+        first document is bundled and the response then carries a Link header
+        with rel="deprecation", and from v2.0.0 it is rejected with 400.
       parameters:
         - $ref: "#/components/parameters/RequestId"
         - $ref: "#/components/parameters/BundleComponents"
