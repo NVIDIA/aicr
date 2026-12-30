@@ -66,10 +66,11 @@ func ParseNormalizedImageRef(ref string) (NormalizedImageRef, error) {
 	return n, nil
 }
 
-// SameBuild reports whether r and other name the same build of an image. When
-// both have a digest, the digests alone decide. Otherwise their tags and the
-// last path segments of their names must be equal, so a copy at another
-// registry or path is the same build.
+// SameBuild reports whether r and other count as the same build of an image.
+// When both have a digest, the digests alone decide. Otherwise only their tags
+// and the last path segments of their names are compared. A copy at another
+// registry or path then matches, and so does an unrelated image with the same
+// last segment and tag, so true is not proof of the same build.
 func (r NormalizedImageRef) SameBuild(other NormalizedImageRef) bool {
 	if r.Digest != "" && other.Digest != "" {
 		return r.Digest == other.Digest

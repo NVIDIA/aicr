@@ -159,7 +159,9 @@ func TestNormalizedImageRefSameBuild(t *testing.T) {
 		want bool
 	}{
 		{"another registry, with a port", "nvcr.io/nvidia/gpu-operator:v1", "localhost:5000/nvidia/gpu-operator:v1", true},
-		{"another path", "nvcr.io/nvidia/gpu-operator:v1", "nvcr.io/team/mirror/gpu-operator:v1", true},
+		{"unrelated images with one name and tag at different paths",
+			"ghcr.io/kai-scheduler/kai-resource-management/helm-hooks:v0.18.8",
+			"ghcr.io/kai-scheduler/kai-scheduler/helm-hooks:v0.18.8", true},
 		{"another tag", "nvcr.io/nvidia/gpu-operator:v1", "nvcr.io/nvidia/gpu-operator:v2", false},
 		{"another image name", "nvcr.io/nvidia/gpu-operator:v1", "nvcr.io/nvidia/operator:v1", false},
 		{"Docker Hub short name with no tag against its full name with latest", "nginx", "docker.io/library/nginx:latest", true},
