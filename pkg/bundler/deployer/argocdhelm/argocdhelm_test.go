@@ -29,6 +29,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -779,6 +780,83 @@ func TestHelmTemplate_ProfileLockDynamicSiblings(t *testing.T) {
 	}
 }
 
+// TestProfileLockVendored covers --vendor-charts: a profile-owned path is
+// also rejected under the wrapper chart's dependency name, at install time and
+// as a --dynamic path.
+func TestProfileLockVendored(t *testing.T) {
+	helmtest.RequireBinary(t)
+
+	const dependency = "vendored-chart"
+	newGenerator := func(dynamicPath string) *Generator {
+		g := driverOwnershipGenerator("gpu-operator")
+		g.RecipeResult.ComponentRefs[0].Chart = dependency
+		g.RecipeResult.APIVersion = recipe.RecipeProfileAPIVersion
+		g.RecipeResult.Metadata.SelectedProfile = &recipe.SelectedProfile{
+			Name:       "gpuStack",
+			Value:      "driver-installed",
+			OwnedPaths: map[string][]string{"gpu-operator": {"operator.runtimeClass"}},
+		}
+		if dynamicPath != "" {
+			g.DynamicValues = map[string][]string{"gpu-operator": {dynamicPath}}
+		}
+		g.VendorCharts = true
+		g.Puller = localformattest.StubPuller{}
+		return g
+	}
+	const ownedPath = "gpu-operator." + dependency + ".operator.runtimeClass"
+
+	for _, tt := range []struct {
+		name        string
+		dynamicPath string
+		wantErr     bool
+	}{
+		{name: "owned path", dynamicPath: dependency + ".operator.runtimeClass", wantErr: true},
+		{name: "ancestor of an owned path", dynamicPath: dependency + ".operator", wantErr: true},
+		{name: "sibling of an owned path", dynamicPath: dependency + ".operator.priorityClassName"},
+	} {
+		t.Run("dynamic "+tt.name, func(t *testing.T) {
+			_, err := newGenerator(tt.dynamicPath).Generate(t.Context(), t.TempDir())
+			if !tt.wantErr {
+				if err != nil {
+					t.Fatalf("Generate() error = %v", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, "intersects profile-owned path "+ownedPath)
+		})
+	}
+
+	outputDir := t.TempDir()
+	if _, err := newGenerator("").Generate(t.Context(), outputDir); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	for _, tt := range []struct {
+		name    string
+		value   string
+		wantErr bool
+	}{
+		{name: "owned path", value: dependency + ".operator.runtimeClass=other", wantErr: true},
+		{name: "ancestor of an owned path", value: dependency + ".operator=other", wantErr: true},
+		{name: "sibling of an owned path", value: dependency + ".operator.priorityClassName=other"},
+	} {
+		t.Run("install-time "+tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), helmTemplateTimeout)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, "helm", "template", "test", outputDir, //nolint:gosec // controlled test arguments
+				"--set", "repoURL=oci://example.test/aicr", "--set", "gpuoperator."+tt.value).CombinedOutput()
+			if !tt.wantErr {
+				if err != nil {
+					t.Fatalf("helm template error = %v\n%s", err, out)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(string(out), "install-time value intersects profile-owned path gpu-operator.operator.runtimeClass") {
+				t.Fatalf("value not rejected by the profile lock: err=%v\n%s", err, out)
+			}
+		})
+	}
+}
+
 // driverOwnershipGuardCase is one family member's bundle shape and the
 // install-time overrides the driver-ownership lock must accept or reject.
 type driverOwnershipGuardCase struct {
@@ -1501,12 +1579,14 @@ func TestHelmTemplate_DriverOwnershipLockVendored(t *testing.T) {
 						}
 					})
 				}
-				failing := make([][2]string, 0, 1+len(tc.failing))
-				failing = append(failing, [2]string{"--set-string", tc.overrideKey + "." + dependency + "=blocked"})
-				for _, override := range tc.failing {
-					failing = append(failing, nest(override))
-				}
-				for _, override := range failing {
+				// The child Application's template can report the type error first.
+				t.Run("rejects a scalar for the dependency", func(t *testing.T) {
+					if out, err := render(t, "--set-string", tc.overrideKey+"."+dependency+"=blocked"); err == nil {
+						t.Fatalf("scalar rendered:\n%s", out)
+					}
+				})
+				for _, flat := range tc.failing {
+					override := nest(flat)
 					t.Run("rejects "+override[0]+" "+override[1], func(t *testing.T) {
 						out, err := render(t, override[0], override[1])
 						if err == nil || !strings.Contains(out, "install-time value intersects driver-ownership path "+tc.component+".") ||
@@ -1519,6 +1599,79 @@ func TestHelmTemplate_DriverOwnershipLockVendored(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestHelmTemplate_VendoredInstallTimeValues proves an install-time value
+// reaches a vendored chart. Helm forwards only the values under the wrapper's
+// dependency name, which differs from the component name here.
+func TestHelmTemplate_VendoredInstallTimeValues(t *testing.T) {
+	helmtest.RequireBinary(t)
+
+	const dependency = "vendored-chart"
+	g := driverOwnershipGenerator("gpu-operator")
+	g.RecipeResult.ComponentRefs[0].Chart = dependency
+	g.ComponentValues = map[string]map[string]any{
+		"gpu-operator": {"driver": map[string]any{"version": "580", "rdma": true}},
+	}
+	g.DynamicValues = map[string][]string{"gpu-operator": {"driver.version", "driver.rdma"}}
+	g.VendorCharts = true
+	g.Puller = localformattest.StubPuller{}
+	outputDir := t.TempDir()
+	if _, err := g.Generate(t.Context(), outputDir); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	render := func(t *testing.T, manifest string, args ...string) map[string]any {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), helmTemplateTimeout)
+		defer cancel()
+		args = append([]string{"template", "test", outputDir, "--set", "repoURL=oci://example.test/aicr", "--show-only", "templates/" + manifest}, args...)
+		out, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput() //nolint:gosec // controlled test arguments
+		if err != nil {
+			t.Fatalf("helm template error = %v\n%s", err, out)
+		}
+		var app map[string]any
+		if err := yaml.Unmarshal(out, &app); err != nil {
+			t.Fatalf("parse %s: %v\n%s", manifest, err, out)
+		}
+		return app
+	}
+	driver := func(version, rdma any) map[string]any {
+		return map[string]any{"driver": map[string]any{"version": version, "rdma": rdma}}
+	}
+	for _, tt := range []struct {
+		name string
+		args []string
+		want map[string]any
+	}{
+		{name: "bundle defaults", want: driver("580", true)},
+		{name: "flag the README prints", args: []string{"--set-string", "gpuoperator.driver.version=590"}, want: driver("590", true)},
+		{name: "path under the dependency name", args: []string{"--set-string", "gpuoperator.vendored-chart.driver.version=600"}, want: driver("600", true)},
+		{name: "false under the dependency name", args: []string{"--set", "gpuoperator.vendored-chart.driver.rdma=false"}, want: driver("580", false)},
+		{name: "null under the dependency name", args: []string{"--set-json", "gpuoperator.vendored-chart.driver.rdma=null"}, want: driver("580", nil)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			raw, _ := valuepath.Get(render(t, "gpu-operator.yaml", tt.args...), "spec.source.helm.values")
+			values, ok := raw.(string)
+			if !ok {
+				t.Fatalf("helm.values = %v, want a string", raw)
+			}
+			var got map[string]any
+			if err := yaml.Unmarshal([]byte(values), &got); err != nil {
+				t.Fatalf("parse helm.values: %v\n%s", err, values)
+			}
+			if want := map[string]any{dependency: tt.want}; !reflect.DeepEqual(got, want) {
+				t.Errorf("helm.values = %v, want %v", got, want)
+			}
+		})
+	}
+
+	t.Run("parent forwards the values unchanged", func(t *testing.T) {
+		parent := render(t, "aicr-stack.yaml", "--set-string", "gpuoperator.vendored-chart.driver.version=600")
+		if got, _ := valuepath.Get(parent, "spec.source.helm.valuesObject.gpuoperator.driver.version"); got != "580" {
+			t.Errorf("forwarded driver.version = %v, want 580", got)
+		}
+	})
 }
 
 // TestGenerate_DriverOwnershipLockBytesNonVendored pins the guard of a bundle
@@ -1599,7 +1752,7 @@ func TestWriteProfileLockTemplateRejectsUnownedExistingFile(t *testing.T) {
 			},
 		},
 	}}
-	_, _, err := g.writeProfileLockTemplate(templatesDir, nil)
+	_, _, err := g.writeProfileLockTemplate(templatesDir, nil, nil)
 	if err == nil {
 		t.Fatal("writeProfileLockTemplate() accepted a user-owned template collision")
 	}
@@ -2605,7 +2758,7 @@ func TestInjectValuesIntoSingleSource(t *testing.T) {
 		},
 	}
 
-	if err := injectValuesIntoSingleSource(app, "nodewrightcustomizations"); err != nil {
+	if err := injectValuesIntoSingleSource(app, "nodewrightcustomizations", ""); err != nil {
 		t.Fatalf("injectValuesIntoSingleSource error: %v", err)
 	}
 
@@ -2710,7 +2863,7 @@ func TestInjectValuesIntoSingleSource_MissingFields(t *testing.T) {
 			app := map[string]any{
 				"spec": map[string]any{"source": tt.source},
 			}
-			err := injectValuesIntoSingleSource(app, "anything")
+			err := injectValuesIntoSingleSource(app, "anything", "")
 			if err == nil {
 				t.Fatal("expected error, got nil")
 			}
@@ -4131,7 +4284,7 @@ func TestInjectValuesIntoSingleSource_AppendsChartName(t *testing.T) {
 		},
 	}
 
-	if err := injectValuesIntoSingleSource(app, "nodewrightcustomizations"); err != nil {
+	if err := injectValuesIntoSingleSource(app, "nodewrightcustomizations", ""); err != nil {
 		t.Fatalf("injectValuesIntoSingleSource error: %v", err)
 	}
 

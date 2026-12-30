@@ -875,6 +875,30 @@ component whose base values file it may not read now fails.
 **What to do.** Make the base values file readable, or remove it if the
 component has no base values.
 
+### Profile-owned values under a vendored chart's name in an argocd-helm bundle
+
+**Surface:** Bundle, CLI, Go SDK, aicrd ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+A bundle built with `--deployer argocd-helm --vendor-charts` takes an
+install-time value in two forms, `gpuoperator.<path>` and
+`gpuoperator.gpu-operator.<path>`, where `gpu-operator` is the vendored
+chart's name. When the recipe has a selected profile, the bundle's profile
+lock refused a value on a profile-owned path in the first form only. A bundle
+from v1.6.0 or later refuses both when Helm renders it. `aicr bundle` and
+`POST /v1/bundle` refuse a `--dynamic` or `dynamic` path in the second form
+with `INVALID_REQUEST`, as they already do for the first, and so does the Go
+SDK for `BundleOptions.DynamicValues`.
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+this aligns the permissive path with the strict one, so it has no notice
+window. A bundle that is already built does not change.
+
+**What to do.** Drop the value from the install, and from any Application
+that sets it. To change what the profile decides, regenerate the recipe with
+another `aicr recipe --profile` value.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values

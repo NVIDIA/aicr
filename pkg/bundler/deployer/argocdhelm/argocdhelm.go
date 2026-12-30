@@ -96,6 +96,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -381,6 +382,9 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	if err := ValidateDriverOwnership(ctx, g.RecipeResult, g.DynamicValues, g.VendorCharts, outputDir); err != nil {
 		return nil, err
 	}
+	if err := g.validateVendoredProfilePaths(); err != nil {
+		return nil, err
+	}
 	if g.BundleChartVersion != "" {
 		if _, err := semver.StrictNewVersion(g.BundleChartVersion); err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
@@ -572,11 +576,7 @@ func ValidateDriverOwnership(
 // dependency, the ref's EffectiveChart, so that form is matched too.
 func validateDriverOwnershipDynamicPaths(result *recipe.RecipeResult, dynamicValues map[string][]string, vendorCharts bool) error {
 	for _, guard := range driverOwnershipGuards(result) {
-		prefixes := []string{""}
-		ref := result.GetComponentRef(guard.component)
-		if vendorCharts && localformat.ShouldVendor(localformat.Component{Repository: ref.Source, Tag: ref.Tag, Path: ref.Path}) {
-			prefixes = append(prefixes, ref.EffectiveChart()+".")
-		}
+		prefixes := slices.Compact([]string{"", vendoredPathPrefix(result, guard.component, vendorCharts)})
 		for _, dynamicPath := range dynamicValues[guard.component] {
 			for _, prefix := range prefixes {
 				for _, guardedPath := range guard.paths {
@@ -592,6 +592,45 @@ func validateDriverOwnershipDynamicPaths(result *recipe.RecipeResult, dynamicVal
 							"argocd-helm driver-ownership lock would reject on every render; %s",
 						guard.component, dynamicPath, guard.component, prefix, guardedPath,
 						driverOwnershipRemedy(result, guard.component, overrideKey, guardedPath)))
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// vendoredPathPrefix returns the prefix of the value paths a component's
+// wrapper chart forwards to its vendored chart, or "" when the component is
+// absent or its chart is not vendored.
+func vendoredPathPrefix(result *recipe.RecipeResult, component string, vendorCharts bool) string {
+	ref := result.GetComponentRef(component)
+	if ref == nil || !vendorCharts ||
+		!localformat.ShouldVendor(localformat.Component{Repository: ref.Source, Tag: ref.Tag, Path: ref.Path}) {
+
+		return ""
+	}
+	return ref.EffectiveChart() + "."
+}
+
+// validateVendoredProfilePaths rejects a dynamic path that intersects a
+// profile-owned path under a vendored chart's dependency name. The profile
+// lock would reject its stub in the root values.yaml on every render.
+func (g *Generator) validateVendoredProfilePaths() error {
+	if g.RecipeResult.Metadata.SelectedProfile == nil {
+		return nil
+	}
+	lockSet := g.RecipeResult.EffectiveLockSet()
+	for _, name := range slices.Sorted(maps.Keys(g.DynamicValues)) {
+		prefix := vendoredPathPrefix(g.RecipeResult, name, g.VendorCharts)
+		if prefix == "" {
+			continue
+		}
+		for _, dynamicPath := range g.DynamicValues[name] {
+			for _, lockedPath := range lockSet[name] {
+				if recipe.PathsIntersect(dynamicPath, prefix+lockedPath) {
+					return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+						"install-time path %s.%s intersects profile-owned path %s.%s%s",
+						name, dynamicPath, name, prefix, lockedPath))
 				}
 			}
 		}
@@ -673,7 +712,7 @@ func (g *Generator) writeLockTemplates(
 	}
 	for _, writeLock := range []func(string) (string, int64, error){
 		func(dir string) (string, int64, error) {
-			return g.writeProfileLockTemplate(dir, rootDefaults)
+			return g.writeProfileLockTemplate(dir, rootDefaults, subcharts)
 		},
 		func(dir string) (string, int64, error) {
 			return g.writeDriverOwnershipLockTemplate(dir, rootDefaults, subcharts)
@@ -725,7 +764,8 @@ func (g *Generator) validateOptions() error {
 // used throughout, so false, null, empty maps, and empty lists cannot bypass
 // the lock, and an ancestor rootDefaults populates must stay present, so a
 // null cannot erase it either. Unprofiled bundles emit no profile guard.
-func (g *Generator) writeProfileLockTemplate(templatesDir string, rootDefaults map[string]any) (string, int64, error) {
+// subcharts is the result of vendoredSubcharts.
+func (g *Generator) writeProfileLockTemplate(templatesDir string, rootDefaults map[string]any, subcharts map[string]string) (string, int64, error) {
 	if g.RecipeResult == nil || g.RecipeResult.Metadata.SelectedProfile == nil {
 		return writeGuardTemplate(templatesDir, profileLockTemplate, "", false)
 	}
@@ -756,13 +796,11 @@ func (g *Generator) writeProfileLockTemplate(templatesDir string, rootDefaults m
 			return "", 0, err
 		}
 		for pathIndex, lockedPath := range lockSet[componentName] {
-			displayPath := componentName + "." + lockedPath
-			writePathGuard(
+			writeValueGuards(
 				&buf,
-				".Values",
-				append([]string{overrideKey}, strings.Split(lockedPath, ".")...),
-				fmt.Sprintf("aicrProfile%d_%d", componentIndex, pathIndex),
-				"install-time value intersects profile-owned path "+displayPath,
+				overrideKey, subcharts[componentName], lockedPath,
+				"aicrProfile", fmt.Sprintf("%d_%d", componentIndex, pathIndex),
+				"install-time value intersects profile-owned path "+componentName+"."+lockedPath,
 				rootDefaults,
 			)
 		}
@@ -797,9 +835,7 @@ type driverOwnershipGuard struct {
 
 // writeDriverOwnershipLockTemplate preserves the bundle-time ownership
 // verdict against install-time edits, independently of profile selection.
-// subcharts maps a vendored component to the dependency its wrapper chart
-// forwards values under; Helm hands the upstream chart only that subtree, so
-// the same paths are guarded there too.
+// subcharts is the result of vendoredSubcharts.
 func (g *Generator) writeDriverOwnershipLockTemplate(templatesDir string, rootDefaults map[string]any, subcharts map[string]string) (string, int64, error) {
 	guards := driverOwnershipGuards(g.RecipeResult)
 	if len(guards) == 0 {
@@ -817,69 +853,69 @@ func (g *Generator) writeDriverOwnershipLockTemplate(templatesDir string, rootDe
 			failMessage := fmt.Sprintf("install-time value intersects driver-ownership path %s.%s; %s",
 				guard.component, guardedPath,
 				driverOwnershipRemedy(g.RecipeResult, guard.component, overrideKey, guardedPath))
-			segments := strings.Split(guardedPath, ".")
-			writePathGuard(
+			writeValueGuards(
 				&buf,
-				".Values",
-				append([]string{overrideKey}, segments...),
-				fmt.Sprintf("aicrDriver%d_%d", componentIndex, pathIndex),
+				overrideKey, subcharts[guard.component], guardedPath,
+				"aicrDriver", fmt.Sprintf("%d_%d", componentIndex, pathIndex),
 				failMessage,
 				rootDefaults,
 			)
-			if subchart := subcharts[guard.component]; subchart != "" {
-				writePathGuard(
-					&buf,
-					".Values",
-					append([]string{overrideKey, subchart}, segments...),
-					fmt.Sprintf("aicrDriverVendored%d_%d", componentIndex, pathIndex),
-					failMessage,
-					rootDefaults,
-				)
-			}
 		}
 	}
 	return writeGuardTemplate(templatesDir, driverOwnershipLockTemplate, buf.String(), true)
 }
 
 // vendoredSubcharts maps each component whose primary folder is a
-// --vendor-charts wrapper to the dependency name that wrapper forwards values
-// under. Like bundleinfo, it reads the name from the wrapper Chart.yaml the
-// delegated generator wrote instead of deriving it from the component name:
-// the two differ when a chart is not named after its component
-// (nvidia-dra-driver-gpu vendors dra-driver-nvidia-gpu). A folder with no
-// Chart.yaml (upstream Helm) or no dependency (local chart) is not vendored.
+// --vendor-charts wrapper to the vendoredSubchart of that folder.
 func vendoredSubcharts(srcDir string, releases []deployer.Release) (map[string]string, error) {
 	subcharts := make(map[string]string)
 	for _, release := range releases {
 		if release.Name != release.Component {
 			continue
 		}
-		chartPath, err := deployer.SafeJoin(srcDir, filepath.Join(release.Path, fileChart))
+		subchart, err := vendoredSubchart(srcDir, release.Path)
 		if err != nil {
 			return nil, err
 		}
-		data, err := os.ReadFile(chartPath)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal,
-				fmt.Sprintf("failed to read %s for %s", fileChart, release.Component), err)
-		}
-		var chart struct {
-			Dependencies []struct {
-				Name string `yaml:"name"`
-			} `yaml:"dependencies"`
-		}
-		if parseErr := yaml.Unmarshal(data, &chart); parseErr != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal,
-				fmt.Sprintf("failed to parse %s for %s", fileChart, release.Component), parseErr)
-		}
-		if len(chart.Dependencies) > 0 {
-			subcharts[release.Component] = chart.Dependencies[0].Name
+		if subchart != "" {
+			subcharts[release.Component] = subchart
 		}
 	}
 	return subcharts, nil
+}
+
+// vendoredSubchart returns the dependency name that the --vendor-charts
+// wrapper chart in folder forwards values under, or "" when folder is not a
+// wrapper. It reads the name from the wrapper Chart.yaml the delegated
+// generator wrote, because a chart need not be named after its component
+// (nvidia-dra-driver-gpu vendors dra-driver-nvidia-gpu). A folder with no
+// Chart.yaml (upstream Helm) or no dependency (local chart) is not vendored.
+func vendoredSubchart(srcDir, folder string) (string, error) {
+	chartPath, err := deployer.SafeJoin(srcDir, filepath.Join(folder, fileChart))
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(chartPath)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to read %s in %s", fileChart, folder), err)
+	}
+	var chart struct {
+		Dependencies []struct {
+			Name string `yaml:"name"`
+		} `yaml:"dependencies"`
+	}
+	if parseErr := yaml.Unmarshal(data, &chart); parseErr != nil {
+		return "", errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to parse %s in %s", fileChart, folder), parseErr)
+	}
+	if len(chart.Dependencies) == 0 {
+		return "", nil
+	}
+	return chart.Dependencies[0].Name, nil
 }
 
 // reservedTemplateNames lists the deployer-owned templates this generation
@@ -964,6 +1000,27 @@ func hasGeneratedGuardHeader(reader io.Reader, header string) (bool, error) {
 		return false, err
 	}
 	return n == len(prefix) && string(prefix) == header, nil
+}
+
+// writeValueGuards guards path under a component's override key, and for a
+// vendored component under its subchart name as well, since an install-time
+// value reaches the chart from either place. subchart is "" when the
+// component's chart is not vendored.
+func writeValueGuards(
+	buf *strings.Builder,
+	overrideKey, subchart, path string,
+	varPrefix, varSuffix string,
+	failMessage string,
+	defaults map[string]any,
+) {
+
+	segments := strings.Split(path, ".")
+	writePathGuard(buf, ".Values", append([]string{overrideKey}, segments...),
+		varPrefix+varSuffix, failMessage, defaults)
+	if subchart != "" {
+		writePathGuard(buf, ".Values", append([]string{overrideKey, subchart}, segments...),
+			varPrefix+"Vendored"+varSuffix, failMessage, defaults)
+	}
 }
 
 // writePathGuard rejects a guarded leaf or a non-map ancestor. An ancestor
@@ -1815,8 +1872,9 @@ func (g *Generator) processFolders(ctx context.Context, tmpDir, outputDir, templ
 //     helm.values that merges static values (.Files.Get) and dynamic overrides
 //     (.Values.<overrideKey>).
 //   - spec.source (single-source path-based): inject helm.values that exposes
-//     just the dynamic .Values.<overrideKey> overrides; the wrapped chart at
-//     the path provides its own values.yaml as the static layer.
+//     just the dynamic .Values.<overrideKey> overrides, nested under the
+//     dependency name when the path is a --vendor-charts wrapper. The chart
+//     at the path provides its own values.yaml as the static layer.
 func transformApplication(
 	srcDir, templatesDir, folderName, componentName, overrideKey string,
 	reservedTemplates []string,
@@ -1874,7 +1932,11 @@ func transformApplication(
 			return "", 0, errors.New(errors.ErrCodeInternal,
 				fmt.Sprintf("component %s has install-time sizing rows but renders as a path-based Application", componentName))
 		}
-		if transformErr := injectValuesIntoSingleSource(app, overrideKey); transformErr != nil {
+		subchart, subchartErr := vendoredSubchart(srcDir, folderName)
+		if subchartErr != nil {
+			return "", 0, subchartErr
+		}
+		if transformErr := injectValuesIntoSingleSource(app, overrideKey, subchart); transformErr != nil {
 			return "", 0, errors.Wrap(errors.ErrCodeInternal,
 				fmt.Sprintf("failed to inject values into single-source application for %s", componentName), transformErr)
 		}
@@ -2032,7 +2094,7 @@ func applyDeployerTemplates(app map[string]any, childName string) error {
 // or repoURL, the bundle should fail loudly here rather than produce a
 // template that kubectl will reject at install time with cryptic schema
 // errors.
-func injectValuesIntoSingleSource(app map[string]any, overrideKey string) error {
+func injectValuesIntoSingleSource(app map[string]any, overrideKey, subchart string) error {
 	spec, ok := app["spec"].(map[string]any)
 	if !ok {
 		return errors.New(errors.ErrCodeInternal, "application manifest missing 'spec'")
@@ -2099,6 +2161,18 @@ func injectValuesIntoSingleSource(app map[string]any, overrideKey string) error 
 		`{{- $dynamic := index .Values %q | default dict -}}`+"\n"+
 			`{{- toYaml $dynamic | nindent 16 }}`,
 		overrideKey)
+	if subchart != "" {
+		// Helm forwards only the values under the dependency name to a
+		// subchart. A user can also pass that form, <overrideKey>.<subchart>,
+		// and it wins over the bundle's default for the same path. The copy
+		// keeps the merge from changing .Values, which the parent Application
+		// passes on whole.
+		valuesTmpl = fmt.Sprintf(
+			`{{- $dynamic := index .Values %[1]q | default dict | mustDeepCopy -}}`+"\n"+
+				`{{- $nested := index $dynamic %[2]q | default dict -}}`+"\n"+
+				`{{- dict %[2]q (mustMergeOverwrite (omit $dynamic %[2]q) $nested) | toYaml | nindent 16 }}`,
+			overrideKey, subchart)
+	}
 
 	helm, _ := source["helm"].(map[string]any)
 	if helm == nil {

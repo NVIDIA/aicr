@@ -547,7 +547,10 @@ profile's owned paths are locked. The lock is enforced per surface:
 - **argocd-helm install-time values**: any install-time key whose path
   equals, contains, or is contained by an owned path is rejected at Helm
   render time, even when the value is identical. Key presence alone
-  trips the guard.
+  trips the guard. With `--vendor-charts`, the same paths are rejected
+  under the vendored chart's name too (for example
+  `gpuoperator.gpu-operator.driver.enabled`), both at render time and as a
+  `--dynamic` declaration.
 - **argocd-helm driver-ownership paths, profiled or not**: independent of
   any profile, an `argocd-helm` bundle that ships `gpu-operator` or
   `gpu-operator-ocp` rejects install-time values on `driver.enabled`,
@@ -559,8 +562,9 @@ profile's owned paths are locked. The lock is enforced per surface:
   verdict. As above, a key that equals, contains, or is contained by a
   guarded path trips the guard on presence alone (`false`, `null`, `[]`,
   a scalar replacing a parent, or an identical value). The guard names
-  the path and remedy; when a scalar replaces the whole component, Helm
-  may report the component template's type error first. Set ownership at
+  the path and remedy; when a scalar replaces the whole component, or all
+  values under a vendored chart's name, Helm may report the component
+  template's type error first. Set ownership at
   bundle time instead (`aicr bundle --set gpuoperator:driver.enabled=...`)
   so bundle-time ownership checks apply; siblings such as
   `gpuoperator.driver.version` stay overridable. When the selected profile
@@ -571,9 +575,10 @@ profile's owned paths are locked. The lock is enforced per surface:
   on a guarded path would stub it into the chart's root `values.yaml`,
   which the guard rejects on every render, so `aicr bundle` rejects it.
   The guard lives in `templates/aicr-driver-ownership-lock.yaml`.
-  With `--vendor-charts`, a component's wrapper chart forwards values to the
-  upstream chart under its dependency name, so the guard also rejects the
-  same paths there (for example `gpuoperator.gpu-operator.driver.enabled`, or
+  With `--vendor-charts`, an install-time value can also be given under the
+  upstream chart's name, where it wins over the same path without that name.
+  The guard rejects the same paths there (for example
+  `gpuoperator.gpu-operator.driver.enabled`, or
   `dradriver.dra-driver-nvidia-gpu.nvidiaDriverRoot`); siblings such as
   `gpuoperator.gpu-operator.driver.version` stay overridable.
   A bundle subset (the REST `bundlers=` filter or the SDK's
