@@ -1336,17 +1336,15 @@ func (r *RecipeResult) ValidateCoherence() error {
 	}
 	var problems []string
 	for i := range r.ComponentRefs {
-		if !r.ComponentRefs[i].IsEnabled() {
-			// A disabled ref stays in recipe output, and a profile-gated one
-			// in the bundle's recipe.yaml, so its Kustomize source is checked
-			// too.
-			if p := sourceCredentialProblem(&r.ComponentRefs[i]); p != "" {
-				problems = append(problems, p)
-			}
-			continue
+		ref := &r.ComponentRefs[i]
+		// A disabled ref stays in recipe output, and a profile-gated one in the
+		// bundle's recipe.yaml, so its Kustomize source is checked too.
+		problem := sourceCredentialProblem(ref)
+		if ref.IsEnabled() {
+			problem = ref.coherenceProblem()
 		}
-		if p := r.ComponentRefs[i].coherenceProblem(); p != "" {
-			problems = append(problems, p)
+		if problem != "" {
+			problems = append(problems, problem)
 		}
 	}
 	if len(problems) == 0 {
