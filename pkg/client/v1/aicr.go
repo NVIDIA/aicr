@@ -2388,6 +2388,10 @@ func (c *Client) BundleComponents(ctx context.Context, r *RecipeResult) ([]Compo
 		slog.Warn("PromQL server is enabled but no enabled component declares telemetry.promql, so its Prometheus keeps no series",
 			"component", scope.Server)
 	}
+	if err := bundler.InjectNodewrightMonitorNamespace(
+		r.internal.DataProvider(), r.internal.ComponentRefs, helmValues); err != nil {
+		return nil, err
+	}
 	if artifactErr := r.internal.ValidateArtifactLock(ctx, r.internal.ComponentRefs, helmValues, nil); artifactErr != nil {
 		return nil, artifactErr
 	}
@@ -2473,7 +2477,7 @@ func encodeComponentBundles(ctx context.Context, r *RecipeResult, dp recipe.Data
 			// stream and apply each document. A Helm component
 			// without manifestFiles leaves Manifests nil — the
 			// existing one-Release-per-component path is unchanged.
-			manifests, err := loadManifestFiles(ctx, r.internal, dp, facade.Name)
+			manifests, err := loadManifestFiles(ctx, r.internal, dp, facade.Name, helmValues[facade.Name])
 			if err != nil {
 				return bundles, err
 			}
@@ -2482,7 +2486,7 @@ func encodeComponentBundles(ctx context.Context, r *RecipeResult, dp recipe.Data
 			// Kustomize components carry rendered manifests via
 			// their ComponentRef.ManifestFiles — stitch each file's
 			// content into a single multi-doc YAML byte slice.
-			manifests, err := loadManifestFiles(ctx, r.internal, dp, facade.Name)
+			manifests, err := loadManifestFiles(ctx, r.internal, dp, facade.Name, helmValues[facade.Name])
 			if err != nil {
 				return bundles, err
 			}
@@ -3198,6 +3202,10 @@ func (c *Client) ValidateState(
 // no ManifestFiles returns (nil, nil) — callers treat nil as "no
 // supplemental manifests for this component."
 //
+// The nodewright ServiceMonitor is rendered with values, the component's
+// resolved Helm values, and left out when it is off. Every other file is
+// returned as the recipe source holds it, Helm templating included.
+//
 // Errors:
 //   - ErrCodeTimeout when ctx is canceled between manifest reads. The
 //     helper rechecks ctx.Err() each iteration so a component with many
@@ -3210,7 +3218,9 @@ func (c *Client) ValidateState(
 //     internal RecipeResult (would be a builder bug).
 //   - ErrCodeInternal wrapped around the underlying read error when a
 //     listed manifest file can't be loaded from the data provider.
-func loadManifestFiles(ctx context.Context, internal *recipe.RecipeResult, dp recipe.DataProvider, componentName string) ([]byte, error) {
+//   - the render error's own code when the nodewright ServiceMonitor does
+//     not render.
+func loadManifestFiles(ctx context.Context, internal *recipe.RecipeResult, dp recipe.DataProvider, componentName string, values map[string]any) ([]byte, error) {
 	ref := internal.GetComponentRef(componentName)
 	if ref == nil {
 		return nil, errors.New(errors.ErrCodeInternal,
@@ -3238,6 +3248,13 @@ func loadManifestFiles(ctx context.Context, internal *recipe.RecipeResult, dp re
 		if err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInternal,
 				"read manifest "+path, err)
+		}
+		content, err = bundler.RenderNodewrightMonitor(internal.DataProvider(), *ref, values, path, content)
+		if err != nil {
+			return nil, err
+		}
+		if len(content) == 0 {
+			continue
 		}
 		if len(combined) > 0 {
 			combined = append(combined, []byte("\n---\n")...)
