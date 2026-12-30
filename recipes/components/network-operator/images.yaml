@@ -18,22 +18,12 @@ component: network-operator
 charts:
   - repository: https://helm.ngc.nvidia.com/nvidia
     chart: network-operator
-    sourceVersion: 26.7.1
+    sourceVersion: 26.10.1
     rendered:
-      - image: nvcr.io/nvidia/cloud-native/network-operator:v26.7.1
+      - image: nvcr.io/nvidia/cloud-native/network-operator:v26.10.1
         pins:
           - tag: operator.tag
-      - image: nvcr.io/nvidia/mellanox/network-operator-init-container:network-operator-v26.7.1
-        pins:
-          - tag: operator.ofedDriver.initContainer.version
-  - repository: https://helm.ngc.nvidia.com/nvidia
-    chart: network-operator
-    sourceVersion: 26.10.0
-    rendered:
-      - image: nvcr.io/nvidia/cloud-native/network-operator:v26.10.0
-        pins:
-          - tag: operator.tag
-      - image: nvcr.io/nvidia/mellanox/network-operator-init-container:network-operator-v26.10.0
+      - image: nvcr.io/nvidia/mellanox/network-operator-init-container:network-operator-v26.10.1
         pins:
           - tag: operator.ofedDriver.initContainer.version
   - repository: https://helm.ngc.nvidia.com/nvidia
