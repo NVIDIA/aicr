@@ -188,6 +188,40 @@ func TestNew(t *testing.T) {
 	})
 }
 
+// TestRepoURLCredentialRefused checks that New and Make refuse a repository
+// URL or OCI parent namespace that can carry a credential, without quoting it,
+// and that New accepts a plain ssh login.
+func TestRepoURLCredentialRefused(t *testing.T) {
+	for _, login := range []string{
+		"ssh://git@github.com/org/gitops.git", "git@github.com:org/gitops.git", "git@[2001:db8::1]:org/gitops.git",
+	} {
+		if _, err := New(WithConfig(config.NewConfig(config.WithRepoURL(login)))); err != nil {
+			t.Errorf("New() with the ssh login %q = %v, want nil", login, err)
+		}
+	}
+	for name, opt := range map[string]config.Option{
+		"repository password": config.WithRepoURL("https://zuser:ZFAKESECRET@git.example.com/org/gitops.git"),
+		"repository token":    config.WithRepoURL("ZFAKETOKEN@git.example.com/org/gitops.git"),
+		"token before IPv6":   config.WithRepoURL("ZFAKETOKEN@[2001:db8::1]/org/gitops.git"),
+		"namespace query":     config.WithOCIParentNamespace("oci://registry.example.com/org?token=ZFAKESECRET"),
+		"namespace user":      config.WithOCIParentNamespace("zuser@registry.example.com/org"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := config.NewConfig(opt)
+			_, newErr := New(WithConfig(cfg))
+			rec := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "a"}}}
+			_, makeErr := (&DefaultBundler{Config: cfg}).Make(context.Background(), rec, t.TempDir())
+			for _, err := range []error{newErr, makeErr} {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest,
+					"the GitOps repository URL (repo) or OCI parent namespace has a ")
+				if err != nil && (strings.Contains(err.Error(), "ZFAKE") || strings.Contains(err.Error(), "zuser")) {
+					t.Errorf("error %v holds the credential", err)
+				}
+			}
+		})
+	}
+}
+
 func TestRunDeployer_ClosedWorld(t *testing.T) {
 	newRun := func(t *testing.T) *bundleRun {
 		t.Helper()

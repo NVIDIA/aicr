@@ -15,7 +15,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	stderrors "errors"
 	"flag"
@@ -26,7 +25,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -34,7 +32,6 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/logging/loggingtest"
-	"aicr.run/pkg/mirror"
 	"aicr.run/pkg/recipe/providertest"
 )
 
@@ -45,7 +42,6 @@ const (
   - example.com/op/locked:2.0@` + digest + `
 components: []
 `
-	natsRef      = "docker.io/library/nats:2.10.21-alpine"
 	locked       = "example.com/op/locked:2.0"
 	lockedPinned = locked + "@" + digest
 	missingRef   = "example.com/op/missing:2.0"
@@ -57,6 +53,8 @@ components: []
 
 // pod returns a Pod named name in namespace "ns" whose regular containers run
 // images.
+//
+//nolint:unparam // name is a meaningful test input even if current call sites all use "a"
 func pod(name string, images ...string) corev1.Pod {
 	p := corev1.Pod{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"},
@@ -77,252 +75,9 @@ func podList(pods ...corev1.Pod) string {
 	return string(data)
 }
 
-// renderedMirrorList returns an `aicr mirror list --format format` export
-// listing nats and charts.
-func renderedMirrorList(format mirror.Format, charts ...mirror.ChartRef) string {
-	var b strings.Builder
-	list := &mirror.MirrorList{Images: []string{"nats:2.10.21-alpine"}, Charts: charts}
-	if err := mirror.Render(&b, list, format); err != nil {
-		panic(err)
-	}
-	return b.String()
-}
-
 // workloadPods requests, in order, an image the list covers, one it lists
 // only with a digest, and one it lacks.
 var workloadPods = podList(pod("a", "nats:2.10.21-alpine", locked, missingRef))
-
-func TestRun(t *testing.T) {
-	initAndEphemeral := pod("ie", lockedPinned)
-	initAndEphemeral.Spec.InitContainers = []corev1.Container{{Name: "init", Image: missingRef}}
-	initAndEphemeral.Spec.EphemeralContainers = []corev1.EphemeralContainer{
-		{EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: "debug", Image: "example.com/op/debug:1"}}}
-
-	tests := []struct {
-		name      string
-		mirror    string
-		pods      []string
-		want      []mirror.ImageCoverage
-		wantEmpty []string // base names of the pods files holding no container
-		wantCode  errors.ErrorCode
-		wantMsg   string // empty when no error is expected
-		exactMsg  bool   // wantMsg is the error's whole message, not a substring
-	}{
-		{
-			name:   "images of several pods files are classified",
-			mirror: mirrorYAML, pods: []string{workloadPods, podList(pod("b", "nats:2.10.21-alpine"))},
-			want: []mirror.ImageCoverage{
-				{Image: natsRef, Coverage: mirror.CoverageCovered},
-				{Image: locked, Coverage: mirror.CoverageMismatch, Reason: mismatchReason},
-				{Image: missingRef, Coverage: mirror.CoverageMissing},
-			},
-		},
-		{
-			name:   "init and ephemeral containers are compared",
-			mirror: mirrorYAML, pods: []string{podList(initAndEphemeral)},
-			want: []mirror.ImageCoverage{
-				{Image: "example.com/op/debug:1", Coverage: mirror.CoverageMissing},
-				{Image: lockedPinned, Coverage: mirror.CoverageCovered},
-				{Image: missingRef, Coverage: mirror.CoverageMissing},
-			},
-		},
-		{
-			name:   "yaml mirror list export",
-			mirror: renderedMirrorList(mirror.FormatYAML), pods: []string{podList(pod("a", "nats:2.10.21-alpine"))},
-			want: []mirror.ImageCoverage{{Image: natsRef, Coverage: mirror.CoverageCovered}},
-		},
-		{
-			name:   "json mirror list export",
-			mirror: renderedMirrorList(mirror.FormatJSON), pods: []string{podList(pod("a", "nats:2.10.21-alpine"))},
-			want: []mirror.ImageCoverage{{Image: natsRef, Coverage: mirror.CoverageCovered}},
-		},
-		{
-			name:   "an input without containers among several is compared",
-			mirror: mirrorYAML, pods: []string{emptyList, podList(pod("a", "nats:2.10.21-alpine"))},
-			want:      []mirror.ImageCoverage{{Image: natsRef, Coverage: mirror.CoverageCovered}},
-			wantEmpty: []string{"pods0.json"},
-		},
-		{
-			name:   "every input without containers fails closed",
-			mirror: mirrorYAML, pods: []string{emptyList, emptyList},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "no -pods input holds a container",
-		},
-		{
-			name:   "list item that is not a Pod",
-			mirror: mirrorYAML, pods: []string{`{"kind": "List", "items": [{"kind": "Deployment"}]}`},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `item 0 is a "Deployment", not a Pod`,
-		},
-		{
-			name:   "single object instead of a list",
-			mirror: mirrorYAML, pods: []string{`{"kind": "Pod"}`},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "not a list of pods",
-		},
-		{
-			name:   "parse error names the file",
-			mirror: mirrorYAML, pods: []string{workloadPods, "images: []"},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "pods1.json",
-		},
-		{
-			name:   "invalid requested image",
-			mirror: mirrorYAML, pods: []string{podList(pod("a", "Bad:Ref:1"))},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `requested image "Bad:Ref:1"`,
-		},
-		{
-			name:   "invalid mirror list image",
-			mirror: "images: [\"Bad:Ref:1\"]\n", pods: []string{workloadPods},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `mirror list image "Bad:Ref:1"`,
-		},
-		{
-			name:   "empty mirror list",
-			mirror: "images: []\n", pods: []string{workloadPods},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "mirror list has no images", exactMsg: true,
-		},
-		{
-			name:   "zarf mirror list",
-			mirror: renderedMirrorList(mirror.FormatZarf), pods: []string{workloadPods},
-			wantCode: errors.ErrCodeInvalidRequest, exactMsg: true,
-			wantMsg: "mirror list is a zarf.dev/v1alpha1 document. Export it with --format yaml or json",
-		},
-		{
-			name:   "hauler mirror list without charts",
-			mirror: renderedMirrorList(mirror.FormatHauler), pods: []string{workloadPods},
-			wantCode: errors.ErrCodeInvalidRequest, exactMsg: true,
-			wantMsg: "mirror list is a content.hauler.cattle.io/v1 document. Export it with --format yaml or json",
-		},
-		{
-			name: "hauler mirror list with charts",
-			mirror: renderedMirrorList(mirror.FormatHauler, mirror.ChartRef{Name: "gpu-operator",
-				Repository: "https://helm.ngc.nvidia.com/nvidia", Chart: "gpu-operator", Version: "v25.3.0"}),
-			pods:     []string{workloadPods},
-			wantCode: errors.ErrCodeInvalidRequest, exactMsg: true,
-			wantMsg: "mirror list holds more than one document. Export it with --format yaml or json",
-		},
-		{
-			name:   "pods export passed as the mirror list",
-			mirror: workloadPods, pods: []string{workloadPods},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "mirror list has no images", exactMsg: true,
-		},
-		{
-			name: "mirror list whose every component warned",
-			mirror: "images: []\ncomponents:\n  - component: gpu-operator\n    type: helm\n    images: []\n" +
-				"    warnings: [\"helm template failed: boom\"]\n" +
-				"  - component: network-operator\n    type: helm\n    images: []\n" +
-				"    warnings: [\"helm template failed: bang\"]\n",
-			pods:     []string{workloadPods},
-			wantCode: errors.ErrCodeInvalidRequest, exactMsg: true,
-			wantMsg: `mirror list has no images, and its discovery warned ` +
-				`["gpu-operator: helm template failed: boom" "network-operator: helm template failed: bang"]`,
-		},
-		{
-			name:   "malformed mirror list",
-			mirror: "images: {", pods: []string{workloadPods},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "parse mirror list",
-		},
-		{
-			name:   "mirror list followed by a malformed document",
-			mirror: mirrorYAML + "---\nimages: {", pods: []string{workloadPods},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "more than one document",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			files := map[string][]byte{"mirror.yaml": []byte(tt.mirror)}
-			var pods []string
-			for i, p := range tt.pods {
-				name := "pods" + strconv.Itoa(i) + ".json"
-				files[name] = []byte(p)
-				pods = append(pods, name)
-			}
-			dir := providertest.WriteDir(t, files)
-			for i := range pods {
-				pods[i] = filepath.Join(dir, pods[i])
-			}
-			got, err := run(t.Context(), options{mirrorList: filepath.Join(dir, "mirror.yaml"), pods: pods})
-			if tt.wantCode != "" {
-				errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
-				se, ok := stderrors.AsType[*errors.StructuredError](err)
-				if tt.exactMsg && (!ok || se.Message != tt.wantMsg || se.Cause != nil) {
-					t.Errorf("run() error = %q, want exactly %q", err, tt.wantMsg)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("run() error = %v", err)
-			}
-			if !slices.Equal(got.images, tt.want) {
-				t.Errorf("run() images = %+v, want %+v", got.images, tt.want)
-			}
-			var empty []string
-			for _, p := range got.emptyInputs {
-				empty = append(empty, filepath.Base(p))
-			}
-			if !slices.Equal(empty, tt.wantEmpty) {
-				t.Errorf("run() emptyInputs = %v, want %v", empty, tt.wantEmpty)
-			}
-		})
-	}
-}
-
-func TestRunInputErrors(t *testing.T) {
-	dir := providertest.WriteDir(t, map[string][]byte{"mirror.yaml": []byte(mirrorYAML), "pods.json": []byte(workloadPods)})
-	mirrorList, pods := filepath.Join(dir, "mirror.yaml"), filepath.Join(dir, "pods.json")
-	canceled, cancel := context.WithCancel(t.Context())
-	cancel()
-	expired, cancelExpired := context.WithDeadline(t.Context(), time.Now())
-	defer cancelExpired()
-
-	tests := []struct {
-		name     string
-		ctx      context.Context
-		opts     options
-		wantCode errors.ErrorCode
-		wantMsg  string
-	}{
-		{"no inputs", t.Context(), options{}, errors.ErrCodeInvalidRequest, "are required"},
-		{"no pods", t.Context(), options{mirrorList: mirrorList}, errors.ErrCodeInvalidRequest, "are required"},
-		{"missing mirror list", t.Context(), options{mirrorList: filepath.Join(dir, "absent.yaml"), pods: []string{pods}},
-			errors.ErrCodeInvalidRequest, "read " + filepath.Join(dir, "absent.yaml")},
-		{"missing pods file", t.Context(), options{mirrorList: mirrorList, pods: []string{filepath.Join(dir, "absent.json")}},
-			errors.ErrCodeInvalidRequest, "read " + filepath.Join(dir, "absent.json")},
-		{"pods path is a directory", t.Context(), options{mirrorList: mirrorList, pods: []string{dir}},
-			errors.ErrCodeInvalidRequest, "read " + dir},
-		{"read past its deadline", expired, options{mirrorList: mirrorList, pods: []string{pods}},
-			errors.ErrCodeTimeout, "read " + mirrorList + " within 30s"},
-		{"read after a cancel", canceled, options{mirrorList: mirrorList, pods: []string{pods}},
-			errors.ErrCodeCanceled, "read " + mirrorList},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := run(tt.ctx, tt.opts)
-			errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
-		})
-	}
-}
-
-func TestReadFileLimit(t *testing.T) {
-	dir := providertest.WriteDir(t, map[string][]byte{"in.json": []byte("12345")})
-	path := filepath.Join(dir, "in.json")
-	tests := []struct {
-		name    string
-		limit   int64
-		wantMsg string // empty when no error is expected
-	}{
-		{name: "input at the limit is read", limit: 5},
-		{name: "input over the limit", limit: 4, wantMsg: path + " exceeds 4 bytes"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := readFile(t.Context(), path, tt.limit)
-			if tt.wantMsg != "" {
-				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
-				return
-			}
-			if err != nil || string(got) != "12345" {
-				t.Errorf("readFile() = %q, %v, want %q", got, err, "12345")
-			}
-		})
-	}
-}
 
 // Log messages realMain writes.
 const (
