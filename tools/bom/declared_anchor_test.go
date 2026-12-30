@@ -382,8 +382,7 @@ func componentProblems(ctx context.Context, in anchorInputs, name string) []stri
 	}
 	pins := chartPins(name, c, in.variants, in.leaves)
 	if hasValues {
-		operator := in.byName[d.Values[0].OperatorComponent]
-		if operator.kind() != kindHelm {
+		if operator := in.byName[d.Values[0].OperatorComponent]; operator.kind() != kindHelm {
 			return append(problems, fmt.Sprintf("component %q has values entries in recipes/components/%s/%s with "+
 				"operatorComponent %q, which is not a Helm component of recipes/registry.yaml. Name the component "+
 				"whose chart deploys the operator", name, name, bom.DeclaredImagesFile, d.Values[0].OperatorComponent))
@@ -1277,10 +1276,8 @@ func TestComponentProblems(t *testing.T) {
 	deploys := &recipe.ComponentConfig{Name: "op", Helm: recipe.HelmConfig{DefaultNamespace: "op-system"},
 		ManifestFiles: []string{"components/op/manifests/operator.yaml"}}
 	operator := component{Name: "operator", Helm: helmCfg{DefaultRepository: "https://charts.example.com", DefaultVersion: "v2.0.0"}}
-	operand := component{Name: "op", Helm: operator.Helm}
 	// The bare . is a form componentfiles.ContainerImages refuses.
-	resource := "{{- $v := index .Values \"op\" }}\nkind: Operand\nspec:\n  version: \"{{ $v.version }}\"\n" +
-		"  {{- with $v.config }}\n  config:\n    {{- toYaml . | nindent 4 }}\n  {{- end }}\n"
+	resource := "kind: Operand\nspec:\n  {{- with .Values.op }}\n  {{- toYaml . | nindent 2 }}\n  {{- end }}\n"
 	valueEntry := func(value, version string) string {
 		return "  - path: version\n    value: \"" + value + "\"\n    operatorComponent: operator\n    sourceVersion: " + version +
 			"\n    launched: [{image: docker.io/library/alpine:3.10, source: operator image}]\n"
@@ -1309,7 +1306,6 @@ func TestComponentProblems(t *testing.T) {
 		name   string
 		files  map[string]string // recipes tree
 		c      *component        // registry entry in the BOM's form, nil when absent
-		others []component       // the registry's other entries in the BOM's form
 		cfg    *recipe.ComponentConfig
 		leaves []recipe.ResolvedLeaf
 		want   []string // substrings, one per problem, in order
@@ -1376,7 +1372,7 @@ func TestComponentProblems(t *testing.T) {
 				`manifests of leaf recipe l: [INVALID_REQUEST] declared images of component ` +
 					`"op": no entry for operator image example.com/op/operator:v2`,
 				"entry for operator image example.com/op/operator:v1, which no manifest"}},
-		{name: "values entry that the registry and a leaf recipe match", c: registered, others: []component{operator},
+		{name: "values entry that the registry and a leaf recipe match", c: registered,
 			files: valueFiles(base, valueEntry("1.0", "v2.0.0")),
 			leaves: []recipe.ResolvedLeaf{
 				valueLeaf("a", "values.yaml", "v2.0.0", nil),
@@ -1384,8 +1380,7 @@ func TestComponentProblems(t *testing.T) {
 			},
 			want: []string{}},
 		{name: "values entries that only a leaf's override, valuesFile or operator pin matches",
-			c: registered, others: []component{operator},
-			files: valueFiles(base, valueEntry("1.0", "v2.0.0"), valueEntry("1.1", "v2.0.0"), valueEntry("1.2", "v2.0.0"),
+			c: registered, files: valueFiles(base, valueEntry("1.0", "v2.0.0"), valueEntry("1.1", "v2.0.0"), valueEntry("1.2", "v2.0.0"),
 				valueEntry("1.0", "v2.1.0")),
 			leaves: []recipe.ResolvedLeaf{
 				valueLeaf("a", "values.yaml", "v2.0.0", next),
@@ -1397,49 +1392,48 @@ func TestComponentProblems(t *testing.T) {
 				`entry for "1.2" at version with operator@v2.0.0 matches a leaf recipe's deployment that the BOM survey`,
 				`entry for "1.0" at version with operator@v2.1.0 matches a leaf recipe's deployment that the BOM survey`}},
 		{name: "values entry only a leaf recipe matches, with no value at path in values.yaml", c: registered,
-			others: []component{operator}, files: valueFiles("other: x\n", valueEntry("1.1", "v2.0.0")),
+			files:  valueFiles("other: x\n", valueEntry("1.1", "v2.0.0")),
 			leaves: []recipe.ResolvedLeaf{valueLeaf("a", "values.yaml", "v2.0.0", next)},
 			want: []string{"values of the registry, whose value components/op/values.yaml must set: [INVALID_REQUEST] " +
 				`declared images of component "op": no entry for a missing or non-scalar value at version`}},
-		{name: "values entries and a values.yaml that does not parse", c: registered, others: []component{operator},
+		{name: "values entries and a values.yaml that does not parse", c: registered,
 			files: valueFiles("version: [\n", valueEntry("1.0", "v2.0.0")),
 			want:  []string{`component "op": [INVALID_REQUEST] parse components/op/values.yaml`}},
-		{name: "values entries of a component the registry deploys from a chart", c: &operand, others: []component{operator},
+		{name: "values entries of a component the registry deploys from a chart", c: &component{Name: "op", Helm: operator.Helm},
 			files: valueFiles(base, valueEntry("1.0", "v2.0.0")),
 			want: []string{"values entries do not apply to a component that deploys chart",
 				`entry for "1.0" at version with operator@v2.0.0, which neither the registry nor a leaf recipe deploys, is stale`}},
-		{name: "value and operator version with no values entry", c: registered, others: []component{operator},
+		{name: "value and operator version with no values entry", c: registered,
 			files:  valueFiles(base, valueEntry("1.0", "v2.0.0")),
 			leaves: []recipe.ResolvedLeaf{valueLeaf("b", "values.yaml", "v2.0.0", next), valueLeaf("a", "values.yaml", "v2.0.0", next)},
 			want: []string{`values of leaf recipe a, leaf recipe b: [INVALID_REQUEST] declared images of component "op": ` +
 				`no entry for "1.1" at version, deployed with operator@v2.0.0. Add a values entry for that value and operator ` +
 				"version, and re-read the images the operator launches for them. An entry for it would still fail"}},
-		{name: "stale values entry", c: registered, others: []component{operator},
+		{name: "stale values entry", c: registered,
 			files: valueFiles(base, valueEntry("1.0", "v2.0.0"), valueEntry("0.9", "v2.0.0")),
 			want: []string{`the recipes/components/op/images.yaml entry for "0.9" at version with operator@v2.0.0, which ` +
 				"neither the registry nor a leaf recipe deploys, is stale. Delete it"}},
 		{name: "operatorComponent that is not a Helm component of the registry", c: registered,
-			others: []component{{Name: "operator"}},
-			files:  valueFiles(base, valueEntry("1.0", "v2.0.0")),
+			files: valueFiles(base, strings.Replace(valueEntry("1.0", "v2.0.0"), "Component: operator", "Component: plain", 1)),
 			want: []string{`component "op" has values entries in recipes/components/op/images.yaml with operatorComponent ` +
-				`"operator", which is not a Helm component of recipes/registry.yaml`}},
-		{name: "leaf recipe that disables the operatorComponent", c: registered, others: []component{operator},
+				`"plain", which is not a Helm component of recipes/registry.yaml`}},
+		{name: "leaf recipe that disables the operatorComponent", c: registered,
 			files:  valueFiles(base, valueEntry("1.0", "v2.0.0")),
 			leaves: []recipe.ResolvedLeaf{valueLeaf("a", "values.yaml", "", nil)},
 			want: []string{`values of leaf recipe a: [INVALID_REQUEST] declared images of component "op": ` +
 				`no entry for "1.0" at version, deployed with no operator chart`}},
-		{name: "values entries and a leaf recipe that deploys a Kustomize source", c: registered, others: []component{operator},
+		{name: "values entries and a leaf recipe that deploys a Kustomize source", c: registered,
 			files: valueFiles(base, valueEntry("1.0", "v2.0.0")),
 			leaves: []recipe.ResolvedLeaf{{Entry: recipe.CatalogEntry{Name: "k"}, Result: &recipe.RecipeResult{
 				ComponentRefs: []recipe.ComponentRef{{Name: "op", Type: recipe.ComponentTypeKustomize,
 					Source: "https://example.com/op", Path: "deploy", Tag: "v1"}}}}},
 			want: []string{`component "op": [INVALID_REQUEST] leaf recipe k deploys it from a Kustomize source`}},
-		{name: "values entries of a component with no registry entry", others: []component{operator},
+		{name: "values entries of a component with no registry entry",
 			files:  valueFiles(base, valueEntry("1.0", "v2.0.0")),
 			leaves: []recipe.ResolvedLeaf{valueLeaf("a", "values.yaml", "v2.0.0", nil)},
 			want: []string{`component "op" has values entries in recipes/components/op/images.yaml but no ` +
 				"recipes/registry.yaml entry, and make bom-docs surveys only registry components"}},
-		{name: "values entries and a leaf recipe whose valuesFile is missing", c: registered, others: []component{operator},
+		{name: "values entries and a leaf recipe whose valuesFile is missing", c: registered,
 			files:  valueFiles(base, valueEntry("1.0", "v2.0.0")),
 			leaves: []recipe.ResolvedLeaf{valueLeaf("a", "values-missing.yaml", "v2.0.0", nil)},
 			want:   []string{`component "op": [INTERNAL] failed to read overlay values file "components/op/values-missing.yaml"`}},
@@ -1450,7 +1444,7 @@ func TestComponentProblems(t *testing.T) {
 			for p, data := range tt.files {
 				contents[p] = []byte(data)
 			}
-			byName := indexComponentsByName(tt.others)
+			byName := indexComponentsByName([]component{operator, {Name: "plain"}})
 			if tt.c != nil {
 				byName["op"] = *tt.c
 			}
