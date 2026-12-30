@@ -206,14 +206,16 @@ func validateConfig(cfg *config.Config) error {
 
 // repoURLCarriesCredential reports whether raw, the GitOps repository URL, can
 // carry a credential. A login with no scheme also counts unless a ":" ends its
-// host, as in git@host:org/repo, since git reads no other such form as ssh.
+// host, as in git@host:org/repo, since git reads no other such form as ssh. A
+// ":" inside the brackets of an IPv6 host does not end it.
 func repoURLCarriesCredential(raw string) bool {
 	if recipe.URLCarriesCredential(raw) {
 		return true
 	}
 	login, rest, found := strings.Cut(raw, "@")
 	host, _, _ := strings.Cut(rest, "/")
-	return found && !strings.Contains(login, "/") && !strings.Contains(host, ":")
+	afterBrackets := host[strings.LastIndex(host, "]")+1:]
+	return found && !strings.Contains(login, "/") && !strings.Contains(afterBrackets, ":")
 }
 
 // WithConfig sets the bundler configuration.
