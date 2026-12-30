@@ -56,10 +56,11 @@ var declaredRequiredComponents = sets.New(bom.LaunchingComponents()...)
 //     no images.yaml;
 //   - an ErrCodeInvalidRequest error when the file is invalid, has operator
 //     blocks on a charts entry, belongs to a Kustomize component, has a
-//     rendered image with enabledBy or a template on a manifests entry, or has
-//     no entry or several entries that apply;
+//     template on a manifests entry, or has no entry or several entries that
+//     apply;
 //   - an ErrCodeInvalidRequest error when c's values.yaml sets the enabledBy
-//     of a returned image to a value bom.GateOn refuses;
+//     of a returned image, or of a rendered image of the same charts entry, to
+//     a value bom.GateOn refuses;
 //   - an ErrCodeInternal error when the recipes directory cannot be opened;
 //   - the errors of loadBaseValues and manifestImages.
 func readDeclaredImages(repoRoot string, c component, version string,
@@ -84,9 +85,6 @@ func readDeclaredImages(repoRoot string, c component, version string,
 				"so it cannot list the images they launch", c.Name, c.Name, bom.DeclaredImagesFile),
 			map[string]any{componentContextKey: c.Name})
 	}
-	if err = renderedEnabledBy(c.Name, d); err != nil {
-		return nil, err
-	}
 	if err = manifestTemplate(c.Name, d); err != nil {
 		return nil, err
 	}
@@ -109,13 +107,22 @@ func readDeclaredImages(repoRoot string, c component, version string,
 	if err = checkGates(repoRoot, c, launched); err != nil {
 		return nil, err
 	}
+	if c.kind() != kindHelm {
+		return launched, nil
+	}
+	entry, err := d.ChartFor(c.Helm.DefaultRepository, c.effectiveChart(), version)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err = splitGates(repoRoot, c, entry.Rendered); err != nil {
+		return nil, err
+	}
 	return launched, nil
 }
 
-// checkGates returns an ErrCodeInvalidRequest error naming the first image in
-// launched whose enabledBy bom.GateOn cannot read from c's values.yaml, such
-// as one the values set to a value that is not a bool. When an image in
-// launched has enabledBy, it also returns the errors of loadBaseValues.
+// checkGates returns the error of gateOn for the first image in launched that
+// has one. When an image in launched has enabledBy, it also returns the errors
+// of loadBaseValues.
 func checkGates(repoRoot string, c component, launched []bom.DeclaredImage) error {
 	var values map[string]any
 	for _, i := range launched {
@@ -130,32 +137,26 @@ func checkGates(repoRoot string, c component, launched []bom.DeclaredImage) erro
 		}
 		// The BOM lists the image and checks its template with the gate on
 		// whatever the values hold, so only a value GateOn refuses matters.
-		if _, err := bom.GateOn(i.EnabledBy, values); err != nil {
-			return errors.WrapWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"component %q: the enabledBy of launched image %s in recipes/components/%s/%s cannot be read "+
-					"from recipes/%s", c.Name, i.Image, c.Name, bom.DeclaredImagesFile, recipe.BaseValuesFile(c.Name)),
-				err, map[string]any{componentContextKey: c.Name})
+		if _, err := gateOn(c, "launched image "+i.Image, i.EnabledBy, values); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// renderedEnabledBy returns an ErrCodeInvalidRequest error naming the first
-// rendered image of a charts entry in d, the images.yaml of the named
-// component, that has enabledBy, taking entries in file order, and nil when
-// none has.
-func renderedEnabledBy(name string, d *bom.DeclaredImages) error {
-	for _, c := range d.Charts {
-		for _, i := range c.Rendered {
-			if i.EnabledBy != nil {
-				return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-					"component %q gates rendered image %s with enabledBy in recipes/components/%s/%s, which the "+
-						"rendered pin check of make bom-docs does not read yet", name, i.Image, name,
-					bom.DeclaredImagesFile), map[string]any{componentContextKey: name})
-			}
-		}
+// gateOn reports whether values, c's values.yaml, turns on enabledBy, the gate
+// of item. It returns an ErrCodeInvalidRequest error naming item when
+// bom.GateOn cannot read the gate from values, such as one they set to a value
+// that is not a bool.
+func gateOn(c component, item string, enabledBy *string, values map[string]any) (bool, error) {
+	on, err := bom.GateOn(enabledBy, values)
+	if err != nil {
+		return false, errors.WrapWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"component %q: the enabledBy of %s in recipes/components/%s/%s cannot be read from recipes/%s",
+			c.Name, item, c.Name, bom.DeclaredImagesFile, recipe.BaseValuesFile(c.Name)),
+			err, map[string]any{componentContextKey: c.Name})
 	}
-	return nil
+	return on, nil
 }
 
 // verifyTemplates checks that each image in declared with a template resolves
@@ -184,8 +185,12 @@ func verifyTemplates(ctx context.Context, repoRoot string, c component, r helm.R
 		templated := byGate[gate]
 		render := chartRender
 		if gate != "" {
+			images := make([]string, 0, len(templated))
+			for _, d := range templated {
+				images = append(images, d.Image)
+			}
 			var err error
-			if render, err = gatedRender(ctx, repoRoot, c, r, gate, templated); err != nil {
+			if render, err = gatedRender(ctx, repoRoot, c, r, gate, true, images); err != nil {
 				return err
 			}
 		}
@@ -196,22 +201,23 @@ func verifyTemplates(ctx context.Context, repoRoot string, c component, r helm.R
 	return nil
 }
 
-// gatedRender returns the chart r renders for c with gate on over c's
+// gatedRender returns the chart r renders for c with gate set to on over c's
 // values.yaml. It returns an ErrCodeInvalidRequest error naming gate and
-// templated, the images it turns on, when the chart does not render that way,
-// and an ErrCodeTimeout or ErrCodeCanceled error naming c and gate when ctx
-// ends or the render times out. It also returns the errors of
+// images, those gate turns on, when the chart does not render that way, and an
+// ErrCodeTimeout or ErrCodeCanceled error naming c and gate when ctx ends or
+// the render times out. It also returns the errors of
 // pkgcomponent.ApplyTypedOverrides.
-func gatedRender(ctx context.Context, repoRoot string, c component, r helm.Renderer, gate string,
-	templated []bom.DeclaredImage) ([]byte, error) {
+func gatedRender(ctx context.Context, repoRoot string, c component, r helm.Renderer, gate string, on bool,
+	images []string) ([]byte, error) {
 
 	values := map[string]any{}
-	if err := pkgcomponent.ApplyTypedOverrides(values, bom.GateValues(&gate)); err != nil {
+	if err := pkgcomponent.ApplyTypedOverrides(values, map[string]any{gate: on}); err != nil {
 		return nil, err
 	}
 	in, warnings := helmChartInput(repoRoot, c, values)
 	out, err := r.Render(ctx, in)
-	msg := fmt.Sprintf("component %q: render with %s on", c.Name, gate)
+	state := gateState(gate, on)
+	msg := fmt.Sprintf("component %q: render with %s", c.Name, state)
 	switch {
 	case ctx.Err() != nil:
 		return nil, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, msg)
@@ -223,14 +229,41 @@ func gatedRender(ctx context.Context, repoRoot string, c component, r helm.Rende
 	if len(warnings) == 0 {
 		return out, nil
 	}
-	images := make([]string, 0, len(templated))
-	for _, d := range templated {
-		images = append(images, d.Image)
-	}
 	return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-		"component %q: chart version %s does not render with %s on, the enabledBy of %s in recipes/components/%s/%s: %s",
-		c.Name, c.Helm.DefaultVersion, gate, strings.Join(images, ", "), c.Name, bom.DeclaredImagesFile,
+		"component %q: chart version %s does not render with %s, the enabledBy of %s in recipes/components/%s/%s: %s",
+		c.Name, c.Helm.DefaultVersion, state, strings.Join(images, ", "), c.Name, bom.DeclaredImagesFile,
 		strings.Join(warnings, "; ")), map[string]any{componentContextKey: c.Name})
+}
+
+// gateState names gate and the state on gives it, such as "agent.enabled on",
+// for an error message.
+func gateState(gate string, on bool) string {
+	if on {
+		return gate + " on"
+	}
+	return gate + " off"
+}
+
+// renderCache is a helm.Renderer that renders one chart once for each set of
+// inline values, so the checks that need the chart with one gate on share a
+// render. It tells inputs apart by their Values alone, and is not safe for
+// concurrent use.
+type renderCache struct {
+	helm.Renderer
+	renders map[string][]byte
+}
+
+func (r *renderCache) Render(ctx context.Context, in helm.ChartInput) ([]byte, error) {
+	key := fmt.Sprintf("%#v", in.Values) // fmt sorts map keys
+	if out, ok := r.renders[key]; ok {
+		return out, nil
+	}
+	out, err := r.Renderer.Render(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	r.renders[key] = out
+	return out, nil
 }
 
 // checkTemplates checks that each image in templated resolves to its image in

@@ -96,9 +96,8 @@ supply-chain dashboards without conversion.
   a component that Kubernetes does not decode, that still holds a template
   directive, or that mentions `helm.sh/hook`, an
   invalid file, a
-  template on a `manifests` entry, a file on a Kustomize component, a
-  `rendered` image with `enabledBy`, which the rendered pin check does not
-  read yet, an `enabledBy` of a surveyed `launched` image that the
+  template on a `manifests` entry, a file on a Kustomize component, an
+  `enabledBy` of an image in a surveyed `charts` entry that the
   component's `values.yaml` does not parse, sets to a value that is not a
   bool, or sets a value on the path to that is not a map, or a
   missing file for a component in
@@ -111,20 +110,25 @@ supply-chain dashboards without conversion.
   case, its template resolves against the chart and manifests rendered with
   the chart value its `enabledBy` names set to `true` over `values.yaml`, one
   render for each value, and a chart that does not render that way fails the
-  run. That render only resolves templates. An image that only it runs, such
-  as the workload of a subchart that `values.yaml` turns off, is not added to
-  the BOM. See
+  run. An image that only that render runs, such as the workload of a
+  subchart that `values.yaml` turns off, is added to the BOM only when a
+  `rendered` item names the same value. See
   [Declared Images](../../docs/contributor/component.md#declared-images).
 - When the entry also has a `rendered` list, each chart version that
   renders is checked against it, and rendered once more with a probe digest
   at each pin path, unless every item is a `blockedBy` item, and the two
   renders are compared value by value. A mismatch fails the run in every
   mode, and so do pinned images the chart places by position and a render
-  whose image sites cannot be read.
+  whose image sites cannot be read. A `rendered` item with `enabledBy` is
+  checked against the chart rendered with that value on and with it off, and
+  every image the chart renders with the value on, other than a driver
+  descriptor, is listed in the BOM. A chart that does not render that way
+  fails the run.
   [Declared Images](../../docs/contributor/component.md#declared-images)
   says what else the check needs and what it leaves out.
   Under `-skip-helm`, or when the chart fails to render, the list is not
-  checked. The check covers the images the BOM lists. A reference with no
+  checked, and the images that a render with an `enabledBy` value on adds are
+  not listed. The check covers the images the BOM lists. A reference with no
   tag, no digest and no registry host, such as `busybox`, is in the BOM only
   as a container's image, and its item names it as `busybox:latest`. Elsewhere
   an item for it fails as listed but not rendered. The check does not cover a

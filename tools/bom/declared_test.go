@@ -227,6 +227,31 @@ func TestReadDeclaredImages(t *testing.T) {
 				`[INVALID_REQUEST] enabledBy "agent.enabled" is a string in the values`,
 		},
 		{
+			name: "enabledBy of a rendered image the values set to a string",
+			root: func(t *testing.T) string {
+				return writeRecipeTree(t, map[string]string{"components/op/images.yaml": renderedFixture(
+					`{image: "example.com/op/cache:1.0.0", enabledBy: cache.enabled, blockedBy: "https://example.com/1"}`),
+					"components/op/values.yaml": "cache: {enabled: \"true\"}\n"})
+			},
+			comp:     helmOp(),
+			version:  "1.0.0",
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg: `component "op": the enabledBy of rendered image example.com/op/cache:1.0.0 in ` +
+				"recipes/components/op/images.yaml cannot be read from recipes/components/op/values.yaml: " +
+				`[INVALID_REQUEST] enabledBy "cache.enabled" is a string in the values`,
+		},
+		{
+			name: "values that do not parse beside a rendered image with enabledBy",
+			root: func(t *testing.T) string {
+				return writeRecipeTree(t, map[string]string{"components/op/images.yaml": renderedFixture(
+					`{image: "example.com/op/cache:1.0.0", enabledBy: cache.enabled, blockedBy: "https://example.com/1"}`),
+					"components/op/values.yaml": "a: [b"})
+			},
+			comp:     helmOp(),
+			version:  "1.0.0",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "parse components/op/values.yaml",
+		},
+		{
 			name: "values that do not parse beside an enabledBy image",
 			root: func(t *testing.T) string {
 				return writeRecipeTree(t, map[string]string{"components/op/images.yaml": declaredEnabledByFixture,
@@ -247,19 +272,18 @@ func TestReadDeclaredImages(t *testing.T) {
 			want:    []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
 		},
 		{
-			name: "enabledBy on a rendered image of another entry",
+			name: "enabledBy of a rendered image in an entry of another version is not read",
 			root: func(t *testing.T) string {
-				return declaredTree(t, declaredFixture("op")+`  - repository: https://charts.example.com
+				return writeRecipeTree(t, map[string]string{"components/op/images.yaml": declaredFixture("op") +
+					`  - repository: https://charts.example.com
     chart: example/op
     sourceVersion: 3.0.0
     rendered: [{image: "example.com/op/cache:3.0.0", enabledBy: cache.enabled, pins: [{tag: cache.image.tag}]}]
-`)
+`, "components/op/values.yaml": "cache: {enabled: \"true\"}\n"})
 			},
-			comp:     helmOp(),
-			version:  "1.0.0",
-			wantCode: errors.ErrCodeInvalidRequest,
-			wantMsg: `component "op" gates rendered image example.com/op/cache:3.0.0 with enabledBy in ` +
-				`recipes/components/op/images.yaml, which the rendered pin check of make bom-docs does not read yet`,
+			comp:    helmOp(),
+			version: "1.0.0",
+			want:    []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
 		},
 		{
 			name: "operator blocks in an entry of another version",
@@ -754,32 +778,40 @@ func TestVerifyTemplatesGated(t *testing.T) {
 	}
 }
 
-// TestSurveyComponentListsGatedImage checks that the BOM lists a gated image,
-// but not the image of the container that only the render with its gate on
-// runs.
+// TestSurveyComponentListsGatedImage checks that the BOM lists a gated launched
+// image, and the image of the container that only the render with its gate on
+// runs once a rendered item names that gate. One render serves both checks.
 func TestSurveyComponentListsGatedImage(t *testing.T) {
+	const gatedRendered = `    rendered:
+      - {image: "example.com/op/operator:1.0.0", blockedBy: "https://example.com/1"}
+      - {image: "example.com/op/initc:1.0.0", blockedBy: "https://example.com/1"}
+      - {image: "example.com/op/agent-operator:1.0.0", enabledBy: agent.enabled, blockedBy: "https://example.com/1"}
+      - {image: "example.com/op/agent:1.0.0", enabledBy: agent.enabled, blockedBy: "https://example.com/1"}
+`
 	tests := []struct {
 		name     string
-		items    string // launched items added to the fixture
+		added    string // YAML added to the fixture's entry
 		skipHelm bool
 		want     []string
 		renders  []string
 	}{
+		{name: "gate a rendered item names", added: gatedRendered, want: []string{"example.com/op/agent-operator:1.0.0",
+			"example.com/op/agent:1.0.0", "example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"}, renders: []string{"", "agent.enabled"}},
 		{name: "rendered with the gate on", want: []string{"example.com/op/agent:1.0.0",
 			"example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"}, renders: []string{"", "agent.enabled"}},
-		{name: "image with another item behind another gate is listed once", items: `      - image: example.com/op/agent:1.0.0
+		{name: "image with another item behind another gate is listed once", added: `      - image: example.com/op/agent:1.0.0
         enabledBy: worker.enabled
         source: Default compiled into the worker
 `, want: []string{"example.com/op/agent:1.0.0", "example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"},
 			renders: []string{"", "agent.enabled"}},
-		{name: "without a render", skipHelm: true, want: []string{"example.com/op/agent:1.0.0",
+		{name: "without a render", added: gatedRendered, skipHelm: true, want: []string{"example.com/op/agent:1.0.0",
 			"example.com/op/initc:1.0.0"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &gateRenderer{gates: map[string]string{
 				"agent.enabled": envPod("agent", "AGENT_IMAGE", "example.com/op/agent:1.0.0")}}
-			res, err := surveyComponent(context.Background(), declaredTree(t, declaredEnabledByFixture+tt.items), helmOp(), r,
+			res, err := surveyComponent(context.Background(), declaredTree(t, declaredEnabledByFixture+tt.added), helmOp(), r,
 				tt.skipHelm, catalogDriverTargets{})
 			if err != nil {
 				t.Fatalf("surveyComponent() error = %v", err)
@@ -791,6 +823,21 @@ func TestSurveyComponentListsGatedImage(t *testing.T) {
 				t.Errorf("renders with gates %q on, want %q", r.renders, tt.renders)
 			}
 		})
+	}
+}
+
+func TestRenderCacheKeepsValuesApartAndNoErrors(t *testing.T) {
+	gates := &gateRenderer{gates: map[string]string{"agent.enabled": ""}, err: stderrors.New("boom")}
+	cache := &renderCache{Renderer: gates, renders: map[string][]byte{}}
+	for _, on := range []bool{false, true, true} {
+		_, err := cache.Render(context.Background(),
+			helm.ChartInput{Values: map[string]any{"agent": map[string]any{"enabled": on}}})
+		if (err != nil) != on {
+			t.Errorf("Render() with the gate %v error = %v", on, err)
+		}
+	}
+	if want := []string{"", "agent.enabled", "agent.enabled"}; !slices.Equal(gates.renders, want) {
+		t.Errorf("renders with gates %q on, want %q", gates.renders, want)
 	}
 }
 

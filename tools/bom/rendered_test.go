@@ -18,6 +18,7 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -64,18 +65,25 @@ var fakePinnedImage = "example.com/op/pinned:1.0.0@sha256:" + strings.Repeat("a"
 //   - pinned renders an image already pinned by digest, with its tag.
 //   - any other name renders example.com/op/<name>:1.0.0, which no value sets.
 //
+// gated holds the names a chart value adds to images when it is on, and with a
+// leading "-" the ones it removes. on lists the values that are on unless the
+// inline values turn them off.
+//
 // unnamed renders the containers without names, so their sites name them by
 // index. sameName names every container same. extra holds YAML documents the
 // render appends. A render without values returns defaultErr when it is set. A
-// render with values returns probeErr when it is set, and otherwise probeOut
-// when that is set.
+// render with values returns probeErr when it is set, after the first spared
+// renders, and otherwise probeOut when that is set.
 type fakeChart struct {
 	images     []string
+	gated      map[string][]string
+	on         []string
 	unnamed    bool
 	sameName   bool
 	extra      string
 	defaultErr error
 	probeErr   error
+	spared     int
 	probeOut   string
 	inputs     []helm.ChartInput
 }
@@ -101,7 +109,7 @@ func (f *fakeChart) Render(_ context.Context, in helm.ChartInput) ([]byte, error
 	switch {
 	case in.Values == nil && f.defaultErr != nil:
 		return nil, f.defaultErr
-	case in.Values != nil && f.probeErr != nil:
+	case in.Values != nil && f.probeErr != nil && len(f.inputs) > f.spared:
 		return nil, f.probeErr
 	case in.Values != nil && f.probeOut != "":
 		return []byte(f.probeOut), nil
@@ -116,7 +124,24 @@ func (f *fakeChart) Render(_ context.Context, in helm.ChartInput) ([]byte, error
 	}
 	var b strings.Builder
 	b.WriteString("apiVersion: apps/v1\nkind: Deployment\nspec:\n  template:\n    spec:\n      containers:\n")
-	for _, name := range f.images {
+	names := slices.Clone(f.images)
+	for _, gate := range slices.Sorted(maps.Keys(f.gated)) {
+		on := slices.Contains(f.on, gate)
+		if v, ok := valuepath.Get(in.Values, gate); ok {
+			on = v == true
+		}
+		if !on {
+			continue
+		}
+		for _, name := range f.gated[gate] {
+			if removed, ok := strings.CutPrefix(name, "-"); ok {
+				names = slices.DeleteFunc(names, func(n string) bool { return n == removed })
+				continue
+			}
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
 		image := "example.com/op/" + name + ":1.0.0"
 		switch name {
 		case "app", "app2", "app3":
@@ -213,7 +238,7 @@ func (f *fakeChart) Render(_ context.Context, in helm.ChartInput) ([]byte, error
 
 func (f *fakeChart) defaultRender(t *testing.T) []byte {
 	t.Helper()
-	out, err := (&fakeChart{images: f.images, unnamed: f.unnamed, sameName: f.sameName,
+	out, err := (&fakeChart{images: f.images, gated: f.gated, on: f.on, unnamed: f.unnamed, sameName: f.sameName,
 		extra: f.extra}).Render(context.Background(), helm.ChartInput{})
 	if err != nil {
 		t.Fatalf("render: %v", err)
@@ -516,7 +541,7 @@ func TestVerifyRenderedPins(t *testing.T) {
 			extra:      "kind: ConfigMap\ndata:\n  a: &a x\n  image: *a\n",
 			wantRender: 0,
 			wantMsgs: []string{"read image sites of the default render",
-				"image sites are not read from a document with an image key and an alias", "give each item a blockedBy URL"},
+				"image sites are not read from a document with an image key and an alias", "give each item whose pins the probe writes a blockedBy URL"},
 		},
 		{
 			name:       "YAML alias in an object with no image key",
@@ -815,7 +840,7 @@ charts:
 			root := declaredTree(t, tt.file)
 			chart := &fakeChart{images: tt.images, unnamed: tt.unnamed, sameName: tt.sameName, extra: tt.extra,
 				probeErr: tt.probeErr, probeOut: tt.probeOut}
-			err := verifyRenderedPins(context.Background(), root, helmOp(), chart, chart.defaultRender(t))
+			_, err := verifyRenderedPins(context.Background(), root, helmOp(), chart, chart.defaultRender(t))
 			if len(tt.wantMsgs) == 0 {
 				if err != nil {
 					t.Fatalf("verifyRenderedPins() error = %v", err)
@@ -871,12 +896,289 @@ func TestProbeProblemsOfTwoItems(t *testing.T) {
 			got, err := probeProblems(context.Background(), declaredTree(t, ""), helmOp(), chart, []bom.PinnableImage{
 				{Image: image, Pins: []*bom.ImagePin{tt.first}, EnabledBy: &first},
 				{Image: image, Pins: []*bom.ImagePin{tt.second}, EnabledBy: &second},
-			}, chart.defaultRender(t))
+			}, chart.defaultRender(t), "")
 			if err != nil {
 				t.Fatalf("probeProblems() error = %v", err)
 			}
 			if !slices.EqualFunc(got, tt.want, strings.Contains) {
 				t.Errorf("problems = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestVerifyRenderedPinsGated(t *testing.T) {
+	const (
+		cache = "cache.enabled"
+		web   = "web.enabled"
+
+		gatedSidecar = `{image: "example.com/op/sidecar:1.0.0", enabledBy: cache.enabled, pins: [{tag: sidecar.tag}]}`
+		gatedBlocked = `{image: "example.com/op/blocked:1.0.0", enabledBy: cache.enabled, blockedBy: "https://example.com/1"}`
+		loggerA      = `{image: "example.com/op/logger:1.0.0", pins: [{tag: logger.a.tag}]`
+		loggerB      = `{image: "example.com/op/logger:1.0.0", pins: [{tag: logger.b.tag}]`
+		webAgent     = `{image: "example.com/op/agent:1.0.0", enabledBy: web.enabled, pins: [{digest: agent.digest}]}`
+	)
+	tests := []struct {
+		name       string
+		items      []string
+		images     []string
+		gated      map[string][]string
+		on         []string // gates on by default in the chart or by values
+		values     string   // values.yaml of op
+		extra      string   // YAML every render appends
+		probeErr   error
+		probeOut   string
+		wantImages []string
+		wantValues []map[string]any // inline values of each render the check makes
+		wantMsgs   []string
+		wantNot    string
+	}{
+		{
+			name:       "gate that adds a pinned item and an image pinned by digest",
+			items:      []string{appItem, gatedSidecar},
+			images:     []string{"app"},
+			gated:      map[string][]string{cache: {"sidecar", "pinned"}},
+			wantImages: []string{"example.com/op/app:1.0.0", fakePinnedImage, "example.com/op/sidecar:1.0.0"},
+			wantValues: []map[string]any{
+				{"app": map[string]any{"image": "example.com/op/app@" + probeDigest("example.com/op/app:1.0.0", 0)}},
+				{"cache": map[string]any{"enabled": true}},
+				{"cache": map[string]any{"enabled": true},
+					"app":     map[string]any{"image": "example.com/op/app@" + probeDigest("example.com/op/app:1.0.0", 0)},
+					"sidecar": map[string]any{"tag": "1.0.0@" + probeDigest("example.com/op/sidecar:1.0.0", 0)}},
+			},
+		},
+		{
+			name:   "two gates, each rendered alone",
+			items:  []string{webAgent, gatedBlocked},
+			images: []string{"digestonly"},
+			gated:  map[string][]string{cache: {"blocked"}, web: {"agent"}},
+			wantImages: []string{"example.com/op/blocked:1.0.0", "example.com/op/digestonly@sha256:" + strings.Repeat("b", 64),
+				"example.com/op/agent:1.0.0", "example.com/op/digestonly@sha256:" + strings.Repeat("b", 64)},
+		},
+		{
+			name:     "gate that does not add the image",
+			items:    []string{appItem, gatedSidecar},
+			images:   []string{"app"},
+			wantMsgs: []string{`image "example.com/op/sidecar:1.0.0" is listed but the chart does not render it with cache.enabled on`},
+		},
+		{
+			name:   "image the gate adds that the list does not name",
+			items:  []string{appItem, gatedSidecar},
+			images: []string{"app"},
+			gated:  map[string][]string{cache: {"sidecar", "blocked"}},
+			wantMsgs: []string{`the chart renders image "example.com/op/blocked:1.0.0" with cache.enabled on, which no item ` +
+				`with enabledBy cache.enabled names. Add one for "example.com/op/blocked:1.0.0"`},
+		},
+		{
+			name:   "image two gates add, listed behind one",
+			items:  []string{gatedSidecar, webAgent},
+			images: []string{"digestonly"},
+			gated:  map[string][]string{cache: {"sidecar"}, web: {"agent", "sidecar"}},
+			wantMsgs: []string{`the chart renders image "example.com/op/sidecar:1.0.0" with web.enabled on, which no item ` +
+				`with enabledBy web.enabled names. Add one for "example.com/op/sidecar:1.0.0"`},
+		},
+		{
+			name:   "gate that adds the image of an ungated item where its pin does not reach",
+			items:  []string{sidecarItem, gatedBlocked},
+			images: []string{"sidecar"},
+			gated:  map[string][]string{cache: {"blocked", "fixed"}},
+			wantMsgs: []string{`probe with cache.enabled on: image "example.com/op/sidecar:1.0.0" at `,
+				"digest through each of its pins. Add a pin for the value that renders it there, in an item for the image " +
+					"with enabledBy cache.enabled, or give that item a blockedBy URL"},
+		},
+		{
+			name:   "image the chart also renders with the gate off",
+			items:  []string{appItem, gatedSidecar},
+			images: []string{"app", "sidecar"},
+			gated:  map[string][]string{cache: {}},
+			wantMsgs: []string{`image "example.com/op/sidecar:1.0.0" has enabledBy cache.enabled, but the chart also renders ` +
+				"it with that value off", "recipes/components/op/values.yaml does not set it, set it there"},
+			wantNot: "does not name",
+		},
+		{
+			name:   "gate the values turn on",
+			items:  []string{appItem, gatedSidecar},
+			images: []string{"app"},
+			gated:  map[string][]string{cache: {"sidecar"}},
+			on:     []string{cache},
+			values: "cache: {enabled: true}\n",
+			wantValues: []map[string]any{
+				{"app": map[string]any{"image": "example.com/op/app@" + probeDigest("example.com/op/app:1.0.0", 0)},
+					"sidecar": map[string]any{"tag": "1.0.0@" + probeDigest("example.com/op/sidecar:1.0.0", 0)}},
+				{"cache": map[string]any{"enabled": false}},
+			},
+		},
+		{
+			name:     "gate the values turn on that does not turn the image off",
+			items:    []string{appItem, gatedSidecar},
+			images:   []string{"app", "sidecar"},
+			values:   "cache: {enabled: true}\n",
+			wantMsgs: []string{`image "example.com/op/sidecar:1.0.0" has enabledBy cache.enabled, but the chart also renders`},
+			wantNot:  "set it there",
+		},
+		{
+			name:     "gate the values turn on whose image the chart does not render",
+			items:    []string{appItem, gatedSidecar},
+			images:   []string{"app"},
+			values:   "cache: {enabled: true}\n",
+			wantMsgs: []string{`image "example.com/op/sidecar:1.0.0" is listed but the chart does not render it. `},
+		},
+		{
+			name:   "image with an item for no gate and one for a gate the values turn on",
+			items:  []string{loggerB + "}", loggerA + ", enabledBy: web.enabled}"},
+			images: []string{"logger2"},
+			gated:  map[string][]string{web: {"logger1"}},
+			on:     []string{web},
+			values: "web: {enabled: true}\n",
+		},
+		{
+			name: "image a gate the values turn on renders at a place no value pins",
+			items: []string{loggerB + "}",
+				`{image: "example.com/op/logger:1.0.0", enabledBy: web.enabled, blockedBy: "https://example.com/1"}`},
+			images: []string{"logger2"},
+			gated:  map[string][]string{web: {"logger1"}},
+			on:     []string{web},
+			values: "web: {enabled: true}\n",
+		},
+		{
+			name: "image no value pins at the defaults and a gated pin sets",
+			items: []string{`{image: "example.com/op/logger:1.0.0", blockedBy: "https://example.com/1"}`,
+				loggerA + ", enabledBy: cache.enabled}"},
+			images:     []string{"logger2"},
+			gated:      map[string][]string{cache: {"logger1"}},
+			wantImages: []string{"example.com/op/logger:1.0.0"},
+		},
+		{
+			name: "ungated pin that also sets a gated image",
+			items: []string{`{image: "example.com/op/x:1.0.0", pins: [{tag: global.tag}]}`,
+				`{image: "example.com/op/y:1.0.0", enabledBy: cache.enabled, blockedBy: "https://example.com/1"}`},
+			images: []string{"x"},
+			gated:  map[string][]string{cache: {"y"}},
+			wantMsgs: []string{`which held image "example.com/op/y:1.0.0" in the render with cache.enabled on. ` +
+				"The path sets that image"},
+		},
+		{
+			name: "gate that turns off one place of an image with a pin for each",
+			items: []string{`{image: "example.com/op/logger:1.0.0", pins: [{tag: logger.a.tag}, {tag: logger.b.tag}]}`,
+				gatedBlocked},
+			images:     []string{"logger1", "logger2"},
+			gated:      map[string][]string{cache: {"-logger2", "blocked"}},
+			wantImages: []string{"example.com/op/blocked:1.0.0", "example.com/op/logger:1.0.0"},
+		},
+		{
+			name:       "image with an item for each of two gates",
+			items:      []string{loggerA + ", enabledBy: cache.enabled}", loggerB + ", enabledBy: web.enabled}"},
+			gated:      map[string][]string{cache: {"logger1"}, web: {"logger2"}},
+			wantImages: []string{"example.com/op/logger:1.0.0", "example.com/op/logger:1.0.0"},
+		},
+		{
+			name:       "image with an item for no gate and one for a gate",
+			items:      []string{loggerB + "}", loggerA + ", enabledBy: cache.enabled}"},
+			images:     []string{"logger2"},
+			gated:      map[string][]string{cache: {"logger1"}},
+			wantImages: []string{"example.com/op/logger:1.0.0"},
+		},
+		{
+			name:       "image with an item for a gate the values turn on and one for a gate they leave off",
+			items:      []string{loggerA + ", enabledBy: web.enabled}", loggerB + ", enabledBy: cache.enabled}"},
+			gated:      map[string][]string{cache: {"logger2"}, web: {"logger1"}},
+			on:         []string{web},
+			values:     "web: {enabled: true}\n",
+			wantImages: []string{"example.com/op/logger:1.0.0"},
+		},
+		{
+			name: "image a gate renders at a place no value pins",
+			items: []string{loggerB + "}",
+				`{image: "example.com/op/logger:1.0.0", enabledBy: cache.enabled, blockedBy: "https://example.com/1"}`},
+			images:     []string{"logger2"},
+			gated:      map[string][]string{cache: {"logger1"}},
+			wantImages: []string{"example.com/op/logger:1.0.0"},
+		},
+		{
+			name: "pin of a gated item, shared with an ungated one, whose place the gate turns off",
+			items: []string{`{image: "example.com/op/logger:1.0.0", pins: [{tag: logger.a.tag}, {tag: logger.b.tag}]}`,
+				loggerB + ", enabledBy: cache.enabled}"},
+			images: []string{"logger1", "logger2"},
+			gated:  map[string][]string{cache: {"-logger2"}},
+			wantMsgs: []string{`image "example.com/op/logger:1.0.0" with pin tag logger.b.tag: writing probe digest ` +
+				probeDigest("example.com/op/logger:1.0.0", 0) + " does not render the image at that digest"},
+		},
+		{
+			name:   "ungated pin that fails is reported once, beside an image the gate adds",
+			items:  []string{`{image: "example.com/op/app:1.0.0", pins: [{reference: app.typo}]}`, gatedSidecar},
+			images: []string{"app"},
+			gated:  map[string][]string{cache: {"sidecar", "blocked"}},
+			wantValues: []map[string]any{
+				{"app": map[string]any{"typo": "example.com/op/app@" + probeDigest("example.com/op/app:1.0.0", 0)}},
+				{"cache": map[string]any{"enabled": true}},
+			},
+			wantMsgs: []string{"with pin reference app.typo", `renders image "example.com/op/blocked:1.0.0" with cache.enabled on`},
+		},
+		{
+			name:  "gate that adds a reference that does not parse",
+			items: []string{gatedBlocked}, images: []string{"digestonly"},
+			gated: map[string][]string{cache: {"blocked", "broken"}},
+			wantMsgs: []string{`the chart renders "example.com/op/broken:" with cache.enabled on, which is not a valid image ` +
+				"reference"},
+		},
+		{
+			name:  "render with the gate on that is not YAML",
+			items: []string{gatedBlocked}, images: []string{"digestonly"},
+			probeOut: "a: [",
+			wantMsgs: []string{`component "op" chart version 1.0.0: read images of the render with cache.enabled on`},
+		},
+		{
+			name:  "render with the gate on whose sites cannot be read",
+			items: []string{gatedSidecar}, images: []string{"digestonly"},
+			gated:    map[string][]string{cache: {"sidecar"}},
+			extra:    "kind: ConfigMap\ndata:\n  a: &a x\n  image: *a\n",
+			wantMsgs: []string{"read image sites of the render with cache.enabled on"},
+		},
+		{
+			name:  "chart that does not render with the gate off",
+			items: []string{gatedBlocked}, images: []string{"digestonly"},
+			gated: map[string][]string{cache: {"blocked"}}, on: []string{cache},
+			values:   "cache: {enabled: true}\n",
+			probeErr: stderrors.New("boom"),
+			wantMsgs: []string{`component "op": chart version 1.0.0 does not render with cache.enabled off`},
+		},
+		{
+			name:  "chart that does not render with either gate on, beside an unlisted image",
+			items: []string{gatedSidecar, webAgent}, images: []string{"app"},
+			probeErr: stderrors.New("boom"),
+			wantMsgs: []string{`the chart renders image "example.com/op/app:1.0.0", which the list does not name`,
+				`component "op": chart version 1.0.0 does not render with cache.enabled on, the enabledBy of ` +
+					"example.com/op/sidecar:1.0.0 in recipes/components/op/images.yaml: boom",
+				"does not render with web.enabled on"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := writeRecipeTree(t, map[string]string{"components/op/images.yaml": renderedFixture(tt.items...),
+				"components/op/values.yaml": tt.values})
+			chart := &fakeChart{images: tt.images, gated: tt.gated, on: tt.on, extra: tt.extra, probeErr: tt.probeErr,
+				probeOut: tt.probeOut}
+			images, err := verifyRenderedPins(context.Background(), root, helmOp(), chart, chart.defaultRender(t))
+			if len(tt.wantMsgs) == 0 && err != nil {
+				t.Fatalf("verifyRenderedPins() error = %v", err)
+			}
+			for _, msg := range tt.wantMsgs {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, msg)
+			}
+			if tt.wantNot != "" && err != nil && strings.Contains(err.Error(), tt.wantNot) {
+				t.Errorf("error = %q, want it not to contain %q", err, tt.wantNot)
+			}
+			if !slices.Equal(images, tt.wantImages) {
+				t.Errorf("images = %q, want %q", images, tt.wantImages)
+			}
+			if tt.wantValues != nil {
+				var got []map[string]any
+				for _, in := range chart.inputs {
+					got = append(got, in.Values)
+				}
+				if !reflect.DeepEqual(got, tt.wantValues) {
+					t.Errorf("inline values of the renders = %v, want %v", got, tt.wantValues)
+				}
 			}
 		})
 	}
@@ -933,7 +1235,7 @@ func TestVerifyRenderedPinsErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := verifyRenderedPins(context.Background(), declaredTree(t, tt.file), tt.c, chart, tt.render)
+			_, err := verifyRenderedPins(context.Background(), declaredTree(t, tt.file), tt.c, chart, tt.render)
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
 		})
 	}
@@ -944,22 +1246,29 @@ func TestVerifyRenderedPinsProbeRenderStops(t *testing.T) {
 	cancel()
 	timedOut := errors.New(errors.ErrCodeTimeout, "helm template timed out")
 	stopped := errors.New(errors.ErrCodeCanceled, "helm template canceled")
-	file := renderedFixture(appItem, sidecarItem, agentItem, blockedItem)
+	ungated := []string{appItem, sidecarItem, agentItem, blockedItem}
+	gated := append(slices.Clone(ungated), `{image: "example.com/op/x:1.0.0", enabledBy: x.enabled, pins: [{tag: global.tag}]}`)
 	tests := []struct {
 		name        string
 		ctx         context.Context
+		items       []string
 		probeErr    error
+		spared      int
 		wantCode    errors.ErrorCode
 		wantRenders int
 	}{
-		{"probe render times out", context.Background(), timedOut, errors.ErrCodeTimeout, 1},
-		{"probe render canceled", context.Background(), stopped, errors.ErrCodeCanceled, 1},
-		{"context canceled", canceled, nil, errors.ErrCodeCanceled, 1},
+		{"probe render times out", context.Background(), ungated, timedOut, 0, errors.ErrCodeTimeout, 1},
+		{"probe render canceled", context.Background(), ungated, stopped, 0, errors.ErrCodeCanceled, 1},
+		{"context canceled", canceled, ungated, nil, 0, errors.ErrCodeCanceled, 1},
+		{"render with a gate on times out", context.Background(), gated, timedOut, 1, errors.ErrCodeTimeout, 2},
+		{"probe render with a gate on times out", context.Background(), gated, timedOut, 2, errors.ErrCodeTimeout, 3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			chart := &fakeChart{images: baseImages, probeErr: tt.probeErr}
-			err := verifyRenderedPins(tt.ctx, declaredTree(t, file), helmOp(), chart, chart.defaultRender(t))
+			chart := &fakeChart{images: baseImages, gated: map[string][]string{"x.enabled": {"x"}}, probeErr: tt.probeErr,
+				spared: tt.spared}
+			_, err := verifyRenderedPins(tt.ctx, declaredTree(t, renderedFixture(tt.items...)), helmOp(), chart,
+				chart.defaultRender(t))
 			errorstest.WantReportedCode(t, err, tt.wantCode)
 			if len(chart.inputs) != tt.wantRenders {
 				t.Errorf("renders = %d, want %d", len(chart.inputs), tt.wantRenders)
