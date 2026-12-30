@@ -222,6 +222,19 @@ func TestDiscover_ListsPartitionImageOfGB200GKERecipe(t *testing.T) {
 // discovery's manifest checks, under its default profile and under the one that
 // turns the GKE driver installer on.
 func TestDiscover_EveryEmbeddedLeaf(t *testing.T) {
+	store, err := recipe.LoadMetadataStoreFor(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("LoadMetadataStoreFor() error = %v", err)
+	}
+	entries, err := store.ListCatalogWithProfiles(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("ListCatalogWithProfiles() error = %v", err)
+	}
+	offers := map[string]bool{}
+	for _, e := range entries {
+		offers[e.Name] = e.Profile != nil && e.Profile.Name == "gpuStack" &&
+			slices.Contains(e.Profile.Values, "bundle-installer")
+	}
 	lister := NewLister(WithHelmRenderer(&helmtest.MockRenderer{}))
 	for _, profile := range []string{"", "gpuStack=bundle-installer"} {
 		leaves, err := recipe.ResolveLeaves(t.Context(), recipe.ResolveLeavesOptions{
@@ -231,11 +244,12 @@ func TestDiscover_EveryEmbeddedLeaf(t *testing.T) {
 		}
 		checked := 0
 		for _, leaf := range leaves {
+			if profile != "" && !offers[leaf.Entry.Name] {
+				continue
+			}
 			if leaf.Err != nil {
-				if profile == "" {
-					t.Errorf("resolve %s: %v", leaf.Entry.Name, leaf.Err)
-				}
-				continue // the leaf does not offer the profile
+				t.Errorf("resolve %s with profile %q: %v", leaf.Entry.Name, profile, leaf.Err)
+				continue
 			}
 			checked++
 			if _, err := lister.Discover(t.Context(), leaf.Result); err != nil {
@@ -243,7 +257,7 @@ func TestDiscover_EveryEmbeddedLeaf(t *testing.T) {
 			}
 		}
 		if checked == 0 {
-			t.Errorf("no leaf resolves with profile %q", profile)
+			t.Errorf("no leaf checked with profile %q", profile)
 		}
 	}
 }
