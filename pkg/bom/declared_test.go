@@ -1363,16 +1363,12 @@ charts:
 }
 
 func TestDeclaredImagePinnableImage(t *testing.T) {
-	dgst := "sha256:" + strings.Repeat("1", 64)
-	pinned := DeclaredImage{Image: "nvcr.io/a/agent:3.0.26", Template: `{{env "A"}}`,
-		Pins: []*ImagePin{{Tag: new("a.tag")}, {Reference: new("b.image")}}}
-	want := map[string]string{"a.tag": "3.0.26@" + dgst, "b.image": "nvcr.io/a/agent@" + dgst}
-	if got := pinned.PinnableImage().PinValues(dgst); !maps.Equal(got, want) {
-		t.Errorf("PinValues() = %#v, want %#v", got, want)
-	}
-	blocked := DeclaredImage{Image: "example.com/a:1", BlockedBy: new("https://example.com/1")}
-	if got := blocked.PinnableImage().PinValues(dgst); got != nil {
-		t.Errorf("PinValues() of a blocked image = %#v, want nil", got)
+	item := DeclaredImage{Image: "example.com/a:1", Template: `{{env "A"}}`, Source: "s", EnabledBy: new("a.enabled"),
+		Pins: []*ImagePin{{Tag: new("a.tag")}}, BlockedBy: new("https://example.com/1")}
+	want := PinnableImage{Image: "example.com/a:1", Pins: []*ImagePin{{Tag: new("a.tag")}},
+		BlockedBy: new("https://example.com/1"), EnabledBy: new("a.enabled")}
+	if got := item.PinnableImage(); !reflect.DeepEqual(got, want) {
+		t.Errorf("PinnableImage() = %+v, want %+v", got, want)
 	}
 }
 
