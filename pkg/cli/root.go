@@ -116,7 +116,7 @@ var (
 	withFlag = func() cli.Flag {
 		return &cli.GenericFlag{
 			Name:  "with",
-			Value: &catalogRefsValue{},
+			Value: &wholeValues{},
 			Usage: `Compose catalogs by graph union (repeatable). Each value is "nvidia" (the
 	built-in catalog) or the path of a catalog directory whose registry.yaml declares
 	metadata.name. The result does not depend on the order given. Two catalogs that
@@ -498,24 +498,24 @@ func recipeClientFromCmd(
 	return client, nil
 }
 
-// catalogRefsValue holds the --with values. Each occurrence of the flag adds
-// one catalog, taken whole: a slice flag would split a value on commas on every
-// command except bundle, which disables the split for all its slice flags.
-type catalogRefsValue struct {
-	refs []string
+// wholeValues holds the values of a repeatable flag. Each occurrence of the
+// flag adds one value, commas included. A slice flag splits a value on commas
+// unless its command disables the split for all its slice flags.
+type wholeValues struct {
+	values []string
 }
 
-func (v *catalogRefsValue) Set(ref string) error {
-	v.refs = append(v.refs, ref)
+func (v *wholeValues) Set(value string) error {
+	v.values = append(v.values, value)
 	return nil
 }
 
-func (v *catalogRefsValue) Get() any {
-	return slices.Clone(v.refs)
+func (v *wholeValues) Get() any {
+	return slices.Clone(v.values)
 }
 
-func (v *catalogRefsValue) String() string {
-	return strings.Join(v.refs, ", ")
+func (v *wholeValues) String() string {
+	return strings.Join(v.values, ", ")
 }
 
 // catalogRefsFromCmd returns the catalogs to compose: the values of the

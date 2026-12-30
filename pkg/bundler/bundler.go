@@ -2457,6 +2457,18 @@ func (r *bundleRun) platformEnabledComponents(ctx context.Context, recipeResult 
 	return enabledRefs, excludedReasons, nil
 }
 
+// RejectOverridesForUndeclaredComponents returns an ErrCodeInvalidRequest error
+// when a value override or dynamic declaration names a component that rec does
+// not declare, by name or by registry alias, or when a typed override names the
+// reserved deployer key. A component that rec declares and disables is accepted.
+func (b *DefaultBundler) RejectOverridesForUndeclaredComponents(rec *recipe.RecipeResult) error {
+	if b.Config != nil && len(b.Config.ValueOverridesTyped()[config.DeployerOverrideKey]) > 0 {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"deployer options are not component values and do not support --set-json/--set-file")
+	}
+	return b.rejectOverridesForAbsentComponents(rec, rec.ComponentRefs, nil)
+}
+
 // rejectOverridesForAbsentComponents rejects a value override
 // (--set / --set-json / --set-file, and the equivalent REST `set`
 // parameters) whose component key names something that will not appear
