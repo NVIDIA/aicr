@@ -135,7 +135,7 @@ spec:
                           value: "/usr/local/nvidia/lib64"
                   containers:
                     - name: node
-                      image: pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime@sha256:eee11b3b3872a8c838e35ef48f08b2d5def2080902c7f666831310ca1a0ef2be
+                      image: nvcr.io/nvidia/pytorch:25.08-py3@sha256:ace9a848c0ae543317e3c4763b6b4248961c47902625abfe3c77a0fb931c50fb
                       resources:
                         # a3-megagpu-8g: 8 GPUs per node; kubeflow-trainer
                         # v2.2.0 infers torch parallelism from this limit.
