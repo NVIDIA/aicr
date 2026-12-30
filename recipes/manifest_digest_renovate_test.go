@@ -339,11 +339,20 @@ func TestNodeWrightWebhookKubectlPinIsRenovateTracked(t *testing.T) {
 	if tagIndex < 0 || digestIndex < 0 {
 		t.Fatal("NodeWright matchString must capture currentValue and currentDigest")
 	}
-	if got, want := string(matches[0][tagIndex]), "1.37.4"; got != want {
+	var values struct {
+		Webhook struct {
+			RemovalTag    string `yaml:"removalTag"`
+			RemovalDigest string `yaml:"removalDigest"`
+		} `yaml:"webhook"`
+	}
+	if err := yaml.Unmarshal(data, &values); err != nil {
+		t.Fatalf("parse NodeWright values.yaml: %v", err)
+	}
+
+	if got, want := string(matches[0][tagIndex]), values.Webhook.RemovalTag; got != want {
 		t.Errorf("Renovate captured tag %q, want %q", got, want)
 	}
-	if got, want := string(matches[0][digestIndex]),
-		"sha256:136244cac5bf940974aaf48ff41e9a97337d1c48414609a0bdabad914f483fba"; got != want {
+	if got, want := string(matches[0][digestIndex]), values.Webhook.RemovalDigest; got != want {
 		t.Errorf("Renovate captured digest %q, want %q", got, want)
 	}
 }
