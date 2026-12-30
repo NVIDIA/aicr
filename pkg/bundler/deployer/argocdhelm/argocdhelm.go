@@ -2547,9 +2547,9 @@ func writeVendoredInstallReadme(buf *strings.Builder, chartName string, dynamicS
 	buf.WriteString("- **Status:** `kubectl get applications -n argocd`.\n" +
 		"- **Upgrade:** publish the new chart version, then run step 2 with it\n" +
 		"  and with `kubectl replace -f -` in place of\n" +
-		"  `kubectl apply --server-side -f -`. Pass again every `--set`,\n" +
-		"  `--set-string` and values file that the running bundle uses,\n" +
-		"  because the new render keeps nothing from the old one.\n" +
+		"  `kubectl apply --server-side -f -`. Set `targetRevision` to the new\n" +
+		"  version, and pass again every other value the running bundle was\n" +
+		"  given, because the new render keeps nothing from the old one.\n" +
 		"  `kubectl apply` can conflict with Argo CD here, or keep a value you\n" +
 		"  no longer pass. The parent deletes the Application of a component\n" +
 		"  the new version drops. The component itself can keep running. In a\n" +

@@ -3166,7 +3166,7 @@ helm template "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VERSION}" \
 
 Helm checks the chart's values schema and install-time guards when it renders, so both still apply. If a check fails, Helm prints the error and renders nothing.
 
-To upgrade, publish the new version and replace the parent Application. Argo CD then updates the others from it. Pass again every other `--set`, `--set-string` and values file that the running bundle uses, because the new render keeps nothing from the old one.
+To upgrade, build and publish the new version. Keep the `aicr bundle` settings of the old one, such as `--app-name` and `--argocd-name-prefix`, because they become the new chart's defaults. Then replace the parent Application, and Argo CD updates the others from it. The command below sets `repoURL` and the new `targetRevision`. Pass again every other value the running bundle was given, because the new render keeps nothing from the old one.
 
 ```shell
 CHART_REPO="ghcr.io/my-org/charts"  # replace with your OCI registry and path
