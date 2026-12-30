@@ -112,6 +112,8 @@ spec:
       type: Helm
       source: https://helm.ngc.nvidia.com/nvidia
       valuesFile: components/nktp/values.yaml
+      manifestFiles:
+        - components/nktp/manifests/nodewright-servicemonitor.yaml
       dependencyRefs:
         - cert-manager
         - prometheus-operator-crds
