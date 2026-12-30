@@ -90,6 +90,7 @@ jobs:
       crdinv: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.crdinv }}
       classcol: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.classcol }}
       warncodes: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.warncodes }}
+      depanchors: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.depanchors }}
       tuning: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.tuning }}
       notices: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.notices }}
       coverage: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.coverage }}
@@ -279,6 +280,16 @@ jobs:
               # reasons as classcol.
               - 'docs/user/bundling.md'
               - 'pkg/bundler/warnings_test.go'
+              - '.github/workflows/merge-gate.yaml'
+            depanchors:
+              # TestDeprecationLinks checks each link to the deprecations page
+              # in Go source against the heading it names, and each notice's
+              # removal release against that entry. A docs-only PR editing the
+              # page skips `tests`, so it is gated here on the page. The test's
+              # package is listed so renaming the test re-runs the check, and
+              # this workflow so a change to the job cannot skip it.
+              - 'docs/user/deprecations.md'
+              - 'pkg/deprecation/deprecationtest/**'
               - '.github/workflows/merge-gate.yaml'
             tuning:
               # Inputs that can change the committed tuning-status table
@@ -1063,6 +1074,52 @@ jobs:
       - run: echo "No bundle warning codes table inputs changed, so the check is not required"
 
   # ---------------------------------------------------------------------------
+  # Deprecation anchors. Keeps the headings and removal releases on
+  # docs/user/deprecations.md equal to what Go source names, on docs-only PRs
+  # that skip the `tests` job.
+  # ---------------------------------------------------------------------------
+
+  deprecation-anchors:
+    needs: [check-paths]
+    if: needs.check-paths.outputs.depanchors == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/load-versions
+        id: versions
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+          # The test needs no modules, and a cache saved here would hold none
+          # for the other jobs that restore it by the same key.
+          cache: false
+      - name: Verify deprecation links and releases match the deprecations page
+        # Requires the PASS line, because a renamed test makes `go test -run`
+        # exit 0 having run nothing.
+        run: |
+          set -uo pipefail
+          out=$(go test ./pkg/deprecation/deprecationtest/ -run '^TestDeprecationLinks$' -v -count=1 2>&1) && rc=0 || rc=$?
+          echo "$out"
+          if [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+          if ! grep -q "^--- PASS: TestDeprecationLinks" <<<"$out"; then
+            echo "::error::TestDeprecationLinks did not execute (renamed or removed?), so the deprecation anchors gate would silently pass. Update this job to run it."
+            exit 1
+          fi
+
+  deprecation-anchors-skip:
+    needs: [check-paths]
+    if: needs.check-paths.outputs.depanchors != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: echo "No deprecation anchor inputs changed, so the check is not required"
+
+  # ---------------------------------------------------------------------------
   # Tuning-status doc freshness — ensures the committed tuning table in
   # docs/integrator/components/nodewright.md matches the recipe catalog and the
   # nodewright package pins, on PRs touching its inputs (mirrors bom-freshness).
@@ -1263,6 +1320,8 @@ jobs:
       - catalog-class-column-skip
       - bundle-warning-codes
       - bundle-warning-codes-skip
+      - deprecation-anchors
+      - deprecation-anchors-skip
       - tuning-freshness
       - tuning-freshness-skip
       - notices-generator

@@ -279,6 +279,32 @@ func TestRejectOverridesForAbsentComponents(t *testing.T) {
 	}
 }
 
+func TestRejectOverridesForUndeclaredComponents(t *testing.T) {
+	t.Parallel()
+	rec := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+		{Name: "gpu-operator"},
+		{Name: "cert-manager", Overrides: map[string]any{"enabled": false}},
+	}}
+	for component, wantMsg := range map[string]string{
+		"gpuoperator":  "",
+		"cert-manager": "",
+		"gpu-operater": `unknown component "gpu-operater"; recipe declares: gpu-operator, cert-manager`,
+		"deployer":     "deployer options are not component values",
+	} {
+		t.Run(component, func(t *testing.T) {
+			t.Parallel()
+			b := &DefaultBundler{Config: config.NewConfig(config.WithValueOverridesTypedPaths(
+				[]config.TypedComponentPath{{Component: component, Path: "a", Value: "b"}}))}
+			err := b.RejectOverridesForUndeclaredComponents(rec)
+			if wantMsg != "" {
+				errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, wantMsg)
+			} else if err != nil {
+				t.Errorf("RejectOverridesForUndeclaredComponents() error = %v", err)
+			}
+		})
+	}
+}
+
 // TestRejectOverridesForAbsentComponents_RecipeDisabledReEnableUnchanged
 // pins that the pre-existing "cannot be re-enabled" rejection still owns
 // the --set <c>:enabled=true case on a recipe-disabled component, so the
