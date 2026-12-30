@@ -231,14 +231,26 @@ systemctl daemon-reload
 
 The tuning CR is a normal release-managed resource (no Helm hooks), so once
 its gates leave no package to render (`tuningEnabled=false`, plus
-`rdmaNetnsExclusive` off on `tuning-rke2.yaml`; only `enabled: false` on
-`tuning-oke-gb300.yaml`) it is retracted on all
+`rdmaNetnsExclusive` off on `tuning-rke2.yaml`) it is retracted on all
 deployers — under Helm/Argo (which already stripped the hooks at bundle time) and under
 Flux (where a hook resource would otherwise have been orphaned on the flip,
 since `before-hook-creation` never fires when the CR leaves the render).
 Ordering after the Skyhook CRD install is handled by component dependency
 ordering (`nodewright-customizations` depends on `nodewright-operator`), not an
 intra-release hook.
+
+With `argocd` and `argocd-helm`, set the gates when you build the bundle and
+publish the new bundle. The `nodewright-customizations` Application stays, with
+an empty chart and `allowEmpty: true`, which lets Argo CD prune the CR. Until
+the parent Application has synced that setting, the child can report
+`auto-sync will wipe out all resources`. Argo CD tries again at its next refresh
+of the child, within about three minutes by default. If periodic reconciliation
+is turned off (`timeout.reconciliation: 0`), refresh the child yourself.
+
+`enabled: false`, the only gate that suppresses the CR on
+`tuning-oke-gb300.yaml`, instead drops the whole component from the bundle. That
+does not retract the CR on every deployer: with Argo CD the CR stays unless the
+installed bundle was built with `--argocd-cascade-delete`.
 
 One-time Flux migration: a cluster that was **already** running a pre-hook-removal
 bundle created the `tuning` Skyhook as a Helm hook (outside the release
