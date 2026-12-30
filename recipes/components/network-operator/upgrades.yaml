@@ -40,6 +40,13 @@ transitions:
       multus pod is being replaced can start without its secondary networks, or
       fail sandbox creation until the new multus pod has written its conf; with
       deploymentType: thick the same apply switches multus from thin to thick.
+      Where the policy sets docaTelemetryService (AKS), the telemetry pods are
+      replaced: their metrics lose the pod attribution that the pod_resources
+      provider added, and the pods now need hostIPC and more hostPath mounts,
+      including /dev/shm and /var/opt/doca-telemetry, which an admission policy
+      must allow. Their configuration now persists in
+      /var/opt/doca-telemetry/config on each node: after a later configuration
+      change, empty that directory and restart the pod for it to take effect.
     precondition: >-
       The NicClusterPolicy is healthy. Check with `kubectl get nicclusterpolicy
       nic-cluster-policy`; STATUS must be ready. On NVKE, where thin multus
@@ -150,8 +157,12 @@ transitions:
               each node that was schedulable before the upgrade is uncordoned.
               A node cordoned beforehand stays cordoned. Each pod saved in
               prepare-driver-drain is then re-created and Running. A node at
-              upgrade-failed stays cordoned until its driver pod is Ready, and
-              the operator then uncordons it. Where the policy sets
+              upgrade-failed after a failed drain does not recover by itself:
+              fix what blocked it (such as a PodDisruptionBudget), drain the
+              node by hand, then delete its driver pod so the DaemonSet starts
+              the new one. Once that pod is Ready, the operator uncordons the
+              node. Where the policy sets docaTelemetryService, its pods are
+              Running and serve metrics on port 9189. Where the policy sets
               secondaryNetwork.multus.deploymentType: thick, the kube-multus-ds
               pods also run multus-daemon, and a new pod created on a GPU node
               more than an hour after the rollout starts. That check covers new
@@ -255,8 +266,12 @@ transitions:
               each node that was schedulable before the upgrade is uncordoned.
               A node cordoned beforehand stays cordoned. Each pod saved in
               prepare-driver-drain is then re-created and Running. A node at
-              upgrade-failed stays cordoned until its driver pod is Ready, and
-              the operator then uncordons it. Where the policy sets
+              upgrade-failed after a failed drain does not recover by itself:
+              fix what blocked it (such as a PodDisruptionBudget), drain the
+              node by hand, then delete its driver pod so the DaemonSet starts
+              the new one. Once that pod is Ready, the operator uncordons the
+              node. Where the policy sets docaTelemetryService, its pods are
+              Running and serve metrics on port 9189. Where the policy sets
               secondaryNetwork.multus.deploymentType: thick, the kube-multus-ds
               pods also run multus-daemon, and a new pod created on a GPU node
               more than an hour after the rollout starts. That check covers new
@@ -361,8 +376,12 @@ transitions:
               each node that was schedulable before the upgrade is uncordoned.
               A node cordoned beforehand stays cordoned. Each pod saved in
               prepare-driver-drain is then re-created and Running. A node at
-              upgrade-failed stays cordoned until its driver pod is Ready, and
-              the operator then uncordons it. Where the policy sets
+              upgrade-failed after a failed drain does not recover by itself:
+              fix what blocked it (such as a PodDisruptionBudget), drain the
+              node by hand, then delete its driver pod so the DaemonSet starts
+              the new one. Once that pod is Ready, the operator uncordons the
+              node. Where the policy sets docaTelemetryService, its pods are
+              Running and serve metrics on port 9189. Where the policy sets
               secondaryNetwork.multus.deploymentType: thick, the kube-multus-ds
               pods also run multus-daemon, and a new pod created on a GPU node
               more than an hour after the rollout starts. That check covers new
@@ -464,8 +483,12 @@ transitions:
               each node that was schedulable before the upgrade is uncordoned.
               A node cordoned beforehand stays cordoned. Each pod saved in
               prepare-driver-drain is then re-created and Running. A node at
-              upgrade-failed stays cordoned until its driver pod is Ready, and
-              the operator then uncordons it. Where the policy sets
+              upgrade-failed after a failed drain does not recover by itself:
+              fix what blocked it (such as a PodDisruptionBudget), drain the
+              node by hand, then delete its driver pod so the DaemonSet starts
+              the new one. Once that pod is Ready, the operator uncordons the
+              node. Where the policy sets docaTelemetryService, its pods are
+              Running and serve metrics on port 9189. Where the policy sets
               secondaryNetwork.multus.deploymentType: thick, the kube-multus-ds
               pods also run multus-daemon, and a new pod created on a GPU node
               more than an hour after the rollout starts. That check covers new
@@ -483,6 +506,9 @@ transitions:
       - https://github.com/Mellanox/network-operator/blob/v26.10.0/manifests/state-multus-cni/0050-multus-ds.yml
       - https://github.com/Mellanox/network-operator/issues/1363
       - https://github.com/Mellanox/network-operator/blob/v26.10.1/manifests/state-ofed-driver/0050_ofed-driver-ds.yaml
+      - https://github.com/Mellanox/network-operator/blob/v26.10.1/docs/automatic-ofed-upgrade.md
+      - https://github.com/Mellanox/network-operator/blob/v26.10.1/manifests/state-doca-telemetry-service/0010-doca-telemetry-service.yaml
+      - https://github.com/Mellanox/network-operator/issues/3989
       - https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/release-notes.html#v26-7-2-known-issues
   # Manual rather than safe: the multus pods are replaced on every node, and
   # a pod created meanwhile can miss its secondary networks.
@@ -592,14 +618,18 @@ transitions:
               every network it requests in its
               k8s.v1.cni.cncf.io/network-status annotation.
             reason: >-
-              Ready means the 26.10.1 operator reconciled the policy. A node
-              whose driver upgrade failed stays cordoned until its driver pod
-              is Ready.
+              Ready means the 26.10.1 operator reconciled the policy. A node at
+              upgrade-failed after a failed drain does not recover by itself:
+              fix what blocked it (such as a PodDisruptionBudget), drain the
+              node by hand, then delete its driver pod so the DaemonSet starts
+              the new one. Once that pod is Ready, the operator uncordons the
+              node.
     references:
       - https://github.com/Mellanox/network-operator/releases/tag/v26.10.1
       - https://github.com/Mellanox/network-operator/blob/v26.10.1/manifests/state-multus-cni/0050-multus-ds.yml
       - https://github.com/k8snetworkplumbingwg/multus-cni/blob/v4.3.2/pkg/server/config/manager.go
       - https://github.com/Mellanox/network-operator/blob/v26.10.1/manifests/state-ofed-driver/0050_ofed-driver-ds.yaml
+      - https://github.com/Mellanox/network-operator/blob/v26.10.1/docs/automatic-ofed-upgrade.md
       - https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/release-notes.html#v26-7-2-known-issues
   # Manual rather than safe: the in-place path has not been run live. A run
   # covering the AICR NicClusterPolicy and DOCA driver pins can flip this to
