@@ -535,12 +535,12 @@ profile's owned paths are locked. The lock is enforced per surface:
   always rejected for the special `enabled` presence key — even when
   the value matches — because they would write a stray literal
   `enabled:` chart value instead of toggling the component.
-- **`aicr mirror list --set` overrides**: mirror exposes only the
-  repeatable scalar `--set` (no `--set-json`/`--set-file`), and the
-  same identical-accepted / divergent-rejected rule applies to it.
+- **`aicr mirror list` overrides** (`--set`, `--set-json`,
+  `--set-file`): the same identical-accepted / divergent-rejected rule
+  applies, and the typed two are always rejected for `enabled`.
   Note that `mirror list` does not apply a config file's
   `spec.bundle.deployment.set` overrides — pass image-affecting
-  overrides to mirror via `--set` explicitly.
+  overrides to mirror explicitly.
 - **`--dynamic` exports**: rejected whenever they merely intersect an
   owned path, regardless of the current value — install-time mutability
   of a locked path is itself the violation.
