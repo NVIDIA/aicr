@@ -379,6 +379,10 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if ownershipErr := r.enforcePromQLServerOwnership(recipeResult, platformRefs); ownershipErr != nil {
 		return nil, ownershipErr
 	}
+	if ownershipErr := r.enforceNodewrightMonitorOwnership(recipeResult); ownershipErr != nil {
+		return nil, ownershipErr
+	}
+	monitorOmitted := r.omitNodewrightMonitorForHelmOp(recipeResult)
 	// Before values are extracted, so an operator on the wrong deployer
 	// hears that first rather than a required-value hint to declare the
 	// secret --dynamic, which that deployer would then refuse.
@@ -429,6 +433,14 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	}
 	if scopeErr := r.injectPromQLScrapeScope(recipeResult, platformRefs, componentValues); scopeErr != nil {
 		return nil, scopeErr
+	}
+	if monitorErr := InjectNodewrightMonitorNamespace(recipeResult.DataProvider(), platformRefs, componentValues); monitorErr != nil {
+		return nil, monitorErr
+	}
+	if monitorOmitted {
+		if warnErr := r.warnNodewrightMonitorOmission(ctx, recipeResult, componentValues); warnErr != nil {
+			return nil, warnErr
+		}
 	}
 	if nicErr := r.checkNFDNICLabelMismatch(componentValues, dynamicValues); nicErr != nil {
 		return nil, nicErr
@@ -2141,8 +2153,11 @@ func (b *DefaultBundler) resolveComponentValues(ctx context.Context, recipeResul
 // required values are missing. It returns an ErrCodeNotFound error when rec
 // has no such component, an ErrCodeInvalidRequest error when an override or
 // setting does not apply, and the load error when the values do not load. When
-// the component registry does not load, the only alias an override can use is
-// the name without hyphens.
+// the component registry does not load, it returns an error that holds the
+// registry's load error if b sizes memory, leaves the component's sizing to
+// install time or sets a shared storage class. Otherwise it returns no error
+// for the registry, but the only alias an override can use is the name without
+// hyphens, and b's scheduling and storage settings are not applied.
 func (b *DefaultBundler) ComponentValues(ctx context.Context, rec *recipe.RecipeResult, name string) (map[string]any, error) {
 	ref := rec.GetComponentRef(name)
 	if ref == nil {
@@ -2452,6 +2467,18 @@ func (r *bundleRun) platformEnabledComponents(ctx context.Context, recipeResult 
 		enabledRefs = append(enabledRefs, ref)
 	}
 	return enabledRefs, excludedReasons, nil
+}
+
+// RejectOverridesForUndeclaredComponents returns an ErrCodeInvalidRequest error
+// when a value override or dynamic declaration names a component that rec does
+// not declare, by name or by registry alias, or when a typed override names the
+// reserved deployer key. A component that rec declares and disables is accepted.
+func (b *DefaultBundler) RejectOverridesForUndeclaredComponents(rec *recipe.RecipeResult) error {
+	if b.Config != nil && len(b.Config.ValueOverridesTyped()[config.DeployerOverrideKey]) > 0 {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"deployer options are not component values and do not support --set-json/--set-file")
+	}
+	return b.rejectOverridesForAbsentComponents(rec, rec.ComponentRefs, nil)
 }
 
 // rejectOverridesForAbsentComponents rejects a value override

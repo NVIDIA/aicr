@@ -450,6 +450,7 @@ before rendering it as HTML or Markdown.
 | `MARIADB_OPERATOR_OWNERSHIP_UNVERIFIED` | the validated component | The bundle cannot verify which installation owns the MariaDB operator. | v1.6.0 |
 | `NFD_NIC_LABEL_RULE_UNVERIFIED` | `nfd` | NFD has no rule labelling NVIDIA NIC nodes, and its label inputs cannot be checked at bundle time. | v1.6.0 |
 | `NFD_NIC_LABEL_WITHOUT_NETWORK_OPERATOR` | `nfd` | NFD labels NVIDIA NIC nodes, but the network operator is not in this bundle; drop the rule or install the operator. | v1.6.0 |
+| `NODEWRIGHT_MONITOR_OMITTED` | `nktp` | `--fleet-mode helmop` cannot deploy raw manifests, so the bundle leaves out the ServiceMonitor for `nodewright-operator` and NKTP does not collect its metrics. Use `--fleet-mode gitrepo` to keep it. | v1.6.0 |
 | `NODEWRIGHT_SETUP_OS_UNPINNED` | `nodewright-customizations` | Nodewright host setup supports only Ubuntu 24.04 on EKS, but the recipe does not require that OS. Regenerate the recipe with `--os ubuntu` if the GPU nodes run Ubuntu 24.04; otherwise disable the component and set up the hosts another way. | v1.6.0 |
 | `NRI_MANAGEMENT_NAMESPACE_ORPHANED` | `gpu-operator` | The NRI management allowlist names a namespace nothing in the bundle deploys to; remove the entry unless a workload outside the bundle in that namespace still needs management access. | v1.6.0 |
 | `NVSENTINEL_DATASTORE_PREREQUISITES_UNVERIFIED` | the validated component | NVSentinel's datastore prerequisites cannot be verified at bundle time. | v1.6.0 |
@@ -535,12 +536,12 @@ profile's owned paths are locked. The lock is enforced per surface:
   always rejected for the special `enabled` presence key — even when
   the value matches — because they would write a stray literal
   `enabled:` chart value instead of toggling the component.
-- **`aicr mirror list --set` overrides**: mirror exposes only the
-  repeatable scalar `--set` (no `--set-json`/`--set-file`), and the
-  same identical-accepted / divergent-rejected rule applies to it.
+- **`aicr mirror list` overrides** (`--set`, `--set-json`,
+  `--set-file`): the same identical-accepted / divergent-rejected rule
+  applies, and the typed two are always rejected for `enabled`.
   Note that `mirror list` does not apply a config file's
   `spec.bundle.deployment.set` overrides — pass image-affecting
-  overrides to mirror via `--set` explicitly.
+  overrides to mirror explicitly.
 - **`--dynamic` exports**: rejected whenever they merely intersect an
   owned path, regardless of the current value — install-time mutability
   of a locked path is itself the violation.

@@ -842,10 +842,9 @@ mechanics:
      — even when the value is identical to the selected one — because
      routing the toggle through a typed flag would write a stray literal
      `enabled:` chart value instead of toggling the component
-     (`pkg/cli/bundle_config.go`). `aicr mirror list` exposes only the
-     repeatable scalar `--set` (no typed flags), with the same
-     identical-accepted / divergent-rejected rule; it does not apply a
-     config file's `spec.bundle.deployment.set` overrides
+     (`pkg/cli/bundle_config.go`). `aicr mirror list` takes
+     `--set`, `--set-json` and `--set-file` under the same rules. It
+     does not apply a config file's `spec.bundle.deployment.set` overrides
      (`pkg/cli/mirror.go`).
   2. *`--dynamic` exports*: rejected on mere INTERSECTION with an owned
      path, regardless of value — install-time mutability of a locked path
