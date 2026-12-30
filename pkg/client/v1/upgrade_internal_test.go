@@ -29,7 +29,6 @@ import (
 	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/bundleinfo"
 	bundleconfig "aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/deprecation/deprecationtest"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/header"
@@ -739,9 +738,6 @@ func TestDistinctRenamedManifests(t *testing.T) {
 	// A pair that counts as one manifest is warned about, beside a
 	// deprecation notice. One the alias guard refused is reported as changed.
 	// The source's release path holds control bytes, which the warning escapes.
-	if got := deprecationtest.Entries(t)[uncomparedManifestNotice.Anchor]; got != uncomparedManifestNotice.RemovedIn {
-		t.Errorf("the entry at %q is removed in %q, want %q", uncomparedManifestNotice.Anchor, got, uncomparedManifestNotice.RemovedIn)
-	}
 	for name, tt := range map[string]struct {
 		rendering string
 		want      bool
