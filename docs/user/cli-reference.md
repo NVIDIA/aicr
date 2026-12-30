@@ -3168,6 +3168,8 @@ helm template "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VERSION}" \
 
 Helm checks the chart's values schema and install-time guards when it renders, so both still apply. If a check fails, Helm prints the error and renders nothing.
 
+Before you upgrade from a vendored bundle built with v1.5 or earlier, review every `<key>.<path>` value you set, such as `gpuoperator.driver.version`. In those bundles such a value never reached the vendored chart. In a bundle from v1.6.0 or later it does, so a value you carry over can change the cluster, for example its GPU driver. Drop any value you do not want applied. A path declared with `--dynamic` lost AICR's default in the same way, and the new bundle applies that too.
+
 To upgrade, build and publish the new version. Keep the `aicr bundle` settings of the old one, such as `--app-name` and `--argocd-name-prefix`, because they become the new chart's defaults. Then replace the parent Application, and Argo CD updates the others from it. The command below sets `repoURL` and the new `targetRevision`. Pass again every other value the running bundle was given, because the new render keeps nothing from the old one.
 
 ```shell
@@ -3191,7 +3193,7 @@ No Helm release is created, so `helm list`, `helm upgrade`, `helm rollback` and 
 - **Uninstall:** see [Bundle Uninstall](#bundle-uninstall).
 - **Moving from `helm install`:** if the bundle is already installed as a Helm release, save its values with `helm get values aicr-bundle -n argocd -o yaml > release-values.yaml`, which includes those kept by `helm upgrade --reuse-values`. Run the upgrade command above with `-f release-values.yaml` added to `helm template`. Then delete the release record with `kubectl delete secret -n argocd -l owner=helm,name=aicr-bundle`. Replace `argocd` and `aicr-bundle` with the release's namespace and name, as `helm list -A` shows them. Do not run `helm uninstall`, which deletes the Applications.
 
-If your own root Application deploys the published chart with `deployer.includeRootApp=false`, publish the bundle and skip these commands.
+If your own root Application deploys the published chart with `deployer.includeRootApp=false`, publish the bundle and skip these commands. Before an upgrade from v1.5 or earlier, still review the values that Application sets, as described above.
 
 #### Readiness Gates
 
