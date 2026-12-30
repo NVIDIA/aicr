@@ -172,6 +172,15 @@
       depNameTemplate: "aiperf",
     },
     {
+      // Fern CLI: the docs workflows install the version named in
+      // fern/fern.config.json. No built-in manager reads that file.
+      customType: "regex",
+      managerFilePatterns: ["/^fern/fern\\.config\\.json$/"],
+      matchStrings: ["\"version\":\\s*\"(?<currentValue>[^\"]+)\""],
+      datasourceTemplate: "npm",
+      depNameTemplate: "fern-api",
+    },
+    {
       // Digests held in CRD fields of component manifests, which the
       // kubernetes manager below cannot read because they are not `image:`
       // values:

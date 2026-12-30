@@ -685,8 +685,9 @@ gate <= 2,000   →  gate `<= 2,000`
 {template}      →  \{template\}
 ```
 
-Note that `fern check` (the Fern Docs CI job) does **not** parse MDX, and the
-job that does — `fern generate --docs --preview` — runs as a `workflow_run`
+Note that `fern check` (the Fern Docs CI job) does **not** fail on MDX that does
+not parse: it reports a warning, hidden without `--warnings`, and exits 0. The
+job that does fail, `fern generate --docs --preview`, runs as a `workflow_run`
 companion whose status never lands on the PR head SHA, so it cannot be a
 required check. `make check-docs-mdx-parse` exists to close that gap without a
 token or a dependency on Fern's service at merge time.
