@@ -18,7 +18,6 @@ import (
 	"strings"
 	"testing"
 
-	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
@@ -129,7 +128,7 @@ func TestMirrorInventory_RejectsOverrideThatDoesNotApply(t *testing.T) {
 	}
 }
 
-func TestDiscover_OverrideAliasRegistryFailureIsFatal(t *testing.T) {
+func TestMirrorInventory_OverrideAliasRegistryFailureIsFatal(t *testing.T) {
 	rec := newRecipeResultForBundleTest(nil, []recipe.ComponentRef{{
 		Name:    "network-operator",
 		Type:    recipe.ComponentTypeHelm,
@@ -152,22 +151,45 @@ func TestDiscover_OverrideAliasRegistryFailureIsFatal(t *testing.T) {
 	}
 }
 
-// A value override that sets the tuning accelerator in the earlier spelling is
-// announced once.
-func TestPrepareMirrorCandidateAnnouncesEarlierTunedAccelerator(t *testing.T) {
-	var notices []deprecation.Notice
-	previous := warnDeprecation
-	warnDeprecation = func(n deprecation.Notice) { notices = append(notices, n) }
-	t.Cleanup(func() { warnDeprecation = previous })
+func TestMirrorInventory_RegistryFailureWithoutOverridesIsNotFatal(t *testing.T) {
+	rec := newRecipeResultForBundleTest(nil, []recipe.ComponentRef{{
+		Name:      "network-operator",
+		Type:      recipe.ComponentTypeHelm,
+		Overrides: map[string]any{"enabled": false},
+	}}, nil)
+	rec.internal.BindDataProvider(providertest.NewMap(map[string][]byte{
+		"registry.yaml": []byte("components: ["),
+	}))
 
-	value := "vr200"
-	_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), newRecipeResultForBundleTest(nil, nil, nil),
-		WithMirrorValueOverrides([]MirrorValueOverride{
-			{Component: "nodewright-customizations", Path: "accelerator", Value: &value}}))
-	if err != nil {
-		t.Fatalf("MirrorInventory: %v", err)
+	if _, err := newClientForBundleTest(t).MirrorInventory(t.Context(), rec); err != nil {
+		t.Fatalf("MirrorInventory() error = %v, want nil without overrides", err)
 	}
-	if len(notices) != 1 || !strings.Contains(notices[0].Message(), "vera-rubin-nvl72") {
-		t.Errorf("notices = %+v, want one that names the replacement", notices)
+}
+
+func TestMirrorInventory_AnnouncesEarlierTunedAccelerator(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		notices int
+	}{
+		{"the earlier value", "vr200", 1},
+		{"the current value", "vera-rubin-nvl72", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			notices, _ := captureOutputNotices(t)
+			_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), newRecipeResultForBundleTest(nil, nil, nil),
+				WithMirrorValueOverrides([]MirrorValueOverride{
+					{Component: "nodewright-customizations", Path: "accelerator", Value: &tt.value}}))
+			if err != nil {
+				t.Fatalf("MirrorInventory: %v", err)
+			}
+			if len(*notices) != tt.notices {
+				t.Fatalf("notices = %+v, want %d", *notices, tt.notices)
+			}
+			if tt.notices == 1 && !strings.Contains((*notices)[0].Message(), "vera-rubin-nvl72") {
+				t.Errorf("the notice %q does not name the replacement", (*notices)[0].Message())
+			}
+		})
 	}
 }
