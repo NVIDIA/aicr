@@ -662,11 +662,14 @@ func walkStrings(node any, maxDepth int, visit func(path []string, s string) (st
 //     deployers (see #1615);
 //   - no deployer applies ComponentRef.Patches, so a ref that declares patch
 //     files is rejected rather than silently producing an unpatched bundle
-//     (see #1588); and
+//     (see #1588);
 //   - an archiveDigest is a well-formed sha256 digest on a Helm ref with a
-//     chart source, the only ref that names a chart archive.
+//     chart source, the only ref that names a chart archive; and
+//   - a Kustomize ref's source carries no credential (see
+//     URLCarriesCredential), since the deployers write it into the bundle.
 //
-// Keep these in lockstep with the localformat rules.
+// Keep these in lockstep with the localformat rules, except the last, which
+// localformat does not check.
 func (ref *ComponentRef) coherenceProblem() string {
 	// Patches are unsupported for every deployment type: the field is carried
 	// through resolution but no deployer applies it (localformat's Component has
@@ -674,6 +677,10 @@ func (ref *ComponentRef) coherenceProblem() string {
 	if len(ref.Patches) > 0 {
 		return fmt.Sprintf("component %q declares patches, but no deployer applies patch files; "+
 			"remove `patches` (removing it does not change the generated bundle). See #1588.", ref.Name)
+	}
+
+	if p := sourceCredentialProblem(ref); p != "" {
+		return p
 	}
 
 	if ref.ArchiveDigest != "" {
@@ -857,6 +864,40 @@ func KustomizeFieldProblem(source, path, tag string) string {
 		return fmt.Sprintf("tag %q, which is not a git ref name or commit ID", tag)
 	}
 	return ""
+}
+
+// sourceCredentialProblem reports why ref's Kustomize source carries a
+// credential, or "" if it carries none or ref is not Kustomize. The problem
+// never quotes the source. A tag or path makes ref Kustomize whatever its
+// type, as it does in localformat.
+func sourceCredentialProblem(ref *ComponentRef) string {
+	kustomize := strings.EqualFold(string(ref.Type), string(ComponentTypeKustomize)) || ref.Tag != "" || ref.Path != ""
+	if !kustomize || !URLCarriesCredential(ref.Source) {
+		return ""
+	}
+	return fmt.Sprintf("Kustomize component %q has a source with a \"?\", or an \"@\" that is not a plain ssh login "+
+		"such as git@host:org/repo, so the source is refused and not shown, since it can carry a credential. "+
+		"Remove the user name, password and query from the URL, set the git ref in tag, and clone over ssh "+
+		"with a key or give git the credential through a credential helper", ref.Name)
+}
+
+// URLCarriesCredential reports whether raw, a git repository URL, can carry a
+// credential. A "?" counts, since a query can hold a token. Any "@" counts
+// except a single one that ends a plain ssh login name, as in
+// ssh://git@host/org/repo or git@host:org/repo, since ssh never sends that
+// name as a secret. The name may not be empty or hold ":" or "/". A leading
+// "git::" is ignored.
+func URLCarriesCredential(raw string) bool {
+	if strings.Contains(raw, "?") {
+		return true
+	}
+	login, rest, found := strings.Cut(raw, "@")
+	if !found {
+		return false
+	}
+	login, _ = cutPrefixFold(login, "git::")
+	login, _ = cutPrefixFold(login, "ssh://")
+	return login == "" || strings.ContainsAny(login, ":/") || strings.Contains(rest, "@")
 }
 
 // kustomizeGitRootMarker is the path element kustomize reads as the parent of
@@ -1070,9 +1111,10 @@ func canonicalizeComponentTypes(refs []ComponentRef) {
 // fields — is not rejected by ValidateCoherence. It is the first step of
 // PrepareAndValidate (the load and adopt boundaries do not run
 // ApplyRegistryDefaults). Disabled refs are ignored (they are excluded from the
-// bundle and skipped by ValidateCoherence, so a disabled type-less stub must
-// not trigger a registry load), and the registry is not consulted at all when
-// no enabled ref needs a type. Non-registry components are left untouched
+// bundle, and ValidateCoherence checks them only for a Kustomize source that
+// carries a credential, so a disabled type-less stub must not trigger a
+// registry load), and the registry is not consulted at all when no enabled ref
+// needs a type. Non-registry components are left untouched
 // (their empty type still fails closed).
 func (r *RecipeResult) backfillComponentTypes() error {
 	if r == nil {
@@ -1081,9 +1123,10 @@ func (r *RecipeResult) backfillComponentTypes() error {
 	// Only touch the registry if an ENABLED ref actually needs a type. This
 	// avoids a spurious registry load (and its potential error) for the common
 	// case where every ref already declares a type — and, critically, for a
-	// disabled legacy stub with an empty type: ValidateCoherence skips disabled
-	// refs, so back-filling one must not be able to fail the whole recipe on a
-	// registry error when no enabled ref needs it.
+	// disabled legacy stub with an empty type: ValidateCoherence checks a
+	// disabled ref only for a Kustomize source that carries a credential, so
+	// back-filling one must not be able to fail the whole recipe on a registry
+	// error when no enabled ref needs it.
 	needsBackfill := false
 	for i := range r.ComponentRefs {
 		if r.ComponentRefs[i].Type == "" && r.ComponentRefs[i].IsEnabled() {
@@ -1159,8 +1202,9 @@ func (r *RecipeResult) NormalizeKind() error {
 // reject refs named with the reserved deployer override key (all refs, enabled
 // or disabled); reject duplicate non-empty ref names; back-fill missing types
 // on enabled refs from the registry; canonicalize the type casing; validate
-// coherence (which itself only inspects enabled refs); then reject an enabled
-// ref's archiveDigest that contradicts its registry entry's. Boundaries
+// coherence (which checks disabled refs only for a Kustomize source that
+// carries a credential); then reject an enabled ref's archiveDigest that
+// contradicts its registry entry's. Boundaries
 // that produce a RecipeResult WITHOUT running ApplyRegistryDefaults — file load
 // (LoadFromFileWithProvider) and external adoption (client adoptRecipe) — call
 // this single method so these gates cannot drift or be partially applied
@@ -1266,8 +1310,9 @@ func validateRefNames(refs []ComponentRef) error {
 // ValidateCoherence rejects enabled ComponentRefs whose deployment-shape fields
 // are internally inconsistent (see coherenceProblem), aggregating every
 // offender into one ErrCodeInvalidRequest so the author sees all problems at
-// once. Disabled refs are skipped: they are excluded from the bundle, so their
-// shape never reaches a deployer.
+// once. A disabled ref is checked only for a Kustomize source that carries a
+// credential. It is excluded from the bundle, so its shape never reaches a
+// deployer.
 //
 // It is invoked at every boundary that produces a RecipeResult — criteria
 // resolution (finalizeRecipeResult), file load (LoadFromFileWithProvider), and
@@ -1291,11 +1336,15 @@ func (r *RecipeResult) ValidateCoherence() error {
 	}
 	var problems []string
 	for i := range r.ComponentRefs {
-		if !r.ComponentRefs[i].IsEnabled() {
-			continue
+		ref := &r.ComponentRefs[i]
+		// A disabled ref stays in recipe output, and a profile-gated one in the
+		// bundle's recipe.yaml, so its Kustomize source is checked too.
+		problem := sourceCredentialProblem(ref)
+		if ref.IsEnabled() {
+			problem = ref.coherenceProblem()
 		}
-		if p := r.ComponentRefs[i].coherenceProblem(); p != "" {
-			problems = append(problems, p)
+		if problem != "" {
+			problems = append(problems, problem)
 		}
 	}
 	if len(problems) == 0 {
