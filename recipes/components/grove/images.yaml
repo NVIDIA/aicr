@@ -12,8 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Images this component deploys that no rendered `image:` field names. See
-# "Declared Images" in docs/contributor/component.md.
+# Images this component deploys that no rendered `image:` field names, and the
+# values paths that pin the images its chart renders. See "Declared Images" in
+# docs/contributor/component.md.
 component: grove
 charts:
   - repository: oci://ghcr.io/ai-dynamo/grove
@@ -27,3 +28,7 @@ charts:
           GROVE_INIT_CONTAINER_IMAGE names the repository and the operator
           appends its compiled GitVersion as the tag, so retagging the
           operator image leaves the tag unchanged.
+    rendered:
+      - image: ghcr.io/ai-dynamo/grove/grove-operator:v0.1.0-alpha.17
+        pins:
+          - tag: image.tag
