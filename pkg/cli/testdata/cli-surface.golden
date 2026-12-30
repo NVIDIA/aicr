@@ -181,6 +181,8 @@ flag    aicr mirror list  --recipe,-r  type=string default= required=false hidde
 flag    aicr mirror list  --runtime-inventory  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --service  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --set  type=string default= required=false hidden=false env=
+flag    aicr mirror list  --set-file  type= default= required=false hidden=false env=
+flag    aicr mirror list  --set-json  type= default= required=false hidden=false env=
 flag    aicr mirror list  --slurm-accounting-mode  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --snapshot,-s  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --with  type= default= required=false hidden=false env=

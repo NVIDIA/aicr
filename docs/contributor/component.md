@@ -611,11 +611,10 @@ Generate the mirror list to match the deployed bundle:
   recipe's values files, manifests and `images.yaml` files from its own
   embedded data.
 - Pass the bundle's `--data` directory.
-- Pass each image-affecting override as a scalar `--set`, including each
-  entry of a config file's `spec.bundle.deployment.set`, which `mirror list`
-  does not read, and each install-time value for a `--dynamic` path. An
-  override that needs `--set-json` or `--set-file` cannot be reproduced, so
-  its image prints as missing unless another listed image covers it.
+- Pass each image-affecting override with the flag the bundle used, `--set`,
+  `--set-json` or `--set-file`. Also pass each entry of a config file's
+  `spec.bundle.deployment.set`, which `mirror list` does not read, and each
+  install-time value for a `--dynamic` path.
 
 Then, from a clone of this repository:
 
@@ -1267,7 +1266,7 @@ and version the recipe deploys, matched the same way as for the BOM. It
 reads the file through the recipe's data, so `components/<name>/images.yaml`
 in a `--data` directory replaces the embedded one. An image with a
 `template` is listed at the reference the template resolves to in the chart
-render, which uses the recipe's values and any `--set` override, so it
+render, which uses the recipe's values and any value override, so it
 follows an override of the registry or tag the operator reads. The
 component's manifests are not read for it. An image with no template is
 listed at the reference the file names. A template that does not resolve
@@ -1290,7 +1289,7 @@ For a component with no Helm chart or Kustomize source, `mirror list` adds
 the `launched` images of each `manifests` entry whose `operatorImage` is the
 image of a container its manifests run. It renders the `manifestFiles` and
 `preManifestFiles` the recipe deploys with the recipe's values for the
-component and any `--set` override, through the `pkg/componentfiles` code
+component and any value override, through the `pkg/componentfiles` code
 `make bom-docs` and `TestDeclaredImagesAnchored` call, so an override that
 changes the operator's image changes the entries it lists. It lists the
 rendered container images too, since the scan of the files as written does
@@ -1299,8 +1298,8 @@ operator, so they add no `launched` image. An operator image no entry names
 is not an error here, unlike in `make bom-docs` and
 `TestDeclaredImagesAnchored`. Those two hold the embedded manifests to the
 embedded `images.yaml`, so in `mirror list` such an image is one the user put
-in place of a declared one, through `--set`, `--data` or an edited recipe. It
-is listed without the `launched` images of the entry for the image it
+in place of a declared one, through a value override, `--data` or an edited
+recipe. It is listed without the `launched` images of the entry for the image it
 replaces, which were recorded for that image. The images it launches itself
 are unknown, so the component gets a warning, and `aicr assess` counts it as
 incomplete. As a known limit, there is no warning when the replacement comes
