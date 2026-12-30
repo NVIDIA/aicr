@@ -1264,11 +1264,12 @@ the registry's chart versions, and a leaf's has the values and chart versions
 the recipe resolves to. The test fails when a deployment resolves to no
 entry, when no deployment selects an entry, when only a leaf's deployment
 selects one, since `make bom-docs` surveys only the registry's deployment and
-would omit its launched images, when `operatorComponent` is not a Helm
-component of the registry, and when the component has no registry entry. A
-change of the value or a bump of the operator's chart therefore cannot merge
-until the file has an entry for the new pair. Re-read what the operator
-launches for that pair first.
+would omit its launched images, when a leaf deploys the component from a
+Kustomize source, when `operatorComponent` is not a Helm component of the
+registry, and when the component has no registry entry. A change of the value
+or a bump of the operator's chart therefore cannot merge until the file has an
+entry for the new pair. Re-read what the operator launches for that pair
+first.
 
 The entry for the old pin, image or pair goes in the same change
 once nothing deploys it. The test reads the recipes and the registry only.

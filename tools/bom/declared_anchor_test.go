@@ -422,8 +422,8 @@ func componentProblems(ctx context.Context, in anchorInputs, name string) []stri
 // registry's chart pins, and counts even when the entry names no manifests,
 // since make bom-docs surveys it all the same. A leaf's has the values the
 // bundler resolves for it and the pins of the Helm components the leaf enables.
-// It returns the errors of loadBaseValues, and an error when a leaf's values
-// cannot be resolved.
+// It returns the errors of loadBaseValues, and an error when a leaf deploys the
+// component from a Kustomize source or a leaf's values cannot be resolved.
 func valuePins(ctx context.Context, in anchorInputs, c *component, name string) ([]valuePin, error) {
 	var pins []valuePin
 	if c != nil && c.kind() == kindManifest {
@@ -451,6 +451,9 @@ func valuePins(ctx context.Context, in anchorInputs, c *component, name string) 
 				versions[ref.Name] = ref.Version
 			case ref.Name == name && ref.IsManifestOnlyHelm():
 				deployed = ref
+			case ref.Name == name:
+				return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+					"leaf recipe %s deploys it from a Kustomize source, which no values entry describes", leaf.Entry.Name))
 			}
 		}
 		if deployed == nil {
@@ -1425,6 +1428,12 @@ func TestComponentProblems(t *testing.T) {
 			leaves: []recipe.ResolvedLeaf{valueLeaf("a", "values.yaml", "", nil)},
 			want: []string{`values of leaf recipe a: [INVALID_REQUEST] declared images of component "op": ` +
 				`no entry for "1.0" at version, deployed with no operator chart`}},
+		{name: "values entries and a leaf recipe that deploys a Kustomize source", c: registered, others: []component{operator},
+			files: valueFiles(base, valueEntry("1.0", "v2.0.0")),
+			leaves: []recipe.ResolvedLeaf{{Entry: recipe.CatalogEntry{Name: "k"}, Result: &recipe.RecipeResult{
+				ComponentRefs: []recipe.ComponentRef{{Name: "op", Type: recipe.ComponentTypeKustomize,
+					Source: "https://example.com/op", Path: "deploy", Tag: "v1"}}}}},
+			want: []string{`component "op": [INVALID_REQUEST] leaf recipe k deploys it from a Kustomize source`}},
 		{name: "values entries of a component with no registry entry", others: []component{operator},
 			files:  valueFiles(base, valueEntry("1.0", "v2.0.0")),
 			leaves: []recipe.ResolvedLeaf{valueLeaf("a", "values.yaml", "v2.0.0", nil)},
