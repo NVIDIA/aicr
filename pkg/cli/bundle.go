@@ -1203,6 +1203,7 @@ Write the same artifact as an OCI image layout without pushing, then publish it:
 				Name:  "repo",
 				Value: "",
 				Usage: "Git repository URL for GitOps deployers (used with --deployer argocd, flux, and fleet). " +
+					"Refused with any deployer if it can carry a credential. " +
 					"Ignored by --deployer argocd-helm: that bundle is URL-portable and the publish " +
 					"location is supplied at install time via `helm install --set repoURL=...`. " +
 					"With --deployer argocd-helm and --output oci-layout:, an oci://<registry>/<namespace> " +

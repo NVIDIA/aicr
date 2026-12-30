@@ -198,7 +198,7 @@ func TestKustomizeFieldProblem(t *testing.T) {
 		{name: "ssh address on another host", source: "git@example.com:org/repo.git", path: "deploy", tag: "v1"},
 		{name: "http source", source: "http://example.com/org/repo", path: "deploy"},
 		{name: "uppercase scheme", source: "HTTPS://example.com/org/repo", path: "deploy"},
-		{name: "source with a user and password", source: "https://user:example@example.com/org/repo", path: "deploy"},
+		{name: "source with a user and password, which coherence refuses", source: "https://user:example@example.com/org/repo", path: "deploy"},
 		{name: "source with a trailing slash", source: source + "/", path: "deploy"},
 		{name: "GitHub shorthand", source: "github.com/example/my-app", path: "deploy", tag: "v1"},
 		{name: "GitHub shorthand with a colon", source: "github.com:example/my-app", path: "deploy", tag: "v1"},
@@ -342,6 +342,70 @@ func TestKustomizeFieldProblemLeavesOutTheSource(t *testing.T) {
 	}
 }
 
+func TestURLCarriesCredential(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want bool
+	}{
+		{"https://github.com/org/repo", false},
+		{"git@github.com:org/repo", false},
+		{"SSH://git@host.example/org/repo", false},
+		{"GIT::ssh://git@host.example/org/repo", false},
+		{"ssh://zfaketoken@github.com/org/repo", false},
+		{"https://zfaketoken@github.com/org/repo", true},
+		{"ssh://zuser:ZFAKESECRET@host.example/org/repo", true},
+		{"ssh://@host.example/org/repo", true},
+		{"git@host.example:org/a@b", true},
+		{"github.com/org/repo@v1", true},
+		{"https://host.example/org/repo?token=ZFAKESECRET", true},
+		{"ssh://git@host.example/org/repo?token=ZFAKESECRET", true},
+	}
+	for _, tt := range tests {
+		if got := URLCarriesCredential(tt.raw); got != tt.want {
+			t.Errorf("URLCarriesCredential(%q) = %v, want %v", tt.raw, got, tt.want)
+		}
+	}
+}
+
+// TestValidateCoherenceRefusesSourceCredential checks that an enabled or a
+// disabled ref is refused for a Kustomize source that can carry a credential,
+// without quoting it, and that a plain ssh login or a Helm source is not.
+func TestValidateCoherenceRefusesSourceCredential(t *testing.T) {
+	const password = "https://zuser:ZFAKESECRET@git.example.com/org/repo"
+	disabled := map[string]any{"enabled": false}
+	tests := []struct {
+		name    string
+		ref     ComponentRef
+		refused bool
+	}{
+		{"enabled with a query", ComponentRef{Type: ComponentTypeKustomize, Path: "deploy",
+			Source: "https://git.example.com/org/repo?token=ZFAKESECRET"}, true},
+		{"lowercase type", ComponentRef{Type: "kustomize", Overrides: disabled, Source: password}, true},
+		{"no type, with a path", ComponentRef{Overrides: disabled, Path: "deploy", Source: password}, true},
+		{"no type, with a tag", ComponentRef{Overrides: disabled, Tag: "v1", Source: password}, true},
+		{"ssh login", ComponentRef{Type: ComponentTypeKustomize, Overrides: disabled,
+			Source: "git@github.com:org/repo"}, false},
+		{"Helm with a password", ComponentRef{Type: ComponentTypeHelm, Overrides: disabled, Source: password}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.ref.Name = "a"
+			r := &RecipeResult{APIVersion: RecipeResultAPIVersion, ComponentRefs: []ComponentRef{tt.ref}}
+			err := r.ValidateCoherence()
+			if !tt.refused {
+				if err != nil {
+					t.Fatalf("ValidateCoherence() = %v, want nil", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `Kustomize component "a" has a source with a "?"`)
+			if err != nil && (strings.Contains(err.Error(), "ZFAKE") || strings.Contains(err.Error(), "zuser")) {
+				t.Errorf("ValidateCoherence() = %v, which holds the credential", err)
+			}
+		})
+	}
+}
+
 func TestRecipeResultValidateCoherence(t *testing.T) {
 	// Coherent set → no error.
 	ok := &RecipeResult{APIVersion: RecipeResultAPIVersion, ComponentRefs: []ComponentRef{
@@ -440,9 +504,10 @@ func TestPrepareAndValidate_PropagatesRegistryError(t *testing.T) {
 	}
 	errorstest.WantReportedCode(t, digested.PrepareAndValidate(), errors.ErrCodeInternal)
 
-	// A type-less DISABLED stub must not force a registry load: ValidateCoherence
-	// skips disabled refs, so a registry failure caused solely by an irrelevant
-	// disabled ref must not fail an otherwise-usable recipe.
+	// A type-less DISABLED stub must not force a registry load. ValidateCoherence
+	// checks a disabled ref only for a Kustomize source that carries a
+	// credential, so a registry failure caused solely by an irrelevant disabled
+	// ref must not fail an otherwise-usable recipe.
 	disabledStub := &RecipeResult{
 		APIVersion: RecipeResultAPIVersion,
 		provider:   failingRegistryProvider{},
@@ -582,9 +647,9 @@ func TestPrepareAndValidate_RejectsDuplicateNames(t *testing.T) {
 			// Both refs are enabled and nameless — the actual shape that
 			// reaches the deployers if the name=="" exemption were ever
 			// removed. Disabled nameless refs would pass trivially for an
-			// unrelated reason (backfillComponentTypes/ValidateCoherence
-			// skip disabled refs entirely), so this must use enabled ones
-			// to pin the exemption it's named for.
+			// unrelated reason (backfillComponentTypes skips disabled refs and
+			// ValidateCoherence does not check their shape), so this must use
+			// enabled ones to pin the exemption it's named for.
 			name: "empty names not flagged",
 			refs: []ComponentRef{
 				{Name: "", Type: ComponentTypeHelm, Source: "https://charts.example.com", Version: "1.0.0"},
