@@ -1019,10 +1019,9 @@ lock on owned paths is enforced per surface:
   `--set-json`, `--set-file`, config-file): identical values are
   accepted, divergent values fail closed. Typed sources are always
   rejected for the `enabled` presence key, even when identical.
-- **`aicr mirror list --set` overrides**: same identical-accepted /
-  divergent-rejected rule; mirror exposes only the repeatable scalar
-  `--set` (no typed flags) and does not apply a config file's
-  `spec.bundle.deployment.set` overrides.
+- **`aicr mirror list` overrides** (`--set`, `--set-json`,
+  `--set-file`): the same rules. `mirror list` does not apply a config
+  file's `spec.bundle.deployment.set` overrides.
 - **`--dynamic` exports**: fail closed on intersection with an owned
   path, regardless of value.
 - **argocd-helm install-time values**: any owned-key presence fails
