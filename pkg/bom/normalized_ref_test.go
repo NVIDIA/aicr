@@ -147,3 +147,43 @@ func TestParseNormalizedImageRefInvalid(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizedImageRefSameBuild(t *testing.T) {
+	const (
+		d1 = "@sha256:45aa299d92c21a1abc0e9731694f01be637ab5c6c9681a687aedf142b0468d45"
+		d2 = "@sha256:7cf394273374142370473cd3df191b9a40d2d1a7f0ac119b922e5c90c88a592b"
+	)
+	tests := []struct {
+		name string
+		a, b string
+		want bool
+	}{
+		{"another registry, with a port", "nvcr.io/nvidia/gpu-operator:v1", "localhost:5000/nvidia/gpu-operator:v1", true},
+		{"another path", "nvcr.io/nvidia/gpu-operator:v1", "nvcr.io/team/mirror/gpu-operator:v1", true},
+		{"another tag", "nvcr.io/nvidia/gpu-operator:v1", "nvcr.io/nvidia/gpu-operator:v2", false},
+		{"another image name", "nvcr.io/nvidia/gpu-operator:v1", "nvcr.io/nvidia/operator:v1", false},
+		{"Docker Hub short name with no tag against its full name with latest", "nginx", "docker.io/library/nginx:latest", true},
+		{"equal digests with another tag and name", "example.com/app:v1" + d1, "example.com/fork:v2" + d1, true},
+		{"different digests with the same tag", "example.com/app:v1" + d1, "example.com/app:v1" + d2, false},
+		{"digest beside the tag on one side", "example.com/app:v1" + d1, "example.com/app:v1", true},
+		{"digest only against tag only", "example.com/app" + d1, "example.com/app:v1", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, err := ParseNormalizedImageRef(tt.a)
+			if err != nil {
+				t.Fatalf("ParseNormalizedImageRef(%q) error = %v", tt.a, err)
+			}
+			b, err := ParseNormalizedImageRef(tt.b)
+			if err != nil {
+				t.Fatalf("ParseNormalizedImageRef(%q) error = %v", tt.b, err)
+			}
+			if got := a.SameBuild(b); got != tt.want {
+				t.Errorf("%q SameBuild %q = %t, want %t", tt.a, tt.b, got, tt.want)
+			}
+			if got := b.SameBuild(a); got != tt.want {
+				t.Errorf("%q SameBuild %q = %t, want %t", tt.b, tt.a, got, tt.want)
+			}
+		})
+	}
+}
