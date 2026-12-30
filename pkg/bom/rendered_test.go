@@ -74,7 +74,16 @@ charts:
 		{"two items behind one value", renderedDoc(`[{image: "a:1", enabledBy: x.enabled, pins: [{tag: a.tag}]}, ` +
 			`{image: "b:1", enabledBy: x.enabled, blockedBy: "https://example.com/1"}]`), ""},
 		{"rendered image twice behind two values", renderedDoc(`[{image: "a:1", enabledBy: x.enabled, pins: [{tag: a.tag}]}, ` +
-			`{image: "a:1", enabledBy: y.enabled, pins: [{tag: b.tag}]}]`), `lists rendered image "a:1" twice`},
+			`{image: "a:1", enabledBy: y.enabled, pins: [{tag: b.tag}]}]`), ""},
+		{"rendered image twice behind one value", renderedDoc(`[{image: "nginx:1", enabledBy: x.enabled, pins: [{tag: a.tag}]}, ` +
+			`{image: "docker.io/library/nginx:1", enabledBy: x.enabled, pins: [{tag: b.tag}]}]`),
+			`chart r c@1 lists rendered image "docker.io/library/nginx:1" with enabledBy "x.enabled" twice`},
+		{"rendered image with and without a gate sharing a pin", renderedDoc(`[{image: "a:1", pins: [{tag: a.tag}]}, ` +
+			`{image: "a:1", enabledBy: x.enabled, pins: [{tag: a.tag}, {tag: b.tag}]}]`), ""},
+		{"rendered image spelled two ways behind two values at one path",
+			renderedDoc(`[{image: "nginx:1", enabledBy: x.enabled, pins: [{reference: a.image}]}, ` +
+				`{image: "docker.io/library/nginx:1", enabledBy: y.enabled, pins: [{reference: a.image}]}]`),
+			`rendered image "docker.io/library/nginx:1" with enabledBy "y.enabled": path "a.image" overlaps path "a.image"`},
 		{"two tags of one image", renderedDoc(`[{image: "a:1", pins: [{tag: a.tag}]}, {image: "a:2", pins: [{tag: b.tag}]}]`), ""},
 		{"enabledBy sharing a prefix with a pin path",
 			renderedDoc(`[{image: "a:1", enabledBy: a.imageEnabled, pins: [{reference: a.image}]}]`), ""},
