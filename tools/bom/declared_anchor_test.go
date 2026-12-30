@@ -98,11 +98,10 @@ func addManifestPin(pins map[string]*manifestPin, images []string, by string) {
 //   - Each chart pin the registry or a leaf recipe deploys must resolve to an
 //     entry. A pin bump therefore fails until the file has an entry for the
 //     new pin. The entry only has to parse. make bom-docs checks which
-//     images a rendered list names and that each rendered pin pins its own
-//     image, for each version it surveys. Re-reading the images the operator
-//     launches at the new pin and the values paths their pins name, and
-//     confirming that no pin path also sets a workload of another image, are
-//     still done by hand.
+//     images a rendered list names and, for each image value it extracts
+//     from the render, that writing every rendered pin together sets that
+//     value only to its own image's digest. "Declared Images" in
+//     docs/contributor/component.md lists what stays a manual check.
 //   - Each version the BOM surveys must resolve to an entry, so this test and
 //     make bom-docs agree.
 //   - The container images each manifest deployment of the registry or a
