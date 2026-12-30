@@ -245,7 +245,8 @@ an empty chart and `allowEmpty: true`, which lets Argo CD prune the CR. Until
 the parent Application has synced that setting, the child can report
 `auto-sync will wipe out all resources`. Argo CD tries again at its next refresh
 of the child, within about three minutes by default. If periodic reconciliation
-is turned off (`timeout.reconciliation: 0`), refresh the child yourself.
+is turned off (`timeout.reconciliation: 0`), refresh the parent yourself and,
+once it has synced, the child.
 
 `enabled: false`, the only gate that suppresses the CR on
 `tuning-oke-gb300.yaml`, instead drops the whole component from the bundle. That
