@@ -524,7 +524,7 @@ func TestPrintArgoCDHelmOCIInstructions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			printArgoCDHelmOCIInstructions(&buf, tt.ref)
+			printArgoCDHelmOCIInstructions(&buf, tt.ref, false)
 			got := buf.String()
 
 			if tt.wantSkip {
