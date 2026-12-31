@@ -151,7 +151,7 @@ The trade-off is that, among the features nfd-worker publishes, cluster-side `No
 - **Your own nfd-worker rules:** `worker.config.sources.custom` is a list, and a list override replaces it. Include the NIC rule from the values file above when you set it on a recipe that ships network-operator.
 - **Custom overlays that add network-operator:** select `components/nfd/values-nvidia-nics.yaml` (`values-nvidia-nics-aks.yaml` on AKS) as nfd's `valuesFile` in the same overlay, or include its rule in a `worker.config.sources.custom` override. Publishing `pci.*` again is not enough on its own: network-operator's chart rule is off (`nfd.deployNodeFeatureRules: false`), so that path also needs `nfd.deployNodeFeatureRules: true`. On AKS, use the worker rule instead, because the chart rule also labels the Ethernet VFs. With none of these, nothing labels the NIC nodes once nfd-worker restarts. `aicr bundle` rejects a bundle that ships network-operator with no worker rule when the chart rule cannot produce the label (`nfd.deployNodeFeatureRules` is false, or nfd strips `pci.device`). It only warns when nfd sets a nonempty `worker.extraArgs`, a nonempty `worker.config.sources.pci`, a `labelsTemplate` rule or a `--dynamic` path covering these label inputs, because the check does not evaluate them. The reverse case, the rule without network-operator, is a warning, for example after `--set networkoperator:enabled=false` without `--set-json 'nfd:worker.config.sources.custom=[]'`. See the [upgrade note](#nfd-and-network-operator-custom-overlays-must-select-the-nic-rule).
 - **k8s-nim-operator `nfd.nodeFeatureRules.deviceID`:** reads `pci.device`, so it labels nothing unless `pci.*` is published again.
-- **Upgrading a running cluster:** take a release that already has the nfd-worker NIC rule, let that release's nfd-worker rollout finish, then take this one. If you skip that overlap release, let the nfd-worker rollout finish before network-operator syncs. `deploy.sh` waits for Helm chart readiness by default; `--no-wait` does not. This release removes the cluster-side rules, so a node whose worker has not restarted and that never received the worker rule loses `pci-15b3.present`. Earlier bundles shipped the AKS `nfd-network-rule` manifest as a Helm hook that Flux deleted and recreated on every `network-operator-post` upgrade; that is gone (see the `network-operator` upgrade note below), and a Flux cluster coming from such a bundle follows that note. On AKS, `aicr recipe --inherit-from` with the default `--inherit=all` restores the deleted `nfd-network-rule.yaml` path from the prior recipe, and `aicr bundle` then fails with `INVALID_REQUEST` telling you to regenerate the recipe. Use `--inherit=namespace` so the new recipe takes this release's manifest set.
+- **Upgrading a running cluster:** take a release that already has the nfd-worker NIC rule, let that release's nfd-worker rollout finish, then take this one. If you skip that overlap release, let the nfd-worker rollout finish before network-operator syncs. `deploy.sh` waits for Helm chart readiness by default; `--no-wait` does not. This release removes the cluster-side rules, so a node whose worker has not restarted and that never received the worker rule loses `pci-15b3.present`. Earlier bundles shipped the AKS `nfd-network-rule` manifest as a Helm hook that Flux deleted and recreated on every `network-operator-post` upgrade; that is gone (see the `network-operator` upgrade note below). A Flux cluster coming from such a bundle follows that note, and after the nfd-worker rollout finishes it deletes the leftover `NodeFeatureRule/nfd-network-rule`. On AKS, `aicr recipe --inherit-from` with the default `--inherit=all` restores the deleted `nfd-network-rule.yaml` path from the prior recipe, and `aicr bundle` then fails with `INVALID_REQUEST` telling you to regenerate the recipe. Use `--inherit=namespace` so the new recipe takes this release's manifest set.
 
 ### NFD Permanent Removal
 
@@ -4183,6 +4183,8 @@ This release is the contract phase of [#3038](https://github.com/NVIDIA/aicr/iss
 
 On AKS, `aicr recipe --inherit-from` with the default `--inherit=all` restores the deleted `nfd-network-rule.yaml` path from the prior recipe. `aicr bundle` then fails with `INVALID_REQUEST` and tells you to regenerate the recipe. `--inherit-from ... --inherit=namespace` keeps the deployed namespaces and takes this release's manifest set.
 
+On Flux, earlier AKS bundles created `NodeFeatureRule/nfd-network-rule` as a Helm hook. This release ships no such hook, so the upgrade leaves that object in the cluster. After the nfd-worker rollout finishes, delete it as [fabric CRs are no longer Helm hooks](#network-operator-network-operator-ocp-and-nfd-ocp-fabric-crs-are-no-longer-helm-hooks-flux-only) describes.
+
 The marketplace MK8s B300 leaf is separate: it uses network-operator's bundled NFD, which still publishes `pci.device`, so that chart rule stays on.
 
 ### `nfd` and `network-operator`: custom overlays must select the NIC rule
@@ -4222,6 +4224,20 @@ the release manifest, and the first upgrade across this change has to adopt it:
 | `network-operator-post` | `NicClusterPolicy/nic-cluster-policy` | AKS, OKE GB200, OKE L40S |
 | `network-operator-ocp` | `NicClusterPolicy/nic-cluster-policy` | OpenShift |
 | `nfd-ocp` | `NodeFeatureDiscovery/nfd-instance` in `openshift-nfd` | OpenShift |
+
+The AKS `NodeFeatureRule/nfd-network-rule` is not in that table: this
+release no longer ships it, so there is nothing to adopt. Helm does not
+track the hook-created object, and `before-hook-creation` deletes the old
+hook only before a new hook runs. The upgrade therefore leaves
+`nfd-network-rule` in the cluster. While nfd-worker strips `pci.device`,
+the leftover rule matches nothing. If `pci.*` is published again, it
+matches vendor `15b3` with device `101c` or `101e` and sets
+`feature.node.kubernetes.io/pci-15b3.present=true`. After the nfd-worker
+rollout of this release finishes, delete the leftover object:
+
+```bash
+kubectl delete nodefeaturerule nfd-network-rule
+```
 
 The `HelmRelease` objects live in the namespace given by `--flux-namespace`
 (`flux-system` by default); substitute it in the commands below. This is not

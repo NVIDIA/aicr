@@ -73,6 +73,11 @@ func TestCheckNFDNICLabelMismatch(t *testing.T) {
 			"nfd": map[string]any{"deployNodeFeatureRules": false},
 		}
 	}
+	addNetOpWithoutChartRuleKey := func(values map[string]map[string]any) {
+		values[networkOperatorComponentName] = map[string]any{
+			"nfd": map[string]any{},
+		}
+	}
 	setNFD := func(path string, value any) func(map[string]map[string]any) {
 		return func(values map[string]map[string]any) {
 			component.SetValueByPath(values["nfd"], path, value)
@@ -231,6 +236,26 @@ func TestCheckNFDNICLabelMismatch(t *testing.T) {
 			mutate: []func(map[string]map[string]any){addNetOp,
 				setNFD("worker.config.core.noPublishFeatures", []any{"kernel.config", "kernel.enabledmodule"}),
 				setNetOp("nfd.deployNodeFeatureRules", true)},
+		},
+		{
+			name:     "A errors: chart rule on, pci.device stripped, no worker rule",
+			criteria: nfdNICTestEKS,
+			mutate: []func(map[string]map[string]any){addNetOp,
+				setNetOp("nfd.deployNodeFeatureRules", true)},
+			wantErr: wantNFDNICErrorA,
+		},
+		{
+			name:     "A silent: missing chart-rule key follows the chart default",
+			criteria: nfdNICTestEKS,
+			mutate: []func(map[string]map[string]any){addNetOpWithoutChartRuleKey,
+				setNFD("worker.config.core.noPublishFeatures", []any{"kernel.config", "kernel.enabledmodule"})},
+		},
+		{
+			name:     "A warns: non-boolean chart-rule value",
+			criteria: nfdNICTestEKS,
+			mutate: []func(map[string]map[string]any){addNetOp,
+				setNetOp("nfd.deployNodeFeatureRules", "true")},
+			want: wantNFDNICWarningA,
 		},
 		{
 			name:         "A warns: --dynamic chart rule",
