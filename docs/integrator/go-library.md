@@ -1749,6 +1749,11 @@ option either. `MakeBundle` reads it from the environment of the calling
 process, as the CLI does. See
 [Vendoring Charts for Air-Gap](../user/cli-reference.md#vendoring-charts-for-air-gap).
 
+`MakeBundle` copies a directory catalog into the bundle, and returns
+`ErrCodeInvalidRequest` for one with
+[a credential in a URL](../user/deprecations.md#credentials-in-urls-of-a-catalog-copied-into-a-bundle)
+or [an overlay or mixin that does not decode](../user/deprecations.md#unreadable-overlays-and-mixins-in-a-catalog-copied-into-a-bundle).
+
 `MakeBundle` renders into a private `.aicr-stage-*` directory, inside
 `OutputDir` when it exists and beside it when it does not, and moves the
 bundle into `OutputDir` only once it is complete. A call that fails while

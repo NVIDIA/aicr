@@ -19,10 +19,15 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	bundleconfig "aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/deprecation"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/validator/ctrf"
@@ -344,6 +349,77 @@ func TestMakeBundleChecksItsAbsoluteDirectory(t *testing.T) {
 	}
 	if len(*notices) != 1 {
 		t.Fatalf("notices = %+v, want one for a set written inside the catalog", *notices)
+	}
+}
+
+// TestMakeBundleRefusesEarlierBundleInCatalog pins that a second argocd-helm
+// run into the --data directory is refused, because the chart templates of the
+// first are read as overlays. Only a run into the same output directory hears
+// that the earlier bundle is the cause.
+func TestMakeBundleRefusesEarlierBundleInCatalog(t *testing.T) {
+	const pointer = "an earlier bundle in it is read as part of the catalog"
+	dir := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
+	open := func() *Client {
+		client, err := NewClientContext(t.Context(), WithRecipeSource(FilesystemSource(dir)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		return client
+	}
+	resolved, err := open().ResolveRecipe(t.Context(), RecipeRequest{Service: "eks"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each run opens the catalog again, as each aicr command does.
+	run := func(output string) error {
+		client := open()
+		saved, adoptErr := client.AdoptRecipe(t.Context(), resolved.internal)
+		if adoptErr != nil {
+			t.Fatal(adoptErr)
+		}
+		_, bundleErr := client.MakeBundle(t.Context(), saved, BundleOptions{
+			Config:    bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerArgoCDHelm)),
+			OutputDir: output,
+		})
+		return bundleErr
+	}
+	bundle := filepath.Join(dir, "bundle")
+	if err = run(bundle); err != nil {
+		t.Fatalf("first MakeBundle() = %v", err)
+	}
+	before := bundleFiles(t, bundle)
+	other := filepath.Join(dir, "other")
+	if err = os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name   string
+		output string
+		points bool
+		warns  bool
+	}{
+		{"the same output directory", bundle, true, true},
+		{"the same output directory by a relative path", "missing/../bundle", true, true},
+		{"another directory in the catalog", other, false, true},
+		{"a directory that holds the catalog", filepath.Dir(dir), false, false},
+		{"outside the catalog", filepath.Join(t.TempDir(), "bundle"), false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Chdir(dir)
+			notices, _ := captureOutputNotices(t)
+			err := run(tt.output)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `"bundle/templates/`)
+			if got := strings.Contains(err.Error(), pointer); got != tt.points {
+				t.Errorf("MakeBundle() = %v, names the earlier bundle = %v, want %v", err, got, tt.points)
+			}
+			if got := slices.Contains(*notices, outputInsideCatalogNotice); got != tt.warns {
+				t.Errorf("notices = %+v, warned of the output directory = %v, want %v", *notices, got, tt.warns)
+			}
+			if !reflect.DeepEqual(bundleFiles(t, bundle), before) {
+				t.Error("the refused run changed the earlier bundle")
+			}
+		})
 	}
 }
 

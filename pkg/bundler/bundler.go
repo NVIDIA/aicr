@@ -15,6 +15,7 @@
 package bundler
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -55,12 +56,14 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/upgrade"
 	"aicr.run/pkg/valuepath"
+	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -533,6 +536,10 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	upgradeNotes, upgradeNotice, err := r.selectUpgradeNotes(ctx, recipeResult)
 	if err != nil {
 		return nil, err
+	}
+
+	if catalogErr := refuseCatalogCredentials(ctx, recipeResult.DataProvider()); catalogErr != nil {
+		return nil, catalogErr
 	}
 
 	// A class-partitioned set (ADR-018) branches here: every gate above ran
@@ -3838,6 +3845,8 @@ func (r *bundleRun) copyDataFiles(ctx context.Context, dir string, provider reci
 		if pathErr != nil {
 			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "unsafe external data path", pathErr)
 		}
+		// Reads the directory again, so an edit made after
+		// refuseCatalogCredentials ran is copied unchecked.
 		data, readErr := layered.ReadExternalFile(ctx, relPath)
 		if readErr != nil {
 			return nil, errors.PropagateOrWrap(readErr, errors.ErrCodeInternal, "failed to read external data file")
@@ -3857,6 +3866,117 @@ func (r *bundleRun) copyDataFiles(ctx context.Context, dir string, provider reci
 
 	slog.Info("external data files copied into bundle", "count", len(copiedFiles))
 	return copiedFiles, nil
+}
+
+// UnreadableFilesContextKey is the StructuredError.Context key under which Make
+// lists, as a []string of paths in the catalog, the files that are read as an
+// overlay or mixin and do not decode.
+const UnreadableFilesContextKey = "unreadableFiles"
+
+// refuseCatalogCredentials returns an ErrCodeInvalidRequest error if a YAML or
+// JSON file that copyDataFiles would copy from provider has a URL that can
+// carry a credential, or is read as an overlay or mixin but does not decode and
+// so cannot be checked. The error names every file with such a URL, or every
+// unreadable file if there is none, and quotes no content.
+func refuseCatalogCredentials(ctx context.Context, provider recipe.DataProvider) error {
+	var names []string
+	var read func(context.Context, string) ([]byte, error)
+	switch p := provider.(type) {
+	case *recipe.ArtifactProvider:
+		inputs := p.ArtifactInputs()
+		names = slices.Sorted(maps.Keys(inputs))
+		read = func(_ context.Context, name string) ([]byte, error) { return inputs[name], nil }
+	case *recipe.CatalogSnapshot:
+		names, read = p.ExternalFiles(), p.ReadExternalFile
+	case *recipe.LayeredDataProvider:
+		names, read = p.ExternalFiles(), p.ReadExternalFile
+	}
+	var found, unreadable []string
+	for _, name := range names {
+		if !fileformat.IsYAMLOrJSON(strings.ToLower(name)) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "check external data files for credentials")
+		}
+		data, err := read(ctx, name)
+		if err != nil {
+			return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to read external data file")
+		}
+		for _, field := range catalogCredentialFields(data) {
+			found = append(found, fmt.Sprintf("%s in %q", field, name))
+		}
+		if recipe.UnreadableCatalogDocument(name, data) {
+			unreadable = append(unreadable, name)
+		}
+	}
+	if len(found) == 0 && len(unreadable) == 0 {
+		return nil
+	}
+	// The API server returns the error to the client only, and its operator is
+	// the one who can correct the catalog.
+	slog.Warn("no bundle is made from this catalog", "credentialURLs", found, "unreadableFiles", unreadable)
+	if len(found) > 0 {
+		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"the bundle would hold a copy of the catalog, and the catalog has a URL with a \"?\", or an \"@\" that is "+
+				"not a plain ssh login such as git@host:org/repo. It can carry a credential, so the catalog is refused "+
+				"and the value is not shown. Remove the user name, password and query from %s, even if the recipe does "+
+				"not use the component. For a Kustomize source, set the git ref in the tag, and clone over ssh with a "+
+				"key or give git the credential through a credential helper. To vendor a chart from a private https "+
+				"repository, set %s, %s and %s where the bundle is made. Otherwise give the credential to the deployer, "+
+				"or serve the chart from an OCI registry that helm is logged in to",
+			strings.Join(found, ", "), defaults.EnvHelmRepositoryUsername, defaults.EnvHelmRepositoryPassword,
+			defaults.EnvHelmRepositoryHost))
+	}
+	quoted := make([]string, 0, len(unreadable))
+	for _, name := range unreadable {
+		quoted = append(quoted, strconv.Quote(name))
+	}
+	return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+		"the bundle would hold a copy of the catalog, and a file that AICR reads as an overlay or mixin does not decode, "+
+			"so it cannot be checked for a credential. The catalog is refused and the content is not shown. Correct %s, "+
+			"or move it out of the catalog if it is not an overlay or mixin, such as a chart template or an older bundle. "+
+			"aicr recipe with the same catalog reports what is wrong",
+		strings.Join(quoted, ", ")), map[string]any{UnreadableFilesContextKey: unreadable})
+}
+
+// catalogCredentialFields returns the chart repository, chart and Kustomize
+// source fields in data that can carry a credential, each with its component,
+// for a registry, overlay, mixin or recipe file. Other content has none.
+func catalogCredentialFields(data []byte) []string {
+	var found []string
+	check := func(component, field, value string) {
+		if recipe.URLCarriesCredential(value) {
+			found = append(found, fmt.Sprintf("%s of component %q", field, component))
+		}
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	for {
+		var doc struct {
+			Components    []recipe.ComponentConfig `yaml:"components"`
+			ComponentRefs []recipe.ComponentRef    `yaml:"componentRefs"`
+			Spec          struct {
+				ComponentRefs []recipe.ComponentRef `yaml:"componentRefs"`
+			} `yaml:"spec"`
+		}
+		// yaml.v3 fills the fields that decode even when it returns an error
+		// for one that does not, and only a TypeError lets it read on.
+		err := dec.Decode(&doc)
+		for i := range doc.Components {
+			c := &doc.Components[i]
+			check(c.Name, "helm.defaultRepository", c.Helm.DefaultRepository)
+			check(c.Name, "helm.defaultChart", c.Helm.DefaultChart)
+			check(c.Name, "kustomize.defaultSource", c.Kustomize.DefaultSource)
+		}
+		for _, ref := range slices.Concat(doc.ComponentRefs, doc.Spec.ComponentRefs) {
+			check(ref.Name, "source", ref.Source)
+			check(ref.Name, "chart", ref.Chart)
+		}
+		var typeErr *yaml.TypeError
+		if err != nil && !stderrors.As(err, &typeErr) {
+			return found
+		}
+	}
 }
 
 // copySnapshotDataFiles writes a snapshot's captured external files under

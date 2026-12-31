@@ -648,6 +648,11 @@ recipe with `aicr bundle`, which builds on the machine that runs it. No
 component in the embedded catalog is a Kustomize component, so a recipe
 resolved from it is unaffected.
 
+**The server's catalog can fail the request.** A server whose external catalog
+has a URL that can carry a credential rejects every request with HTTP 400
+(`INVALID_REQUEST`), and only its operator can correct that. See
+[Recipe catalog](#recipe-catalog).
+
 **The recipe's recorded catalog is compared with the server's.** A recipe
 records the catalog it was resolved from in `metadata.catalog`, and the server
 reads values files and manifests from its own catalog. A recipe resolved from
@@ -1186,6 +1191,16 @@ external catalog into the bundle's `data/` directory, not only the files the
 requested recipe reads. A criteria allowlist limits which recipes a client can
 request, not what a bundle contains, so mount only a directory you are willing
 to distribute to every client that can request a bundle.
+
+Every `/v1/bundle` request fails with `INVALID_REQUEST` while the catalog has a
+chart repository, chart or Kustomize source URL that can carry a credential,
+even on a component the recipe does not use. The error and the server log name
+the catalog file, the field and the component, and only the server's operator
+can correct it. If a recipe that startup builds uses the component, the server
+does not start. If none does, it starts and `/v1/recipe` still works. A secret
+anywhere else in the catalog, such as in a values file, is not detected and
+reaches every client. See
+[Deprecations](deprecations.md#credentials-in-urls-of-a-catalog-copied-into-a-bundle).
 
 **The server refuses to start on a catalog it cannot serve.** Startup fails
 when:

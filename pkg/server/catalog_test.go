@@ -16,10 +16,12 @@ package server
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -28,6 +30,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 )
@@ -253,6 +256,51 @@ func TestServerServesSelectedCatalog(t *testing.T) {
 				t.Errorf("metadata.catalog = %v, want the headers' identity %+v", catalog, identity)
 			}
 		})
+	}
+}
+
+// TestServerRefusesToBundleCatalogCredential checks that POST /v1/bundle
+// refuses a catalog with a credential in a URL of a component the recipe does
+// not use, that the log names the field, that neither the response nor the log
+// shows the credential, and that the same server still resolves recipes.
+func TestServerRefusesToBundleCatalogCredential(t *testing.T) {
+	const field = `helm.defaultRepository of component "custom" in "registry.yaml"`
+	clearAllowListEnv(t)
+	logs := loggingtest.CaptureJSON(t, slog.LevelDebug)
+	registry := strings.Replace(string(serverCatalog()["registry.yaml"]),
+		"https://", "https://zuser:ZFAKESECRET@", 1)
+	dir := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(registry)})
+	client, _, err := newCatalogClient(t.Context(), catalogSelection{dataDir: dir}, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	routes := newRoutes(newRecipeHandler(client, nil), newBundleHandler(client, nil, nil, false))
+
+	resolved := httptest.NewRecorder()
+	routes["/v1/recipe"](resolved, httptest.NewRequest(http.MethodGet, "/v1/recipe?service=eks", nil))
+	if resolved.Code != http.StatusOK {
+		t.Fatalf("GET /v1/recipe = %d: %s", resolved.Code, resolved.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/bundle", resolved.Body)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	routes["/v1/bundle"](w, req)
+	var got struct{ Code, Message string }
+	if err = json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("POST /v1/bundle = %d, body is not an error response: %v", w.Code, err)
+	}
+	if w.Code != http.StatusBadRequest || got.Code != string(errors.ErrCodeInvalidRequest) ||
+		!strings.Contains(got.Message, field) {
+
+		t.Errorf("POST /v1/bundle = %d %+v, want a 400 that names the file and the component", w.Code, got)
+	}
+	record := loggingtest.FindRecord(t, logs.Bytes(), "no bundle is made from this catalog")
+	if named := record["credentialURLs"]; !reflect.DeepEqual(named, []any{field}) {
+		t.Errorf("the log names %v, want %s", named, field)
+	}
+	if shown := w.Body.String() + logs.String(); strings.Contains(shown, "ZFAKE") || strings.Contains(shown, "zuser") {
+		t.Errorf("the response or the log holds the credential: %s", shown)
 	}
 }
 
