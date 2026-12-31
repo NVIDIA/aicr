@@ -872,9 +872,13 @@ charts:
   order tells apart, such as images in list elements with one name or
   passed under one repeated flag or env name. Pin one, and give the
   others a `blockedBy` URL for the upstream issue asking the chart to
-  name those entries. A list with pins fails for a render with a YAML
+  name those entries. A list with pins fails when one YAML document of a
+  render has both an image key, `image` or `scalingPodImage`, and a YAML
   alias, a merge key or a mapping key that is not a scalar, since image
-  sites are not read from one. When the chart renders such YAML, or a
+  sites are not read from one. The image key can also be in YAML embedded
+  in a string of that document. Embedded YAML that itself has one of the
+  three fails the list when it has an image. A document with no image key
+  can have any of the three. When the chart renders one that fails, or a
   site that differs between the two renders, no pin in its list can be
   checked, so give every item a `blockedBy` URL for the upstream issue
   asking the chart to change that. The `reference` form and the `digest`

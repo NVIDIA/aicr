@@ -51,8 +51,9 @@ import (
 // so the check shows what writing every pin does to each value, not what one
 // pin does without the others, such as set a value another image reads only
 // when its own pin is absent. A list with pins fails for a render whose sites
-// cannot be read, such as one with a YAML alias, and for a chart whose sites
-// differ from one render to the next, such as an object with a random name.
+// cannot be read, such as one with a YAML alias in an object that has an image,
+// and for a chart whose sites differ from one render to the next, such as an
+// object with a random name.
 //
 // It covers the images the BOM lists. A reference with no tag, no digest and
 // no registry host, such as busybox, is not in the BOM, so a list cannot name
@@ -170,7 +171,7 @@ func probeProblems(ctx context.Context, repoRoot string, c component, r helm.Ren
 	defaultSites, err := bom.ExtractImageSitesFromYAML(defaultRender)
 	if err != nil {
 		return []string{fmt.Sprintf("read image sites of the default render: %v. No pin can be checked for this "+
-			"chart, so give each item a blockedBy URL for the upstream issue asking the chart to drop that YAML",
+			"chart, so give each item a blockedBy URL for the upstream issue asking the chart to change that document",
 			err)}, nil
 	}
 

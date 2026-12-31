@@ -2387,12 +2387,14 @@ data:
 	}
 }
 
-// TestExtractImageSitesFromYAML_SharedNodes checks that YAML with an alias, a
-// merge key or a mapping key that is not a scalar is refused, while the image
-// set still reads it.
+// TestExtractImageSitesFromYAML_SharedNodes checks that a document with an image
+// key and an alias, a merge key or a mapping key that is not a scalar is
+// refused, that others keep their sites, and that the image set reads both.
 func TestExtractImageSitesFromYAML_SharedNodes(t *testing.T) {
 	const a, w = "example.com/a:1", "example.com/w:1"
-	const refused = ": image sites are not read from YAML with an alias, a merge key or a non-scalar key"
+	const refused = ": image sites are not read from a document with an image key and " +
+		"an alias, a merge key or a non-scalar key"
+	wantSites := map[string]ImageSite{"document:image": {Images: []string{a}}}
 	tests := []struct {
 		name string
 		doc  string
@@ -2403,24 +2405,38 @@ func TestExtractImageSitesFromYAML_SharedNodes(t *testing.T) {
 		{"two mapping keys that are not scalars",
 			"? [a]\n: {image: example.com/a:1}\n? {x: y}\n: {image: example.com/w:1}\n", "line 1" + refused, []string{a, w}},
 		{"inline merge key", "c:\n  <<: {image: example.com/a:1}\n", "line 2" + refused, []string{a}},
-		{"first of two aliases", "a: &x v\nb: *x\nimage: example.com/a:1\nc: *x\n", "line 2" + refused, []string{a}},
+		{"first of the aliases of two documents",
+			"a: &x v\nb: *x\nimage: example.com/a:1\nc: *x\n---\na: &y v\nb: *y\nimage: example.com/w:1\n",
+			"line 2" + refused, []string{a, w}},
 		{"alias as args", "image: example.com/a:1\nflags: &f [--w=example.com/w:1]\nargs: *f\n",
 			"line 3" + refused, []string{a, w}},
 		{"alias two levels down in embedded YAML",
 			"data:\n  v.yaml: |\n    data:\n      inner: |\n        a: &b {image: example.com/a:1}\n        c: *b\n",
 			`line 2 of the YAML embedded at "document:data[\"v.yaml\"]|document:data.inner"` + refused, []string{a}},
-		{"alias in embedded YAML without an image", "image: example.com/a:1\ndata:\n  v: |\n    a: &b x\n    c: *b\n",
-			"", []string{a}},
+		{"alias in embedded YAML with an image key and no image",
+			"image: example.com/a:1\ndata:\n  v: |\n    a: &b x\n    c: *b\n    image: \"\"\n", "", []string{a}},
 		{"alias to an image mapping", "x: &i {repository: example.com/a, tag: \"1\"}\nimage: *i\n", "line 2" + refused,
 			[]string{a}},
+		{"image mapping whose parts are merged into it",
+			"x: &i {repository: example.com/a, tag: \"1\"}\nimage: {<<: *i}\n", "line 2" + refused, []string{}},
+		{"alias as an image key", "x: &k scalingPodImage\nc: {*k : {name: a}}\n", "line 2" + refused, []string{}},
+		{"alias as a key whose anchor has the name of an image key", "x: &image foo\nc: {*image : example.com/a:1}\n",
+			"line 2" + refused, []string{a}},
+		{"alias after embedded YAML that is refused",
+			"data:\n  v: |\n    a: &b {image: example.com/a:1}\n    c: *b\nx: &y v\nz: *y\n",
+			`line 2 of the YAML embedded at "document:data.v"` + refused, []string{a}},
+		{"alias to embedded YAML with an image", "a: &x |\n  image: example.com/a:1\nb: *x\n", "line 3" + refused,
+			[]string{a}},
+		{"documents without an image key around one with an image",
+			"a: &x v\nb: *x\n---\na: {<<: {b: c}}\n---\nimage: example.com/a:1\n---\n? [a]\n: b\n", "", []string{a}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := ExtractImageSitesFromYAML([]byte(tt.doc))
+			sites, err := ExtractImageSitesFromYAML([]byte(tt.doc))
 			if tt.err != "" {
 				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "] "+tt.err)
-			} else if err != nil {
-				t.Errorf("ExtractImageSitesFromYAML() error = %v", err)
+			} else if err != nil || !reflect.DeepEqual(sites, wantSites) {
+				t.Errorf("ExtractImageSitesFromYAML() = %v, %v, want %v", sites, err, wantSites)
 			}
 			set, err := ExtractImageSetFromYAML([]byte(tt.doc))
 			if err != nil {
