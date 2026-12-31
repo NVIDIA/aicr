@@ -3219,8 +3219,8 @@ kubectl label application "${APP}" -n argocd "${KEY:-app.kubernetes.io/instance}
 
 **When your own root Application applied the bundled parent:** a root that applies the output of `helm template` may have created the bundled parent from an earlier bundle. Do not go straight to `deployer.includeRootApp=false`. Your root can then prune the parent. If the parent has the cascade finalizer, that can delete components, which your root then creates again, or leave the parent stuck in deletion.
 
-1. Render the new bundle with the parent's name as the `helm template` release name, and publish the output. Your root then leaves the old parent alone.
-2. When your root has synced, remove the old parent and keep its children. The patch also turns off the parent's auto-sync, which would put the finalizer back:
+1. In the output your root applies now, add the annotation `argocd.argoproj.io/hook: Skip` to the bundled parent Application and change nothing else. Your root then leaves the parent alone. Do not publish a new bundle yet. The parent still syncs the old one and would put the child Applications back to the old version.
+2. When your root's sync of that change has succeeded, remove the parent and keep its children. The patch also turns off the parent's auto-sync, which would put the finalizer back:
 
    ```shell
    APP="aicr-stack"  # replace with the parent Application, if --app-name or appName set another name
@@ -3230,7 +3230,7 @@ kubectl label application "${APP}" -n argocd "${KEY:-app.kubernetes.io/instance}
    kubectl delete application "${APP}" -n argocd
    ```
 
-3. Render with `--set deployer.includeRootApp=false` from then on.
+3. When the parent is gone, publish the new bundle, rendered with `--set deployer.includeRootApp=false`. Render it that way from then on.
 
 #### Readiness Gates
 
