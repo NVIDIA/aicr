@@ -74,7 +74,7 @@ Three OLM Subscriptions install an exact operator version (CSV) instead of which
 
 The catalogs of every supported OpenShift release (4.20 to 4.22) carry all three CSVs in those channels. The values record the pin with the package, channel and catalog it was chosen for (`subscription.pin`). While `subscription.name`, `subscription.channel`, `subscription.source` and `subscription.sourceNamespace` match those, the Subscription sets `startingCSV` to the pin, or to `subscription.startingCSV` when that is set, and `installPlanApproval` defaults to `Manual`. `startingCSV` alone does not hold the version: under Automatic approval OLM installs it and then upgrades to the head of the channel. Manual approval stops that, and it also holds the first install until someone approves it.
 
-The Network Operator pin fixes the operator and the images its CSV lists, but not the DOCA driver, RDMA shared device plugin and NV-IPAM images: the `NicClusterPolicy` from `network-operator-ocp` chooses those by tag in its values. A node pulls the DOCA driver at that tag plus a per-node `-<os><os-version>-<arch>` suffix, such as `-rhcos4.18-amd64`; only with `forcePrecompiled: true` does it need a kernel-specific precompiled tag instead. See [Driver images](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md#driver-images) and [DOCA-OFED Driver Container Images](https://docs.nvidia.com/networking/display/kubernetes2671/advanced/images-sha256.html#doca-ofed-driver-container-images).
+The Network Operator pin fixes the operator and the images its CSV lists, but not the DOCA driver, RDMA shared device plugin and NV-IPAM images. The `NicClusterPolicy` from `network-operator-ocp` chooses those by tag in its values. A node pulls the DOCA driver at that tag plus a per-node `-<os><os-version>-<arch>` suffix, such as `-rhel9.6-amd64`. Only with `forcePrecompiled: true` does it need a kernel-specific precompiled tag instead. See [Mirroring the DOCA Driver Image](#mirroring-the-doca-driver-image) for how to have `aicr mirror list` name that tag, [Driver images](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md#driver-images) and [DOCA-OFED Driver Container Images](https://docs.nvidia.com/networking/display/kubernetes2671/advanced/images-sha256.html#doca-ofed-driver-container-images).
 
 #### NFD
 
@@ -460,6 +460,69 @@ aicr recipe --service ocp --accelerator h100 --intent inference
 `recipes/overlays/ocp-training.yaml` declares no `componentRefs` of its own today — both training and inference resolve to the base OCP CR values.
 
 The available intents and platforms follow the same overlay inheritance pattern used by other services. Refer to `recipes/overlays/ocp-*.yaml` for the current set of supported combinations.
+
+### Mirroring the DOCA Driver Image
+
+The Network Operator completes the DOCA driver tag with the node's OS and architecture. The OS comes from two labels that NFD puts on each node, `feature.node.kubernetes.io/system-os_release.ID` and `feature.node.kubernetes.io/system-os_release.VERSION_ID`. The OpenShift recipes do not know these values, so `aicr mirror list` leaves the image out with a warning, and `aicr assess` reports `network-operator-ocp` as incomplete, until you state them.
+
+Read them from the nodes that have an NVIDIA NIC:
+
+```bash
+oc get nodes -l feature.node.kubernetes.io/pci-15b3.present=true \
+  -L feature.node.kubernetes.io/system-os_release.ID \
+  -L feature.node.kubernetes.io/system-os_release.VERSION_ID
+```
+
+NFD copies the labels from `ID` and `VERSION_ID` in each node's `/etc/os-release`. Read that file instead when NFD is not installed yet, for example with `oc debug node/$NODE -- chroot /host cat /etc/os-release`. If `ID` is not `rhel`, the list cannot name the tag, so mirror it yourself.
+
+State the values in an overlay in a [`--data` directory](data-extension.md). This one applies to every OpenShift recipe, whatever its intent and platform:
+
+```bash
+mkdir -p ocp-data/overlays
+cat > ocp-data/registry.yaml <<'EOF'
+apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components: []
+EOF
+cat > ocp-data/overlays/ocp-rhel.yaml <<'EOF'
+kind: RecipeMetadata
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: ocp-rhel
+spec:
+  base: ocp
+  criteria:
+    service: ocp
+    os: rhel
+  constraints:
+    - name: OS.release.ID
+      value: rhel
+    - name: OS.release.VERSION_ID
+      value: "9.6"  # your nodes' VERSION_ID
+EOF
+```
+
+Add `--os rhel` when you generate the recipe, and pass the same `--data` directory to every command that reads it. Name an accelerator too, because the architecture in the tag follows from it:
+
+```bash
+aicr recipe --data ./ocp-data --service ocp --accelerator h100 --intent training --os rhel --output recipe.yaml
+aicr mirror list --data ./ocp-data --recipe recipe.yaml
+```
+
+The list then names the driver image with the `-rhel9.6-amd64` suffix.
+
+As an aid when you plan a mirror before the cluster exists, these are the values to expect:
+
+| OpenShift release | `ID` | `VERSION_ID` |
+|---|---|---|
+| 4.20, 4.21 | `rhel` | `9.6` |
+| 4.22 | `rhel` | `9.8` |
+
+The table combines [Red Hat's list of RHEL versions by OpenShift release](https://access.redhat.com/articles/6907891) with the [OpenShift change that made nodes report RHEL's own `ID` and `VERSION_ID`](https://github.com/openshift/enhancements/blob/e91105bda6aa67fd821f7c749696ba911672e213/enhancements/rhcos/split-rhcos-into-layers.md#etcos-release) from 4.19 on. It has not been checked on a cluster, so go by the node labels where they differ.
+
+- **Cluster upgrades can change the value.** Before you upgrade, mirror the driver tag for the new version. After it, update the overlay and generate the recipe again. `aicr validate` compares both constraints with the snapshot and exits 2 when they differ.
+- **Nodes on two OS versions need two tags.** The operator runs a separate driver DaemonSet for each version. A recipe states one version. Generate a recipe and a list, change `VERSION_ID` in the overlay, generate both again, and mirror the images on both lists. Do not add a second overlay with the same criteria, because only one of the two values reaches the recipe.
+- **A complete list still leaves out what OLM installs.** `aicr mirror list` and `aicr assess` neither name nor warn about the operator images and the images each operator takes from its CSV, the GPU driver included. Mirror the Red Hat operator catalogs too, as [Explicit vs. implicit images](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md#explicit-vs-implicit-images) describes.
 
 ### Raw Manifest Output
 

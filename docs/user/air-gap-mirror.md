@@ -400,7 +400,11 @@ driver. `mirror list` reads the OS from the recipe's `OS.release.ID` and
 for the recipe is not listed. This happens when the recipe does not pin one OS,
 the OS has no known tag pattern, the accelerator is `any` (DOCA driver only),
 or the driver is precompiled (its tags also name the node kernel). That driver is named in the
-component's `warnings` instead, so mirror the tag for your nodes yourself. The
+component's `warnings` instead, so mirror the tag for your nodes yourself. When
+the recipe does not pin one OS, the warning names the constraints to set. Where
+a service has Ubuntu recipes, `aicr recipe --os ubuntu` sets them. The
+OpenShift recipes pin none, and [Mirroring the DOCA Driver Image](../integrator/openshift.md#mirroring-the-doca-driver-image)
+shows how to set them. The
 Hauler and Zarf formats carry no warnings, so there the driver is simply absent
 while the command still exits 0 (the warning is also logged to stderr). Run the
 YAML or JSON format first to see which driver tags you must add. A
