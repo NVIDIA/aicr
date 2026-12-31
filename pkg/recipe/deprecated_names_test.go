@@ -244,7 +244,7 @@ func TestExternalOverlayNamedForEarlierValueReplacesEmbedded(t *testing.T) {
 		t.Fatal("could not build the earlier-release overlay from the embedded leaf")
 	}
 
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			RegistryFileName: registry,
 			overlaysDir + "vr200-rke2-ubuntu-training.yaml": []byte(strings.Join(lines, "\n")),
@@ -341,7 +341,7 @@ func TestExternalManifestAtEarlierPathReplacesEmbedded(t *testing.T) {
 		current = "components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml"
 		marker  = "# site copy\n"
 	)
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			RegistryFileName: registry,
 			earlier:          []byte(marker),
@@ -380,7 +380,7 @@ func TestOverlayDefinedUnderBothSpellingsIsRejected(t *testing.T) {
 		return []byte("kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: " + name +
 			"\nspec:\n  base: rke2\n  criteria:\n    service: rke2\n    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n    platform: slurm\n")
 	}
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			// File names of the site's own choosing: a pair named for the
 			// two values is refused earlier, by the file names alone.
@@ -660,7 +660,7 @@ func TestExternalManifestWinsUnderEitherSpelling(t *testing.T) {
 	)
 	for _, shipped := range []string{earlier, current} {
 		for _, externalOnly := range []bool{false, true} {
-			provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+			provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 				ExternalOnly: externalOnly,
 				ExternalDir: providertest.WriteDir(t, map[string][]byte{
 					RegistryFileName: registry,
@@ -697,7 +697,7 @@ func TestExternalManifestUnderBothPathsIsRejected(t *testing.T) {
 		earlier = "components/sriov-ib-networks/manifests/nvke-vr200.yaml"
 		current = "components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml"
 	)
-	_, err = NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	_, err = NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			RegistryFileName: registry,
 			earlier:          []byte("# earlier\n"),
@@ -836,7 +836,7 @@ spec:
       manifestFiles:
         - components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml
 `
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			RegistryFileName:              registry,
 			"mixins/site-nic-policy.yaml": []byte(mixin),
@@ -1316,7 +1316,7 @@ func TestProfileLockAcceptsEarlierTunedAccelerator(t *testing.T) {
 	if !strings.Contains(profiled, "name: tuningAccel") || profiled == string(leaf) {
 		t.Fatal("could not build the profiled overlay from the embedded leaf")
 	}
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			RegistryFileName: registry,
 			leafPath:         []byte(profiled),
@@ -1413,7 +1413,7 @@ func TestRenamedStockOverlayKeepsItsPrecedence(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+			layered, err := NewLayeredDataProvider(ctx, embedded, LayeredProviderConfig{
 				ExternalDir: providertest.WriteDir(t, map[string][]byte{
 					RegistryFileName:      registry,
 					overlaysDir + tt.file: site,
@@ -1450,7 +1450,7 @@ func TestSiteOverlaysUnderBothSpellingsAroundTheStockFile(t *testing.T) {
 		return []byte("kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: " + name +
 			"\nspec:\n  base: rke2-training\n  criteria:\n    service: rke2\n    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n")
 	}
-	layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	layered, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			RegistryFileName:             registry,
 			overlaysDir + "aa-site.yaml": overlay("vr200-rke2-ubuntu-training"),
@@ -1683,7 +1683,7 @@ func TestUnusedRegistryEntryDoesNotBlockOtherRecipes(t *testing.T) {
 	if registry == string(stock) {
 		t.Fatal("could not add the defaults to the registry")
 	}
-	layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	layered, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{RegistryFileName: []byte(registry)}),
 	})
 	if err != nil {
@@ -1720,7 +1720,7 @@ func TestSiteReplacesRenamedManifestAtItsCurrentPath(t *testing.T) {
 			"    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n    platform: kubeflow\n" +
 			"  componentRefs:\n    - name: network-operator\n      type: Helm\n      manifestFiles:\n        - " + manifest + "\n"
 	)
-	layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	layered, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			RegistryFileName:          registry,
 			overlaysDir + "site.yaml": []byte(overlay),
@@ -1844,7 +1844,7 @@ func TestExternalFileAtEarlierPathIsAnnounced(t *testing.T) {
 			"  criteria:\n    service: rke2\n    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n    platform: slurm\n"
 	)
 	seen := observeDeprecations(t)
-	_, err = NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	_, err = NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			RegistryFileName: registry,
 			earlierFile:      fmt.Appendf(nil, overlay, "vera-rubin-nvl72-site-probe"),
@@ -1920,7 +1920,7 @@ func TestOverlayFilesUnderBothNames(t *testing.T) {
 			if tt.between != nil {
 				files[overlaysDir+"vf-lab.yaml"] = tt.between
 			}
-			layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, files)})
+			layered, err := NewLayeredDataProvider(ctx, embedded, LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, files)})
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("NewLayeredDataProvider: error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -1957,7 +1957,7 @@ func TestOverlayFilesUnderBothNamesReadPastDeadline(t *testing.T) {
 	dir := providertest.WriteDir(t, map[string][]byte{earlier: overlay, current: overlay})
 	expired, cancel := context.WithTimeout(t.Context(), 0)
 	defer cancel()
-	err := sameOverlayUnderBothNamesContext(expired, LayeredProviderConfig{ExternalDir: dir}, earlier, current)
+	err := sameOverlayUnderBothNames(expired, LayeredProviderConfig{ExternalDir: dir}, earlier, current)
 	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeTimeout)
 }
 
@@ -2012,7 +2012,7 @@ func TestRenamedStockLeafKeepsItsMergeOrder(t *testing.T) {
 				}
 				files[overlaysDir+stock+".yaml"] = content
 			}
-			layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, files)})
+			layered, err := NewLayeredDataProvider(ctx, embedded, LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, files)})
 			if err != nil {
 				t.Fatalf("NewLayeredDataProvider: %v", err)
 			}
@@ -2055,7 +2055,7 @@ func TestLiveProviderReadsRenamedManifestByAnyWriting(t *testing.T) {
 		current  = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
 		siteFile = "kind: ConfigMap\n"
 	)
-	layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	layered, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{RegistryFileName: registry, current: []byte(siteFile)}),
 	})
 	if err != nil {
@@ -2084,7 +2084,7 @@ func TestCapturedCatalogSourceFollowsEarlierPath(t *testing.T) {
 		current = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
 		other   = "components/sriov-ib-networks/manifests/nvke-vr200.yaml"
 	)
-	layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	layered, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{RegistryFileName: registry, earlier: []byte("kind: ConfigMap\n")}),
 	})
 	if err != nil {
@@ -2132,7 +2132,7 @@ func TestCapturedCatalogReadsSiteFileByItsOwnPath(t *testing.T) {
 		listed    = overlaysDir + "vera-rubin-nvl72-site-config.yaml"
 		configMap = "kind: ConfigMap\napiVersion: v1\nmetadata:\n  name: site-config\n"
 	)
-	layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	layered, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{RegistryFileName: registry, own: []byte(configMap)}),
 	})
 	if err != nil {
@@ -2192,7 +2192,7 @@ func TestRenamedManifestNamedTwiceIsRefusedAtLoad(t *testing.T) {
 	catalog := func(t *testing.T, files map[string][]byte) error {
 		t.Helper()
 		files[RegistryFileName] = registry
-		layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, files)})
+		layered, err := NewLayeredDataProvider(ctx, embedded, LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, files)})
 		if err != nil {
 			t.Fatalf("NewLayeredDataProvider: %v", err)
 		}

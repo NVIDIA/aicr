@@ -60,7 +60,7 @@ func TestLoadRegistry_RejectsInvalidArgoCDSyncRetry(t *testing.T) {
 			if err != nil {
 				t.Fatalf("marshal registry: %v", err)
 			}
-			provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""),
+			provider, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""),
 				LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, map[string][]byte{RegistryFileName: data})})
 			if err != nil {
 				t.Fatalf("layer registry: %v", err)

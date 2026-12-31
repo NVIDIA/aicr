@@ -66,6 +66,7 @@ type catalogDriverTargets struct {
 // skipped leaf could drop an OS from the BOM.
 func loadCatalogDriverTargets(ctx context.Context, repoRoot string) (catalogDriverTargets, error) {
 	dp, err := recipe.NewLayeredDataProvider(
+		ctx,
 		recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
 		recipe.LayeredProviderConfig{ExternalDir: filepath.Join(repoRoot, "recipes"), ExternalOnly: true},
 	)

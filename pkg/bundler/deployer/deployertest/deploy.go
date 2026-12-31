@@ -59,6 +59,7 @@ components:
 `
 	dataDir := providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: []byte(registryYAML)})
 	layered, err := recipe.NewLayeredDataProvider(
+		t.Context(),
 		recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
 		recipe.LayeredProviderConfig{ExternalDir: dataDir})
 	if err != nil {
