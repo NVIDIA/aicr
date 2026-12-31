@@ -45,6 +45,9 @@ type (
 	ScaleEntry           = v1.ScaleEntry
 )
 
+// warnMultiDocumentCatalog is a variable so tests can observe each call.
+var warnMultiDocumentCatalog = recipe.WarnMultiDocumentCatalog
+
 // LoadWithDataProvider reads and parses the validator catalog from dp using
 // the supplied context for cancellation/timeout. A nil dp defaults to the
 // embedded recipe data; callers that want a layered `--data` overlay must
@@ -52,6 +55,9 @@ type (
 // external catalog is merged with the embedded one using merge-by-name
 // semantics: external validators override embedded by name, and new
 // validators are appended.
+//
+// A catalog of more than one YAML document loads its first and warns that the
+// file is refused from v2.0.0.
 //
 // Image tag resolution (applied in order):
 //  1. If a catalog entry uses :latest and version looks like a release tag
@@ -72,7 +78,7 @@ func LoadWithDataProvider(ctx context.Context, dp recipe.DataProvider, version, 
 	if dp == nil {
 		dp = recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
 	}
-	data, err := dp.ReadFile(ctx, "validators/catalog.yaml")
+	data, err := dp.ReadFile(ctx, recipe.CatalogFileName)
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to read catalog", err)
 	}
@@ -81,6 +87,8 @@ func LoadWithDataProvider(ctx context.Context, dp recipe.DataProvider, version, 
 	if err != nil {
 		return nil, err
 	}
+	// A provider that merges catalogs serves one document and has already warned.
+	warnMultiDocumentCatalog(data, recipe.CatalogFileName)
 
 	for i := range cat.Validators {
 		cat.Validators[i].Image = ResolveImage(cat.Validators[i].Image, version, commit)

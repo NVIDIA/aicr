@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/yamlalias"
 )
 
 // RenderedContainers indexes the containers of rendered Kubernetes objects,
@@ -144,22 +145,9 @@ func lookupMerged(n *yaml.Node, key string, seen map[*yaml.Node]bool) *yaml.Node
 	return nil
 }
 
-// lookupScalar returns the trimmed scalar value lookup finds for key in
-// mapping n, or "".
+// lookupScalar returns the scalarValue of the node lookup finds for key in n.
 func lookupScalar(n *yaml.Node, key string) string {
-	if v := lookup(n, key); v != nil && v.Kind == yaml.ScalarNode {
-		return strings.TrimSpace(scalarText(v))
-	}
-	return ""
-}
-
-// scalarText returns the text of scalar n, or "" for a YAML null, which
-// Kubernetes decodes into an empty string.
-func scalarText(n *yaml.Node) string {
-	if n.Tag == yamlNullTag {
-		return ""
-	}
-	return n.Value
+	return scalarValue(lookup(n, key))
 }
 
 // add indexes container m.
@@ -169,9 +157,7 @@ func (rc *RenderedContainers) add(m *yaml.Node) {
 		return
 	}
 	c := renderedContainer{name: name, env: map[string]*string{}}
-	if img := lookup(m, "image"); img != nil && img.Kind == yaml.ScalarNode {
-		c.image = scalarText(img)
-	}
+	c.image, _ = yamlalias.Text(lookup(m, "image"))
 	if envs := lookup(m, "env"); envs != nil && envs.Kind == yaml.SequenceNode {
 		for _, e := range envs.Content {
 			if e = dealias(e); e.Kind != yaml.MappingNode {
@@ -189,7 +175,9 @@ func (rc *RenderedContainers) add(m *yaml.Node) {
 		if list := lookup(m, key); list != nil && list.Kind == yaml.SequenceNode {
 			for _, a := range list.Content {
 				if a = dealias(a); a.Kind == yaml.ScalarNode {
-					c.args = append(c.args, scalarText(a))
+					// Kubernetes decodes a null arg into an empty string.
+					arg, _ := yamlalias.Text(a)
+					c.args = append(c.args, arg)
 				}
 			}
 		}
@@ -200,11 +188,11 @@ func (rc *RenderedContainers) add(m *yaml.Node) {
 // literalValue returns the value env entry e sets, or nil when it sets no
 // value or sets valueFrom.
 func literalValue(e *yaml.Node) *string {
-	v, from := lookup(e, "value"), lookup(e, "valueFrom")
-	if v == nil || v.Kind != yaml.ScalarNode || v.Tag == yamlNullTag || (from != nil && from.Tag != yamlNullTag) {
+	text, ok := yamlalias.Text(lookup(e, "value"))
+	if from := lookup(e, "valueFrom"); !ok || (from != nil && from.Tag != yamlNullTag) {
 		return nil
 	}
-	return &v.Value
+	return &text
 }
 
 // templateFuncs returns the Template functions RenderedContainers documents,
