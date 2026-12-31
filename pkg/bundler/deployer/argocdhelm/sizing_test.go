@@ -474,7 +474,7 @@ func TestGenerateLeavesSizingNamesToComponents(t *testing.T) {
 	registryYAML := "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
 		entry("foo-sizing", "sizing") + entry("foo", "foo")
 	dataDir := providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: []byte(registryYAML)})
-	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
+	layered, err := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
 		recipe.LayeredProviderConfig{ExternalDir: dataDir})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProvider: %v", err)

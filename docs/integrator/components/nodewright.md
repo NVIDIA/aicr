@@ -275,6 +275,15 @@ during its deprecation window. That check derives its expected names from the
 effective values, rendered by `aicr validate` from the selected catalog, so a
 CR the values suppress is never waited on.
 
+Failed package pods: from v0.18.0, nodewright runs each package stage as a Job
+and keeps the stage's first and latest failed attempts for their logs, even after
+a retry succeeds. They go when the Job's TTL expires, by default one hour after the
+stage succeeds, so `Failed` package pods in the operator's namespace are expected
+after a retry. The operator health check ignores them, identifying them by the
+`nodewright.nvidia.com/package` label. A stage that never succeeds keeps its CR
+from completing, which fails the readiness checks for the CRs a recipe ships. A
+CR you apply yourself is not covered, so check its status directly.
+
 Value-gated readiness: the chainsaw health check asserts a `NodeWright` CR
 reaches `status.status: complete` and cannot read effective values itself.
 `aicr validate` renders the recipe's manifests with those values from the

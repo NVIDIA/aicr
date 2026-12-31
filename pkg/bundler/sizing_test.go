@@ -92,7 +92,7 @@ components:
 		sizingFixtureValues:     []byte(valuesDoc),
 	})
 	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
-	layered, err := recipe.NewLayeredDataProvider(embedded, recipe.LayeredProviderConfig{ExternalDir: tmpData})
+	layered, err := recipe.NewLayeredDataProvider(t.Context(), embedded, recipe.LayeredProviderConfig{ExternalDir: tmpData})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProvider: %v", err)
 	}

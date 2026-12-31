@@ -75,7 +75,7 @@ type stagedRecipeArtifact interface {
 
 type dependencies struct {
 	stage           func(context.Context, oci.RecipePullOptions) (stagedRecipeArtifact, error)
-	newLayered      func(*recipe.EmbeddedDataProvider, recipe.LayeredProviderConfig) (recipe.DataProvider, error)
+	newLayered      func(context.Context, *recipe.EmbeddedDataProvider, recipe.LayeredProviderConfig) (recipe.DataProvider, error)
 	validateCatalog func(context.Context, recipe.DataProvider) error
 	timeout         time.Duration
 	// trustedRoot is the Sigstore trust root; nil is the public-good root.
@@ -112,11 +112,12 @@ func defaultDependencies() dependencies {
 			return oci.StageRecipeArtifact(ctx, opts)
 		},
 		newLayered: func(
+			ctx context.Context,
 			embedded *recipe.EmbeddedDataProvider,
 			config recipe.LayeredProviderConfig,
 		) (recipe.DataProvider, error) {
 
-			return recipe.NewLayeredDataProvider(embedded, config)
+			return recipe.NewLayeredDataProvider(ctx, embedded, config)
 		},
 		validateCatalog: validateCatalog,
 		timeout:         defaults.OCIRecipeConstructionTimeout,
@@ -184,7 +185,7 @@ func newWithDependencies(
 				"OCI recipe materialization returned an empty directory"), artifact)
 	}
 
-	delegate, layeredErr := deps.newLayered(embedded, recipe.LayeredProviderConfig{
+	delegate, layeredErr := deps.newLayered(operationCtx, embedded, recipe.LayeredProviderConfig{
 		ExternalDir:   materialized,
 		MaxFileSize:   defaults.MaxOCIRecipeFileBytes,
 		AllowSymlinks: false,
