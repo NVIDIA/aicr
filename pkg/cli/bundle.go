@@ -33,6 +33,7 @@ import (
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/internal/termtext"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/serializer"
 	"github.com/urfave/cli/v3"
@@ -2305,20 +2306,20 @@ func pushOCIBundleWithDependencies(
 // printDeploymentInstructions writes user-friendly deployment instructions to w.
 func printDeploymentInstructions(w io.Writer, out *result.Output) {
 	fmt.Fprintf(w, "\n%s generated successfully!\n", out.Deployment.Type)
-	fmt.Fprintf(w, "Output directory: %s\n", out.OutputDir)
+	fmt.Fprintf(w, "Output directory: %s\n", termtext.Escape(out.OutputDir))
 	fmt.Fprintf(w, "Files generated: %d\n", out.TotalFiles)
 
 	if len(out.Deployment.Notes) > 0 {
 		fmt.Fprintln(w, "\nNote:")
 		for _, note := range out.Deployment.Notes {
-			fmt.Fprintf(w, "  ⚠ %s\n", note)
+			fmt.Fprintf(w, "  ⚠ %s\n", termtext.EscapeLines(note))
 		}
 	}
 
 	if len(out.Deployment.Steps) > 0 {
 		fmt.Fprintln(w, "\nTo deploy:")
 		for i, step := range out.Deployment.Steps {
-			fmt.Fprintf(w, "  %d. %s\n", i+1, step)
+			fmt.Fprintf(w, "  %d. %s\n", i+1, termtext.Escape(step))
 		}
 	}
 }

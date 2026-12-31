@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -25,6 +26,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/health"
+	"aicr.run/pkg/recipe/providertest"
 )
 
 // runRecipeList drives `recipe list` end-to-end through urfave/cli with a
@@ -422,4 +424,27 @@ func containsAnyStatus(s string) bool {
 		}
 	}
 	return false
+}
+
+// TestRecipeList_TableEscapesCells wants an overlay whose text holds a line
+// break and a terminal sequence to print as one that spells them out.
+func TestRecipeList_TableEscapesCells(t *testing.T) {
+	list := func(text, flag string) string {
+		quoted := strconv.Quote(text)
+		dir := providertest.WriteDir(t, map[string][]byte{
+			"registry.yaml": []byte(providertest.EmptyRegistryYAML),
+			"overlays/example.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: " + quoted +
+				"\nspec:\n  base: base\n  criteria:\n    service: " + quoted + "\n    accelerator: " + quoted +
+				"\n    intent: " + quoted + "\n    os: " + quoted + "\n    platform: " + quoted + "\n"),
+		})
+		return runRecipeList(t, "--data", dir, "--format", "table", flag)
+	}
+	for _, flag := range []string{"--no-health=false", "--no-health"} {
+		t.Run(flag, func(t *testing.T) {
+			got, want := list("x\x1b[2K\nforged\trow", flag), list(`x\x1b[2K\nforged\trow`, flag)
+			if got != want {
+				t.Errorf("list = %q, want %q", got, want)
+			}
+		})
+	}
 }

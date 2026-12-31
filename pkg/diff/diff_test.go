@@ -1232,6 +1232,12 @@ func TestWriteTable_ControlCharactersStayInCell(t *testing.T) {
 				Target: strPtr("\x1b[31mred\x1b[0m")},
 			want: []string{"ADDED", "OS.kmod.params", "-", `"\x1b[31mred\x1b[0m"`},
 		},
+		{
+			name: "other control and format characters",
+			change: Change{Kind: Modified, Severity: SeverityInfo, Path: "OS.kmod.a\u202eb",
+				Baseline: strPtr("a\bb"), Target: strPtr("c\u009b2Jd")},
+			want: []string{"MODIFIED", `OS.kmod.a\u202eb`, `a\x08b`, `c\x9b2Jd`},
+		},
 	}
 
 	for _, tt := range tests {

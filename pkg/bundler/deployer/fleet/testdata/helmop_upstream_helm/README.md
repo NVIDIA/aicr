@@ -21,15 +21,21 @@ bundle and starts only after it is `Ready`.
 ## Deployment
 
 1. Apply the HelmOps to the Fleet workspace `fleet-default` on the Rancher
-   management cluster. No Git repository is needed: Fleet pulls each chart
+   management cluster. No Git repository is needed. Fleet pulls each chart
    from its repository, with the values inlined in `helmops.yaml`.
 
    ```bash
-   kubectl apply -f helmops.yaml
+   kubectl apply --server-side -f helmops.yaml
    ```
 
+   Keep `--server-side`. Without it, `kubectl apply` drops null values, and
+   the chart defaults they remove come back. The same command repairs HelmOps
+   that were applied without it. If it reports a conflict, something else
+   changed that HelmOp on the cluster. Add `--force-conflicts` to overwrite the
+   change with the value in `helmops.yaml`.
+
    `helmops.yaml` is the only file Fleet reads. The `values.yaml` and
-   `cluster-values.yaml` files in each folder are kept for reference; edit
+   `cluster-values.yaml` files in each folder are kept for reference. Edit
    values in `helmops.yaml`, which is also what `aicr bundle --inherit-from`
    and `aicr upgrade-check` read back.
 

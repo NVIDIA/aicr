@@ -38,7 +38,11 @@ list names what the recipe's manifests can deploy and what the render adds, and
 it can name an image a given bundle does not deploy. A replaced image also stays
 listed when AICR cannot match it to its replacement, as when the object's name
 or namespace comes from a template, or when it is an argument, an environment
-value or an operator's driver. A manifest that does not render fails the
+value or an operator's driver. The exception is a manifest file, or YAML
+embedded in a string value of one, that AICR cannot parse before the render. AICR
+then lists only the images in its render, and gives no warning about one the
+values leave out. A template action or comment that spans lines is the usual
+cause, so keep each on one line. A manifest that does not render fails the
 command. So does a manifest file that itself holds an invalid mapping-valued
 `image` or `scalingPodImage` descriptor. When only a value makes such a
 descriptor invalid, the component gets a warning, and the list holds the images
@@ -54,6 +58,12 @@ list with no warning, so check that every value a manifest's images use is set:
   listed.
 - One with no tag, digest or registry host, such as `nvidia/app`, is not listed,
   even when the manifest is written that way.
+- One that lost its tag but has a registry host, such as
+  `nvcr.io/nvidia/cloud-native/dcgm`, is listed with no tag, which means
+  `latest`. This happens when the tag is a field of its own, such as `version`
+  or `tag`. An `image` that holds its tag in the same string is left out with a
+  warning when the tag's value is unset, and so is an operator's driver with no
+  version.
 - When `repository` is a field beside `image`, as in a `ClusterPolicy`, and is
   unset, `image` is listed alone. `dcgm` with a `version` of `v1` is listed as
   `dcgm:v1`, which is an image on Docker Hub.
@@ -382,10 +392,8 @@ aicr mirror list --recipe recipe.yaml \
 For a list or an object, use `--set-json` or `--set-file`. Their values merge as
 on [`aicr bundle`](cli-reference.md#list-and-object-value-overrides). What this
 page says about a `--set` override holds for them too, except that only `--set`
-turns a component off, and that a `--set-json` or `--set-file` override which
-names a component the recipe does not declare is an error. On `mirror list` a
-comma separates two `--set` overrides, so a value that holds a comma needs
-`--set-json`.
+turns a component off. On `mirror list` a comma separates two `--set` overrides,
+so a value that holds a comma needs `--set-json`.
 
 The GPU driver, GDRCopy, GDS, vGPU Manager and DOCA driver images are listed
 with the tag the operator pulls on a node: `<version>-<os><os-version>` for the
@@ -393,14 +401,19 @@ GPU driver, GDRCopy (`gdrdrv`), GDS (`nvidia-fs`) and vGPU Manager
 (`vgpuManager`, when enabled) (for example `570.86.16-ubuntu24.04` and
 `v2.6-ubuntu24.04`) and `<version>-<os><os-version>-<arch>` for the DOCA
 driver. `mirror list` reads the OS from the recipe's `OS.release.ID` and
-`OS.release.VERSION_ID` constraints (`ubuntu` and `rhel` are supported; for
-`rhel` the GPU Operator tags use only the major version, for example
-`580.173.02-rhel9`) and the DOCA architecture from the accelerator (`gb200`, `gb300`, and `vera-rubin-nvl72` are
-`arm64`; other accelerators are `amd64`). A driver whose tag cannot be resolved
+`OS.release.VERSION_ID` constraints, and the DOCA architecture from the
+accelerator. The supported OS values are `ubuntu` and `rhel`. For `rhel` the GPU
+Operator tags use only the major version, for example `580.173.02-rhel9`. The
+accelerators `gb10`, `gb200`, `gb300` and `vera-rubin-nvl72` are `arm64`, and
+other accelerators are `amd64`. A driver whose tag cannot be resolved
 for the recipe is not listed. This happens when the recipe does not pin one OS,
 the OS has no known tag pattern, the accelerator is `any` (DOCA driver only),
 or the driver is precompiled (its tags also name the node kernel). That driver is named in the
-component's `warnings` instead, so mirror the tag for your nodes yourself. The
+component's `warnings` instead, so mirror the tag for your nodes yourself. When
+the recipe does not pin one OS, the warning names the constraints to set. Where
+a service has Ubuntu recipes, `aicr recipe --os ubuntu` sets them. The
+OpenShift recipes pin none, and [Mirroring the DOCA Driver Image](../integrator/openshift.md#mirroring-the-doca-driver-image)
+shows how to set them. The
 Hauler and Zarf formats carry no warnings, so there the driver is simply absent
 while the command still exits 0 (the warning is also logged to stderr). Run the
 YAML or JSON format first to see which driver tags you must add. A
@@ -410,7 +423,12 @@ flag.
 
 The override key format is `component:path.to.field=value`, where the component
 name matches either the component name in the recipe or its `valueOverrideKeys`
-alias from the registry (e.g., `gpuoperator` for `gpu-operator`).
+alias from the registry (e.g., `gpuoperator` for `gpu-operator`). As on
+`aicr bundle`, an override fails the command when its component is not in the
+recipe, is disabled by the recipe, or is turned off by another override. This
+check accepts an `enabled=false` override of any component the recipe declares.
+See [Overrides that cannot take effect are
+rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
 
 `--set <component>:enabled=false` drops the component and every image its
 `images.yaml` declares. For a component with no chart or Kustomize source, an
