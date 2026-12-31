@@ -3244,8 +3244,8 @@ about two minutes for the old Lease to expire before it creates collectors, so d
 the Lease before a reinstall too. When retiring NKTP, delete them after uninstall:
 
 ```shell
-NAMESPACE="nktp"  # replace with nktp's namespace: privileged-nktp with the os-talos mixin
-# No release-name term: Flux names the release nktp-nktp, the other deployers nktp.
+NAMESPACE="nktp"  # use privileged-nktp with the os-talos mixin
+# No release-name term. Flux names the release nktp-nktp, the other deployers nktp.
 SELECTOR="app.kubernetes.io/name=nktp-namespace-labeling,nktp.nvidia.io/release-namespace=${NAMESPACE}"
 
 kubectl delete clusterrolebinding,clusterrole -l "${SELECTOR}" --ignore-not-found
