@@ -19,9 +19,9 @@ import (
 	"io"
 	"strings"
 	"text/tabwriter"
-	"unicode"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/internal/termtext"
 )
 
 // reportWrapWidth is the column the detail blocks wrap prose at, indent
@@ -101,13 +101,13 @@ func WriteTable(w io.Writer, r *Report) error {
 	ew := &errWriter{w: w}
 	ew.println("UPGRADE CHECK")
 	if r.From != "" {
-		ew.printf("  from      %s\n", escapeControlChars(r.From))
+		ew.printf("  from      %s\n", termtext.Escape(r.From))
 	}
 	if r.To != "" {
-		ew.printf("  to        %s\n", escapeControlChars(r.To))
+		ew.printf("  to        %s\n", termtext.Escape(r.To))
 	}
 	if r.Deployer != "" {
-		ew.printf("  deployer  %s\n", escapeControlChars(r.Deployer))
+		ew.printf("  deployer  %s\n", termtext.Escape(r.Deployer))
 	}
 	ew.println("")
 
@@ -180,11 +180,11 @@ func writeRows(w io.Writer, rows []ReportComponent) error {
 	ew.println("---------\t----\t--\t-------\t-----")
 	for _, c := range rows {
 		from, to := rowCells(c)
-		// Component and Notes go through escapeControlChars too. Every field
+		// Component and Notes go through termtext.Escape too. Every field
 		// in this row is artifact-derived, and one unescaped cell is enough to
 		// forge a row.
 		ew.printf("%s\t%s\t%s\t%s\t%s\n",
-			escapeControlChars(c.Component), from, to, tableCell(string(c.Verdict)), escapeControlChars(c.Notes))
+			termtext.Escape(c.Component), from, to, tableCell(string(c.Verdict)), termtext.Escape(c.Notes))
 	}
 	if ew.err != nil {
 		return wrapTableErr(ew.err)
@@ -304,7 +304,7 @@ func writeAtRisk(w io.Writer, ew *errWriter, a *AtRiskReport) error {
 			label, detail = "not installed", "the cluster does not serve this kind"
 		}
 		ew.printf(atRiskKindLine, label, fmt.Sprintf("%s%s: %s",
-			escapeControlChars(atRiskKindName(kind.Group, kind.Kind)), atRiskOwners(kind.Components), detail))
+			termtext.Escape(atRiskKindName(kind.Group, kind.Kind)), atRiskOwners(kind.Components), detail))
 	}
 	ew.println("")
 
@@ -337,10 +337,10 @@ func writeAtRiskRows(w io.Writer, findings []AtRiskFinding) error {
 	ew.println("  ---------\t----\t---------\t----")
 	for _, f := range findings {
 		// Every cell is cluster- or artifact-derived, and escaped for the same
-		// reason: a crafted object name is as able to forge a row as a crafted
+		// reason. A crafted object name is as able to forge a row as a crafted
 		// component name.
 		ew.printf("  %s\t%s\t%s\t%s\n", tableCell(strings.Join(f.Components, ", ")),
-			escapeControlChars(atRiskKindName(f.Group, f.Kind)), tableCell(f.Namespace), escapeControlChars(f.Name))
+			termtext.Escape(atRiskKindName(f.Group, f.Kind)), tableCell(f.Namespace), termtext.Escape(f.Name))
 	}
 	if ew.err != nil {
 		return wrapTableErr(ew.err)
@@ -358,7 +358,7 @@ func atRiskOwners(components []string) string {
 		return ""
 	}
 
-	return " (" + escapeControlChars(strings.Join(components, ", ")) + ")"
+	return " (" + termtext.Escape(strings.Join(components, ", ")) + ")"
 }
 
 // atRiskKindName is Kind.group, the form an operator writes into kubectl. The
@@ -421,7 +421,7 @@ func writeDetail(ew *errWriter, c *ReportComponent, deployer string) error {
 	}
 
 	ew.println("")
-	ew.printf("  STEPS (deployer: %s)\n", escapeControlChars(deployer))
+	ew.printf("  STEPS (deployer: %s)\n", termtext.Escape(deployer))
 	if len(c.Steps) == 0 {
 		writeParagraph(ew, "    ", fmt.Sprintf(
 			"This record declares no steps for deployer %q. Its verdict says operator action is "+
@@ -429,7 +429,7 @@ func writeDetail(ew *errWriter, c *ReportComponent, deployer string) error {
 		return wrapTableErr(ew.err)
 	}
 	for i, s := range c.Steps {
-		ew.printf("    %d. %s\n", i+1, escapeControlChars(s.ID))
+		ew.printf("    %d. %s\n", i+1, termtext.Escape(s.ID))
 		writeParagraph(ew, "       ", s.Description)
 		if s.Reason != "" {
 			writeParagraph(ew, "       ", "Why: "+s.Reason)
@@ -438,13 +438,13 @@ func writeDetail(ew *errWriter, c *ReportComponent, deployer string) error {
 	return wrapTableErr(ew.err)
 }
 
-// heading names what the row is about, which differs by change kind: a
+// heading names what the row is about, which differs by change kind. A
 // replacement joins two components rather than two versions of one.
 func heading(c *ReportComponent) string {
 	if c.Change == ChangeReplaced {
-		return fmt.Sprintf("%s replaces %s", escapeControlChars(c.Component), escapeControlChars(c.From))
+		return fmt.Sprintf("%s replaces %s", termtext.Escape(c.Component), termtext.Escape(c.From))
 	}
-	return fmt.Sprintf("%s %s -> %s", escapeControlChars(c.Component), escapeControlChars(c.From), escapeControlChars(c.To))
+	return fmt.Sprintf("%s %s -> %s", termtext.Escape(c.Component), termtext.Escape(c.From), termtext.Escape(c.To))
 }
 
 // writeParagraph emits record prose at a fixed indent, wrapped to a width a
@@ -452,7 +452,7 @@ func heading(c *ReportComponent) string {
 func writeParagraph(ew *errWriter, indent, text string) {
 	// Every caller passes record prose: summary, precondition, explanation, a
 	// step description or its reason. Escaping at this one point covers them all.
-	for _, line := range wrapText(escapeControlChars(text), reportWrapWidth-len(indent)) {
+	for _, line := range wrapText(termtext.Escape(text), reportWrapWidth-len(indent)) {
 		ew.println(indent + line)
 	}
 }
@@ -484,38 +484,11 @@ func wrapText(text string, width int) []string {
 	return append(lines, line)
 }
 
-// escapeControlChars returns s with each control character written as \n, \r,
-// \t or \xNN, so artifact-derived text cannot forge or recolor a table row.
-func escapeControlChars(s string) string {
-	// Component names, versions and paths come from artifacts the operator
-	// may not have written. JSON output needs no such step, since
-	// encoding/json already escapes these bytes.
-	if strings.IndexFunc(s, unicode.IsControl) < 0 {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s) + 8)
-	for _, r := range s {
-		switch {
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r == '\r':
-			b.WriteString(`\r`)
-		case r == '\t':
-			b.WriteString(`\t`)
-		case unicode.IsControl(r):
-			fmt.Fprintf(&b, `\x%02x`, r)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
 func tableCell(s string) string {
 	if s == "" {
 		return "-"
 	}
-	return escapeControlChars(s)
+	return termtext.Escape(s)
 }
 
 func wrapTableErr(err error) error {

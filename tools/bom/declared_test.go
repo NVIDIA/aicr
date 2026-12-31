@@ -723,12 +723,18 @@ func TestVerifyTemplatesGated(t *testing.T) {
 func TestSurveyComponentListsGatedImage(t *testing.T) {
 	tests := []struct {
 		name     string
+		items    string // launched items added to the fixture
 		skipHelm bool
 		want     []string
 		renders  []string
 	}{
 		{name: "rendered with the gate on", want: []string{"example.com/op/agent:1.0.0",
 			"example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"}, renders: []string{"", "agent.enabled"}},
+		{name: "image with another item behind another gate is listed once", items: `      - image: example.com/op/agent:1.0.0
+        enabledBy: worker.enabled
+        source: Default compiled into the worker
+`, want: []string{"example.com/op/agent:1.0.0", "example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"},
+			renders: []string{"", "agent.enabled"}},
 		{name: "without a render", skipHelm: true, want: []string{"example.com/op/agent:1.0.0",
 			"example.com/op/initc:1.0.0"}},
 	}
@@ -736,7 +742,7 @@ func TestSurveyComponentListsGatedImage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &gateRenderer{gates: map[string]string{
 				"agent.enabled": envPod("agent", "AGENT_IMAGE", "example.com/op/agent:1.0.0")}}
-			res, err := surveyComponent(context.Background(), declaredTree(t, declaredEnabledByFixture), helmOp(), r,
+			res, err := surveyComponent(context.Background(), declaredTree(t, declaredEnabledByFixture+tt.items), helmOp(), r,
 				tt.skipHelm, catalogDriverTargets{})
 			if err != nil {
 				t.Fatalf("surveyComponent() error = %v", err)

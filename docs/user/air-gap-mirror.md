@@ -382,10 +382,8 @@ aicr mirror list --recipe recipe.yaml \
 For a list or an object, use `--set-json` or `--set-file`. Their values merge as
 on [`aicr bundle`](cli-reference.md#list-and-object-value-overrides). What this
 page says about a `--set` override holds for them too, except that only `--set`
-turns a component off, and that a `--set-json` or `--set-file` override which
-names a component the recipe does not declare is an error. On `mirror list` a
-comma separates two `--set` overrides, so a value that holds a comma needs
-`--set-json`.
+turns a component off. On `mirror list` a comma separates two `--set` overrides,
+so a value that holds a comma needs `--set-json`.
 
 The GPU driver, GDRCopy, GDS, vGPU Manager and DOCA driver images are listed
 with the tag the operator pulls on a node: `<version>-<os><os-version>` for the
@@ -410,7 +408,12 @@ flag.
 
 The override key format is `component:path.to.field=value`, where the component
 name matches either the component name in the recipe or its `valueOverrideKeys`
-alias from the registry (e.g., `gpuoperator` for `gpu-operator`).
+alias from the registry (e.g., `gpuoperator` for `gpu-operator`). As on
+`aicr bundle`, an override fails the command when its component is not in the
+recipe, is disabled by the recipe, or is turned off by another override. This
+check accepts an `enabled=false` override of any component the recipe declares.
+See [Overrides that cannot take effect are
+rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
 
 `--set <component>:enabled=false` drops the component and every image its
 `images.yaml` declares. For a component with no chart or Kustomize source, an
