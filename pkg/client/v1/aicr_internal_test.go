@@ -2415,8 +2415,49 @@ func TestInheritIdentityRejectsFixedNamespace(t *testing.T) {
 	}
 }
 
+func TestCatalogDirectoryContextEnds(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithTimeout(t.Context(), 0)
+	defer stop()
+	for _, tt := range []struct {
+		name string
+		ctx  context.Context
+		code aicrerrors.ErrorCode
+	}{
+		{"canceled", canceled, aicrerrors.ErrCodeCanceled},
+		{"expired", expired, aicrerrors.ErrCodeTimeout},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			source := recipeSource{kind: sourceKindFilesystem, path: missing}
+			c := &Client{source: source}
+			check := func(err error) {
+				t.Helper()
+				errorstest.WantReportedCode(t, err, tt.code)
+				if !stderrors.Is(err, tt.ctx.Err()) {
+					t.Errorf("error = %v, want %v", err, tt.ctx.Err())
+				}
+			}
+			check(c.recordCatalogDir(tt.ctx))
+			if c.catalogDir != nil || c.catalogPath != "" {
+				t.Error("recorded a directory after the context ended")
+			}
+			check(validateOCITempDir(tt.ctx, missing))
+			provider, err := buildComposedDataProvider(tt.ctx, recipeSource{
+				kind:     sourceKindComposed,
+				composed: &composedSpec{children: []recipeSource{source}},
+			})
+			check(err)
+			if provider != nil {
+				t.Error("constructed a provider after the context ended")
+			}
+		})
+	}
+}
+
 func TestLayeredProviderError(t *testing.T) {
-	_, missing := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "."),
+	_, missing := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "."),
 		recipe.LayeredProviderConfig{ExternalDir: filepath.Join(t.TempDir(), "missing")})
 	if missing == nil {
 		t.Fatal("NewLayeredDataProvider accepted a missing directory")
@@ -2426,6 +2467,7 @@ func TestLayeredProviderError(t *testing.T) {
 		err  error
 		want aicrerrors.ErrorCode
 	}{
+		{"a canceled read keeps its cancellation", aicrerrors.WrapCtxErr(context.Canceled, aicrerrors.ErrCodeTimeout, "read ended"), aicrerrors.ErrCodeCanceled},
 		{"a read past its deadline keeps its timeout", aicrerrors.WrapCtxErr(context.DeadlineExceeded, aicrerrors.ErrCodeTimeout, "read ended"), aicrerrors.ErrCodeTimeout},
 		{"a missing directory is an invalid source", missing, aicrerrors.ErrCodeInvalidRequest},
 	}

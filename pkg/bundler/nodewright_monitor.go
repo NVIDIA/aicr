@@ -37,31 +37,27 @@ const (
 	nodewrightMonitorManifestPath   = "components/nktp/manifests/nodewright-servicemonitor.yaml"
 )
 
-// omitNodewrightMonitorForHelmOp drops the monitor from nktp when the bundle
-// is for Fleet HelmOps, which can deploy only repository charts. Without this
-// the optional monitor would make every recipe with nktp unbundlable there. It
-// reports whether it dropped the manifest, for warnNodewrightMonitorOmission.
-func (r *bundleRun) omitNodewrightMonitorForHelmOp(recipeResult *recipe.RecipeResult) bool {
-	if r.Config.Deployer() != config.DeployerFleet || r.Config.FleetMode() != config.FleetModeHelmOp {
-		return false
-	}
-	omitted := false
-	for i := range recipeResult.ComponentRefs {
-		ref := &recipeResult.ComponentRefs[i]
-		if ref.Name != nktpComponentName || !slices.Contains(ref.ManifestFiles, nodewrightMonitorManifestPath) {
-			continue
-		}
-		// Cloned because the caller's recipe shares the slice.
-		ref.ManifestFiles = slices.DeleteFunc(slices.Clone(ref.ManifestFiles),
-			func(path string) bool { return path == nodewrightMonitorManifestPath })
-		omitted = true
-	}
-	return omitted
+// omitsNodewrightMonitorForHelmOp reports whether the bundler skips the
+// optional nodewright ServiceMonitor because Fleet HelmOps can deploy only
+// repository charts. Without this the optional monitor would make every recipe
+// with nktp unbundlable there.
+func (b *DefaultBundler) omitsNodewrightMonitorForHelmOp() bool {
+	return b.Config != nil &&
+		b.Config.Deployer() == config.DeployerFleet &&
+		b.Config.FleetMode() == config.FleetModeHelmOp
 }
 
-// warnNodewrightMonitorOmission warns that omitNodewrightMonitorForHelmOp
-// dropped the monitor, unless the monitor would have rendered nothing. values
-// are the component values after InjectNodewrightMonitorNamespace.
+// hasNodewrightMonitor reports whether recipeResult attaches the optional
+// nodewright ServiceMonitor manifest to nktp.
+func hasNodewrightMonitor(recipeResult *recipe.RecipeResult) bool {
+	ref := recipeResult.GetComponentRef(nktpComponentName)
+	return ref != nil && slices.Contains(ref.ManifestFiles, nodewrightMonitorManifestPath)
+}
+
+// warnNodewrightMonitorOmission warns that collectComponentManifestsByPhase
+// skips the monitor for Fleet HelmOps, unless the monitor would have rendered
+// nothing. values are the component values after
+// InjectNodewrightMonitorNamespace.
 func (r *bundleRun) warnNodewrightMonitorOmission(
 	ctx context.Context,
 	recipeResult *recipe.RecipeResult,

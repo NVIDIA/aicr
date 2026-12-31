@@ -101,7 +101,7 @@ func validateStatic(ctx context.Context, path, dataDir string, externalOnly bool
 	}()
 	dp := defaultEmbeddedProvider
 	if dataDir != "" {
-		layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dataDir, ExternalOnly: externalOnly})
+		layered, err := NewLayeredDataProvider(ctx, NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dataDir, ExternalOnly: externalOnly})
 		if err != nil {
 			return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInvalidRequest, "invalid catalog")
 		}

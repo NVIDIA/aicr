@@ -64,7 +64,7 @@ components:
       wait: false
       timeout: 90s
 `
-	provider, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
+	provider, err := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
 		recipe.LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			recipe.RegistryFileName: []byte(registry)})})
 	if err != nil {
