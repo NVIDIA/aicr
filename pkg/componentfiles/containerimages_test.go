@@ -295,9 +295,9 @@ func TestCompareFluxRender(t *testing.T) {
 			if tt.values != nil {
 				local.Values = tt.values
 			}
-			rendered, err := manifest.Render(data, local)
+			rendered, err := RenderManifest(p, data, local)
 			if err != nil {
-				t.Fatalf("Render() error = %v", err)
+				t.Fatalf("RenderManifest() error = %v", err)
 			}
 			images, err := renderedContainerImages(p, rendered)
 			if err != nil || len(images) != 1 {
