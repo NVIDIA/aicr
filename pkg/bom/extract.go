@@ -127,13 +127,13 @@ func stripHelmTemplates(data []byte) []byte {
 // non-empty digest must be one digestform.IsAccepted accepts and is folded in
 // as an @<digest> suffix.
 //
-// CRD-style siblings (NicClusterPolicy, Skyhook Package) are recognized too:
-// an `image` with optional `repository` and `version`, where a `containerSHA`,
-// or a `version` that starts with `sha256:`, supplies the digest. That digest
-// returns the same invalid-request error when digestform.IsAccepted refuses
-// it, or when a digest `version` and a `containerSHA` are both set. A sibling
-// that is null or empty, or a digest holding an unresolved Helm value, is
-// treated as absent.
+// CRD-style siblings (NicClusterPolicy, Skyhook Package) are recognized too.
+// They are an `image` with optional `repository` and `version`, where a
+// `containerSHA`, or a `version` that starts with `sha256:`, supplies the
+// digest. That digest returns the same invalid-request error when
+// digestform.IsAccepted refuses it, or when a digest `version` and a
+// `containerSHA` are both set. A sibling that is null or empty, or a digest
+// holding an unresolved Helm value, is treated as absent.
 //
 // A scalar that is itself a serialized YAML document is also recursed into,
 // e.g. a ConfigMap data value embedding a whole manifest. An error from such a
@@ -1004,9 +1004,9 @@ func imageReferenceFromMapping(n *yaml.Node) (string, error) {
 		scalar := scalarValue(value)
 		if scalar == "" {
 			if (key.Value == imageTagKey || key.Value == imageDigestKey) && dealias(value).Kind == yaml.ScalarNode {
-				// tag: "" / tag: null — the Helm "use appVersion" idiom.
-				// digest: "" / digest: null — unpinned default in charts
-				// that optionally carry a digest pin.
+				// An empty or null tag is the Helm "use appVersion" idiom. An
+				// empty or null digest is the unpinned default in charts that
+				// optionally carry a digest pin.
 				// Treat both as absent rather than failing the whole survey.
 				continue
 			}

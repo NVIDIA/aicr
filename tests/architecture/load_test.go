@@ -79,8 +79,8 @@ const goListTimeout = 5 * time.Minute
 // Call sites across this package request overlapping package sets while
 // running in parallel (t.Parallel()), and each cache miss reruns
 // `go list -json -export -deps` plus a from-source type-check of the whole
-// dependency closure -- the single largest cost in this package's test run.
-// A repeat request for the same set reuses the prior result instead of
+// dependency closure, which is the single largest cost in this package's test
+// run. A repeat request for the same set reuses the prior result instead of
 // redoing that work. Callers only read Info/Pkg/Fset/Files, so sharing the
 // returned map across tests is safe.
 var loadCache sync.Map // key: cacheKey(packagePaths) -> *loadCacheEntry
