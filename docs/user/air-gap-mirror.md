@@ -521,7 +521,9 @@ generate the deployment-specific manifest for a specific deployment.
 > `--set kubeprometheusstack:prometheusOperator.prometheusDefaultBaseImageRegistry=<registry>`
 > and
 > `--set kubeprometheusstack:prometheusOperator.prometheusDefaultBaseImage=<repository path>`.
-> Give the path without a tag, since the operator adds its own.
+> Give the path without a tag, since the operator adds its own. If
+> `global.imageRegistry` is set too, the chart uses that registry in place of
+> `prometheusDefaultBaseImageRegistry`, so mirror the image there.
 
 > **Runtime validation image:** `slinky-slurm-health` launches
 > `docker.io/library/alpine:3.23.3` dynamically through `srun` on GPU-backed
