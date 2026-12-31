@@ -65,15 +65,16 @@ func TestCodeSpan(t *testing.T) {
 
 // Every bundle-derived value renders inert, wherever the report puts it.
 func TestRenderMarkdown_BundleTextIsInert(t *testing.T) {
-	const raw = "<img src=x> [x](http://y)"
-	const inert = `&lt;img src=x&gt; [x]\(http://y)`
+	const raw = "<img src=x> [x](http://y)\x1b[2K"
+	const inert = `&lt;img src=x&gt; [x]\(http://y)\x1b[2K`
+	const code = `<img src=x> [x](http://y)\x1b[2K`
 	r := &VerifyResult{
 		Exit:          ExitInvalid,
 		RecipeName:    raw,
 		BundleDigest:  raw,
 		Signer:        &SignerClaims{Identity: raw, Issuer: raw},
 		StrictResults: true, StrictFindings: []string{raw},
-		FailureCause: &FailureCause{Class: CauseIntegrity, Detail: raw},
+		FailureCause: &FailureCause{Class: CauseIntegrity, Detail: "`" + raw + "`"},
 		Predicate: &attestation.Predicate{
 			AICRVersion:   raw,
 			SchemaVersion: raw,
@@ -87,13 +88,13 @@ func TestRenderMarkdown_BundleTextIsInert(t *testing.T) {
 			SubRows: []KV{{Key: "k`" + raw, Value: raw}}}},
 	}
 	md := RenderMarkdown(r)
-	for _, keep := range []string{"``k`" + raw + "``", "``a`" + raw + "``", "— " + inert, "(`--strict-results`)"} {
+	for _, keep := range []string{"``k`" + code + "``", "``a`" + code + "``", "Detail: `" + code + "`", "— " + inert, "(`--strict-results`)"} {
 		if !strings.Contains(md, keep) {
 			t.Errorf("missing %q in:\n%s", keep, md)
 		}
 		md = strings.ReplaceAll(md, keep, "")
 	}
-	for _, active := range []string{"<img", "[x]("} {
+	for _, active := range []string{"<img", "[x](", "\x1b"} {
 		if strings.Contains(md, active) {
 			t.Errorf("unescaped %q in:\n%s", active, md)
 		}

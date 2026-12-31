@@ -126,7 +126,7 @@ func qualifyDrivers(
 			reason += " (" + strings.Join(notes, ", ") + ")"
 		}
 		ci.Warnings = append(ci.Warnings, fmt.Sprintf(
-			"driver image %s not listed: the operator completes its tag as %s on each node, and %s; mirror the tag for your nodes",
+			"driver image %s not listed. The operator completes its tag as %s on each node, and %s. While the image is not listed, mirror the tag for your nodes yourself.",
 			d.Ref, d.TagPattern(), reason))
 	}
 	return refs

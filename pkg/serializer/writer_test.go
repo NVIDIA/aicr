@@ -458,6 +458,25 @@ func TestNewWriter_UnknownFormat(t *testing.T) {
 	}
 }
 
+func TestWriter_SerializeTable_EscapesValues(t *testing.T) {
+	data := []testConfig{{Name: "a\x1b[1G\x1b[2Kforged\u202e", Value: 1}}
+	const want = `a\x1b[1G\x1b[2Kforged\u202e`
+
+	var buf bytes.Buffer
+	if err := NewWriter(FormatTable, &buf).Serialize(t.Context(), data); err != nil {
+		t.Fatal(err)
+	}
+	table, err := serializeTable(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{"Serialize": buf.String(), "serializeTable": string(table)} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s = %q, want it to contain %q", name, got, want)
+		}
+	}
+}
+
 func TestWriter_SerializeTable_EmptyData(t *testing.T) {
 	var buf bytes.Buffer
 	writer := NewWriter(FormatTable, &buf)

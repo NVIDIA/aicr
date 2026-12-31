@@ -24,11 +24,13 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"k8s.io/utils/ptr"
 )
 
 // RenderedImage is an image a chart renders at the component's values, with
-// either a pin for every values path that renders it or the upstream issue
-// that blocks pinning it.
+// either its pins or the upstream issue that blocks pinning it. The pins of
+// all items of one image together cover every values path that renders it.
 //
 // EnabledBy, when non-nil, is the dot-separated path of the chart value that
 // turns on what renders the image, such as a subchart's enabled flag. Image
@@ -123,22 +125,23 @@ func splitTag(image string) (repository, tag string) {
 // checkRendered validates the rendered list of the entry named key and returns
 // the paths its pins write.
 func (d *DeclaredImages) checkRendered(key string, items []RenderedImage) ([]writtenPath, error) {
-	overlap := func(image, p, prev string) error {
-		return d.invalid(fmt.Sprintf("%s: rendered image %q: path %q overlaps path %q, "+
-			"which this or another item already writes", key, image, p, prev))
+	overlap := func(later, earlier writtenPath) error {
+		return d.invalid(fmt.Sprintf("%s: rendered image %s: path %q overlaps path %q, "+
+			"which this or another item already writes", key, later.describe(), later.path, earlier.path))
 	}
-	images := map[string]struct{}{}
-	seen := map[string]struct{}{}
+	listed := map[itemKey]struct{}{}
+	seen := map[string]writtenPath{}
 	var written []writtenPath
 	for _, i := range items {
 		normalized, err := validRenderedRef(i.Image)
 		if err != nil {
 			return nil, d.invalid(fmt.Sprintf("%s: rendered image %q: %v", key, i.Image, err))
 		}
-		if _, dup := images[normalized]; dup {
-			return nil, d.invalid(fmt.Sprintf("%s lists rendered image %q twice", key, i.Image))
+		item := newItemKey(normalized, i.EnabledBy)
+		if _, dup := listed[item]; dup {
+			return nil, d.invalid(fmt.Sprintf("%s lists rendered image %s twice", key, newItemKey(i.Image, i.EnabledBy).describe()))
 		}
-		images[normalized] = struct{}{}
+		listed[item] = struct{}{}
 		itemPaths, err := i.checkPinsOrBlocker()
 		if err != nil {
 			return nil, d.invalid(fmt.Sprintf("%s: rendered image %q %v", key, i.Image, err))
@@ -149,18 +152,38 @@ func (d *DeclaredImages) checkRendered(key string, items []RenderedImage) ([]wri
 				return nil, d.invalid(fmt.Sprintf("%s: rendered image %q: path %q is not a well-formed dotted path. %s",
 					key, i.Image, p, valuePathRule))
 			}
-			if _, dup := seen[p]; dup {
-				return nil, overlap(i.Image, p, p)
+			w.label, w.itemKey, w.order = renderedLabel, newItemKey(i.Image, i.EnabledBy), len(written)
+			// Reports a repeated path ahead of any problem in a later item.
+			if prev, dup := seen[p]; dup && !sharedPin(prev, w) {
+				return nil, overlap(w, prev)
 			}
-			seen[p] = struct{}{}
-			w.label, w.image, w.order = renderedLabel, i.Image, len(written)
+			seen[p] = w
 			written = append(written, w)
 		}
 	}
 	if later, earlier, found := overlappingPaths(written); found {
-		return nil, overlap(later.image, later.path, earlier.path)
+		return nil, overlap(later, earlier)
 	}
 	return written, nil
+}
+
+// itemKey identifies an item of one launched or rendered list by its image, in
+// the form the list compares images in, and its enabledBy. gate is empty for
+// an item with no enabledBy.
+type itemKey struct {
+	image, gate string
+}
+
+func newItemKey(image string, enabledBy *string) itemKey {
+	return itemKey{image: image, gate: ptr.Deref(enabledBy, "")}
+}
+
+// describe returns k's image, quoted, and its enabledBy if any, for an error.
+func (k itemKey) describe() string {
+	if k.gate == "" {
+		return strconv.Quote(k.image)
+	}
+	return fmt.Sprintf("%q with enabledBy %q", k.image, k.gate)
 }
 
 // Item labels in errors, which also tell a launched item's paths from a
@@ -170,38 +193,39 @@ const (
 	renderedLabel = "rendered image"
 )
 
-// writtenPath is a path a pin writes, with the pin, its item's label and
-// image, and the path's position among the paths of its entry.
+// writtenPath is a path a pin writes, with the pin, its item's label and key,
+// whose image is as written, and the path's position among the paths of its
+// entry.
 type writtenPath struct {
 	path  string
 	pin   *ImagePin
 	label string
-	image string
+	itemKey
 	order int
 }
 
 // sharedPin reports whether a and b are one path written by identical pins of
-// a launched and a rendered item that name the same image the same way, so
-// both write the same value for a digest. Pins are identical when they name
-// the same form, path and clearTag.
+// two items that name the same image the same way, so both write the same
+// value for a digest. The items are in different lists or have different
+// gates. Pins are identical when they name the same form, path and clearTag.
 func sharedPin(a, b writtenPath) bool {
-	return a.path == b.path && a.label != b.label && a.image == b.image && reflect.DeepEqual(a.pin, b.pin)
+	return a.path == b.path && a.image == b.image && (a.label != b.label || a.gate != b.gate) &&
+		reflect.DeepEqual(a.pin, b.pin)
 }
 
 // overlappingPaths returns two paths of which one equals the other or lies
 // below it, later in entry order first, and reports whether there are any.
 // Two paths for which sharedPin reports true do not overlap. It finds every
-// overlap only when no two rendered paths are equal and every rendered path
-// comes before the launched paths in entry order.
+// overlap only when the paths of each item are together in entry order.
 func overlappingPaths(paths []writtenPath) (writtenPath, writtenPath, bool) {
 	sorted := slices.Clone(paths)
 	slices.SortFunc(sorted, func(a, b writtenPath) int {
 		return cmp.Or(compareSegments(a.path, b.path), cmp.Compare(a.order, b.order))
 	})
 	// Sorted segment by segment, the paths below p come directly after p, so
-	// any overlap shows between neighbors. With the rendered copy of a path
-	// first among its copies, sharedPin can excuse only the first pair, so
-	// the copies it does not excuse also show between neighbors.
+	// any overlap shows between neighbors. Two copies of a path that differ
+	// in image or pin put such a pair between neighbors too, and the copies
+	// one item writes are neighbors.
 	for k := 1; k < len(sorted); k++ {
 		a, b := sorted[k-1], sorted[k]
 		if atOrBelow(b.path, a.path) && !sharedPin(a, b) {
