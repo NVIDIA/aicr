@@ -3228,16 +3228,18 @@ kubectl label application "${APP}" -n argocd "${KEY:-app.kubernetes.io/instance}
 **When your own root Application applied the bundled parent:** a root that applies the output of `helm template` may have created the bundled parent from an earlier bundle. Do not go straight to `deployer.includeRootApp=false`. Your root can then prune the parent. If the parent has the cascade finalizer, that can delete components, which your root then creates again, or leave the parent stuck in deletion.
 
 1. In the output your root applies now, add the annotation `argocd.argoproj.io/hook: Skip` to the bundled parent Application and change nothing else. Your root then leaves the parent alone. Do not publish a new bundle yet. The parent still syncs the old one and would put the child Applications back to the old version.
-2. When your root's sync of that change has succeeded, remove the parent and keep its children. The patch also turns off the parent's auto-sync, which would put the finalizer back:
+2. When your root's sync of that change has succeeded, remove the parent and keep its children. Turn off the parent's auto-sync first, because a sync puts the finalizer back:
 
    ```shell
    APP="aicr-stack"  # replace with the parent Application, if --app-name or appName set another name
 
-   # Continue when this prints nothing. A sync that is still running can put the finalizer back.
-   kubectl get application "${APP}" -n argocd -o jsonpath='{.operation}'
-
+   # Repeat these two commands until the second prints nothing.
+   # A sync that was already running can turn auto-sync on again.
    kubectl patch application "${APP}" -n argocd --type=merge \
-     -p '{"metadata":{"finalizers":null},"spec":{"syncPolicy":{"automated":null}}}' &&
+     -p '{"spec":{"syncPolicy":{"automated":null}}}'
+   kubectl get application "${APP}" -n argocd -o jsonpath='{.operation}{.spec.syncPolicy.automated}'
+
+   kubectl patch application "${APP}" -n argocd --type=merge -p '{"metadata":{"finalizers":null}}' &&
      kubectl delete application "${APP}" -n argocd
    ```
 
