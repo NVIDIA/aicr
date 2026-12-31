@@ -253,6 +253,10 @@ func readBundleRecipeProfile(ctx context.Context, summaryDir string) (profile, a
 		return "", "", "", errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
 			"failed to parse bundle recipe.yaml")
 	}
+	// path is in a temporary directory when a pulled bundle is signed, so the
+	// warning names the recipe too.
+	recipe.WarnExtraDocument(body, serializer.FormatYAML,
+		"evidence recipe "+strconv.Quote(RecipeNameFor(rec))+" in "+strconv.Quote(path))
 	return ProfileSelectionString(rec), ProfileAdvertiserString(rec), profileDescriptorIdentityOf(rec), nil
 }
 

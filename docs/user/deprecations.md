@@ -105,9 +105,9 @@ rejected. A Go SDK caller passing `deployer:` entries in
 `BundleOptions.ValueOverrides` gets the same warning; use
 `BundleOptions.ArgoCD` instead.
 
-The argocd-helm install-time values are unaffected:
-`helm install --set deployer.namePrefix=...` (a dot, not a colon) is a chart
-value, not this bundle-time option.
+The argocd-helm install-time values are unaffected. Helm's
+`--set deployer.namePrefix=...` (a dot, not a colon) sets a chart value, not
+this bundle-time option.
 
 The spelling is on frozen v1 surfaces, so it keeps working through v1.x and
 is removed in v2.0.0, per the
@@ -946,6 +946,40 @@ mapping, is refused as before, with the same error code.
 **What to do.** Merge the documents into one mapping. Remove a final `---`
 that has nothing after it.
 
+### Recipes with more than one document
+
+**Surface:** CLI, REST, Go SDK ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+A recipe that `aicr recipe` writes is one document. An `aicr.run/v1` recipe
+with a second document loads its first document only and drops the rest. In
+YAML a second document follows a `---` marker, and in JSON it is anything
+other than whitespace after the first value. A final `---` with nothing after
+it counts as a second document, and so does content that does not parse.
+
+Through v1.x such a recipe still loads its first document, and AICR logs a
+warning that names the recipe and v2.0.0. From v2.0.0 AICR refuses it with an
+`INVALID_REQUEST` error. This covers:
+
+- a recipe that a command or the Go SDK loads, such as one passed with
+  `--recipe`, `--inherit-from`, or the `--from` and `--to` flags of
+  `aicr upgrade-check`
+- a recipe sent to `POST /v1/bundle`, whose response also carries a `Link`
+  header with `rel="deprecation"` that points to this entry
+- the `recipe.yaml` of an evidence bundle that `aicr evidence verify`,
+  `aicr evidence sign` or `aicr evidence publish` reads
+
+Go SDK callers see the warning through `slog`. No identifier is deprecated, so
+`staticcheck` reports nothing. An API server logs the warning once while it
+runs.
+
+An `aicr.run/v1beta2` recipe with a second document is refused as before, and
+so is a prior recipe that `--inherit-from` reads under an artifact inventory or
+that was resolved with one.
+
+**What to do.** Delete everything after the first document, including a final
+`---`. That keeps the result you get today.
+
 ### A base values file that cannot be read under an overlay values file
 
 **Surface:** CLI, Go SDK ·
@@ -970,6 +1004,30 @@ component whose base values file it may not read now fails.
 
 **What to do.** Make the base values file readable, or remove it if the
 component has no base values.
+
+### Profile-owned values under a vendored chart's name in an argocd-helm bundle
+
+**Surface:** Bundle, CLI, Go SDK, aicrd ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+A bundle built with `--deployer argocd-helm --vendor-charts` takes an
+install-time value in two forms, `gpuoperator.<path>` and
+`gpuoperator.gpu-operator.<path>`, where `gpu-operator` is the vendored
+chart's name. When the recipe has a selected profile, the bundle's profile
+lock refused a value on a profile-owned path in the first form only. A bundle
+from v1.6.0 or later refuses both when Helm renders it. `aicr bundle` and
+`POST /v1/bundle` refuse a `--dynamic` or `dynamic` path in the second form
+with `INVALID_REQUEST`, as they already do for the first, and so does the Go
+SDK for `BundleOptions.DynamicValues`.
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+this aligns the permissive path with the strict one, so it has no notice
+window. A bundle that is already built does not change.
+
+**What to do.** Drop the value from the install, and from any Application
+that sets it. To change what the profile decides, regenerate the recipe with
+another `aicr recipe --profile` value.
 
 ## Removed
 
