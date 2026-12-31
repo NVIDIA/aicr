@@ -960,18 +960,20 @@ aicr bundle --recipe recipe.yaml \
   --output ./bundles
 ```
 
-The two flags ask for contradictory things — remove the component, and
-configure it — so the command fails instead of shipping a bundle with
-one request quietly dropped. The rejection here is about the contradiction,
-not about who owns the component: a profile-owned presence lock is a
-separate rejection, described at the end of this section. Only a scalar `--set <component>:enabled=false`
-is exempt on a declared component: it is the supported way to remove
-one, and it is also accepted on a component the recipe already disables.
-`enabled=true` on a component the `bundlers=` filter excludes is
-rejected like any other ineffective override, and the `enabled` key is
-never honored from `--set-json`/`--set-file` (present or absent — the
-typed path would write a literal `enabled:` chart value instead of
-toggling the component).
+The two flags contradict each other, since one removes the component and
+the other configures it. The command fails instead of shipping a bundle
+with one request quietly dropped. The rejection here is about the
+contradiction, not about who owns the component. A profile-owned presence
+lock is a separate rejection, described at the end of this section. Only a
+scalar `--set <component>:enabled=false` is exempt on a declared component.
+It is the supported way to remove one, and it is also accepted on a
+component the recipe already disables. `enabled=true` on a component the
+`bundlers=` filter excludes is rejected like any other ineffective
+override. The `enabled` key is never honored from `--set-json` or
+`--set-file`, whether the component is present or absent, because the typed
+path would write a literal `enabled:` chart value instead of toggling the
+component. `aicr mirror list` applies this rule to its `--set`,
+`--set-json` and `--set-file` overrides. It has no `bundlers=` filter.
 
 **`--dynamic` on a component rendered at bundle time is rejected.** Every
 deployer that accepts a manifest-only or Kustomize component, except
