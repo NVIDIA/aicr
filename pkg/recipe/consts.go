@@ -21,6 +21,7 @@ const (
 	keyAllowed   = "allowed"
 	keyValue     = "value"
 	keyError     = "error"
+	keyOverlay   = "overlay"
 	keyStage     = "stage"
 )
 

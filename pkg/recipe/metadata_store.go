@@ -1171,7 +1171,7 @@ func (s *MetadataStore) buildMixinConstraintCandidateIndex(candidateOverlays []s
 				aicrerrors.ErrCodeInvalidRequest,
 				"failed to resolve candidate chain for mixin constraint evaluation",
 				err,
-				map[string]any{"overlay": candidate},
+				map[string]any{keyOverlay: candidate},
 			)
 		}
 
@@ -1222,7 +1222,7 @@ func (s *MetadataStore) mergeOverlayChains(overlays []*RecipeMetadata, mergedSpe
 				"failed to resolve inheritance chain",
 				err,
 				map[string]any{
-					"overlay": overlay.Metadata.Name,
+					keyOverlay: overlay.Metadata.Name,
 				},
 			)
 		}
@@ -1662,7 +1662,7 @@ func (s *MetadataStore) inheritedConstraints(
 			aicrerrors.ErrCodeInvalidRequest,
 			"failed to resolve inheritance chain for constraint evaluation",
 			err,
-			map[string]any{"overlay": overlay.Metadata.Name},
+			map[string]any{keyOverlay: overlay.Metadata.Name},
 		)
 	}
 	ancestors := make(map[string]bool)
