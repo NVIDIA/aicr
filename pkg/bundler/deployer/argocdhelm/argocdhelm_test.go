@@ -1300,6 +1300,7 @@ components:
 		t.Fatalf("write registry: %v", err)
 	}
 	provider, err := recipe.NewLayeredDataProvider(
+		t.Context(),
 		recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
 		recipe.LayeredProviderConfig{ExternalDir: dataDir},
 	)
@@ -3960,7 +3961,7 @@ components:
 `
 		dataDir := providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: []byte(registryYAML)})
 		embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
-		layered, err := recipe.NewLayeredDataProvider(embedded, recipe.LayeredProviderConfig{ExternalDir: dataDir})
+		layered, err := recipe.NewLayeredDataProvider(t.Context(), embedded, recipe.LayeredProviderConfig{ExternalDir: dataDir})
 		if err != nil {
 			t.Fatalf("NewLayeredDataProvider: %v", err)
 		}

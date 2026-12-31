@@ -474,6 +474,7 @@ func TestAKSLegacyExternalShadowStaysUnprofiled(t *testing.T) {
 	// The same layered provider construction the --data flag uses
 	// (pkg/client/v1 buildDataProvider for a FilesystemSource).
 	layered, err := NewLayeredDataProvider(
+		t.Context(),
 		NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 		LayeredProviderConfig{ExternalDir: extDir},
 	)
