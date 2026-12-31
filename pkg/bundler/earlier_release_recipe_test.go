@@ -266,7 +266,7 @@ func TestMakeAppliesCurrentValueRuleToEarlierReleaseRecipe(t *testing.T) {
 		t.Fatal("setup: the registry has no validations block to add the rule to")
 	}
 	registry := string(stock[:at+len(anchor)]) + rule + string(stock[at+len(anchor):])
-	layered, err := recipe.NewLayeredDataProvider(embedded, recipe.LayeredProviderConfig{
+	layered, err := recipe.NewLayeredDataProvider(t.Context(), embedded, recipe.LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: []byte(registry)}),
 	})
 	if err != nil {

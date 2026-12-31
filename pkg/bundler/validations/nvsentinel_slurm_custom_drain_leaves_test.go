@@ -15,6 +15,7 @@
 package validations
 
 import (
+	"context"
 	"io/fs"
 	"slices"
 	"sort"
@@ -71,7 +72,7 @@ func TestNVSentinelSlurmCustomDrainOnEverySlurmLeaf(t *testing.T) {
 	}
 	for _, combo := range combos {
 		t.Run(combo.name, func(t *testing.T) {
-			layered := layerSlurmLeaves(t, leaves, combo.mixins)
+			layered := layerSlurmLeaves(ctx, t, leaves, combo.mixins)
 			composed, err := recipe.LoadMetadataStoreFor(ctx, layered)
 			if err != nil {
 				t.Fatalf("LoadMetadataStoreFor(layered): %v", err)
@@ -114,7 +115,7 @@ func TestNVSentinelSlurmCustomDrainOnEverySlurmLeaf(t *testing.T) {
 // layerSlurmLeaves writes each leaf, with mixins appended to its own, into a
 // fresh --data directory and returns a provider layering it over the
 // embedded catalog.
-func layerSlurmLeaves(t *testing.T, leaves, mixins []string) recipe.DataProvider {
+func layerSlurmLeaves(ctx context.Context, t *testing.T, leaves, mixins []string) recipe.DataProvider {
 	t.Helper()
 	files := map[string][]byte{recipe.RegistryFileName: []byte(providertest.EmptyRegistryYAML)}
 	for _, leaf := range leaves {
@@ -142,7 +143,7 @@ func layerSlurmLeaves(t *testing.T, leaves, mixins []string) recipe.DataProvider
 		files["overlays/"+leaf+".yaml"] = out
 	}
 	dir := providertest.WriteDir(t, files)
-	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "."),
+	layered, err := recipe.NewLayeredDataProvider(ctx, recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "."),
 		recipe.LayeredProviderConfig{ExternalDir: dir})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProvider: %v", err)
