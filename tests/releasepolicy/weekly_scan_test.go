@@ -26,6 +26,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -36,6 +37,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/digestform"
+	"aicr.run/pkg/manifest"
 )
 
 // The weekly scan's extract step writes one result file per leg, named for the
@@ -48,7 +50,7 @@ func TestWeeklyScanExtractWritesOneResultPerImage(t *testing.T) {
 	t.Run("env", func(t *testing.T) {
 		t.Parallel()
 		env := mapValue(t, extract, "env")
-		want := map[string]any{"IMAGE": "${{ matrix.image }}", "SCAN_NAME": "${{ matrix.name }}", "AUTH_GATED": "${{ matrix.auth_gated }}"}
+		want := map[string]any{"IMAGE": "${{ matrix.image }}", "SCAN_NAME": "${{ matrix.name }}"}
 		if !maps.Equal(env, want) {
 			t.Errorf("extract step env = %v, want %v", env, want)
 		}
@@ -92,7 +94,7 @@ func TestWeeklyScanExtractWritesOneResultPerImage(t *testing.T) {
 			if tt.writeJSON {
 				writeGrypeJSON(t, grypeJSON, 1)
 			}
-			out, err := runExtract(t, run, work, grypeJSON, tt.image, tt.scanName, false)
+			out, err := runExtract(t, run, work, grypeJSON, tt.image, tt.scanName)
 			results, globErr := filepath.Glob(filepath.Join(work, "scan-results", "*"))
 			if globErr != nil {
 				t.Fatal(globErr)
@@ -124,7 +126,8 @@ func TestWeeklyScanExtractWritesOneResultPerImage(t *testing.T) {
 
 // Every image an NVCRE workload closure records has its own scan leg, pinned
 // to the recorded digest, so a closure refresh that is not copied into the
-// scan fails here instead of leaving the new image unscanned.
+// scan fails here instead of leaving the new image unscanned. The TCPXO plugin
+// installer, which no closure records, is held to its manifest pin the same way.
 func TestWeeklyScanCoversWorkloadClosures(t *testing.T) {
 	t.Parallel()
 	want, problems := readWorkloadClosures(filepath.Join(repositoryRoot(t), filepath.FromSlash(nvcreClosureDir)))
@@ -135,9 +138,16 @@ func TestWeeklyScanCoversWorkloadClosures(t *testing.T) {
 		t.Fatal("the NVCRE workload closures record no images")
 	}
 	scan := mapValue(t, mapValue(t, loadYAML(t, ".github/workflows/vuln-scan-images.yaml"), "jobs"), "scan")
-	matrix := mapValue(t, mapValue(t, scan, "strategy"), "matrix")
-	if problems := workloadClosureScanProblems(matrix, want); len(problems) > 0 {
-		t.Errorf("weekly scan matrix against the NVCRE workload closures:\n%s", strings.Join(problems, "\n"))
+	scanMatrix, googleMatrix, matrix := weeklyScanMatrices(t)
+	if problems = workloadClosureScanProblems(matrix, want); len(problems) > 0 {
+		t.Errorf("weekly scan matrix against the NVCRE workload closures (include indexes count scan's include entries, then scan-google's):\n%s", strings.Join(problems, "\n"))
+	}
+	installer, problems := tcpxoInstallerPin(readFileAt(t, filepath.Join(repositoryRoot(t), filepath.FromSlash(tcpxoInstallerManifest))))
+	if len(problems) > 0 {
+		t.Fatalf("%s:\n%s", tcpxoInstallerManifest, strings.Join(problems, "\n"))
+	}
+	if problems = googleScanProblems(scanMatrix, googleMatrix, installer); len(problems) > 0 {
+		t.Errorf("weekly scan legs on %s:\n%s", googleRegistry, strings.Join(problems, "\n"))
 	}
 	// The job name, the incomplete-scan line the notify job derives from it
 	// and the result file must all use the same key.
@@ -151,7 +161,8 @@ func TestWeeklyScanCoversWorkloadClosures(t *testing.T) {
 	// describes; every other closure leg takes the job's 30-minute default.
 	for _, raw := range sliceValue(t, matrix, "include") {
 		leg, _ := raw.(map[string]any)
-		if leg == nil || leg["closure"] == nil {
+		// googleScanProblems checks the installer leg's timeout.
+		if closure, _ := leg["closure"].(string); closure == "" || leg["image"] == tcpxoInstallerRepository {
 			continue
 		}
 		wantTimeout := any(nil)
@@ -162,9 +173,8 @@ func TestWeeklyScanCoversWorkloadClosures(t *testing.T) {
 			t.Errorf("closure leg %v: timeout_minutes = %#v, want %#v", leg["name"], got, wantTimeout)
 		}
 	}
-	// Scanned closure legs reach the scanner only through matrix.tag, from the
-	// registry, on the large runner; an auth_gated leg is not scanned and
-	// takes the default runner.
+	// Closure legs reach the scanner only through matrix.tag, from the
+	// registry, on the large runner.
 	if got, want := fmt.Sprint(scan["runs-on"]), "${{ matrix.large && 'linux-amd64-cpu16' || 'ubuntu-24.04' }}"; got != want {
 		t.Errorf("scan job runs-on = %q, want %q", got, want)
 	}
@@ -172,22 +182,27 @@ func TestWeeklyScanCoversWorkloadClosures(t *testing.T) {
 		"${{ matrix.large && 'registry:' || '' }}${{ matrix.image }}:${{ matrix.tag || env.SCAN_TAG }}"; got != want {
 		t.Errorf("scan step image = %q, want %q", got, want)
 	}
-	// An auth_gated leg skips grype; the extract and upload steps report it
-	// instead, so they must run for every leg.
-	if got, want := fmt.Sprint(weeklyScanStep(t, "Scan container image")["if"]), "${{ !matrix.auth_gated }}"; got != want {
-		t.Errorf("scan step if = %q, want %q", got, want)
-	}
-	for _, name := range []string{"Extract severity counts and IDs", "Upload scan result"} {
-		if cond, ok := weeklyScanStep(t, name)["if"]; ok {
-			t.Errorf("%q step has if: %v; it must run for every leg, auth_gated ones included", name, cond)
+	// The job and its steps set neither key, except that the NVSentinel VEX
+	// fetch is conditional on the images it covers.
+	for _, key := range []string{"if", "continue-on-error"} {
+		if value, ok := scan[key]; ok {
+			t.Errorf("scan job has %s: %#v", key, value)
+		}
+		for i, raw := range sliceValue(t, scan, "steps") {
+			step, _ := raw.(map[string]any)
+			if value, ok := step[key]; ok && (key != "if" || step["name"] != "Fetch NVSentinel OpenVEX") {
+				t.Errorf("scan step %d (%v) has %s: %#v; remove the key", i, step["name"], key, value)
+			}
 		}
 	}
-	// An auth_gated leg skips the steps it does not use, so their failure
-	// cannot stop it from writing its not-scanned record.
-	for _, name := range []string{"Authenticate to registry", "Load versions"} {
-		if got, want := fmt.Sprint(weeklyScanStep(t, name)["if"]), "${{ !matrix.auth_gated }}"; got != want {
-			t.Errorf("%q step if = %q, want %q", name, got, want)
-		}
+	if got, want := fmt.Sprint(weeklyScanStep(t, "Authenticate to registry")["uses"]), "./.github/actions/ghcr-login"; got != want {
+		t.Errorf("GHCR login step uses = %q, want %q", got, want)
+	}
+	if value, ok := scan["environment"]; ok {
+		t.Errorf("scan job has environment: %#v; only scan-google needs one", value)
+	}
+	if got := mapValue(t, scan, "strategy")["fail-fast"]; got != false {
+		t.Errorf("scan job fail-fast = %#v, want false, so one leg's failure leaves the others running", got)
 	}
 	// Each leg scans, then extracts, then uploads; a reordered step would
 	// upload nothing.
@@ -196,8 +211,8 @@ func TestWeeklyScanCoversWorkloadClosures(t *testing.T) {
 		stepIndex(scanSteps, "Upload scan result"); s < 0 || e < s || u < e {
 		t.Errorf("scan step order: scan %d, extract %d, upload %d; want scan, then extract, then upload", s, e, u)
 	}
-	// The summary reads every leg's result file, the not-scanned line
-	// included, only through this artifact hand-off.
+	// The summary reads every leg's result file only through this artifact
+	// hand-off.
 	upload := mapValue(t, weeklyScanStep(t, "Upload scan result"), "with")
 	if got := fmt.Sprint(upload["path"]); got != "scan-results/" {
 		t.Errorf("upload path = %q, want scan-results/, where the extract step writes", got)
@@ -207,13 +222,21 @@ func TestWeeklyScanCoversWorkloadClosures(t *testing.T) {
 		t.Errorf("upload name = %q, want %q, unique per leg and matched by the notify download", got, want)
 	}
 	notify := mapValue(t, mapValue(t, loadYAML(t, ".github/workflows/vuln-scan-images.yaml"), "jobs"), "notify")
+	// Without both, the report could post before a scan job's results exist.
+	if got, want := sliceValue(t, notify, "needs"), []any{"scan", "scan-google"}; !slices.Equal(got, want) {
+		t.Errorf("notify needs = %#v, want %#v", got, want)
+	}
+	// Without this condition a failed scan job would skip the report.
+	if got, want := fmt.Sprint(notify["if"]), "${{ !cancelled() }}"; got != want {
+		t.Errorf("notify if = %q, want %q", got, want)
+	}
 	steps := sliceValue(t, notify, "steps")
 	i := stepIndex(steps, "Download all scan results")
 	if i < 0 {
 		t.Fatal("the notify job has no Download all scan results step")
 	}
 	if cond, ok := steps[i].(map[string]any)["if"]; ok {
-		t.Errorf("download step has if: %v; it must run whenever the notify job does", cond)
+		t.Errorf("download step has if: %#v; it must run whenever the notify job does", cond)
 	}
 	post := stepIndex(steps, "Post to Slack")
 	if post < 0 || post < i {
@@ -222,63 +245,257 @@ func TestWeeklyScanCoversWorkloadClosures(t *testing.T) {
 		postStep, _ := steps[post].(map[string]any)
 		if cond, ok := postStep["if"]; ok {
 			// It also writes the job summary, which manual runs without Slack rely on.
-			t.Errorf("Post to Slack step has if: %v; it writes the job summary and must run whenever the notify job does", cond)
+			t.Errorf("Post to Slack step has if: %#v; it writes the job summary and must run whenever the notify job does", cond)
 		}
-		// The --markdown form lists not-scanned legs by name, and it reaches
-		// the job summary only through this redirect.
+		// The per-image counts reach the job summary only through this redirect.
 		summary := "tools/vuln-scan-summary --markdown scan-results <<< \"${INCOMPLETE}\"\n          } >> \"${GITHUB_STEP_SUMMARY}\""
-		if run, _ := postStep["run"].(string); !strings.Contains(run, strings.ReplaceAll(summary, "\n          ", "\n")) {
+		run, _ := postStep["run"].(string)
+		if !strings.Contains(run, strings.ReplaceAll(summary, "\n          ", "\n")) {
 			t.Error("Post to Slack step does not write tools/vuln-scan-summary --markdown scan-results into GITHUB_STEP_SUMMARY")
+		}
+		// A leg that uploads nothing is reported only through these: the first
+		// lists every unsuccessful leg of either job, the second a build failure
+		// that skipped both jobs.
+		for _, fragment := range []string{
+			`if ! INCOMPLETE=$(gh api --paginate \
+  "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs?per_page=100" \
+  --jq '.jobs[]
+    | select(.name | startswith("Scan ("))
+    | select(.conclusion != "success" and .conclusion != "skipped")
+    | "\(.name | ltrimstr("Scan (") | rtrimstr(")") | split("/") | last): scan did not complete (\(.conclusion))"'); then
+  INCOMPLETE="scan completion status unavailable (jobs API lookup failed)"
+fi`,
+			`if [[ "${SCAN_RESULT}" == "skipped" ]]; then
+  INCOMPLETE="${INCOMPLETE}"$'\n'"no image was scanned: an image build or manifest job failed"
+fi`,
+		} {
+			if !strings.Contains(run, fragment) {
+				t.Errorf("Post to Slack step lacks an expected incomplete-scan reporting fragment:\n%s", fragment)
+			}
+		}
+		if got, want := mapValue(t, postStep, "env"), (map[string]any{
+			"GH_TOKEN": "${{ github.token }}", "SLACK_SERVICE": "${{ secrets.SLACK_SERVICE }}",
+			"POST_SLACK": "${{ github.event_name == 'schedule' || inputs.notify_slack }}",
+			"SHA":        "${{ github.sha }}", "SERVER": "${{ github.server_url }}", "REPO": "${{ github.repository }}",
+			"RUN_ID": "${{ github.run_id }}", "RUN_ATTEMPT": "${{ github.run_attempt }}",
+			"SCAN_RESULT": "${{ needs.scan.result }}",
+		}); !maps.Equal(got, want) {
+			t.Errorf("Post to Slack step env = %#v, want %#v", got, want)
+		}
+		if got, want := mapValue(t, notify, "permissions"), (map[string]any{"contents": "read", "actions": "read"}); !maps.Equal(got, want) {
+			t.Errorf("notify permissions = %#v, want %#v", got, want)
 		}
 	}
 	download := mapValue(t, steps[i].(map[string]any), "with")
 	if want := (map[string]any{"pattern": "scan-*", "merge-multiple": true, "path": "scan-results"}); !maps.Equal(download, want) {
-		t.Errorf("download with = %v, want %v", download, want)
+		t.Errorf("download with = %#v, want %#v", download, want)
 	}
 	env := mapValue(t, weeklyScanExtractStep(t), "env")
-	if want := (map[string]any{"IMAGE": "${{ matrix.image }}", "SCAN_NAME": "${{ matrix.name }}", "AUTH_GATED": "${{ matrix.auth_gated }}"}); !maps.Equal(env, want) {
-		t.Errorf("extract step env = %v, want %v", env, want)
+	if want := (map[string]any{"IMAGE": "${{ matrix.image }}", "SCAN_NAME": "${{ matrix.name }}"}); !maps.Equal(env, want) {
+		t.Errorf("extract step env = %#v, want %#v", env, want)
 	}
 }
 
-// The weekly report lists every NVCRE workload leg on its own row with its own
-// counts. The legs share result directories once the notify job merges the
-// artifacts, so two legs keyed alike would overwrite one another.
+// Only scan-google may request an OIDC token, so its settings are
+// held to scan's and its steps to an exact list: the ones it shares with scan
+// plus the Google login. Environment, permissions, matrix, VEX document and
+// artifact name differ on purpose.
+func TestWeeklyScanGoogleRegistryLogin(t *testing.T) {
+	t.Parallel()
+	const account = "image-scan-read"
+	workflow := loadYAML(t, ".github/workflows/vuln-scan-images.yaml")
+	jobs := mapValue(t, workflow, "jobs")
+
+	if got, want := workflow["permissions"], any(map[string]any{"contents": "read"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("workflow permissions = %#v, want %#v", got, want)
+	}
+	for _, name := range slices.Sorted(maps.Keys(jobs)) {
+		permissions, set := mapValue(t, jobs, name)["permissions"]
+		if !set {
+			continue
+		}
+		scopes, ok := permissions.(map[string]any)
+		if !ok {
+			t.Errorf("job %s permissions = %#v, want a map of scopes", name, permissions)
+			continue
+		}
+		if value, ok := scopes["id-token"]; ok && name != "scan-google" {
+			t.Errorf("job %s has id-token: %#v; only scan-google may set it", name, value)
+		}
+	}
+
+	describe := func(m map[string]any, key string) string {
+		if value, ok := m[key]; ok {
+			return fmt.Sprintf("%#v", value)
+		}
+		return "unset"
+	}
+	scan, google := mapValue(t, jobs, "scan"), mapValue(t, jobs, "scan-google")
+	want := maps.Clone(scan)
+	want["permissions"] = map[string]any{"contents": "read", "id-token": "write"}
+	// The environment gives the job's OIDC token a subject that the AWS and
+	// Azure CI trusts, which name branches, do not accept.
+	want["environment"] = "image-scan"
+	for _, key := range slices.Sorted(maps.Keys(google)) {
+		if _, ok := want[key]; !ok {
+			t.Errorf("scan-google has %s: %v, which scan does not", key, google[key])
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(want)) {
+		if key == "strategy" || key == "steps" {
+			continue
+		}
+		if !reflect.DeepEqual(google[key], want[key]) {
+			t.Errorf("scan-google %s = %s, want %s", key, describe(google, key), describe(want, key))
+		}
+	}
+	withoutMatrix := func(job map[string]any) map[string]any {
+		strategy := maps.Clone(mapValue(t, job, "strategy"))
+		delete(strategy, "matrix")
+		return strategy
+	}
+	if got, want := withoutMatrix(google), withoutMatrix(scan); !reflect.DeepEqual(got, want) {
+		t.Errorf("scan-google strategy, matrix aside = %#v, want %#v", got, want)
+	}
+
+	scanStep := func(name string, with map[string]any) map[string]any {
+		step := maps.Clone(weeklyScanStep(t, name))
+		if with != nil {
+			merged := maps.Clone(mapValue(t, step, "with"))
+			maps.Copy(merged, with)
+			step["with"] = merged
+		}
+		return step
+	}
+	wantSteps := []map[string]any{
+		scanStep("Checkout Code", nil),
+		scanStep("Load versions", nil),
+		{
+			"name": "Authenticate to Google Cloud", "id": "google-auth", "uses": "google-github-actions/auth",
+			"with": map[string]any{
+				"workload_identity_provider": "projects/116689922666/locations/global/workloadIdentityPools/" +
+					"github-actions-pool/providers/github-actions-provider",
+				"service_account":              account + "@eidosx.iam.gserviceaccount.com",
+				"token_format":                 "access_token",
+				"create_credentials_file":      false,
+				"export_environment_variables": false,
+			},
+		},
+		{
+			"name": "Log in to Google's registry", "uses": "docker/login-action",
+			"with": map[string]any{
+				"registry": "us-docker.pkg.dev", "username": "oauth2accesstoken",
+				"password": "${{ steps.google-auth.outputs.access_token }}",
+			},
+		},
+		scanStep("Scan container image", map[string]any{"vex": ".openvex.json"}),
+		scanStep("Extract severity counts and IDs", nil),
+		scanStep("Upload scan result", map[string]any{"name": "scan-google-${{ strategy.job-index }}"}),
+	}
+	steps := sliceValue(t, google, "steps")
+	if len(steps) != len(wantSteps) {
+		t.Fatalf("scan-google has %d steps, want %d", len(steps), len(wantSteps))
+	}
+	for i, wantStep := range wantSteps {
+		got, ok := steps[i].(map[string]any)
+		if !ok {
+			t.Errorf("scan-google step %d is not a map", i)
+			continue
+		}
+		// The login actions' pins move with ordinary dependency updates.
+		if uses, _ := wantStep["uses"].(string); uses == "google-github-actions/auth" || uses == "docker/login-action" {
+			if pinned, ok := got["uses"].(string); ok {
+				got = maps.Clone(got)
+				got["uses"], _, _ = strings.Cut(pinned, "@")
+			}
+		}
+		keys := maps.Clone(wantStep)
+		maps.Copy(keys, got)
+		for _, key := range slices.Sorted(maps.Keys(keys)) {
+			_, inGot := got[key]
+			_, inWant := wantStep[key]
+			if inGot != inWant || !reflect.DeepEqual(got[key], wantStep[key]) {
+				t.Errorf("scan-google step %d (%v) %s = %s, want %s", i, wantStep["name"], key, describe(got, key), describe(wantStep, key))
+			}
+		}
+	}
+
+	// The file declares the account and who may impersonate it, nothing more. A
+	// role granted to the account in another file is not detected.
+	const terraform = "infra/gcp-shared/image-scan.tf"
+	var got []string
+	for line := range strings.Lines(string(readFileAt(t, filepath.Join(repositoryRoot(t), filepath.FromSlash(terraform))))) {
+		if fields := strings.Fields(line); len(fields) > 0 && !strings.HasPrefix(fields[0], "#") && fields[0] != "display_name" {
+			got = append(got, strings.Join(fields, " "))
+		}
+	}
+	wantTerraform := []string{
+		`resource "google_service_account" "image_scan_read" {`,
+		`account_id = "` + account + `"`,
+		`}`,
+		`resource "google_service_account_iam_member" "image_scan_read_impersonation" {`,
+		`service_account_id = google_service_account.image_scan_read.id`,
+		`role = "roles/iam.workloadIdentityUser"`,
+		`member = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github_pool.name}/attribute.repository/image-scan"`,
+		`}`,
+	}
+	if !slices.Equal(got, wantTerraform) {
+		t.Errorf("%s, # comment lines and display_name aside =\n  %s\nwant\n  %s", terraform, strings.Join(got, "\n  "), strings.Join(wantTerraform, "\n  "))
+	}
+
+	// Without this mapping the scan workflow carries the repository's value,
+	// which github-actions@ accepts.
+	const federation = "infra/gcp-shared/federation.tf"
+	mapping := `"attribute.repository" = "assertion.workflow_ref.startsWith('${var.git_repo}/.github/workflows/vuln-scan-images.yaml@') ? 'image-scan' : assertion.repository"`
+	var mappings []string
+	for line := range strings.Lines(string(readFileAt(t, filepath.Join(repositoryRoot(t), filepath.FromSlash(federation))))) {
+		if line = strings.Join(strings.Fields(line), " "); strings.HasPrefix(line, `"attribute.repository"`) {
+			mappings = append(mappings, line)
+		}
+	}
+	if !slices.Equal(mappings, []string{mapping}) {
+		t.Errorf("%s maps attribute.repository with\n  %s\nwant\n  %s", federation, strings.Join(mappings, "\n  "), mapping)
+	}
+}
+
+// The weekly report gives each NVCRE workload and scan-google result file its
+// own row with its own counts. The files share a directory once the notify job
+// merges the artifacts, so two legs keyed alike would overwrite one another.
 func TestWeeklyScanReportsEachWorkloadImage(t *testing.T) {
 	t.Parallel()
-	matrix := mapValue(t, mapValue(t, mapValue(t, mapValue(t, loadYAML(t, ".github/workflows/vuln-scan-images.yaml"), "jobs"), "scan"), "strategy"), "matrix")
+	scan, google, _ := weeklyScanMatrices(t)
 	var legs []map[string]any
-	for _, raw := range sliceValue(t, matrix, "include") {
+	for _, raw := range sliceValue(t, scan, "include") {
 		if leg, _ := raw.(map[string]any); leg != nil && leg["closure"] != nil {
 			legs = append(legs, leg)
 		}
 	}
 	if len(legs) == 0 {
-		t.Fatal("the weekly scan has no NVCRE workload legs")
+		t.Fatal("the scan job has no NVCRE workload legs")
+	}
+	googleLegs := sliceValue(t, google, "include")
+	if len(googleLegs) == 0 {
+		t.Fatal("the scan-google job has no legs")
+	}
+	for i, raw := range googleLegs {
+		leg, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("scan-google leg %d is not a map", i)
+		}
+		legs = append(legs, leg)
 	}
 	run := stringValue(t, weeklyScanExtractStep(t), "run")
 	work := t.TempDir()
 	wantFiles := make([]string, 0, len(legs))
 	wantRows := make([]string, 0, len(legs))
-	var wantNotScanned []string
 	for i, leg := range legs {
 		name := stringValue(t, leg, "name")
 		grypeJSON := filepath.Join(work, fmt.Sprintf("grype-%d.json", i))
-		gated := leg["auth_gated"] == true
-		if gated {
-			// The scan step is skipped, so its output is empty.
-			grypeJSON = ""
-		} else {
-			writeGrypeJSON(t, grypeJSON, i+1)
-		}
-		if out, err := runExtract(t, run, work, grypeJSON, stringValue(t, leg, "image"), &name, gated); err != nil {
+		writeGrypeJSON(t, grypeJSON, i+1)
+		if out, err := runExtract(t, run, work, grypeJSON, stringValue(t, leg, "image"), &name); err != nil {
 			t.Fatalf("extract %s: %v\n%s", name, err, out)
 		}
 		wantFiles = append(wantFiles, filepath.Join(work, "scan-results", name+".txt"))
-		if gated {
-			wantNotScanned = append(wantNotScanned, "- "+name+": auth-gated registry")
-			continue
-		}
 		wantRows = append(wantRows, fmt.Sprintf("| %s | 0 | %d | 0 | 0 | 0 | 0 |", name, i+1))
 	}
 	files, err := filepath.Glob(filepath.Join(work, "scan-results", "*.txt"))
@@ -320,17 +537,23 @@ func TestWeeklyScanReportsEachWorkloadImage(t *testing.T) {
 	if !slices.Equal(rows, wantRows) {
 		t.Errorf("summary severity rows = %q, want %q\n%s", rows, wantRows, out)
 	}
-	for _, line := range wantNotScanned {
-		if !strings.Contains(string(out), "### Not scanned\n") || !strings.Contains(string(out), line+"\n") {
-			t.Errorf("summary does not list %q under Not scanned\n%s", line, out)
-		}
+	if strings.Contains(string(out), "Not scanned") {
+		t.Errorf("summary reports a leg as not scanned\n%s", out)
 	}
 }
 
 const nvcreClosureDir = "recipes/components/nvcre"
 
-// authGatedRegistry is the only registry a scan leg may mark auth_gated.
-const authGatedRegistry = "us-docker.pkg.dev/gce-ai-infra/"
+// googleRegistry needs a Google login, which only the scan-google job has.
+const googleRegistry = "us-docker.pkg.dev/gce-ai-infra/"
+
+const (
+	tcpxoInstallerManifest   = "recipes/components/gke-nccl-tcpxo/manifests/nccl-tcpxo-installer.yaml"
+	tcpxoInstallerRepository = googleRegistry + "gpudirect-tcpxo/nccl-plugin-gpudirecttcpx-dev"
+)
+
+var tcpxoInstallerPinPattern = regexp.MustCompile(`^` + regexp.QuoteMeta(tcpxoInstallerRepository) +
+	`:v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$`)
 
 var scanResultKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
@@ -551,19 +774,8 @@ func workloadClosureScanProblems(matrix any, want map[string][]string) []string 
 
 		tag, _ := l.values["tag"].(string)
 		ref := image + ":" + tag
-		// auth_gated skips the scan, so every leg on the registry this
-		// workflow holds no credentials for needs it, and no other leg may
-		// carry it.
-		switch gated, onGated := l.values["auth_gated"], strings.HasPrefix(image, authGatedRegistry); {
-		case onGated && gated != true:
-			report("leg %s: auth_gated is %#v, want true: this workflow cannot pull from %s", ref, gated, authGatedRegistry)
-		case !onGated && gated != nil:
-			report("leg %s: auth_gated is allowed only on %s, which this workflow cannot pull from", ref, authGatedRegistry)
-		}
-		// An auth_gated leg pulls nothing, so it takes the default runner.
-		gated := l.values["auth_gated"] == true
-		if large := l.values["large"]; gated && large != nil {
-			report("leg %s: large is %#v on an auth_gated leg, which scans nothing; drop it", ref, large)
+		if _, ok := l.values["auth_gated"]; ok {
+			report("leg %s: auth_gated is not supported; no leg may skip its scan", ref)
 		}
 
 		closure, _ := l.values["closure"].(string)
@@ -576,7 +788,7 @@ func workloadClosureScanProblems(matrix any, want map[string][]string) []string 
 			continue
 		}
 		if _, ok := want[ref]; !ok {
-			report("leg %s: scans an image no NVCRE closure records; copy the closures' current pins, or remove the leg if no closure records its image", ref)
+			report("leg %s: scans an image no NVCRE closure records; copy the closures' current pins; if no closure records its image, remove the leg, or only its closure marker if it is the TCPXO installer", ref)
 		}
 		closureRefs[ref]++
 		// Without a version there is no name to derive; the stale-leg
@@ -585,7 +797,7 @@ func workloadClosureScanProblems(matrix any, want map[string][]string) []string 
 		if wantName := path.Base(image) + "-" + version; version != "" && key != wantName {
 			report("leg %s: result key (name, else repository basename) is %q, want %q", ref, key, wantName)
 		}
-		if large := l.values["large"]; !gated && large != true {
+		if large := l.values["large"]; large != true {
 			report("leg %s: large is %#v, want true: the image needs the large runner", ref, large)
 		}
 	}
@@ -601,7 +813,7 @@ func workloadClosureScanProblems(matrix any, want map[string][]string) []string 
 	}
 	for ref, files := range want {
 		if closureRefs[ref] == 0 {
-			report("closure image %s (%s) has no scan leg: add or correct an include with image, name, tag, closure: nvcre and large: true (on "+authGatedRegistry+", auth_gated: true in place of large)",
+			report("closure image %s (%s) has no scan leg marked closure: nvcre: add or correct an include with image, name, tag, closure: nvcre, large: true and, for PyTorch, timeout_minutes: 60 (on "+googleRegistry+", in the scan-google job)",
 				ref, strings.Join(files, ", "))
 		}
 	}
@@ -619,6 +831,176 @@ func closureRepository(ref string) string {
 	return ref
 }
 
+// tcpxoInstallerPin returns the repository:tag@digest of the TCPXO plugin the
+// installer manifest's containers run, or the problems found. It reads a
+// render with no values, so a template action, which could change the image the
+// bundle deploys, is a problem.
+func tcpxoInstallerPin(data []byte) (string, []string) {
+	shape, err := manifest.TemplateShape("installer manifest", data)
+	if err != nil {
+		return "", []string{fmt.Sprintf("parse template: %v", err)}
+	}
+	if len(shape.Nodes) > 0 {
+		return "", []string{fmt.Sprintf("holds template actions %q", shape.Nodes)}
+	}
+	rendered, err := manifest.Render(data, manifest.RenderInput{
+		ComponentName: "gke-nccl-tcpxo", Namespace: "kube-system", ChartName: "gke-nccl-tcpxo", ChartVersion: "0.0.0",
+		Values: map[string]any{},
+	})
+	if err != nil {
+		return "", []string{fmt.Sprintf("render: %v", err)}
+	}
+	images, err := manifest.ContainerImages(rendered)
+	if err != nil {
+		return "", []string{fmt.Sprintf("read container images: %v", err)}
+	}
+	var pins, problems []string
+	for _, image := range images {
+		if path.Base(closureRepository(image)) != path.Base(tcpxoInstallerRepository) || slices.Contains(pins, image) {
+			continue
+		}
+		pins = append(pins, image)
+		if !tcpxoInstallerPinPattern.MatchString(image) {
+			problems = append(problems, fmt.Sprintf("container runs %q, want %s:vX.Y.Z@sha256:<64 lowercase hex>", image, tcpxoInstallerRepository))
+		}
+	}
+	switch {
+	case len(pins) == 0:
+		problems = append(problems, "no container runs "+path.Base(tcpxoInstallerRepository))
+	case len(pins) > 1:
+		slices.Sort(pins)
+		problems = append(problems, fmt.Sprintf("containers run different plugin images %q", pins))
+	}
+	if len(problems) > 0 {
+		slices.Sort(problems)
+		return "", problems
+	}
+	return pins[0], nil
+}
+
+// googleScanProblems checks that the scan matrix has no image on
+// googleRegistry, and that the google matrix, whose job can request an OIDC
+// token, holds only legs on that registry that set closure or are installer, the
+// installer exactly once. workloadClosureScanProblems checks the closure value
+// and those legs' images.
+func googleScanProblems(scan, google any, installer string) []string {
+	var problems []string
+	report := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	matrixOf := func(job string, matrix any) map[string]any {
+		typed, ok := matrix.(map[string]any)
+		if !ok && matrix != nil {
+			report("%s: matrix is a %T, not a map", job, matrix)
+		}
+		return typed
+	}
+	listOf := func(job, key string, matrix map[string]any) []any {
+		list, ok := matrix[key].([]any)
+		if !ok && matrix[key] != nil {
+			report("%s: matrix.%s is a %T, not a list", job, key, matrix[key])
+		}
+		return list
+	}
+	legOf := func(job string, i int, raw any) (map[string]any, string) {
+		leg, ok := raw.(map[string]any)
+		if !ok {
+			report("%s: matrix.include[%d]: %v is not a map", job, i, raw)
+			return nil, ""
+		}
+		image, _ := leg["image"].(string)
+		if image == "" {
+			report("%s: matrix.include[%d]: image %#v is not a non-empty string", job, i, leg["image"])
+		}
+		return leg, image
+	}
+	misplaced := func(image string) {
+		if strings.HasPrefix(image, googleRegistry) {
+			report("scan: %s is on a registry only scan-google logs in to", image)
+		}
+	}
+
+	scanMatrix, googleMatrix := matrixOf("scan", scan), matrixOf("scan-google", google)
+	for i, raw := range listOf("scan", "image", scanMatrix) {
+		image, ok := raw.(string)
+		if !ok {
+			report("scan: matrix.image[%d]: %v is not a string", i, raw)
+		}
+		misplaced(image)
+	}
+	for i, raw := range listOf("scan", "include", scanMatrix) {
+		_, image := legOf("scan", i, raw)
+		misplaced(image)
+	}
+
+	for _, key := range slices.Sorted(maps.Keys(googleMatrix)) {
+		if key != "include" {
+			report("scan-google: unsupported matrix key %q: list every leg under include", key)
+		}
+	}
+	installerLegs := 0
+	for i, raw := range listOf("scan-google", "include", googleMatrix) {
+		leg, image := legOf("scan-google", i, raw)
+		if image == "" {
+			continue
+		}
+		malformed := false
+		for _, key := range []string{"name", "tag", "closure"} {
+			if _, ok := leg[key].(string); !ok && leg[key] != nil {
+				report("scan-google: matrix.include[%d]: %s %v is not a string", i, key, leg[key])
+				malformed = true
+			}
+		}
+		if malformed {
+			continue
+		}
+		tag, _ := leg["tag"].(string)
+		ref := image + ":" + tag
+		if !strings.HasPrefix(image, googleRegistry) {
+			report("scan-google: leg %s is not on %s; correct the image, or move the leg to scan", ref, googleRegistry)
+			continue
+		}
+		if closure, _ := leg["closure"].(string); closure != "" {
+			continue
+		}
+		if ref != installer {
+			report("scan-google: leg %s has no closure: nvcre and is not the installer pin %s", ref, installer)
+			continue
+		}
+		installerLegs++
+		version, _, _ := strings.Cut(tag, "@")
+		if want := path.Base(image) + "-" + version; leg["name"] != want {
+			report("scan-google: installer leg: name is %#v, want %q", leg["name"], want)
+		}
+		if leg["large"] != true {
+			report("scan-google: installer leg: large is %#v, want true", leg["large"])
+		}
+		if leg["timeout_minutes"] != 60 {
+			report("scan-google: installer leg: timeout_minutes is %#v, want 60", leg["timeout_minutes"])
+		}
+	}
+	switch {
+	case installer == "":
+		report("the installer pin is empty")
+	case installerLegs == 0:
+		report("installer pin %s has no well-formed scan-google leg without a closure marker", installer)
+	case installerLegs > 1:
+		report("installer pin %s has %d scan-google legs, want 1", installer, installerLegs)
+	}
+	slices.Sort(problems)
+	return slices.Compact(problems)
+}
+
+// weeklyScanMatrices returns each scan job's matrix and one with both jobs'
+// legs, whose result files share a directory and so need distinct names.
+func weeklyScanMatrices(t *testing.T) (scan, google, combined map[string]any) {
+	t.Helper()
+	jobs := mapValue(t, loadYAML(t, ".github/workflows/vuln-scan-images.yaml"), "jobs")
+	scan = mapValue(t, mapValue(t, mapValue(t, jobs, "scan"), "strategy"), "matrix")
+	google = mapValue(t, mapValue(t, mapValue(t, jobs, "scan-google"), "strategy"), "matrix")
+	combined = maps.Clone(scan)
+	combined["include"] = slices.Concat(sliceValue(t, scan, "include"), sliceValue(t, google, "include"))
+	return scan, google, combined
+}
+
 func weeklyScanExtractStep(t *testing.T) map[string]any {
 	t.Helper()
 	return weeklyScanStep(t, "Extract severity counts and IDs")
@@ -626,8 +1008,7 @@ func weeklyScanExtractStep(t *testing.T) map[string]any {
 
 func weeklyScanStep(t *testing.T, name string) map[string]any {
 	t.Helper()
-	scan := mapValue(t, mapValue(t, loadYAML(t, ".github/workflows/vuln-scan-images.yaml"), "jobs"), "scan")
-	steps := sliceValue(t, scan, "steps")
+	steps := sliceValue(t, mapValue(t, mapValue(t, loadYAML(t, ".github/workflows/vuln-scan-images.yaml"), "jobs"), "scan"), "steps")
 	i := stepIndex(steps, name)
 	if i < 0 {
 		t.Fatalf("the scan job has no %q step", name)
@@ -647,7 +1028,7 @@ const scriptPipeWaitDelay = 2 * time.Second
 // runExtract runs the extract step's script in dir as the leg for image would,
 // with SCAN_NAME unset when scanName is nil. Neither variable is inherited
 // from the test's own environment.
-func runExtract(t *testing.T, run, dir, grypeJSON, image string, scanName *string, authGated bool) (string, error) {
+func runExtract(t *testing.T, run, dir, grypeJSON, image string, scanName *string) (string, error) {
 	t.Helper()
 	budget := scriptBudget(t)
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
@@ -656,14 +1037,9 @@ func runExtract(t *testing.T, run, dir, grypeJSON, image string, scanName *strin
 	cmd.Dir = dir
 	cmd.WaitDelay = scriptPipeWaitDelay
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, "IMAGE=") || strings.HasPrefix(kv, "SCAN_NAME=") || strings.HasPrefix(kv, "AUTH_GATED=")
+		return strings.HasPrefix(kv, "IMAGE=") || strings.HasPrefix(kv, "SCAN_NAME=")
 	})
-	// GitHub expands a leg with no auth_gated key to an empty string.
-	gated := ""
-	if authGated {
-		gated = "true"
-	}
-	cmd.Env = append(cmd.Env, "IMAGE="+image, "AUTH_GATED="+gated)
+	cmd.Env = append(cmd.Env, "IMAGE="+image)
 	if scanName != nil {
 		cmd.Env = append(cmd.Env, "SCAN_NAME="+*scanName)
 	}
@@ -998,11 +1374,15 @@ func TestReadWorkloadClosures(t *testing.T) {
 }
 
 func noLegProblem(ref, files string) string {
-	return fmt.Sprintf("closure image %s (%s) has no scan leg: add or correct an include with image, name, tag, closure: nvcre and large: true (on "+authGatedRegistry+", auth_gated: true in place of large)", ref, files)
+	return fmt.Sprintf("closure image %s (%s) has no scan leg marked closure: nvcre: add or correct an include with image, name, tag, closure: nvcre, large: true and, for PyTorch, timeout_minutes: 60 (on "+googleRegistry+", in the scan-google job)", ref, files)
 }
 
 func staleProblem(ref string) string {
-	return fmt.Sprintf("leg %s: scans an image no NVCRE closure records; copy the closures' current pins, or remove the leg if no closure records its image", ref)
+	return fmt.Sprintf("leg %s: scans an image no NVCRE closure records; copy the closures' current pins; if no closure records its image, remove the leg, or only its closure marker if it is the TCPXO installer", ref)
+}
+
+func gatedProblem(ref string) string {
+	return fmt.Sprintf("leg %s: auth_gated is not supported; no leg may skip its scan", ref)
 }
 
 func duplicateKeyProblem(key string, n int) string {
@@ -1056,9 +1436,10 @@ func TestWorkloadClosureScanProblems(t *testing.T) {
 	withB := func(old, new string) string { return listed + "include:\n" + strings.Replace(legB, old, new, 1) + legC }
 	withC := func(old, new string) string { return listed + "include:\n" + legB + strings.Replace(legC, old, new, 1) }
 	noLegB, noLegC := noLegProblem(refB2, base0), noLegProblem(refC2, gb300)
-	refGated := authGatedRegistry + "gpudirect-tcpxo/tcpgpudmarxd-dev:v1.0.21@" + digestX
-	legGated := func(marker string) string {
-		return "  - {image: " + authGatedRegistry + "gpudirect-tcpxo/tcpgpudmarxd-dev, name: tcpgpudmarxd-dev-v1.0.21, tag: v1.0.21@" +
+	refGoogle := googleRegistry + "gpudirect-tcpxo/tcpgpudmarxd-dev:v1.0.21@" + digestX
+	wantGoogle := map[string][]string{refB2: {base0}, refC2: {gb300}, refGoogle: {base0}}
+	legGoogle := func(marker string) string {
+		return "  - {image: " + googleRegistry + "gpudirect-tcpxo/tcpgpudmarxd-dev, name: tcpgpudmarxd-dev-v1.0.21, tag: v1.0.21@" +
 			digestX + ", closure: nvcre" + marker + "}\n"
 	}
 	tests := []struct {
@@ -1097,44 +1478,23 @@ func TestWorkloadClosureScanProblems(t *testing.T) {
 			problems: []string{noLegB, staleProblem("nvcr.io/nvidia/pytorch:26.02-py3@" + digestX)},
 		},
 		{name: "closure image without a leg", matrix: listed + "include:\n" + legB, problems: []string{noLegC}},
-		{
-			name:     "auth_gated off the gated registry",
-			matrix:   withB(", large: true}", ", auth_gated: true}"),
-			problems: []string{"leg " + refB2 + ": auth_gated is allowed only on " + authGatedRegistry + ", which this workflow cannot pull from"},
-		},
-		{
-			name:   "auth_gated daemon leg",
-			matrix: clean + legGated(", auth_gated: true"),
-			want:   map[string][]string{refB2: {base0}, refC2: {gb300}, refGated: {base0}},
-		},
-		{
-			name:     "gated leg without auth_gated",
-			matrix:   clean + legGated(", large: true, auth_gated: false"),
-			want:     map[string][]string{refB2: {base0}, refC2: {gb300}, refGated: {base0}},
-			problems: []string{"leg " + refGated + ": auth_gated is false, want true: this workflow cannot pull from " + authGatedRegistry},
-		},
-		{
-			name:     "gated leg with no auth_gated key",
-			matrix:   clean + legGated(", large: true"),
-			want:     map[string][]string{refB2: {base0}, refC2: {gb300}, refGated: {base0}},
-			problems: []string{"leg " + refGated + ": auth_gated is <nil>, want true: this workflow cannot pull from " + authGatedRegistry},
-		},
-		{
-			name:     "auth_gated leg on the large runner",
-			matrix:   clean + legGated(", large: true, auth_gated: true"),
-			want:     map[string][]string{refB2: {base0}, refC2: {gb300}, refGated: {base0}},
-			problems: []string{"leg " + refGated + ": large is true on an auth_gated leg, which scans nothing; drop it"},
-		},
-		{
-			name:     "non-closure auth_gated leg on the large runner",
-			matrix:   clean + "  - {image: " + authGatedRegistry + "example/other, tag: v1, auth_gated: true, large: true}\n",
-			problems: []string{"leg " + authGatedRegistry + "example/other:v1: large is true on an auth_gated leg, which scans nothing; drop it"},
-		},
+		{name: "auth_gated true", matrix: withB("large: true", "large: true, auth_gated: true"), problems: []string{gatedProblem(refB2)}},
+		{name: "auth_gated false", matrix: withB("large: true", "large: true, auth_gated: false"), problems: []string{gatedProblem(refB2)}},
+		{name: "auth_gated null", matrix: withB("large: true", "large: true, auth_gated: null"), problems: []string{gatedProblem(refB2)}},
 		{
 			name:     "auth_gated on a leg that is not a closure leg",
-			matrix:   clean + "  - {image: ghcr.io/nvidia/nvsentinel/janitor, tag: v1, auth_gated: true}\n",
-			problems: []string{"leg ghcr.io/nvidia/nvsentinel/janitor:v1: auth_gated is allowed only on " + authGatedRegistry + ", which this workflow cannot pull from"},
+			matrix:   clean + "  - {image: r/a, tag: v1, auth_gated: true}\n",
+			problems: []string{gatedProblem("r/a:v1")},
 		},
+		{
+			name:     "auth_gated amending a listed image twice",
+			matrix:   clean + "  - {image: ghcr.io/nvidia/aicr, tag: v1, auth_gated: true}\n  - {image: ghcr.io/nvidia/aicr, tag: v2, auth_gated: null}\n",
+			problems: []string{gatedProblem("ghcr.io/nvidia/aicr:v2")},
+		},
+		{name: "Google closure leg", matrix: clean + legGoogle(", large: true"), want: wantGoogle},
+		{name: "Google closure leg without large", matrix: clean + legGoogle(""), want: wantGoogle, problems: []string{largeProblem(refGoogle, nil)}},
+		{name: "Google closure image without a leg", matrix: clean, want: wantGoogle, problems: []string{noLegProblem(refGoogle, base0)}},
+		{name: "stale Google closure leg", matrix: clean + legGoogle(", large: true"), problems: []string{staleProblem(refGoogle)}},
 		{
 			name:     "stale leg whose repository left every closure",
 			matrix:   clean,
@@ -1347,6 +1707,185 @@ func TestWorkloadClosureEvolution(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantProblems(t, workloadClosureScanProblems(matrix, want), tt.problems)
+		})
+	}
+}
+
+func TestTCPXOInstallerPin(t *testing.T) {
+	t.Parallel()
+	const repo = tcpxoInstallerRepository
+	pinA, pinB := repo+":v1.0.15@"+digestA, repo+":v1.0.15@"+digestB
+	pod := func(images ...string) string {
+		text := "kind: Pod\nspec:\n  containers:\n    - image: ubuntu:24.04\n"
+		for _, image := range images {
+			text += "    - image: " + image + "\n"
+		}
+		return text
+	}
+	unpinned := func(image string) string {
+		return fmt.Sprintf("container runs %q, want %s:vX.Y.Z@sha256:<64 lowercase hex>", image, repo)
+	}
+	const missing = "no container runs nccl-plugin-gpudirecttcpx-dev"
+	tests := []struct {
+		name     string
+		manifest string
+		want     string
+		problems []string
+	}{
+		{name: "pinned", manifest: pod(pinA), want: pinA},
+		{name: "same image twice", manifest: pod(pinA, pinA), want: pinA},
+		{name: "second document", manifest: pod() + "---\n" + pod(pinA), want: pinA},
+		{name: "template comment", manifest: "{{/* note */}}\n" + pod(pinA), want: pinA},
+		{name: "annotation beside the live image", manifest: "metadata: {annotations: {image: \"" + pinB + "\"}}\n" + pod(pinA), want: pinA},
+		{name: "no digest", manifest: pod(repo + ":v1.0.15"), problems: []string{unpinned(repo + ":v1.0.15")}},
+		{name: "no tag", manifest: pod(repo + "@" + digestA), problems: []string{unpinned(repo + "@" + digestA)}},
+		{name: "short digest", manifest: pod(pinA[:len(pinA)-1]), problems: []string{unpinned(pinA[:len(pinA)-1])}},
+		{name: "long digest", manifest: pod(pinA + "a"), problems: []string{unpinned(pinA + "a")}},
+		{name: "uppercase digest", manifest: pod(repo + ":v1.0.15@sha256:" + strings.Repeat("A", 64)), problems: []string{unpinned(repo + ":v1.0.15@sha256:" + strings.Repeat("A", 64))}},
+		{name: "pre-release tag", manifest: pod(repo + ":v1.0.15-rc1@" + digestA), problems: []string{unpinned(repo + ":v1.0.15-rc1@" + digestA)}},
+		{
+			name:     "another repository",
+			manifest: pod("registry.example/nccl-plugin-gpudirecttcpx-dev:v1.0.15@" + digestA),
+			problems: []string{unpinned("registry.example/nccl-plugin-gpudirecttcpx-dev:v1.0.15@" + digestA)},
+		},
+		{name: "different digests", manifest: pod(pinB, pinA), problems: []string{fmt.Sprintf("containers run different plugin images %q", []string{pinA, pinB})}},
+		{name: "only in a YAML comment", manifest: "# image: " + pinA + "\n" + pod(), problems: []string{missing}},
+		{name: "only in a template comment", manifest: pod() + "{{/*\n    - image: " + pinA + "\n*/}}\n", problems: []string{missing}},
+		{name: "suffixed basename", manifest: pod(repo + "2:v1.0.15@" + digestA), problems: []string{missing}},
+		{name: "empty", problems: []string{missing}},
+		{name: "template action", manifest: pod("{{ .Values.image }}"), problems: []string{"holds template actions ..."}},
+		{name: "named template", manifest: "{{ define \"x\" }}y{{ end }}\n" + pod(pinA), problems: []string{"parse template: ..."}},
+		{name: "unclosed template", manifest: pod(pinA) + "{{", problems: []string{"parse template: ..."}},
+		{name: "malformed YAML", manifest: pod(pinA) + "---\nkind: [\n", problems: []string{"read container images: ..."}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, problems := tcpxoInstallerPin([]byte(tt.manifest))
+			wantProblems(t, problems, tt.problems)
+			if got != tt.want {
+				t.Errorf("pin = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGoogleScanProblems(t *testing.T) {
+	t.Parallel()
+	const (
+		daemonRepo = googleRegistry + "gpudirect-tcpxo/tcpgpudmarxd-dev"
+		repo       = tcpxoInstallerRepository
+		scan       = "image: [ghcr.io/nvidia/aicr]\ninclude:\n  - {image: r/a}\n"
+	)
+	pin := repo + ":v1.0.15@" + digestA
+	daemon := "  - {image: " + daemonRepo + ", name: tcpgpudmarxd-dev-v1.0.21, tag: v1.0.21@" + digestB + ", closure: nvcre, large: true}\n"
+	installer := "  - {image: " + repo + ", name: nccl-plugin-gpudirecttcpx-dev-v1.0.15, tag: v1.0.15@" + digestA + ", large: true, timeout_minutes: 60}\n"
+	google := "include:\n" + daemon + installer
+	with := func(old, new string) string { return "include:\n" + daemon + strings.Replace(installer, old, new, 1) }
+	noLeg := "installer pin " + pin + " has no well-formed scan-google leg without a closure marker"
+	stray := func(ref string) string {
+		return "scan-google: leg " + ref + " has no closure: nvcre and is not the installer pin " + pin
+	}
+	field := func(key, got, want string) string {
+		return "scan-google: installer leg: " + key + " is " + got + ", want " + want
+	}
+	misplaced := func(image string) string {
+		return "scan: " + image + " is on a registry only scan-google logs in to"
+	}
+	tests := []struct {
+		name         string
+		scan, google string
+		pin          *string
+		problems     []string
+	}{
+		{name: "clean"},
+		{
+			name:   "synchronized bump",
+			google: strings.ReplaceAll(strings.ReplaceAll(google, "v1.0.15", "v1.0.16"), digestA, digestC),
+			pin:    ptr(repo + ":v1.0.16@" + digestC),
+		},
+		{name: "installer leg missing", google: "include:\n" + daemon, problems: []string{noLeg}},
+		{name: "digest drift", google: with(digestA, digestC), problems: []string{noLeg, stray(repo + ":v1.0.15@" + digestC)}},
+		{name: "tag drift", google: with("tag: v1.0.15", "tag: v1.0.16"), problems: []string{noLeg, stray(repo + ":v1.0.16@" + digestA)}},
+		{name: "installer without a tag", google: with("tag: v1.0.15@"+digestA+", ", ""), problems: []string{noLeg, stray(repo + ":")}},
+		{name: "installer marked as a closure image", google: with("large: true", "closure: nvcre, large: true"), problems: []string{noLeg}},
+		{name: "installer with an empty closure marker", google: with("large: true", `closure: "", large: true`)},
+		{name: "two installer legs", google: google + installer, problems: []string{"installer pin " + pin + " has 2 scan-google legs, want 1"}},
+		{name: "name missing", google: with("name: nccl-plugin-gpudirecttcpx-dev-v1.0.15, ", ""), problems: []string{field("name", "<nil>", `"nccl-plugin-gpudirecttcpx-dev-v1.0.15"`)}},
+		{name: "stale name", google: with("dev-v1.0.15", "dev-v1.0.14"), problems: []string{field("name", `"nccl-plugin-gpudirecttcpx-dev-v1.0.14"`, `"nccl-plugin-gpudirecttcpx-dev-v1.0.15"`)}},
+		{name: "large missing", google: with("large: true, ", ""), problems: []string{field("large", "<nil>", "true")}},
+		{name: "large as a string", google: with("large: true", `large: "true"`), problems: []string{field("large", `"true"`, "true")}},
+		{name: "timeout missing", google: with(", timeout_minutes: 60", ""), problems: []string{field("timeout_minutes", "<nil>", "60")}},
+		{name: "timeout as a string", google: with("timeout_minutes: 60", `timeout_minutes: "60"`), problems: []string{field("timeout_minutes", `"60"`, "60")}},
+		{name: "Google image in the scan list", scan: "image: [" + daemonRepo + "]\n", problems: []string{misplaced(daemonRepo)}},
+		{name: "Google image in a scan include", scan: scan + daemon, problems: []string{misplaced(daemonRepo)}},
+		{name: "lookalike registry in scan", scan: "image: [us-docker.pkg.dev/gce-ai-infra-x/a]\n"},
+		{
+			name:     "lookalike registry in scan-google",
+			google:   google + "  - {image: us-docker.pkg.dev/gce-ai-infra-x/a, tag: v1}\n",
+			problems: []string{"scan-google: leg us-docker.pkg.dev/gce-ai-infra-x/a:v1 is not on " + googleRegistry + "; correct the image, or move the leg to scan"},
+		},
+		{
+			name:     "foreign closure image in scan-google",
+			google:   google + "  - {image: nvcr.io/nvidia/pytorch, tag: v1, closure: nvcre}\n",
+			problems: []string{"scan-google: leg nvcr.io/nvidia/pytorch:v1 is not on " + googleRegistry + "; correct the image, or move the leg to scan"},
+		},
+		{
+			name:     "another image on the registry",
+			google:   google + "  - {image: " + googleRegistry + "gpudirect-gib/nccl-plugin-gib-arm64, tag: v1.1.2}\n",
+			problems: []string{stray(googleRegistry + "gpudirect-gib/nccl-plugin-gib-arm64:v1.1.2")},
+		},
+		{name: "daemon without its marker", google: strings.Replace(google, "closure: nvcre, ", "", 1), problems: []string{stray(daemonRepo + ":v1.0.21@" + digestB)}},
+		{name: "image axis in scan-google", google: "image: [" + daemonRepo + "]\n" + google, problems: []string{`scan-google: unsupported matrix key "image": list every leg under include`}},
+		{name: "null exclude in scan-google", google: google + "exclude: null\n", problems: []string{`scan-google: unsupported matrix key "exclude": list every leg under include`}},
+		{name: "null matrices", scan: "null", google: "null", problems: []string{noLeg}},
+		{name: "null includes", scan: "include: null", google: "include: null", problems: []string{noLeg}},
+		{name: "empty pin", google: "include:\n" + daemon, pin: ptr(""), problems: []string{"the installer pin is empty"}},
+		{
+			name: "matrices are not maps", scan: "[a]", google: "a",
+			problems: []string{"scan: matrix is a []interface {}, not a map", "scan-google: matrix is a string, not a map", noLeg},
+		},
+		{
+			name: "lists are not lists", scan: "image: a\ninclude: {a: b}", google: "include: a",
+			problems: []string{
+				"scan: matrix.image is a string, not a list", "scan: matrix.include is a map[string]interface {}, not a list",
+				"scan-google: matrix.include is a string, not a list", noLeg,
+			},
+		},
+		{
+			name: "malformed scan legs", scan: "image: [5]\ninclude: [a, {image: 5}, {tag: v1}]",
+			problems: []string{
+				"scan: matrix.image[0]: 5 is not a string", "scan: matrix.include[0]: a is not a map",
+				"scan: matrix.include[1]: image 5 is not a non-empty string", "scan: matrix.include[2]: image <nil> is not a non-empty string",
+			},
+		},
+		{
+			name:   "malformed scan-google legs",
+			google: google + "  - a\n  - {image: ''}\n  - {image: " + daemonRepo + ", tag: 1}\n  - {image: " + daemonRepo + ", closure: 1}\n",
+			problems: []string{
+				"scan-google: matrix.include[2]: a is not a map", `scan-google: matrix.include[3]: image "" is not a non-empty string`,
+				"scan-google: matrix.include[4]: tag 1 is not a string", "scan-google: matrix.include[5]: closure 1 is not a string",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			parse := func(text, fallback string) any {
+				if text == "" {
+					text = fallback
+				}
+				var matrix any
+				if err := yaml.Unmarshal([]byte(text), &matrix); err != nil {
+					t.Fatalf("fixture: %v", err)
+				}
+				return matrix
+			}
+			wantPin := pin
+			if tt.pin != nil {
+				wantPin = *tt.pin
+			}
+			wantProblems(t, googleScanProblems(parse(tt.scan, scan), parse(tt.google, google), wantPin), tt.problems)
 		})
 	}
 }

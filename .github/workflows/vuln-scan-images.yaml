@@ -315,7 +315,7 @@ jobs:
     # of memory and gets killed with a shutdown signal; linux-amd64-cpu16
     # (NVIDIA self-hosted, 61 GiB) holds it in RAM. The NVCRE workload images
     # (#3511), 5-13 GiB compressed against the NCCL images' 12, take the same
-    # runner, except an auth_gated leg, which pulls nothing.
+    # runner.
     runs-on: ${{ matrix.large && 'linux-amd64-cpu16' || 'ubuntu-24.04' }}
     needs: [build-ko, docker-manifest]
     # 30, not 15: the NCCL check images take about five minutes on cpu16 but
@@ -497,11 +497,12 @@ jobs:
           # Each distinct repository:tag@digest gets exactly one include-only
           # leg, which sets name (<repository basename>-<tag without the
           # digest>) to keep the jobs and result files apart, closure: nvcre
-          # (the marker TestWeeklyScanCoversWorkloadClosures reads) and either
-          # large: true or, on a registry the job cannot pull from,
-          # auth_gated: true; the PyTorch legs also set timeout_minutes: 60
-          # (see timeout-minutes). The gb300 workloads run on arm64, but grype
-          # resolves each digest to linux/amd64 here, as for every other leg.
+          # (the marker TestWeeklyScanCoversWorkloadClosures reads) and
+          # large: true; the PyTorch legs also set timeout_minutes: 60 (see
+          # timeout-minutes). A closure image on us-docker.pkg.dev/gce-ai-infra/
+          # goes in scan-google instead, the only job that can log in there. The
+          # gb300 workloads run on arm64, but grype resolves each digest to
+          # linux/amd64 here, as for every other leg.
           # That test fails if these drift from the closures: after
           # `make nvcre-closure`, give every closure image such a leg and
           # remove any leg whose image no closure records any more.
@@ -533,34 +534,17 @@ jobs:
             tag: cuda13.1.2-efa1.50.0-ofiv1.21.1-ncclv2.31.2-1-testsv2.20.0@sha256:d6e0dfcb291f8c931a7c38420a13667ae0d9b83a32e667a91ec768e96dc4a4bb
             closure: nvcre
             large: true
-          # The gcp closure's tcpxo-daemon is on Google's auth-gated registry
-          # and this workflow holds no Google credentials. auth_gated skips
-          # grype and reports the leg as not scanned rather than incomplete,
-          # so the weekly report is not failed by an image it cannot pull. It
-          # runs nothing large, so it takes the default runner.
-          # TestWeeklyScanCoversWorkloadClosures requires it on that registry
-          # and rejects it elsewhere; once the job can authenticate there,
-          # change that test's authGatedRegistry rule along with this leg.
-          - image: us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev
-            name: tcpgpudmarxd-dev-v1.0.21
-            tag: v1.0.21@sha256:8d9e10fd589a34ab8a0aa64f7e70ad075c8f1c69bea176350f8d211367697e3d
-            closure: nvcre
-            auth_gated: true
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
-      # An auth_gated leg needs neither, so a transient failure in them
-      # cannot stop it from writing its not-scanned record.
       - name: Authenticate to registry
-        if: ${{ !matrix.auth_gated }}
         uses: ./.github/actions/ghcr-login
 
       - name: Load versions
         id: versions
-        if: ${{ !matrix.auth_gated }}
         uses: ./.github/actions/load-versions
 
       # NVSentinel publishes OpenVEX statements for its own images. Read at a
@@ -582,7 +566,6 @@ jobs:
 
       - name: Scan container image
         id: scan
-        if: ${{ !matrix.auth_gated }}
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         with:
           # matrix.tag is set only for images this workflow does not build,
@@ -606,12 +589,12 @@ jobs:
           # image of that name, so its document stays on its own legs.
           vex: ${{ steps.nvsentinel-vex.outputs.path || '.openvex.json' }}
 
-      - name: Extract severity counts and IDs
+      - &extract-results
+        name: Extract severity counts and IDs
         shell: bash
         env:
           IMAGE: ${{ matrix.image }}
           SCAN_NAME: ${{ matrix.name }}
-          AUTH_GATED: ${{ matrix.auth_gated }}
         run: |
           set -euo pipefail
           JSON_FILE="${{ steps.scan.outputs.json }}"
@@ -620,12 +603,6 @@ jobs:
           SHORT_NAME="${SCAN_NAME:-${IMAGE##*/}}"
           mkdir -p scan-results
           OUT="scan-results/${SHORT_NAME}.txt"
-
-          # tools/vuln-scan-summary reads this exact line as not scanned.
-          if [[ "${AUTH_GATED}" == "true" ]]; then
-            echo "${SHORT_NAME}: not scanned (auth-gated)" | tee "${OUT}"
-            exit 0
-          fi
 
           # grype killed by a signal can leave the scan step green with no
           # output. Fail the leg so the summary reports it as incomplete
@@ -672,6 +649,89 @@ jobs:
           path: scan-results/
           retention-days: 1
 
+  # Images on Google's auth-gated registry. A separate job, so that only these
+  # legs hold id-token: write. The identity provider accepts main and tags
+  # only, so a run dispatched from a branch fails here.
+  scan-google:
+    name: Scan (${{ matrix.name || matrix.image }})
+    runs-on: ${{ matrix.large && 'linux-amd64-cpu16' || 'ubuntu-24.04' }}
+    # Same needs as scan, so both skip together and notify reports it once.
+    needs: [build-ko, docker-manifest]
+    timeout-minutes: ${{ matrix.timeout_minutes || 30 }}
+    # Any code in this job, the scanner included, can request an OIDC token.
+    # The environment changes the token's subject, so the AWS and Azure CI
+    # trusts, which name main, refuse it. infra/gcp-shared/federation.tf
+    # limits this workflow to image-scan-read@ in GCP.
+    environment: image-scan
+    permissions:
+      contents: read
+      id-token: write  # GCP Workload Identity Federation only
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev
+            name: tcpgpudmarxd-dev-v1.0.21
+            tag: v1.0.21@sha256:8d9e10fd589a34ab8a0aa64f7e70ad075c8f1c69bea176350f8d211367697e3d
+            closure: nvcre
+            large: true
+          # The gke-nccl-tcpxo installer, which no closure records.
+          # TestWeeklyScanCoversWorkloadClosures holds it to the manifest pin.
+          # 8.7 GiB, so it takes the PyTorch legs' provisional budget.
+          - image: us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/nccl-plugin-gpudirecttcpx-dev
+            name: nccl-plugin-gpudirecttcpx-dev-v1.0.15
+            tag: v1.0.15@sha256:4c9f0de3f39455a2ea35e844e0fc92564ca5629f6b03250fde40e8160719dae4
+            large: true
+            timeout_minutes: 60
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load versions
+        id: versions
+        uses: ./.github/actions/load-versions
+
+      - name: Authenticate to Google Cloud
+        id: google-auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77  # v3.1.0
+        with:
+          workload_identity_provider: projects/116689922666/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider
+          service_account: image-scan-read@eidosx.iam.gserviceaccount.com
+          token_format: access_token
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Log in to Google's registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: us-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.google-auth.outputs.access_token }}
+
+      - name: Scan container image
+        id: scan
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
+        with:
+          image: '${{ matrix.large && ''registry:'' || '''' }}${{ matrix.image }}:${{ matrix.tag || env.SCAN_TAG }}'
+          severity-cutoff: 'high'
+          output-format: json
+          only-fixed: true
+          fail-build: false
+          grype-version: ${{ steps.versions.outputs.grype }}
+          config: .grype.yaml
+          vex: .openvex.json
+
+      - *extract-results
+
+      - name: Upload scan result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: scan-google-${{ strategy.job-index }}
+          path: scan-results/
+          retention-days: 1
+
   # =============================================================================
   # Notify: Post scan results to Slack (on critical/high findings or incomplete scans)
   # =============================================================================
@@ -679,7 +739,7 @@ jobs:
   notify:
     name: Slack Notification
     runs-on: ubuntu-24.04
-    needs: [scan]
+    needs: [scan, scan-google]
     # !cancelled(), not needs.scan.result: a single leg that hits its
     # timeout concludes as cancelled and would otherwise skip the summary.
     if: ${{ !cancelled() }}
@@ -749,9 +809,9 @@ jobs:
               | "\(.name | ltrimstr("Scan (") | rtrimstr(")") | split("/") | last): scan did not complete (\(.conclusion))"'); then
             INCOMPLETE="scan completion status unavailable (jobs API lookup failed)"
           fi
-          # A failed build or manifest job skips the whole scan matrix. No
-          # leg is skipped on its own, so the lookup above leaves skipped
-          # jobs out and this reports the matrix once.
+          # A failed build or manifest job skips both scan jobs, which need
+          # the same jobs. No leg is skipped on its own, so the lookup above
+          # leaves skipped jobs out and this reports both once.
           if [[ "${SCAN_RESULT}" == "skipped" ]]; then
             INCOMPLETE="${INCOMPLETE}"$'\n'"no image was scanned: an image build or manifest job failed"
           fi

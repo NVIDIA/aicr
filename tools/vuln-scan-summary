@@ -28,9 +28,10 @@
 #   <image>: N critical, N high, N medium, N low, N negligible (N VEX-suppressed)
 # optionally followed by
 #   HIGH+: <pkg> <primary-id>[ (<alias>,<alias>)], <pkg> <primary-id>...
-# or, for a leg on a registry the workflow cannot pull from, exactly
+# or, for an image on a registry the scan could not pull from, exactly
 #   <image>: not scanned (auth-gated)
-# which is listed as not scanned: neither clean nor incomplete.
+# which is listed as not scanned: neither clean nor incomplete. No leg writes
+# that line today.
 #
 # Usage: tools/vuln-scan-summary [--markdown] <scan-results-dir> [< incomplete-lines]
 set -euo pipefail

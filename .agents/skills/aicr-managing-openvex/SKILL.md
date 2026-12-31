@@ -326,9 +326,9 @@ with `namespace = "vex"`.
 
 ### Shortcut: scan CI-built images instead of building
 
-The images the weekly scan reads do not outlive the run. It pushes them
+The images the weekly scan builds are temporary. It pushes them
 as `scan-<full-head-sha>` and `scan-<full-head-sha>-<arch>`, and its last
-job, `Cleanup Scan Images`, deletes every one whether the scan passed or
+job, `Cleanup Scan Images`, tries to delete every one whether the scan passed or
 failed. Its `scan-*` artifacts keep only the text summary, for one day.
 
 On Push Qualification (`on-push.yaml`) publishes images that stay. On
@@ -531,7 +531,9 @@ Then dispatch the scan on the branch carrying the deletion (`gh workflow
 run "Weekly Image Vulnerability Scan" --repo NVIDIA/aicr --ref <branch>`)
 and confirm its job summary shows the predicted VEX-suppressed rows for
 the image. The summary lists only HIGH+ IDs, so it is the local scans,
-not this run, that rule out every removed ID.
+not this run, that rule out every removed ID. A run from a branch always
+ends red: AICR's Google Cloud login accepts only `main` and tags, so once the
+scan jobs start, the two `scan-google` images are listed as incomplete.
 
 The workflow counts suppressed **rows**, not statements: a statement
 whose CVE matches two packages counts twice. Revision 14's 18 statements
@@ -603,7 +605,7 @@ goes into the document itself.
   a bump, not a VEX statement
 - Grype version pin (read from scan-action): `GrypeVersion.js` at the
   pinned scan-action SHA in the workflow
-- Workflow output format (per image, in scan-N artifact):
+- Workflow output format (per image, in a scan-N or scan-google-N artifact):
   ```
   <short-name>: N critical, N high, N medium, N low, N negligible (N VEX-suppressed)
     HIGH+: <pkg> <primary-id> (<aliases>), ...

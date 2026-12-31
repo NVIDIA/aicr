@@ -2167,8 +2167,9 @@ the installer's plugin release, update that release in
 `TestGKETCPXOClosureHoldsProfileImages` holds the gcp closure to both. Then
 run `make nvcre-closure` again, which now writes the closures, and
 `make bom-docs`, and give every image the regenerated closures record a
-`closure: nvcre` leg in `.github/workflows/vuln-scan-images.yaml`, removing
-legs whose image no closure records any more. The runtime manifest the daemon
+`closure: nvcre` leg in `.github/workflows/vuln-scan-images.yaml`, in the job
+and with the settings the comment above those legs gives, removing legs whose
+image no closure records any more. The runtime manifest the daemon
 digest comes from is held to a reviewed template shape:
 `gatedPinFiles` in `tools/nvcre-closure/tcpxo.go` and `tcpxoRuntimeShape` in
 `recipes/gke_tcpxo_pairing_test.go` list its template actions, and no text

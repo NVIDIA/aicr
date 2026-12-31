@@ -319,8 +319,8 @@ not, bump NVCRE first, because the closure tool has no fallback. Then:
 
 1. Move the installer image and every daemon pin. Pin the installer and the
    daemon each by the new tag and the digest that tag resolves to on Google's
-   registry, checked independently: the tests compare tags and check the daemon
-   digest for consistency across AICR's files, but none resolves a tag. The
+   registry, checked independently: the tests compare tags and check both
+   digests for consistency across AICR's files, but none resolves a tag. The
    daemon in the kubeflow-trainer `torch-distributed-tcpxo` runtime manifest
    must stay pinned by digest (`tcpgpudmarxd-dev:<tag>@sha256:<digest>`),
    because the closure takes the daemon's digest from it. If you change that
@@ -354,11 +354,13 @@ not, bump NVCRE first, because the closure tool has no fallback. Then:
    stock-render golden records both manifests' digests); review the golden's
    diff before committing it.
 4. In `.github/workflows/vuln-scan-images.yaml`, give every image the
-   regenerated `workload-images-gcp.yaml` records a `closure: nvcre` leg and
-   remove legs whose image no closure records any more. Keep
-   `auth_gated: true`, and no `large`, on the `tcpxo-daemon` leg: the workflow has no
-   credentials for Google's registry, so that leg is reported as not scanned
-   instead of failing the weekly run.
+   regenerated `workload-images-gcp.yaml` records a `closure: nvcre` leg with
+   the settings the comment above those legs lists, and remove legs whose image
+   no closure records any more. Move the NCCL plugin installer's leg to the new
+   installer pin, keeping its `large` and `timeout_minutes` and adding no
+   `closure`. Each leg's `name` carries its tag, so change both together. The
+   daemon and installer legs belong in the `scan-google` job, the only one that
+   logs in to Google's registry.
 5. Update every mention of the pair on this page (the NRI Pod example, the
    demo sentence, the pair table above and the benchmark note) and the docs
    that name the release the gcp closure covers: `docs/user/air-gap-mirror.md`,
@@ -375,9 +377,9 @@ or step 5:
 `TestGKETCPXOClosureHoldsProfileImages` compare the closure with the pins and
 tables, the `tcpxo_test.go` rows read the real manifests, and
 `TestWeeklyScanCoversWorkloadClosures` compares the scan legs with every
-closure. Nothing at PR time checks that `make bom-docs` ran, that the two
-digests, the `env` block and `ctrfFabricEnvNames` match the new release, or
-that the docs in step 5 moved.
+closure and with the installer pin. Nothing at PR time checks that
+`make bom-docs` ran, that the two digests, the `env` block and
+`ctrfFabricEnvNames` match the new release, or that the docs in step 5 moved.
 
 [tcpxo-releases]: https://github.com/GoogleCloudPlatform/container-engine-accelerators/blob/master/gpudirect-tcpxo/README.md
 
