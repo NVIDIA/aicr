@@ -3185,12 +3185,19 @@ namespace. Skip its step 3. Those AIBOM and CRD deletions belong to
 `k8s-aibom`, and NKTP keeps its CRDs on uninstall. Remove `nktp-post` the same
 way, before `nktp`. A `--fleet-mode helmop` bundle has no `nktp-post`.
 
-Under `argocd` and `argocd-helm`, deleting the `nktp` Application runs the same two
-Jobs, and Argo CD waits for each one. If every node has a taint, the Application stays
-in deletion with a Pending pod in `nktp`'s namespace. Kubernetes allows adding a
-toleration to a pod that already exists. The block below adds one to every Job pod in
-the namespace that has no node yet, so the Jobs delete the collectors and the
-certificate Secrets themselves. By default only NKTP's own Jobs run there.
+Under `argocd` and `argocd-helm` with Argo CD 3.3 or later, deleting the `nktp`
+Application runs the same two Jobs, and Argo CD waits for each one. If every node has a
+taint, the Application stays in deletion with a Pending pod in `nktp`'s namespace.
+Kubernetes allows adding a toleration to a pod that already exists. The block below adds
+one to every Job pod in the namespace that has no node yet, so the Jobs delete the
+collectors and the certificate Secrets themselves. By default only NKTP's own Jobs run
+there.
+
+Argo CD 3.2 and earlier ignore the pre-delete Job and run only the certificate Job. If
+that Job finds no node, it fails after five minutes, and those versions then finish the
+deletion and leave the Secrets behind. Start the block within five minutes of the
+delete. If the Application is already gone, delete the Secrets by hand as described
+below.
 
 Build the replacement bundle before you delete the Application, so that a build error
 cannot stop you halfway. Use `--set nktp:enabled=false` and the flags the original
@@ -3225,13 +3232,15 @@ done
 kubectl get opentelemetrycollectors,secrets -n "${NAMESPACE}"
 ```
 
-If the block ends at once, check `CHILD` and `NAMESPACE`. The block was checked with
-Argo CD v3.6.4 and needs Argo CD to run in the cluster it deploys to.
+If the block ends at once, check `CHILD` and `NAMESPACE`. With Argo CD 3.2 and earlier,
+the Application can also be gone already. The block was checked with Argo CD v3.6.4 and
+needs Argo CD to run in the cluster it deploys to.
 
 A delete without cascade, such as the parent pruning `nktp`, runs the Jobs too but
-leaves the rest of the release running, and cert-manager issues the Secrets again. Turn
-the parent's auto-sync on with `nktp` still in the source to deploy it again, then
-delete it with cascade.
+leaves the rest of the release running, and cert-manager issues the Secrets again. With
+Argo CD 3.2 and earlier, it leaves the collectors running too. Turn the parent's
+auto-sync on with `nktp` still in the source to deploy it again, and wait until `nktp` is
+Synced. Then turn auto-sync off again and delete `nktp` with cascade.
 
 After a delete with cascade, the last command should list none of NKTP's collectors or
 certificate Secrets. The names of both start with `nktp-`, and those Secrets end in
