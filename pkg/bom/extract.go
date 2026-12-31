@@ -131,8 +131,9 @@ func stripHelmTemplates(data []byte) []byte {
 // an `image` with optional `repository` and `version`, where a `containerSHA`,
 // or a `version` that starts with `sha256:`, supplies the digest. That digest
 // returns the same invalid-request error when digestform.IsAccepted refuses
-// it, or when a digest `version` and a `containerSHA` are both set. A digest
-// holding an unresolved Helm value is treated as absent.
+// it, or when a digest `version` and a `containerSHA` are both set. A sibling
+// that is null or empty, or a digest holding an unresolved Helm value, is
+// treated as absent.
 //
 // A scalar that is itself a serialized YAML document is also recursed into,
 // e.g. a ConfigMap data value embedding a whole manifest. An error from such a
@@ -466,11 +467,11 @@ func objectIdentity(doc *yaml.Node) string {
 		root = doc.Content[0]
 	}
 	metadata := mappingValue(root, "metadata")
-	name := siteScalar(metadata, "name")
-	if namespace := siteScalar(metadata, "namespace"); namespace != "" {
+	name := mappingScalar(metadata, "name")
+	if namespace := mappingScalar(metadata, "namespace"); namespace != "" {
 		name = namespace + "/" + name
 	}
-	fields := slices.DeleteFunc([]string{siteScalar(root, "apiVersion"), siteScalar(root, "kind"), name},
+	fields := slices.DeleteFunc([]string{mappingScalar(root, "apiVersion"), mappingScalar(root, "kind"), name},
 		func(s string) bool { return s == "" })
 	id := cmp.Or(strings.Join(fields, " "), "document")
 	if strings.ContainsAny(id, `:|"`) {
@@ -591,16 +592,11 @@ func (x *extraction) addDriver(d DriverImage) {
 	}
 }
 
-// scalarValue returns n's trimmed value when it is, or aliases, a scalar, and
-// "" otherwise.
+// scalarValue returns n's trimmed value when it is, or aliases, a scalar other
+// than null, and "" otherwise.
 func scalarValue(n *yaml.Node) string {
-	if n == nil {
-		return ""
-	}
-	if t := dealias(n); t.Kind == yaml.ScalarNode {
-		return strings.TrimSpace(t.Value)
-	}
-	return ""
+	text, _ := yamlalias.Text(n)
+	return strings.TrimSpace(text)
 }
 
 // add records img as referenced by the document being walked, by a container
@@ -677,21 +673,9 @@ func dealias(n *yaml.Node) *yaml.Node {
 	return n
 }
 
-// mappingScalar returns the trimmed scalar value of key in mapping n, or "".
+// mappingScalar returns the scalarValue of the value of key in mapping n.
 func mappingScalar(n *yaml.Node, key string) string {
-	if v := mappingValue(n, key); v != nil && v.Kind == yaml.ScalarNode {
-		return strings.TrimSpace(v.Value)
-	}
-	return ""
-}
-
-// siteScalar returns the trimmed scalar value of key in mapping n for use in a
-// site, or "" when it is null or not set.
-func siteScalar(n *yaml.Node, key string) string {
-	if v := mappingValue(n, key); v == nil || v.ShortTag() == yamlNullTag {
-		return ""
-	}
-	return mappingScalar(n, key)
+	return scalarValue(mappingValue(n, key))
 }
 
 // clusterPolicyDriverOff reports whether the ClusterPolicy document doc sets
@@ -767,18 +751,15 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 				imgMappings = append(imgMappings, i)
 				continue
 			}
-			if target.Kind != yaml.ScalarNode {
-				continue
-			}
 			switch k.Value {
 			case imageKey:
-				imgScalar = strings.TrimSpace(target.Value)
+				imgScalar = scalarValue(target)
 			case imageRepositoryKey:
-				repoScalar = strings.TrimSpace(target.Value)
+				repoScalar = scalarValue(target)
 			case imageVersionKey:
-				verScalar, verNode = strings.TrimSpace(target.Value), target
+				verScalar, verNode = scalarValue(target), target
 			case containerSHAKey:
-				shaScalar, shaNode = strings.TrimSpace(target.Value), target
+				shaScalar, shaNode = scalarValue(target), target
 			}
 		}
 		// The pull policy, and a container's image, may come through a YAML
@@ -883,7 +864,7 @@ func walkSequence(n *yaml.Node, parentKey string, x *extraction) error {
 		if x.sites != nil {
 			name := ""
 			if c.Kind == yaml.MappingNode {
-				name = siteScalar(c, "name")
+				name = mappingScalar(c, "name")
 			}
 			if name == "" {
 				x.lists = append(x.lists, site)
@@ -909,7 +890,8 @@ func walkSequence(n *yaml.Node, parentKey string, x *extraction) error {
 // When x keeps sites, a node that dropSites refuses stops x keeping them only
 // if its embedded document holds an image other than a driver.
 func walkEmbeddedYAMLScalar(n *yaml.Node, x *extraction) error {
-	if !strings.Contains(n.Value, "\n") || x.scanned[n] {
+	text, _ := yamlalias.Text(n)
+	if !strings.Contains(text, "\n") || x.scanned[n] {
 		return nil
 	}
 	x.scanned[n] = true
@@ -918,7 +900,7 @@ func walkEmbeddedYAMLScalar(n *yaml.Node, x *extraction) error {
 	if x.sites != nil {
 		inner.sites, inner.base, inner.lists = map[string]ImageSite{}, x.site+"|", x.lists
 	}
-	if err := inner.walk([]byte(n.Value)); err != nil {
+	if err := inner.walk([]byte(text)); err != nil {
 		if x.ctx != nil && x.ctx.Err() != nil {
 			return err
 		}
@@ -1019,9 +1001,9 @@ func imageReferenceFromMapping(n *yaml.Node) (string, error) {
 			continue
 		}
 
-		scalar, ok := nonNullImageMappingScalar(value)
-		if !ok {
-			if (key.Value == imageTagKey || key.Value == imageDigestKey) && isNullOrEmptyScalar(value) {
+		scalar := scalarValue(value)
+		if scalar == "" {
+			if (key.Value == imageTagKey || key.Value == imageDigestKey) && dealias(value).Kind == yaml.ScalarNode {
 				// tag: "" / tag: null — the Helm "use appVersion" idiom.
 				// digest: "" / digest: null — unpinned default in charts
 				// that optionally carry a digest pin.
@@ -1085,24 +1067,6 @@ const (
 	yamlNullTag  = "!!null"
 	yamlMergeTag = "!!merge"
 )
-
-func nonNullImageMappingScalar(n *yaml.Node) (string, bool) {
-	n = dealias(n)
-	if n.Kind != yaml.ScalarNode || n.Tag == yamlNullTag {
-		return "", false
-	}
-	value := strings.TrimSpace(n.Value)
-	return value, value != ""
-}
-
-// isNullOrEmptyScalar reports whether n is a null or empty-string scalar —
-// the shapes a Helm chart's `tag: ""` appVersion default renders to. A
-// non-scalar node is not covered; that stays a descriptor error.
-func isNullOrEmptyScalar(n *yaml.Node) bool {
-	n = dealias(n)
-	return n.Kind == yaml.ScalarNode &&
-		(n.Tag == yamlNullTag || strings.TrimSpace(n.Value) == "")
-}
 
 type invalidStructuredImageDescriptorError struct {
 	field  string

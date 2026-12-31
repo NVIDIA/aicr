@@ -64,10 +64,11 @@ type listedPackage struct {
 }
 
 type loadedPackage struct {
-	Path string
-	Fset *token.FileSet
-	Info *types.Info
-	Pkg  *types.Package
+	Path  string
+	Fset  *token.FileSet
+	Files []*ast.File
+	Info  *types.Info
+	Pkg   *types.Package
 }
 
 // goListTimeout matches tools/api-diff-closure: building export data for a
@@ -75,12 +76,12 @@ type loadedPackage struct {
 const goListTimeout = 5 * time.Minute
 
 // loadCache memoizes loadForAnalysis by its sorted, joined package-path set.
-// Four call sites across this package request overlapping package sets while
+// Call sites across this package request overlapping package sets while
 // running in parallel (t.Parallel()), and each cache miss reruns
 // `go list -json -export -deps` plus a from-source type-check of the whole
 // dependency closure -- the single largest cost in this package's test run.
 // A repeat request for the same set reuses the prior result instead of
-// redoing that work; callers only read Info/Pkg/Fset, so sharing the
+// redoing that work. Callers only read Info/Pkg/Fset/Files, so sharing the
 // returned map across tests is safe.
 var loadCache sync.Map // key: cacheKey(packagePaths) -> *loadCacheEntry
 
@@ -198,7 +199,7 @@ func loadForAnalysisUncached(t *testing.T, packagePaths ...string) map[string]lo
 		if err != nil {
 			t.Fatalf("type-check %s: %v", path, err)
 		}
-		result[path] = loadedPackage{Path: path, Fset: fset, Info: info, Pkg: checked}
+		result[path] = loadedPackage{Path: path, Fset: fset, Files: files, Info: info, Pkg: checked}
 	}
 	return result
 }
