@@ -448,7 +448,8 @@ func TestRunWithoutHelm(t *testing.T) {
 			}},
 			wantCode: errors.ErrCodeUnavailable,
 			wantErr: "holds 1 AICR helm releases (gpu-operator/gpu-operator) and 1 helm releases with records under both " +
-				"storage drivers, which AICR may have installed (gpu-operator/extras), so cleanup stopped",
+				"storage drivers, which AICR may have installed (gpu-operator/extras), so cleanup stopped before changing the cluster. " +
+				`Install helm and retry, after "Releases Cleanup Holds" in DEVELOPMENT.md for the ones with records under both`,
 		},
 		{
 			name:     "only held dual-driver releases are not called AICR's",
@@ -1042,9 +1043,6 @@ func TestRunWarnsDeadWebhooksOfCRDsKeptForFailedRelease(t *testing.T) {
 	f.wantOutput(t, "name=dynamographdeployments.nvidia.com service=dynamo-system/op")
 }
 
-// Without --keep-namespaces, a dead webhook on a CRD kept for a failed release
-// skips namespace deletion, which would otherwise hang Terminating, in phase
-// 2 as in phase 4.
 // A namespace serving a kept CRD's conversion webhook is kept, by phase 2 or
 // phase 4, since deleting it would leave the CRD's webhook dead and later
 // namespace deletions hanging.
@@ -1101,6 +1099,21 @@ func TestRunKeepsNamespaceServingKeptCRDWebhook(t *testing.T) {
 			f.wantOutput(t, tt.wantLine)
 		})
 	}
+}
+
+// A dry run, which skips nothing, still says that namespace deletion would be.
+func TestRunDryRunReportsUncheckedWebhooks(t *testing.T) {
+	f := newFixture([]runtime.Object{namespace("gpu-operator")},
+		webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
+	f.kube.PrependReactor("get", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "services"}, "op", nil)
+	})
+
+	if err := f.cleaner(options{dryRun: true, keepCRDs: true}).run(context.Background(), nil); err != nil {
+		t.Fatalf("run() error = %v", err)
+	}
+
+	f.wantOutput(t, `level=WARN msg="skipping namespace deletion, since the conversion webhooks of kept CRDs could not be checked" dryRun=true`)
 }
 
 // A kept CRD's conversion webhook that cleanup cannot check, because the CRDs
@@ -1236,6 +1249,9 @@ func TestRunDeletesNamespacesBehindLiveWebhook(t *testing.T) {
 	}
 }
 
+// Without --keep-namespaces, a dead webhook on a CRD kept for a failed release
+// skips namespace deletion, which would otherwise hang Terminating, in phase
+// 2 as in phase 4.
 func TestRunSkipsNamespaceDeletionBehindDeadWebhook(t *testing.T) {
 	f := newFixture([]runtime.Object{namespace(defaults.ValidationNamespace), namespace("gpu-operator")},
 		webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments"))
@@ -1607,8 +1623,6 @@ func TestIncompleteSummary(t *testing.T) {
 		failed    []string
 		left      leftovers
 		remaining []string
-		held      []string
-		heldKept  []string
 		skipped   []string
 		want      string
 	}{
@@ -1618,23 +1632,6 @@ func TestIncompleteSummary(t *testing.T) {
 			remaining: []string{"gpu-operator/gpu-operator"},
 			want: "cleanup incomplete: helm uninstall failed for gpu-operator/gpu-operator; " +
 				"CRDs and the namespaces of gpu-operator/gpu-operator kept, since those releases may still be installed",
-		},
-		{
-			name:      "held release beside a failed uninstall",
-			failed:    []string{"gpu-operator/gpu-operator"},
-			remaining: []string{"gpu-operator/gpu-operator"},
-			held:      []string{"nodewright/extras", "skyhook/extras"},
-			heldKept:  []string{"CRDs", "the namespaces"},
-			want: "cleanup incomplete: helm uninstall failed for gpu-operator/gpu-operator; " +
-				"CRDs and the namespaces of gpu-operator/gpu-operator kept, since those releases may still be installed; " +
-				"CRDs and the namespaces of nodewright/extras, skyhook/extras kept, since cleanup cannot tell whether AICR " +
-				"installed those releases, which have records under both helm storage drivers",
-		},
-		{
-			name:    "held release whose hold kept nothing",
-			held:    []string{"nodewright/extras"},
-			skipped: []string{"CRD deletion: listing CRDs failed (timeout)"},
-			want:    "cleanup incomplete: skipped: CRD deletion: listing CRDs failed (timeout)",
 		},
 		{
 			name: "each leftover state has its own label",
@@ -1653,7 +1650,7 @@ func TestIncompleteSummary(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := incompleteSummary(tt.failed, tt.left, tt.remaining, tt.held, tt.heldKept, tt.skipped); got != tt.want {
+			if got := incompleteSummary(tt.failed, tt.left, tt.remaining, tt.skipped); got != tt.want {
 				t.Errorf("incompleteSummary() = %q, want %q", got, tt.want)
 			}
 		})

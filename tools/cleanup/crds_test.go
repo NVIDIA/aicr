@@ -216,7 +216,7 @@ func TestCRDListGVR(t *testing.T) {
 	}
 }
 
-func TestWarnDeadConversionWebhooks(t *testing.T) {
+func TestCheckConversionWebhooksWarnsOfDeadOne(t *testing.T) {
 	tests := []struct {
 		name     string
 		service  bool

@@ -259,181 +259,66 @@ func TestRunWithBundleWithoutHelm(t *testing.T) {
 	}
 }
 
-// TestRunWithBundleHoldsDualDriverRelease pins that --bundle, which still
-// deletes CRDs cluster-wide, holds a dual-driver release no bundle release
-// names, without widening ownership past the bundle.
-func TestRunWithBundleHoldsDualDriverRelease(t *testing.T) {
-	const holdSummary = "CRDs of gpu-operator/extras kept, since cleanup cannot tell whether AICR installed those releases"
-	tests := []struct {
-		name        string
-		errs        map[inventory.Deployer]error
-		wantHeld    []string
-		wantSkipped []string
-		wantErr     []string
-		wantOutput  []string
-	}{
-		{
-			name:     "holds the release the bundle does not own",
-			wantHeld: []string{"gpu-operator/extras"},
-			wantErr:  []string{holdSummary},
-			wantOutput: []string{
-				`level=INFO msg="keeping namespace that holds helm releases AICR does not own" namespace=gpu-operator releases=[extras]`,
-			},
-		},
-		{
-			// An Argo CD read could hold nothing, so it is not made.
-			name:     "a failing argocd read is not made",
-			errs:     map[inventory.Deployer]error{inventory.DeployerArgoCD: errors.New(errors.ErrCodeUnauthorized, "cannot list applications")},
-			wantHeld: []string{"gpu-operator/extras"},
-			wantErr:  []string{holdSummary},
-		},
-		{
-			name:     "a failed read leaves the run incomplete",
-			errs:     map[inventory.Deployer]error{inventory.DeployerFlux: errors.New(errors.ErrCodeUnauthorized, "cannot list secrets")},
-			wantHeld: []string{"gpu-operator/extras"},
-			// The failed read, not the hold, keeps the namespaces.
-			wantSkipped: []string{
-				"dual-driver release read under flux naming ([UNAUTHORIZED] cannot list secrets)",
-				"CRD deletion: " + holdReadFailedReason,
-				"namespace deletion: " + holdReadFailedReason,
-			},
-			wantErr: []string{"incomplete: CRDs of gpu-operator/extras kept",
-				"skipped: dual-driver release read under flux naming ([UNAUTHORIZED] cannot list secrets)"},
-			wantOutput: []string{
-				`level=WARN msg="could not read installed releases, so a release cleanup must hold may go unheld and lose its CRDs" naming=flux`,
-			},
-		},
+// TestRunWithBundleStopsForHeldRelease pins that --bundle, whose phase 1 and
+// phase 3 can both delete CRDs a held release uses, stops for a dual-driver
+// release no bundle release names, without widening ownership past the bundle.
+// An Argo CD read could hold nothing, so it is not made.
+func TestRunWithBundleStopsForHeldRelease(t *testing.T) {
+	f := newFixture(clusterObjects(), clusterCRDs()...)
+	f.helm.releases = []helmRelease{
+		{Name: "gpu-operator", Namespace: "gpu-operator"},
+		{Name: "extras", Namespace: "gpu-operator"},
+		{Name: "nodewright", Namespace: "nodewright"},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := newFixture(clusterObjects(), clusterCRDs()...)
-			f.helm.releases = []helmRelease{
-				{Name: "gpu-operator", Namespace: "gpu-operator"},
-				{Name: "extras", Namespace: "gpu-operator"},
-				{Name: "nodewright", Namespace: "nodewright"},
-			}
-			dir := writeBundle(t, "helm", bundleReleases()...)
-			b, err := loadBundle(context.Background(), dir)
-			if err != nil {
-				t.Fatalf("loadBundle() error = %v", err)
-			}
-			want, err := loadBundle(context.Background(), dir)
-			if err != nil {
-				t.Fatalf("loadBundle() error = %v", err)
-			}
-			inv := &fakeInventory{errs: tt.errs, results: map[inventory.Deployer]inventory.Releases{
-				inventory.DeployerHelm: {
-					Components: map[string][]inventory.Record{"nodewright": {helmRecord("nodewright", "nodewright")}},
-					Stamped:    []inventory.Record{helmRecord("team-extras", "nodewright")},
-					UnmatchedDualDriver: []inventory.UnprovenRecord{
-						dualDriverRecord("extras", "gpu-operator"),
-						dualDriverRecord("gpu-operator-pre", "gpu-operator"), // the bundle installed it
-					},
+	dir := writeBundle(t, "helm", bundleReleases()...)
+	b, err := loadBundle(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("loadBundle() error = %v", err)
+	}
+	want, err := loadBundle(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("loadBundle() error = %v", err)
+	}
+	inv := &fakeInventory{
+		errs: map[inventory.Deployer]error{inventory.DeployerArgoCD: errors.New(errors.ErrCodeUnauthorized, "cannot list applications")},
+		results: map[inventory.Deployer]inventory.Releases{
+			inventory.DeployerHelm: {
+				Components: map[string][]inventory.Record{"nodewright": {helmRecord("nodewright", "nodewright")}},
+				Stamped:    []inventory.Record{helmRecord("team-extras", "nodewright")},
+				UnmatchedDualDriver: []inventory.UnprovenRecord{
+					dualDriverRecord("extras", "gpu-operator"),
+					dualDriverRecord("gpu-operator-pre", "gpu-operator"), // the bundle installed it
 				},
-				inventory.DeployerFlux: {
-					UnmatchedDualDriver: []inventory.UnprovenRecord{
-						dualDriverRecord("extras", "gpu-operator"),
-						// Outside the bundle, but the helm naming attributes it.
-						dualDriverRecord("nodewright", "nodewright"),
-					},
+			},
+			inventory.DeployerFlux: {
+				UnmatchedDualDriver: []inventory.UnprovenRecord{
+					dualDriverRecord("extras", "gpu-operator"),
+					// Outside the bundle, but the helm naming attributes it.
+					dualDriverRecord("nodewright", "nodewright"),
 				},
-			}}
-			c := f.cleaner(options{assumeYes: true})
-			c.setScope(testNamespaces, &b)
-			c.readReleases = inv.read
-
-			err = c.run(context.Background(), confirmed)
-
-			for _, msg := range tt.wantErr {
-				errorstest.WantError(t, err, errors.ErrCodeInternal, msg)
-			}
-			if want := []inventory.Deployer{inventory.DeployerHelm, inventory.DeployerFlux}; !slices.Equal(inv.asked, want) {
-				t.Errorf("read namings %q, want %q", inv.asked, want)
-			}
-			if !slices.Equal(c.skipped, tt.wantSkipped) {
-				t.Errorf("skipped = %q, want %q", c.skipped, tt.wantSkipped)
-			}
-			if !slices.Equal(c.held, tt.wantHeld) {
-				t.Errorf("held = %q, want %q", c.held, tt.wantHeld)
-			}
-			if !maps.Equal(c.owners.releases, want.owners.releases) || len(c.owners.names) > 0 {
-				t.Errorf("owners = %+v, want only the bundle's %+v", c.owners, want.owners)
-			}
-			if want := []string{"gpu-operator/gpu-operator"}; !slices.Equal(f.helm.uninstalled, want) {
-				t.Errorf("uninstalled = %q, want %q", f.helm.uninstalled, want)
-			}
-			if got := f.crdNames(t); len(got) != len(clusterCRDs()) {
-				t.Errorf("remaining CRDs = %q, want all %d", got, len(clusterCRDs()))
-			}
-			if !f.namespaceExists(t, "gpu-operator") {
-				t.Error("namespace gpu-operator, which holds the held release, was deleted")
-			}
-			if strings.Contains(f.out.String(), "recognized helm release by its AICR stamp") {
-				t.Errorf("--bundle widened ownership by the stamp\noutput:\n%s", f.out.String())
-			}
-			f.wantOutput(t, tt.wantOutput...)
-		})
-	}
-}
-
-// With both keep flags, --bundle reads nothing to hold: phase 1 uninstalls
-// only the bundle's releases, and the flags keep everything a hold would, so
-// a read the identity is denied must not leave the run incomplete. With one
-// flag the hold can still keep something, so the read is made.
-func TestRunWithBundleReadsToHoldOnlyWhenTheHoldCanKeepSomething(t *testing.T) {
-	denied := errors.New(errors.ErrCodeUnauthorized, "cannot list secrets")
-	tests := []struct {
-		name      string
-		opts      options
-		wantReads []inventory.Deployer
-		wantErr   string // empty for success
-	}{
-		{name: "both keep flags", opts: options{keepCRDs: true, keepNamespaces: true}},
-		{
-			name:      "--keep-crds",
-			opts:      options{keepCRDs: true},
-			wantReads: []inventory.Deployer{inventory.DeployerHelm, inventory.DeployerFlux},
-			wantErr:   "skipped: dual-driver release read under helm naming",
-		},
-		{
-			name:      "--keep-namespaces",
-			opts:      options{keepNamespaces: true},
-			wantReads: []inventory.Deployer{inventory.DeployerHelm, inventory.DeployerFlux},
-			wantErr:   "skipped: dual-driver release read under helm naming",
+			},
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := newFixture(clusterObjects(), clusterCRDs()...)
-			f.helm.releases = []helmRelease{{Name: "gpu-operator", Namespace: "gpu-operator"}}
-			b, err := loadBundle(context.Background(), writeBundle(t, "helm", bundleReleases()...))
-			if err != nil {
-				t.Fatalf("loadBundle() error = %v", err)
-			}
-			inv := &fakeInventory{errs: map[inventory.Deployer]error{inventory.DeployerHelm: denied, inventory.DeployerFlux: denied}}
-			opts := tt.opts
-			opts.assumeYes = true
-			c := f.cleaner(opts)
-			c.setScope(testNamespaces, &b)
-			c.readReleases = inv.read
+	c := f.cleaner(options{assumeYes: true, keepCRDs: true, keepNamespaces: true})
+	c.setScope(testNamespaces, &b)
+	c.readReleases = inv.read
 
-			err = c.run(context.Background(), confirmed)
+	err = c.run(context.Background(), confirmed)
 
-			if tt.wantErr == "" {
-				if err != nil {
-					t.Fatalf("run() error = %v, want nil", err)
-				}
-			} else {
-				errorstest.WantError(t, err, errors.ErrCodeInternal, tt.wantErr)
-			}
-			if !slices.Equal(inv.asked, tt.wantReads) {
-				t.Errorf("read namings %q, want %q", inv.asked, tt.wantReads)
-			}
-			if want := []string{"gpu-operator/gpu-operator"}; !slices.Equal(f.helm.uninstalled, want) {
-				t.Errorf("uninstalled = %q, want %q", f.helm.uninstalled, want)
-			}
-		})
+	errorstest.WantError(t, err, errors.ErrCodeConflict, "(gpu-operator/extras), so cleanup stopped before changing the cluster")
+	if want := []inventory.Deployer{inventory.DeployerHelm, inventory.DeployerFlux}; !slices.Equal(inv.asked, want) {
+		t.Errorf("read namings %q, want %q", inv.asked, want)
 	}
+	if want := []string{"gpu-operator/extras"}; !slices.Equal(c.held, want) {
+		t.Errorf("held = %q, want %q", c.held, want)
+	}
+	if !maps.Equal(c.owners.releases, want.owners.releases) || len(c.owners.names) > 0 {
+		t.Errorf("owners = %+v, want only the bundle's %+v", c.owners, want.owners)
+	}
+	if strings.Contains(f.out.String(), "recognized helm release by its AICR stamp") {
+		t.Errorf("--bundle widened ownership by the stamp\noutput:\n%s", f.out.String())
+	}
+	f.wantUntouched(t)
 }
 
 // bundleOnlyReleases adds a release in a namespace the registry fixture does
