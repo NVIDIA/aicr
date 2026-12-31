@@ -5121,13 +5121,13 @@ h100-eks-ubuntu-training-runai:
   002-kubeflow-training-operator/templates/kubeflow.org_pytorchjobs.yaml: e13b34344c14db76beb8ea2258aa62284c5569f499184139b1987e5ac2ef6e91
   002-kubeflow-training-operator/templates/kubeflow.org_tfjobs.yaml: 1687ea1dbe1d3c3518e8aea2dcec2aeb2036e171a1a5895f6bc03cf2d14ade1d
   002-kubeflow-training-operator/templates/kubeflow.org_xgboostjobs.yaml: 967d831f77d14a4a42586f24057253092c68669dc908c3777db81a6037a160a7
-  002-kubeflow-training-operator/templates/training-operator.yaml: 735df6e21a14ba7df379a293f0a1a3bc6854a05f2c39df28c9a223eaf9e098a6
+  002-kubeflow-training-operator/templates/training-operator.yaml: ce5ba727a2af5674a0603a76389df73ca437da0234b4417796ab98f72fc13be4
   002-kubeflow-training-operator/values.yaml: 0ae80f4f6bda5a3f8bd56daf4e3353b3c9d414723bb04fb2e7b7e10e59068574
   003-mpi-operator/Chart.yaml: e4b6d03f95ffdb2ccbfb86c2a47cff34b207000ad84fd1ddff81c3ca6a970f5b
   003-mpi-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-mpi-operator/install.sh: 5b890d905fea12012d8dfd278cc33d7f28f9036ebe643db46b6500c836eb08ad
   003-mpi-operator/templates/kubeflow.org_mpijobs.yaml: 6a82b771438750e4b9e24c6d4ed926a6fff9c186adcbdbcbb51dd07ad18bdc8b
-  003-mpi-operator/templates/mpi-operator.yaml: 40b2dcfbe70f4ef43029bf92148b1cae624041b476ee0354fbd3d5433a0f955d
+  003-mpi-operator/templates/mpi-operator.yaml: da250ea2d811376889a0ee38a0e1f19c50fa08a46b489221189e5ffb16a24c62
   003-mpi-operator/values.yaml: 0ae80f4f6bda5a3f8bd56daf4e3353b3c9d414723bb04fb2e7b7e10e59068574
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 1e7f226c3859f89c5610da9cfc09a24772205912d3130fc40313ad85b895a0b8
@@ -5196,7 +5196,7 @@ h100-eks-ubuntu-training-runai:
   README.md: a880c27830c36999b4a5e8f4ca65059edfe8be5796b3c57f96045bc87a0d673c
   UPGRADING.md: 6c20fcb473722485869606d5978ae26e3e3c2e84f2c71490021ab56586beb9b6
   bundle-info.yaml: 9c323345e41902d34faf7748203e1be69fce227e175e7a3a394710742bb88ec1
-  checksums.txt: ce19766922074b86f9d9b9eb534b20b03cf7b16c6771efae142caf49a30fe39d
+  checksums.txt: afc304d7f57c598049182116e1de1680860a56629def363b6a4696ea81186143
   deploy.sh: b9a36086e4ae274fc1da4dcf968b89571defb95e88ab46aad304d371c8fd5740
   recipe.yaml: e80bb7c41df77bb7b8e86731893530dc32f7e79474aa06a6de7235ddeab8fd09
 h100-eks-ubuntu-training-slurm:
@@ -5379,7 +5379,7 @@ h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   020-slinky-drainer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   020-slinky-drainer/install.sh: c8da9fdbb65596ebfc6dd7adcb679df89151b26f8073ab68231cd3c0e3cd5f25
   020-slinky-drainer/templates/drain-template.yaml: a2e5c03ba94178a13d3408f6eaffbc13bcaa8bf544f4bf0027e97669a7a89db6
-  020-slinky-drainer/templates/slinky-drainer.yaml: 6edb98d6d4ff0e37606486fc43ce4ddd94a1a81eaeda898aae95ad2c3f97ba95
+  020-slinky-drainer/templates/slinky-drainer.yaml: 6b779a03b3dfca7cdf628864509fae4137eb27f8e3765d2fea3b31d3f767019d
   020-slinky-drainer/values.yaml: ec4621b4f2d611e4c336fb91c1a0a01fb475234a90e6fa99370fa0c2b8f5d5f8
   021-nvsentinel/apply-crds.sh: d78ef055738ddea3a85ff07e8e55e96866a3a0396beff37414a3439f52c5fe33
   021-nvsentinel/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -5406,7 +5406,7 @@ h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   README.md: 680839391e85629bdf52695df8b1b2eb2c61a54a4186f1263e56a44dee01df22
   UPGRADING.md: d38cea9891b9aa7c9cd05ee035e56d071450583a4a40a4716994c30c8e97bf66
   bundle-info.yaml: 7cf71e723fe699e61301e2be7d87fb87b9e58bc2825fb7047b2ff68d9abb5abd
-  checksums.txt: bf7de9f15034619a30a2b0f1567e396151e5c0e9d6e9b784bc6560fb25dd5101
+  checksums.txt: 6e2251d8230258e4c80cd2589fc4938f00307724a72f2da335cb856640c86489
   data/overlays/stock-render-opt-in.yaml: 328e7217055d4c00c950d690a1579830a95456e9953214a1ec0803416edaaaf3
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 0a7fe8630a0129483191f3c925301927e5ba663475dd5e86f74baa3e3ceb1151
@@ -6165,13 +6165,13 @@ h100-gke-cos-training-runai:
   002-kubeflow-training-operator/templates/kubeflow.org_pytorchjobs.yaml: e13b34344c14db76beb8ea2258aa62284c5569f499184139b1987e5ac2ef6e91
   002-kubeflow-training-operator/templates/kubeflow.org_tfjobs.yaml: 1687ea1dbe1d3c3518e8aea2dcec2aeb2036e171a1a5895f6bc03cf2d14ade1d
   002-kubeflow-training-operator/templates/kubeflow.org_xgboostjobs.yaml: 967d831f77d14a4a42586f24057253092c68669dc908c3777db81a6037a160a7
-  002-kubeflow-training-operator/templates/training-operator.yaml: 735df6e21a14ba7df379a293f0a1a3bc6854a05f2c39df28c9a223eaf9e098a6
+  002-kubeflow-training-operator/templates/training-operator.yaml: ce5ba727a2af5674a0603a76389df73ca437da0234b4417796ab98f72fc13be4
   002-kubeflow-training-operator/values.yaml: 0ae80f4f6bda5a3f8bd56daf4e3353b3c9d414723bb04fb2e7b7e10e59068574
   003-mpi-operator/Chart.yaml: e4b6d03f95ffdb2ccbfb86c2a47cff34b207000ad84fd1ddff81c3ca6a970f5b
   003-mpi-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-mpi-operator/install.sh: 5b890d905fea12012d8dfd278cc33d7f28f9036ebe643db46b6500c836eb08ad
   003-mpi-operator/templates/kubeflow.org_mpijobs.yaml: 6a82b771438750e4b9e24c6d4ed926a6fff9c186adcbdbcbb51dd07ad18bdc8b
-  003-mpi-operator/templates/mpi-operator.yaml: 40b2dcfbe70f4ef43029bf92148b1cae624041b476ee0354fbd3d5433a0f955d
+  003-mpi-operator/templates/mpi-operator.yaml: da250ea2d811376889a0ee38a0e1f19c50fa08a46b489221189e5ffb16a24c62
   003-mpi-operator/values.yaml: 0ae80f4f6bda5a3f8bd56daf4e3353b3c9d414723bb04fb2e7b7e10e59068574
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 1e7f226c3859f89c5610da9cfc09a24772205912d3130fc40313ad85b895a0b8
@@ -6247,7 +6247,7 @@ h100-gke-cos-training-runai:
   README.md: 956d57a2677b7e0c1b3d7d8e3d359062b9e0dedd47a925b4a9970c6150c577cc
   UPGRADING.md: 3a6d6fdcbb5b6527c73aab314680aeda4c38dc70dc09a1b61ace375e76c55742
   bundle-info.yaml: 007c9ad98f1c0af682fa0ad3aaec2ef855c6e4875a537d75e93430a58d5233d5
-  checksums.txt: ae5c9ad8b3ed71a5c67e8ff635f31500cb874e504a6911f1f75ce25c69755acd
+  checksums.txt: 63581716b178cd1354150a26b89d6a924a1608b442b244b439457fba9749168e
   deploy.sh: b5eee77f35528deb9139845d3158f3b498141d37d6379cd81596b84b7e2bb68d
   recipe.yaml: 8ce595059fca681150347711b7fa2f2e91056d81287df960808e273be1b4358f
 h100-gke-cos-training-slurm:

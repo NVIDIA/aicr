@@ -184,6 +184,7 @@ func Verify(ctx context.Context, opts VerifyOptions) (*VerifyResult, error) {
 			"manifest digest matches predicate; bundle files, phase digests, and recipe identity (name/profile/digest) verified", nil)
 		reports, inventoryPassed = captured, true
 		recordBundledRecipe(r, recipeYAML)
+		recipe.WarnExtraDocument(recipeYAML, serializer.FormatYAML, "the recipe of evidence "+strconv.Quote(opts.Input))
 	}
 
 	// Step 5 — results recount (ADR-034). Recomputes each check's result

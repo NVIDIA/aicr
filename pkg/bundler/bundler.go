@@ -1437,10 +1437,10 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 		// --repo is meaningful for --deployer argocd (baked into child
 		// Application sources) but a no-op here: the argocd-helm bundle
 		// is URL-portable and the publish location is supplied at
-		// `helm install` time via `--set repoURL=...`. Warn loudly so
+		// install time through Helm's `--set repoURL=...`. Warn loudly so
 		// users don't think their flag value is taking effect.
 		if b.Config.RepoURL() != "" {
-			slog.Warn("--repo is ignored with --deployer argocd-helm; supply the URL at install time via `helm install --set repoURL=...`",
+			slog.Warn("--repo is ignored with --deployer argocd-helm; supply the URL at install time through Helm's `--set repoURL=...`",
 				"repo", b.Config.RepoURL())
 		}
 		componentPreManifests, err := b.collectComponentPreManifests(ctx, recipeResult)

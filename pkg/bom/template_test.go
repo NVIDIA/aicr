@@ -16,6 +16,7 @@ package bom
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -308,6 +309,50 @@ func TestIndexRenderedContainers(t *testing.T) {
 			}
 			if err != nil {
 				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+			}
+		})
+	}
+}
+
+func TestRenderedContainersImages(t *testing.T) {
+	const render = `kind: Pod
+spec:
+  initContainers:
+    - {name: setup, image: example.com/setup}
+  containers:
+    - {name: operator, image: example.com/operator:v2}
+    - {name: proxy, image: example.com/proxy:v1}
+---
+kind: Pod
+spec:
+  containers:
+    - {name: operator, image: example.com/operator:v1}
+    - {name: proxy, image: example.com/proxy:v1}
+---
+kind: Example
+spec:
+  containers:
+    - {name: patched}
+`
+	rc, err := IndexRenderedContainers([]byte(render))
+	if err != nil {
+		t.Fatalf("IndexRenderedContainers() error = %v", err)
+	}
+	tests := []struct {
+		name      string
+		container string
+		want      []string
+	}{
+		{"no such name", "missing", nil},
+		{"init container, image as written", "setup", []string{"example.com/setup"}},
+		{"one image in two documents", "proxy", []string{"example.com/proxy:v1"}},
+		{"two images in two documents", "operator", []string{"example.com/operator:v1", "example.com/operator:v2"}},
+		{"no image", "patched", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := rc.Images(tt.container); !slices.Equal(got, tt.want) {
+				t.Errorf("Images(%q) = %q, want %q", tt.container, got, tt.want)
 			}
 		})
 	}
