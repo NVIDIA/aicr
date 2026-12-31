@@ -300,6 +300,15 @@ constrained:
       DeclaredCoverage: type
       DeclaredCoverage.Compact: behavioral
       StructureHealth: type
+  pkg/internal/termtext:
+    reason: >-
+      The CLI prints text from files, artifacts and clusters. Escape and
+      EscapeLines make that text safe for a terminal and make no recipe,
+      bundle or validation decision.
+    permanent: true
+    symbols:
+      Escape: behavioral
+      EscapeLines: behavioral
   pkg/lexpath:
     reason: >-
       The CLI refuses an image-reference target that is a guarded output

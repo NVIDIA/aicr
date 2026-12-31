@@ -1,0 +1,31 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Values paths that pin the images this component's chart renders. See
+# "Declared Images" in docs/contributor/component.md.
+component: gatekeeper
+charts:
+  - repository: https://open-policy-agent.github.io/gatekeeper/charts
+    chart: gatekeeper
+    sourceVersion: 3.23.1
+    rendered:
+      # At the component's values, image.release also tags the gatekeeper-crds
+      # image of the CRD upgrade hook, so a digest written to it reaches both.
+      - image: openpolicyagent/gatekeeper:v3.23.1
+        blockedBy: https://github.com/open-policy-agent/gatekeeper/issues/4924
+      - image: openpolicyagent/gatekeeper-crds:v3.23.1
+        blockedBy: https://github.com/open-policy-agent/gatekeeper/issues/4924
+      - image: curlimages/curl:8.20.0
+        pins:
+          - tag: postInstall.probeWebhook.image.tag

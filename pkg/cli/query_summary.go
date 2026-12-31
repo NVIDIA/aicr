@@ -25,6 +25,7 @@ import (
 
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/internal/termtext"
 	"aicr.run/pkg/serializer"
 )
 
@@ -63,7 +64,7 @@ func renderRecipeSummary(ctx context.Context, buf *bytes.Buffer, s *aicr.RecipeS
 		{"API Version", orDash(s.Source.APIVersion)},
 		{"Kind", orDash(s.Source.Kind)},
 		{"Version", orDash(s.Version)},
-		{"GPU Driver", s.GPUDriver},
+		{"GPU Driver", termtext.Escape(s.GPUDriver)},
 	}
 	if s.Profile != "" {
 		identity = append(identity, [2]string{"Profile", s.Profile})
@@ -87,7 +88,7 @@ func renderRecipeSummary(ctx context.Context, buf *bytes.Buffer, s *aicr.RecipeS
 	if len(s.AppliedOverlays) == 0 {
 		fmt.Fprintf(buf, "  Applied:  %s\n", emptyCell)
 	} else {
-		fmt.Fprintf(buf, "  Applied:  %s\n", strings.Join(s.AppliedOverlays, ", "))
+		fmt.Fprintf(buf, "  Applied:  %s\n", termtext.Escape(strings.Join(s.AppliedOverlays, ", ")))
 	}
 
 	fmt.Fprintln(buf, "\nCONSTRAINTS")
@@ -99,7 +100,7 @@ func renderRecipeSummary(ctx context.Context, buf *bytes.Buffer, s *aicr.RecipeS
 		if err := ctx.Err(); err != nil {
 			return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "recipe summary canceled")
 		}
-		fmt.Fprintf(constraints, "  %s\t%s\n", c.Name, c.Value)
+		fmt.Fprintf(constraints, "  %s\t%s\n", termtext.Escape(c.Name), termtext.Escape(c.Value))
 	}
 	if err := constraints.Flush(); err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "failed to render constraints table", err)
@@ -113,7 +114,7 @@ func renderRecipeSummary(ctx context.Context, buf *bytes.Buffer, s *aicr.RecipeS
 			return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "recipe summary canceled")
 		}
 		fmt.Fprintf(components, "%s\t%s\t%s\t%s\t%s\n",
-			c.Name, orDash(c.Type), orDash(c.Version), orDash(c.Namespace), joinOrDash(c.DependsOn))
+			termtext.Escape(c.Name), orDash(c.Type), orDash(c.Version), orDash(c.Namespace), joinOrDash(c.DependsOn))
 	}
 	if err := components.Flush(); err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "failed to render components table", err)
@@ -128,7 +129,7 @@ func renderRecipeSummary(ctx context.Context, buf *bytes.Buffer, s *aicr.RecipeS
 		if err := ctx.Err(); err != nil {
 			return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "recipe summary canceled")
 		}
-		phases = append(phases, [2]string{phaseTitle(p.Name), strings.Join(p.Checks, ", ")})
+		phases = append(phases, [2]string{phaseTitle(p.Name), termtext.Escape(strings.Join(p.Checks, ", "))})
 	}
 	writeKeyValues(buf, "  ", phases)
 	return nil
@@ -154,16 +155,17 @@ func phaseTitle(name string) string {
 	return strings.ToUpper(name[:1]) + name[1:]
 }
 
+// orDash returns s escaped for a table cell, or emptyCell when s is empty.
 func orDash(s string) string {
 	if s == "" {
 		return emptyCell
 	}
-	return s
+	return termtext.Escape(s)
 }
 
 func joinOrDash(items []string) string {
 	if len(items) == 0 {
 		return emptyCell
 	}
-	return strings.Join(items, ",")
+	return termtext.Escape(strings.Join(items, ","))
 }
