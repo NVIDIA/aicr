@@ -108,6 +108,7 @@ flag    aicr bundle  --workload-gate  type=string default= required=false hidden
 flag    aicr bundle  --workload-selector  type=string default= required=false hidden=false env=
 flag    aicr bundle  --yes,--assume-yes  type=bool default=false required=false hidden=false env=AICR_ASSUME_YES
 flag    aicr diff  --baseline,-b  type=string default= required=false hidden=false env=
+flag    aicr diff  --drift-path  type=string default= required=false hidden=false env=
 flag    aicr diff  --fail-on-drift  type=bool default=false required=false hidden=false env=
 flag    aicr diff  --format,-t  type=string default="yaml" required=false hidden=false env=
 flag    aicr diff  --kubeconfig,-k  type=string default= required=false hidden=false env=
