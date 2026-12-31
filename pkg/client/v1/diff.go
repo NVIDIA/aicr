@@ -100,6 +100,7 @@ func (c *Client) DiffSnapshots(
 	baseline, target *Snapshot,
 	opts SnapshotDiffOptions,
 ) (*SnapshotDiff, error) {
+
 	result, _, err := c.DiffSnapshotsMatchingPaths(ctx, baseline, target, opts, nil)
 	return result, err
 }
@@ -108,7 +109,8 @@ func (c *Client) DiffSnapshots(
 // changes matching any of the exact report paths. An empty path list counts
 // all changes. A path absent from both compared snapshots returns an invalid
 // request error (including fields excluded by the comparison itself), as does
-// a path that represents multiple compared fields.
+// a path that represents multiple compared fields or that is under a
+// measurement type or subtype name that repeats within one snapshot.
 func (c *Client) DiffSnapshotsMatchingPaths(
 	ctx context.Context,
 	baseline, target *Snapshot,

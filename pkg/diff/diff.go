@@ -133,7 +133,9 @@ func SnapshotsWithContext(ctx context.Context, baseline, target *snapshotter.Sna
 // SnapshotsMatchingPaths returns the complete diff and the number of changes
 // matching any requested exact report path. An empty list counts all changes.
 // Every supplied path must be observed in at least one compared snapshot;
-// unknown or ambiguous paths are invalid even if some other paths match.
+// unknown or ambiguous paths are invalid even if some other paths match. A path
+// under a measurement type or subtype name that repeats within one snapshot is
+// ambiguous, because the comparison keeps only the last copy.
 func SnapshotsMatchingPaths(ctx context.Context, baseline, target *snapshotter.Snapshot, paths []string) (*Result, int, error) {
 	if ctx == nil {
 		return nil, 0, errors.New(errors.ErrCodeInvalidRequest, "snapshot diff context is required (got nil)")
@@ -145,7 +147,7 @@ func SnapshotsMatchingPaths(ctx context.Context, baseline, target *snapshotter.S
 			if err := ctx.Err(); err != nil {
 				return nil, 0, snapshotContextError(err)
 			}
-			selection[path] = 0
+			selection[path] = pathAbsent
 		}
 	}
 	result, err := snapshots(ctx, selection, baseline, target)
@@ -161,12 +163,16 @@ func SnapshotsMatchingPaths(ctx context.Context, baseline, target *snapshotter.S
 			return nil, 0, snapshotContextError(err)
 		}
 		switch selection[path] {
-		case 0:
+		case pathObserved:
+		case pathAbsent:
 			return nil, 0, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("drift path %q is not present in either compared snapshot", path))
-		case 2:
+		case pathCollides:
 			return nil, 0, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("drift path %q matches multiple compared fields", path))
+		case pathDuplicated:
+			return nil, 0, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("drift path %q is under a measurement type or subtype name that repeats within one snapshot", path))
 		}
 	}
 	count := 0
@@ -174,7 +180,7 @@ func SnapshotsMatchingPaths(ctx context.Context, baseline, target *snapshotter.S
 		if err := ctx.Err(); err != nil {
 			return nil, 0, snapshotContextError(err)
 		}
-		if selection[change.Path] == 1 {
+		if selection[change.Path] == pathObserved {
 			count++
 		}
 	}
@@ -184,14 +190,77 @@ func SnapshotsMatchingPaths(ctx context.Context, baseline, target *snapshotter.S
 	return result, count, nil
 }
 
+// pathState records what the comparison found at a requested path. Only
+// pathObserved is a valid selection. pathCollides means distinct fields render
+// to the same report path, so gating on it could count the wrong one, including
+// when one of them did not change. pathDuplicated means a snapshot repeats the
+// path's measurement type or subtype name, so a changed copy may never have
+// been compared.
+type pathState uint8
+
+const (
+	pathAbsent pathState = iota
+	pathObserved
+	pathCollides
+	pathDuplicated
+)
+
 // pathSelection records only requested paths; nil is the unfiltered fast path.
-// Counts saturate at two so colliding report paths cannot silently gate on
-// multiple distinct fields, including when one of them did not change.
-type pathSelection map[string]uint8
+type pathSelection map[string]pathState
 
 func (s pathSelection) observe(path string) {
-	if count, ok := s[path]; ok && count < 2 {
-		s[path] = count + 1
+	switch state, ok := s[path]; {
+	case !ok:
+	case state == pathAbsent:
+		s[path] = pathObserved
+	case state == pathObserved:
+		s[path] = pathCollides
+	}
+}
+
+// markDuplicates marks the requested paths under each measurement type or
+// subtype name that repeats in measurements. It reads the raw snapshot because
+// indexMeasurements and indexSubtypes discard all but the last copy.
+func (s pathSelection) markDuplicates(ctx context.Context, measurements []*measurement.Measurement) error {
+	if len(s) == 0 {
+		return nil
+	}
+	types := make(map[measurement.Type]struct{}, len(measurements))
+	for _, m := range measurements {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if m == nil {
+			continue
+		}
+		if _, ok := types[m.Type]; ok {
+			s.markUnder(string(m.Type))
+		}
+		types[m.Type] = struct{}{}
+
+		names := make(map[string]struct{}, len(m.Subtypes))
+		for i := range m.Subtypes {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			name := m.Subtypes[i].Name
+			if _, ok := names[name]; ok {
+				s.markUnder(string(m.Type) + "." + name)
+			}
+			names[name] = struct{}{}
+		}
+	}
+	return nil
+}
+
+// markUnder marks the requested paths below prefix as duplicated. dataPath
+// joins a key to its prefix with either "." or "[".
+func (s pathSelection) markUnder(prefix string) {
+	for path := range s {
+		rest, ok := strings.CutPrefix(path, prefix)
+		if ok && (strings.HasPrefix(rest, ".") || strings.HasPrefix(rest, "[")) {
+			s[path] = pathDuplicated
+		}
 	}
 }
 
@@ -205,6 +274,13 @@ func snapshots(ctx context.Context, selection pathSelection, baseline, target *s
 
 	result := &Result{
 		Changes: make([]Change, 0),
+	}
+
+	if err := selection.markDuplicates(ctx, baseline.Measurements); err != nil {
+		return nil, err
+	}
+	if err := selection.markDuplicates(ctx, target.Measurements); err != nil {
+		return nil, err
 	}
 
 	baseByType, err := indexMeasurements(ctx, baseline.Measurements)

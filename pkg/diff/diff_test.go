@@ -1471,3 +1471,57 @@ func TestSnapshotsMatchingPathsAmbiguous(t *testing.T) {
 		t.Fatalf("ambiguous result = %v, %d, %v", got, count, err)
 	}
 }
+
+func TestSnapshotsMatchingPathsDuplicateNames(t *testing.T) {
+	svc := func(value string) measurement.Subtype {
+		return makeSubtype("svc", map[string]measurement.Reading{
+			"ActiveState":  measurement.Str(value),
+			"context.node": measurement.Str(value),
+		})
+	}
+	other := makeSubtype("svc2", map[string]measurement.Reading{"ActiveState": measurement.Str("active")})
+	systemd := func(subtypes ...measurement.Subtype) *measurement.Measurement {
+		return makeMeasurement(measurement.TypeSystemD, subtypes...)
+	}
+	k8s := makeMeasurement(measurement.TypeK8s,
+		makeSubtype("server", map[string]measurement.Reading{"version": measurement.Str("1.33")}))
+
+	single := makeSnapshot(k8s, systemd(svc("active"), other))
+	// The last copy matches single, so the comparison reports no change even
+	// though the first copy differs.
+	repeatedSubtype := makeSnapshot(k8s, systemd(svc("failed"), svc("active"), other))
+	repeatedType := makeSnapshot(k8s, systemd(svc("failed"), other), systemd(svc("active"), other))
+	noSystemD := makeSnapshot(k8s)
+
+	tests := []struct {
+		name         string
+		base, target *snapshotter.Snapshot
+		path         string
+		invalid      bool
+	}{
+		{name: "subtype repeats in target", base: single, target: repeatedSubtype, path: "SystemD.svc.ActiveState", invalid: true},
+		{name: "subtype repeats in baseline", base: repeatedSubtype, target: single, path: "SystemD.svc.ActiveState", invalid: true},
+		{name: "subtype repeats in both", base: repeatedSubtype, target: repeatedSubtype, path: "SystemD.svc.ActiveState", invalid: true},
+		{name: "quoted key under repeated subtype", base: single, target: repeatedSubtype, path: `SystemD.svc["context.node"]`, invalid: true},
+		{name: "subtype repeats in added measurement", base: noSystemD, target: repeatedSubtype, path: "SystemD.svc.ActiveState", invalid: true},
+		{name: "type repeats in target", base: single, target: repeatedType, path: "SystemD.svc.ActiveState", invalid: true},
+		{name: "type repeats in baseline", base: repeatedType, target: single, path: "SystemD.svc2.ActiveState", invalid: true},
+		{name: "sibling of repeated subtype", base: single, target: repeatedSubtype, path: "SystemD.svc2.ActiveState"},
+		{name: "other type than repeated", base: single, target: repeatedType, path: "K8s.server.version"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, count, err := SnapshotsMatchingPaths(t.Context(), tt.base, tt.target, []string{tt.path})
+			if tt.invalid {
+				errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, "repeats within one snapshot")
+				if got != nil || count != 0 {
+					t.Fatalf("invalid result = %v, %d", got, count)
+				}
+				return
+			}
+			if err != nil || count != 0 || !reflect.DeepEqual(got, Snapshots(tt.base, tt.target)) {
+				t.Fatalf("got %v, %d, %v; want the full report and count 0", got, count, err)
+			}
+		})
+	}
+}

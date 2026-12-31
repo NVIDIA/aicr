@@ -269,7 +269,9 @@ The source labels are optional output metadata and do not affect comparison.
 For a selective CI verdict, `Client.DiffSnapshotsMatchingPaths(ctx, baseline,
 target, opts, paths)` returns that same complete result plus a count of
 changes matching the exact report paths. A path present in neither compared
-snapshot is an invalid request, as is a path that represents multiple fields; an empty list counts all changes.
+snapshot is an invalid request, as is a path that represents multiple fields or
+that is under a measurement type or subtype name that repeats within one
+snapshot. An empty list counts all changes.
 Use `aicr.WriteSnapshotDiffTable` for the same human-readable table format as
 `aicr diff`; JSON and YAML serializers can consume the facade-owned result
 directly.
