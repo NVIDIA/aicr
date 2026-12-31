@@ -1526,7 +1526,7 @@ func TestValidatorCatalogDocuments(t *testing.T) {
 		return string(files[catalogFileName]), err
 	}
 	layered := func(t *testing.T, catalog string) (string, error) {
-		provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+		provider, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 			LayeredProviderConfig{ExternalDir: setupCatalogTestDir(t, catalog)})
 		if err != nil {
 			t.Fatal(err)

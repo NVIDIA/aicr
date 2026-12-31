@@ -2013,7 +2013,7 @@ validators:
 		"registry.yaml":        []byte(providertest.EmptyRegistryYAML),
 		recipe.CatalogFileName: []byte(twoDocuments),
 	})
-	dp, err := recipe.NewLayeredDataProvider(nil, recipe.LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	dp, err := recipe.NewLayeredDataProvider(t.Context(), nil, recipe.LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
