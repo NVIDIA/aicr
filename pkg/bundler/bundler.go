@@ -1526,9 +1526,9 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			Project:                argoOpts.Project,
 			CascadeDelete:          argoOpts.CascadeDelete,
 			SyncRetry:              argoOpts.SyncRetry,
-			// Inline values when the bundle repo is OCI: Argo CD's $values
-			// multi-source ref is Git-only (see #960), so an OCI repoURL
-			// must use single-source with helm.valuesObject embedded.
+			// Inline values when the bundle repo is OCI. Argo CD's $values
+			// multi-source ref is Git-only, so an OCI repoURL must use
+			// single-source with a helm.values string embedded.
 			InlineUpstreamValues: strings.HasPrefix(b.Config.RepoURL(), "oci://"),
 		}, nil
 
