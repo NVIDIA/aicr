@@ -27,6 +27,7 @@ import (
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/health"
+	"aicr.run/pkg/internal/termtext"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 )
@@ -293,7 +294,7 @@ func writeCatalogEntries(ctx context.Context, cmd *cli.Command, entries []aicr.C
 			}
 			if !showHealth {
 				if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%v\t%s\n",
-					e.Name,
+					termtext.Escape(e.Name),
 					orAny(e.Criteria.Service),
 					orAny(e.Criteria.Accelerator),
 					orAny(e.Criteria.Intent),
@@ -308,7 +309,7 @@ func writeCatalogEntries(ctx context.Context, cmd *cli.Command, entries []aicr.C
 			}
 			h := healthByName[e.Name]
 			if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%v\t%s\t%s\t%s\n",
-				e.Name,
+				termtext.Escape(e.Name),
 				orAny(e.Criteria.Service),
 				orAny(e.Criteria.Accelerator),
 				orAny(e.Criteria.Intent),
@@ -382,10 +383,11 @@ func compactCoverage(c *health.DeclaredCoverage) string {
 	return c.Compact()
 }
 
-// orAny returns s if non-empty, otherwise the wildcard placeholder.
+// orAny returns s escaped for a table cell if non-empty, otherwise the wildcard
+// placeholder.
 func orAny(s string) string {
 	if s == "" || s == criteriaAny {
 		return criteriaAny
 	}
-	return s
+	return termtext.Escape(s)
 }

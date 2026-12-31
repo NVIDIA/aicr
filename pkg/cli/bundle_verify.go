@@ -24,6 +24,7 @@ import (
 
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/internal/termtext"
 	"github.com/urfave/cli/v3"
 )
 
@@ -254,7 +255,7 @@ func outputText(w io.Writer, r *aicr.BundleVerifyReport, policyFailure string) {
 	if len(r.Errors) > 0 {
 		fmt.Fprintf(w, "\nDetails:\n")
 		for _, e := range r.Errors {
-			fmt.Fprintf(w, "  - %s\n", e)
+			fmt.Fprintf(w, "  - %s\n", termtext.EscapeLines(e))
 		}
 	}
 
