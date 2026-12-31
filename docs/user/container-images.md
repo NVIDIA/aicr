@@ -30,7 +30,7 @@ The catalog lists the driver version that the default chart render carries. Vers
 ## Summary
 
 - Components: **66**
-- Unique images: **209**
+- Unique images: **210**
 - Distinct registries: **13**
 
 Registries: `602401143452.dkr.ecr.us-west-2.amazonaws.com`, `cr.agentgateway.dev`, `cr.eu-north1.nebius.cloud`, `docker.io`, `gcr.io`, `ghcr.io`, `gke.gcr.io`, `nvcr.io`, `public.ecr.aws`, `quay.io`, `registry.access.redhat.com`, `registry.k8s.io`, `us-docker.pkg.dev`
@@ -67,7 +67,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | kai-scheduler | helm | kai-scheduler | v0.18.11 | 12 |
 | knative-operator | helm | knative-operator | v1.23.1 | 2 |
 | knative-serving | manifest | — | — | 0 |
-| kube-prometheus-stack | helm | prometheus-community/kube-prometheus-stack | 96.9.1 | 4 |
+| kube-prometheus-stack | helm | prometheus-community/kube-prometheus-stack | 96.9.1 | 5 |
 | kubeflow-trainer | helm | kubeflow-trainer | 2.4.0 | 4 |
 | kubeflow-training-operator | manifest | — | — | 2 |
 | kueue | helm | kueue | 0.20.11 | 1 |
@@ -275,6 +275,7 @@ _No images extracted._
 
 - `quay.io/prometheus-operator/prometheus-config-reloader:v0.96.0`
 - `quay.io/prometheus-operator/prometheus-operator:v0.96.0`
+- `quay.io/prometheus/prometheus:v3.17.0`
 - `quay.io/prometheus/prometheus:v3.17.0-distroless`
 - `quay.io/thanos/thanos:v0.42.5`
 
@@ -668,6 +669,8 @@ The opt-in `nvsentinel-slinky-drainer` mixin (see [Slurm Drain Through Slinky](c
 The AKS `gpuStack` profile is the twelfth case. Its default value, `azure-managed`, holds the GPU Operator device plugin at `nvcr.io/nvidia/k8s-device-plugin:v0.20.1` instead of the chart's v0.20.2 ([#4096](https://github.com/NVIDIA/aicr/issues/4096)), so every default AKS recipe deploys v0.20.1, which the `gpu-operator` row above does not list. GPU Feature Discovery in those recipes still runs the chart's `k8s-device-plugin:v0.20.2`, so mirror both tags. AKS `operator-managed` recipes and the other families deploy only v0.20.2.
 
 **An image an operator injects at run time is listed, but no AICR value relocates it.** The Kubeflow Training Operator adds an `init-pytorch` init container to the worker pods of every PyTorchJob that has a Master replica. The reference to its image is a default compiled into the operator (its `--pytorch-init-container-image` flag, which the vendored Deployment does not set), not an `image:` field or a container argument in any manifest. The component declares the image in a `manifests` entry of `recipes/components/kubeflow-training-operator/images.yaml`, so the [`kubeflow-training-operator`](#kubeflow-training-operator) section above and `aicr mirror list` list it. On a cluster that cannot reach the image's registry the operator installs and passes its health check, and PyTorch workers then wait in `Init:ImagePullBackOff` unless the image is mirrored and the pull reaches the mirror. AICR has no value that rewrites the reference, so the nodes' container runtime must redirect that registry to yours, for example with a containerd registry mirror for that host. Keep the repository path and tag in the mirror. The tag is upstream's default, not an AICR pin. Only the Run:ai training leaves deploy this component.
+
+**`kube-prometheus-stack` lists two Prometheus images.** The stack's own Prometheus runs the `-distroless` one. The other is the default that the Prometheus operator starts for a Prometheus resource that names no image, such as the one Run:ai creates. The [air-gap mirroring guide](air-gap-mirror.md) says how to pull it from a mirror.
 
 ### Registries spanned
 
