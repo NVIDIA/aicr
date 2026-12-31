@@ -284,6 +284,36 @@ func TestNodewrightMonitorFleetHelmOp(t *testing.T) {
 			if !slices.Contains(rr.GetComponentRef(nktpComponentName).ManifestFiles, nodewrightMonitorManifestPath) {
 				t.Error("bundling changed the caller's recipe")
 			}
+			rawRecipe, err := os.ReadFile(filepath.Join(dir, RecipeFileName))
+			if err != nil {
+				t.Fatalf("read %s: %v", RecipeFileName, err)
+			}
+			var bundled recipe.RecipeResult
+			if err = yaml.Unmarshal(rawRecipe, &bundled); err != nil {
+				t.Fatalf("unmarshal %s: %v", RecipeFileName, err)
+			}
+			nktpRef := bundled.GetComponentRef(nktpComponentName)
+			if nktpRef == nil || !slices.Contains(nktpRef.ManifestFiles, nodewrightMonitorManifestPath) {
+				t.Errorf("bundle %s omitted %s from %s manifestFiles", RecipeFileName, nodewrightMonitorManifestPath, nktpComponentName)
+			}
+			if tt.mode == config.FleetModeHelmOp && len(tt.opts) == 0 {
+				rebuiltDir := t.TempDir()
+				gitRepoBundler, err := New(WithConfig(config.NewConfig(
+					config.WithDeployer(config.DeployerFleet), config.WithFleetMode(config.FleetModeGitRepo))))
+				if err != nil {
+					t.Fatalf("New gitrepo: %v", err)
+				}
+				if _, err = gitRepoBundler.Make(t.Context(), &bundled, rebuiltDir); err != nil {
+					t.Fatalf("Make gitrepo from bundled recipe: %v", err)
+				}
+				rebuiltPosts, err := filepath.Glob(filepath.Join(rebuiltDir, "*-nktp-post"))
+				if err != nil {
+					t.Fatalf("glob rebuilt: %v", err)
+				}
+				if len(rebuiltPosts) == 0 {
+					t.Error("rebuilding from helmop bundle's recipe.yaml in gitrepo mode omitted nktp-post")
+				}
+			}
 		})
 	}
 }

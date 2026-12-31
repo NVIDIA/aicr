@@ -229,7 +229,10 @@ spec:
     # path. A nameless assert takes the executor's list-and-match path
     # (pkg/chainsaw/inprocess.go), which fails closed on an empty or
     # all-terminating collection (ErrCodeNotFound, not a vacuous pass), and
-    # the skyhook namespace holds only the operator.
+    # the nodewright namespace holds only the operator's Deployment.
+    #
+    # The Pod asserts mirror checks/nodewright-operator/health-check.yaml,
+    # which explains their exemptions; change all three copies together.
     #
     # Inline override (rather than a checks/ file) because the
     # expected-resources validator is a separate container image with its
@@ -283,6 +286,7 @@ spec:
                       kind: Pod
                       metadata:
                         namespace: nodewright
+                        (labels."nodewright.nvidia.com/package" == null): true
                       status:
                         phase: Failed
                 - error:
@@ -300,6 +304,7 @@ spec:
                       metadata:
                         namespace: nodewright
                       status:
+                        (phase != 'Failed'): true
                         ((containerStatuses || `[]`)[?state.waiting.reason == 'CrashLoopBackOff' || state.waiting.reason == 'ImagePullBackOff' || state.waiting.reason == 'ErrImagePull' || state.waiting.reason == 'CreateContainerConfigError'] | length(@) > `0`): true
                 - error:
                     resource:
@@ -308,6 +313,7 @@ spec:
                       metadata:
                         namespace: nodewright
                       status:
+                        (phase != 'Failed'): true
                         ((initContainerStatuses || `[]`)[?state.waiting.reason == 'CrashLoopBackOff' || state.waiting.reason == 'ImagePullBackOff' || state.waiting.reason == 'ErrImagePull' || state.waiting.reason == 'CreateContainerConfigError'] | length(@) > `0`): true
     # Native vr200/rke2 node tuning, replacing the bcm-profile stopgap this
     # leaf carried while nodewright-packages had no vr200/rke2 path

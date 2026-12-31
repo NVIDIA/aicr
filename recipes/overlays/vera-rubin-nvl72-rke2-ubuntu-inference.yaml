@@ -125,7 +125,9 @@ spec:
 
     # See vera-rubin-nvl72-rke2-ubuntu-training for the nodewright-operator naming-drift
     # rationale (NVIDIA/aicr#1828) and for why the Deployment assert below is
-    # name-agnostic rather than pinning either install path's name.
+    # name-agnostic rather than pinning either install path's name. The Pod
+    # asserts mirror checks/nodewright-operator/health-check.yaml, which explains
+    # their exemptions; change all three copies together.
     - name: nodewright-operator
       type: Helm
       healthCheckAsserts: |
@@ -174,6 +176,7 @@ spec:
                       kind: Pod
                       metadata:
                         namespace: nodewright
+                        (labels."nodewright.nvidia.com/package" == null): true
                       status:
                         phase: Failed
                 - error:
@@ -191,6 +194,7 @@ spec:
                       metadata:
                         namespace: nodewright
                       status:
+                        (phase != 'Failed'): true
                         ((containerStatuses || `[]`)[?state.waiting.reason == 'CrashLoopBackOff' || state.waiting.reason == 'ImagePullBackOff' || state.waiting.reason == 'ErrImagePull' || state.waiting.reason == 'CreateContainerConfigError'] | length(@) > `0`): true
                 - error:
                     resource:
@@ -199,6 +203,7 @@ spec:
                       metadata:
                         namespace: nodewright
                       status:
+                        (phase != 'Failed'): true
                         ((initContainerStatuses || `[]`)[?state.waiting.reason == 'CrashLoopBackOff' || state.waiting.reason == 'ImagePullBackOff' || state.waiting.reason == 'ErrImagePull' || state.waiting.reason == 'CreateContainerConfigError'] | length(@) > `0`): true
 
     # Same native vr200/rke2 tuning as vera-rubin-nvl72-rke2-ubuntu-training — the recipe
