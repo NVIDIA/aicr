@@ -124,7 +124,7 @@ func TestWorkloadMapOptInExtendsStockDynamoRecipe(t *testing.T) {
 		"registry.yaml":              []byte("apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents: []\n"),
 		"overlays/local-dynamo.yaml": data,
 	})
-	provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: externalDataDir})
+	provider, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: externalDataDir})
 	if err != nil {
 		t.Fatalf("layer external catalog: %v", err)
 	}

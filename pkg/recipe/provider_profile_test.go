@@ -228,6 +228,7 @@ func TestExternalOverlayContributesProfileValue(t *testing.T) {
 				"overlays/gke-cos.yaml": []byte(patch),
 			})
 			layered, err := NewLayeredDataProvider(
+				ctx,
 				NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
 			if err != nil {
 				t.Fatalf("NewLayeredDataProvider() error = %v", err)
@@ -271,6 +272,7 @@ func TestSourceFollowsTheLatestExternalRead(t *testing.T) {
 		}
 	}
 	layered, err := NewLayeredDataProvider(
+		t.Context(),
 		NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProvider() error = %v", err)
