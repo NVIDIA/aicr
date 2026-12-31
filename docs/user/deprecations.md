@@ -815,7 +815,9 @@ for example `--node-selector nvidia.com/gpu.product=NVIDIA-H100-80GB-HBM3`,
 
 From v1.6.0, `aicr mirror list` renders each manifest file of a component with
 the component's values, and lists the images of that render, with those the file
-holds as written that the values leave out. In v1.5 it only scanned the file as
+holds as written that the values leave out. When AICR cannot parse a file, or
+YAML embedded in it, before the render, the images the values leave out of it are
+not listed, with no warning. In v1.5 the command only scanned the file as
 written, and exited 0 with a list that could lack an image the bundle deploys.
 `Client.MirrorInventory` finds images the same way, and so do `aicr assess` and
 `Client.Assess`, which are new in v1.6. All of them fail in these cases:

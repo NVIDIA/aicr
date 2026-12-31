@@ -38,7 +38,11 @@ list names what the recipe's manifests can deploy and what the render adds, and
 it can name an image a given bundle does not deploy. A replaced image also stays
 listed when AICR cannot match it to its replacement, as when the object's name
 or namespace comes from a template, or when it is an argument, an environment
-value or an operator's driver. A manifest that does not render fails the
+value or an operator's driver. The exception is a manifest file, or YAML
+embedded in a string value of one, that AICR cannot parse before the render. AICR
+then lists only the images in its render, and gives no warning about one the
+values leave out. A template action or comment that spans lines is the usual
+cause, so keep each on one line. A manifest that does not render fails the
 command. So does a manifest file that itself holds an invalid mapping-valued
 `image` or `scalingPodImage` descriptor. When only a value makes such a
 descriptor invalid, the component gets a warning, and the list holds the images
@@ -54,6 +58,12 @@ list with no warning, so check that every value a manifest's images use is set:
   listed.
 - One with no tag, digest or registry host, such as `nvidia/app`, is not listed,
   even when the manifest is written that way.
+- One that lost its tag but has a registry host, such as
+  `nvcr.io/nvidia/cloud-native/dcgm`, is listed with no tag, which means
+  `latest`. This happens when the tag is a field of its own, such as `version`
+  or `tag`. An `image` that holds its tag in the same string is left out with a
+  warning when the tag's value is unset, and so is an operator's driver with no
+  version.
 - When `repository` is a field beside `image`, as in a `ClusterPolicy`, and is
   unset, `image` is listed alone. `dcgm` with a `version` of `v1` is listed as
   `dcgm:v1`, which is an image on Docker Hub.
