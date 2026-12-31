@@ -15,16 +15,15 @@
 package bundler
 
 import (
-	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
-	"unicode"
 
 	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/bundler/validations"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/header"
+	"aicr.run/pkg/internal/termtext"
 	"aicr.run/pkg/serializer"
 )
 
@@ -142,13 +141,13 @@ func recordWarnings(records []bundleinfo.Warning) []bundleinfo.Warning {
 		code := warningCode(w.Code)
 		message := warningCatalog[code]
 		if code != warnValidationWarning {
-			if text := sanitizeWarningText(strings.TrimPrefix(w.Message, warningNotePrefix)); text != "" {
+			if text := termtext.Escape(strings.TrimSpace(strings.TrimPrefix(w.Message, warningNotePrefix))); text != "" {
 				message = text
 			}
 		}
 		out = append(out, bundleinfo.Warning{
 			Code:      w.Code,
-			Component: sanitizeWarningText(w.Component),
+			Component: termtext.Escape(strings.TrimSpace(w.Component)),
 			Message:   message,
 		})
 	}
@@ -162,35 +161,6 @@ func recordWarnings(records []bundleinfo.Warning) []bundleinfo.Warning {
 		return strings.Compare(a.Message, b.Message)
 	})
 	return slices.Compact(out)
-}
-
-// sanitizeWarningText makes text safe to print to a terminal: it replaces
-// invalid UTF-8 and escapes control characters and invisible format
-// characters (bidi overrides, zero-width characters) rather than dropping
-// them. Markup is kept, so HTML or Markdown renderers must escape it. A backslash is kept as is, so a real newline and the two characters
-// "\n" sanitize to the same text.
-func sanitizeWarningText(s string) string {
-	s = strings.TrimSpace(strings.ToValidUTF8(s, "\uFFFD"))
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r == '\r':
-			b.WriteString(`\r`)
-		case r == '\t':
-			b.WriteString(`\t`)
-		case unicode.IsControl(r):
-			fmt.Fprintf(&b, `\x%02x`, r)
-		case unicode.Is(unicode.Cf, r) && r > 0xFFFF:
-			fmt.Fprintf(&b, `\U%08x`, r)
-		case unicode.Is(unicode.Cf, r):
-			fmt.Fprintf(&b, `\u%04x`, r)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return strings.TrimSpace(b.String())
 }
 
 // withRecordedWarnings sets info.Warnings unless that would take the record

@@ -38,7 +38,11 @@ list names what the recipe's manifests can deploy and what the render adds, and
 it can name an image a given bundle does not deploy. A replaced image also stays
 listed when AICR cannot match it to its replacement, as when the object's name
 or namespace comes from a template, or when it is an argument, an environment
-value or an operator's driver. A manifest that does not render fails the
+value or an operator's driver. The exception is a manifest file, or YAML
+embedded in a string value of one, that AICR cannot parse before the render. AICR
+then lists only the images in its render, and gives no warning about one the
+values leave out. A template action or comment that spans lines is the usual
+cause, so keep each on one line. A manifest that does not render fails the
 command. So does a manifest file that itself holds an invalid mapping-valued
 `image` or `scalingPodImage` descriptor. When only a value makes such a
 descriptor invalid, the component gets a warning, and the list holds the images
@@ -54,6 +58,12 @@ list with no warning, so check that every value a manifest's images use is set:
   listed.
 - One with no tag, digest or registry host, such as `nvidia/app`, is not listed,
   even when the manifest is written that way.
+- One that lost its tag but has a registry host, such as
+  `nvcr.io/nvidia/cloud-native/dcgm`, is listed with no tag, which means
+  `latest`. This happens when the tag is a field of its own, such as `version`
+  or `tag`. An `image` that holds its tag in the same string is left out with a
+  warning when the tag's value is unset, and so is an operator's driver with no
+  version.
 - When `repository` is a field beside `image`, as in a `ClusterPolicy`, and is
   unset, `image` is listed alone. `dcgm` with a `version` of `v1` is listed as
   `dcgm:v1`, which is an image on Docker Hub.
@@ -123,9 +133,12 @@ operator. A component lists those in `recipes/components/<name>/images.yaml`,
 one entry per chart version, and `mirror list` adds the entry for the chart
 version the recipe deploys. With `--data`, `components/<name>/images.yaml` in
 the data directory replaces the embedded one. A declared image is listed at the
-reference the file names, whatever the override, unless it has a `template`.
-Whether an image has one is in its entry in the component's `images.yaml`. An
-image with a template is listed at the reference the template resolves to in the chart
+reference the file names, whatever the override, unless it has a `template` or
+an `enabledBy`. Whether an image has one is in its entry in the component's
+`images.yaml`. An image with an `enabledBy` is left out when the chart value it
+names is `false` (see
+[Overriding Component Values](#overriding-component-values)). An image with a
+template is listed at the reference the template resolves to in the chart
 render, so it follows a `--set` override of the registry or tag the operator
 reads. A template that does not resolve, including when the chart does not
 render, lists its image at the reference the file names with a warning. When
@@ -160,9 +173,8 @@ image with a digest added, or spelled another way, counts as replaced.
 Manifests that cannot be read or run a container image that is
 not a valid reference fail the command when the component's `images.yaml` has
 `manifests` entries. So do `manifests` entries on a component that deploys a
-chart or Kustomize source, a `template` on an image of a `manifests` entry, a
-malformed `images.yaml`, and one with an `enabledBy` that has a value, which
-`mirror list` does not read yet. See
+chart or Kustomize source, a `template` on an image of a `manifests` entry, and
+a malformed `images.yaml`. See
 [Declared Images](../contributor/component.md#declared-images).
 
 **Enforcing signatures on the mirror:** to admit only images you have signed,
@@ -382,10 +394,8 @@ aicr mirror list --recipe recipe.yaml \
 For a list or an object, use `--set-json` or `--set-file`. Their values merge as
 on [`aicr bundle`](cli-reference.md#list-and-object-value-overrides). What this
 page says about a `--set` override holds for them too, except that only `--set`
-turns a component off, and that a `--set-json` or `--set-file` override which
-names a component the recipe does not declare is an error. On `mirror list` a
-comma separates two `--set` overrides, so a value that holds a comma needs
-`--set-json`.
+turns a component off. On `mirror list` a comma separates two `--set` overrides,
+so a value that holds a comma needs `--set-json`.
 
 The GPU driver, GDRCopy, GDS, vGPU Manager and DOCA driver images are listed
 with the tag the operator pulls on a node: `<version>-<os><os-version>` for the
@@ -393,14 +403,19 @@ GPU driver, GDRCopy (`gdrdrv`), GDS (`nvidia-fs`) and vGPU Manager
 (`vgpuManager`, when enabled) (for example `570.86.16-ubuntu24.04` and
 `v2.6-ubuntu24.04`) and `<version>-<os><os-version>-<arch>` for the DOCA
 driver. `mirror list` reads the OS from the recipe's `OS.release.ID` and
-`OS.release.VERSION_ID` constraints (`ubuntu` and `rhel` are supported; for
-`rhel` the GPU Operator tags use only the major version, for example
-`580.173.02-rhel9`) and the DOCA architecture from the accelerator (`gb200`, `gb300`, and `vera-rubin-nvl72` are
-`arm64`; other accelerators are `amd64`). A driver whose tag cannot be resolved
+`OS.release.VERSION_ID` constraints, and the DOCA architecture from the
+accelerator. The supported OS values are `ubuntu` and `rhel`. For `rhel` the GPU
+Operator tags use only the major version, for example `580.173.02-rhel9`. The
+accelerators `gb10`, `gb200`, `gb300` and `vera-rubin-nvl72` are `arm64`, and
+other accelerators are `amd64`. A driver whose tag cannot be resolved
 for the recipe is not listed. This happens when the recipe does not pin one OS,
 the OS has no known tag pattern, the accelerator is `any` (DOCA driver only),
 or the driver is precompiled (its tags also name the node kernel). That driver is named in the
-component's `warnings` instead, so mirror the tag for your nodes yourself. The
+component's `warnings` instead, so mirror the tag for your nodes yourself. When
+the recipe does not pin one OS, the warning names the constraints to set. Where
+a service has Ubuntu recipes, `aicr recipe --os ubuntu` sets them. The
+OpenShift recipes pin none, and [Mirroring the DOCA Driver Image](../integrator/openshift.md#mirroring-the-doca-driver-image)
+shows how to set them. The
 Hauler and Zarf formats carry no warnings, so there the driver is simply absent
 while the command still exits 0 (the warning is also logged to stderr). Run the
 YAML or JSON format first to see which driver tags you must add. A
@@ -410,7 +425,12 @@ flag.
 
 The override key format is `component:path.to.field=value`, where the component
 name matches either the component name in the recipe or its `valueOverrideKeys`
-alias from the registry (e.g., `gpuoperator` for `gpu-operator`).
+alias from the registry (e.g., `gpuoperator` for `gpu-operator`). As on
+`aicr bundle`, an override fails the command when its component is not in the
+recipe, is disabled by the recipe, or is turned off by another override. This
+check accepts an `enabled=false` override of any component the recipe declares.
+See [Overrides that cannot take effect are
+rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
 
 `--set <component>:enabled=false` drops the component and every image its
 `images.yaml` declares. For a component with no chart or Kustomize source, an
@@ -426,13 +446,21 @@ overrides choose. Before you copy the images, check that the listed operator
 image is the one your deployment runs. When it is not, add the operator image it
 runs and the `launched` images of that image's entry in
 `images.yaml` yourself. Apart from that, an override changes a declared image
-only when the image's entry in `images.yaml` has a `template`. An image with a
-template is listed at the reference the template resolves to in the chart
+only when the image's entry in `images.yaml` has a `template` or an `enabledBy`.
+An image with a template is listed at the reference the template resolves to in the chart
 render, so it follows an override that points the operator at another registry
 or tag. An image with no template is listed at the reference the file names
 whatever the override, and so is an image whose template does not resolve, with
-a warning. An override that turns off what the operator launches does not remove
-its declared images. Edit those entries in the list yourself.
+a warning.
+
+An image whose entry has an `enabledBy` is left out when the recipe's values or
+your overrides set the chart value it names to `false`. It is listed when they
+do not set that value, since the chart may turn it on by default, and, with a
+warning, when they set it to something other than `true` or `false` or set a
+value on its path that is not a map. When you leave that value to install time
+with `--dynamic`, run `mirror list` with `--set <component>:<path>=true` to list
+the image. An override that turns off what launches an image with no `enabledBy`
+does not remove the image. Remove it from the list yourself.
 
 ## Relationship to Container Image Inventory
 
@@ -476,13 +504,13 @@ generate the deployment-specific manifest for a specific deployment.
 > mapping-valued `image` or `scalingPodImage` descriptor of a chart render or of
 > a manifest file as written, a YAML alias inside the node it refers to in a
 > manifest file or in YAML embedded in a string value, a malformed
-> `images.yaml`, an `images.yaml` with an `enabledBy` that has a value,
-> `manifests` entries on a component that deploys a chart or Kustomize source, a
-> `template` on an image of a `manifests` entry, a manifest that does not
-> render, manifests that cannot be read or run a container image that is not a
-> valid reference on a component with `manifests` entries, component values that
-> do not load, a value override that does not apply, and an `images.yaml` read
-> that times out or is canceled, are the exception.
+> `images.yaml`, `manifests` entries on a component that deploys a chart or
+> Kustomize source, a `template` on an image of a `manifests` entry, a
+> manifest that does not render, manifests that cannot be read or run a
+> container image that is not a valid reference on a component with
+> `manifests` entries, component values that do not load, a value override
+> that does not apply, and an `images.yaml` read that times out or is
+> canceled, are the exception.
 > For these, `mirror list` exits nonzero instead of emitting a known-incomplete
 > image set. In a chart template, such an alias fails
 > `helm template`, which is a warning like any failed render. To find images a

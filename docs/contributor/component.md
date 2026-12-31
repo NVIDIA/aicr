@@ -739,8 +739,8 @@ charts:
   ```
 
   No pin path of an entry, launched or rendered, may equal or lie under
-  another, since a value holds one pin. The one exception is an image
-  written the same way in both lists, whose launched and rendered items may
+  another, since a value holds one pin. The one exception is an image that
+  several items write the same way, in one list or in both. Those items may
   share a pin identical in form, path and `clearTag`. A launched item of a
   `manifests` entry takes `blockedBy` but not `pins`. Set its reference by
   digest in the vendored manifest instead, or give `blockedBy` when that
@@ -805,10 +805,10 @@ charts:
   and whose chart renders none by tag has no valid entry, so a file cannot
   record a `rendered` list for another version the BOM surveys. Each
   item's `image` is the reference the chart renders, with its tag, and the
-  item has exactly one of a non-empty `pins` and `blockedBy`. One item
-  covers one image, and its `pins` list every values path that renders
-  that image. `blockedBy` is the https URL of the upstream issue, for an
-  image no chart value can pin. It also covers an image whose pin the
+  item has exactly one of a non-empty `pins` and `blockedBy`. The `pins`
+  of an image's items together list every values path that renders the
+  image. `blockedBy` is the https URL of the upstream issue, for an image
+  no chart value can pin. It also covers an image whose pin the
   check below cannot verify, and its URL is then the upstream issue asking
   for the chart change that would let it. Each pin names one value that
   pins the image, as a dot-separated path of map keys into the chart's
@@ -844,14 +844,15 @@ charts:
   the component's `values.yaml`, and fails when the chart renders an image
   by tag that the list does not name, or the list names an image the chart
   does not render. It then renders the chart once more, with each pin's
-  own probe digest, derived from its image and its place in `pins`,
-  written to its paths in its form, and compares the two renders value
-  by value. Each value that carries a probe digest must have held that
-  pin's image in the first render and show it with the tag the pin's
-  form gives, each value that held a pinned image must carry the digest
-  of one of that image's pins, and every other value must render the
-  same image, in any spelling. So a path that sets an image value of
-  another image fails, even when that image still renders elsewhere. The
+  own probe digest, derived from its image and its place among that
+  image's pins, written to its paths in its form, and compares the two
+  renders value by value. Each value that carries a probe digest must
+  have held that pin's image in the first render and show it with the
+  tag the pin's form gives, each value that held a pinned image must
+  carry the digest of one of that image's pins, and every other value
+  must render the same image, in any spelling. So a path that sets an
+  image value of another image fails, even when that image still renders
+  elsewhere. The
   pins are written together, so the check shows what writing every pin
   does to each value, not what one pin does without the others, such as
   set a value another image reads only when its own pin is absent. The
@@ -910,10 +911,10 @@ charts:
   `charts` entry, not on an item of a `manifests` entry. Its value names
   that chart value as a dot-separated path of map keys into the chart's
   values, with the same rules as a pin path. That chart value must be a
-  bool. It is on at `true` and off at `false` or when the values do not
-  set it, so the component's values must set it unless the chart
-  defaults it to `false`. The item's `image`,
-  `template` and `pins` then describe the chart rendered at the
+  bool. It is on at `true` and off at `false`. Set it in the component's
+  `values.yaml`, also when the chart defaults it to `false`, since
+  `aicr mirror list` lists the image when the recipe leaves it unset. The
+  item's `image`, `template` and `pins` describe the chart rendered at the
   component's values with that value on. An item without the key, or with
   `enabledBy:` and no value, describes the chart rendered at the
   component's values. The path cannot equal, contain or lie under a path
@@ -922,10 +923,13 @@ charts:
   value, but the values that items of one entry name cannot contain or
   lie under one another, since the values that turn the items on set each
   of them to true, and a value set to true cannot hold another. An item
-  names one value, and a list names an image once, so one
-  list cannot name an image behind two different values. `launched`
-  compares images as written, and `rendered` in fully qualified form. An
-  image in both lists of an entry can name a different value in each.
+  names one value. When several values each turn on the same image, give
+  the image one item for each value, with the pins for what that value
+  turns on. An image can also have an item without the key beside those,
+  and the other items need not repeat its pins. A list cannot hold two
+  items with the same image and the same `enabledBy`, or two with the same
+  image and no `enabledBy`. `launched` compares images as written, and
+  `rendered` in fully qualified form.
 
   ```yaml
   launched:
@@ -938,6 +942,10 @@ charts:
       enabledBy: cache.enabled
       pins:
         - digest: cache.image.digest
+    - image: registry.example.com/example/cache:7.2
+      enabledBy: queue.enabled  # another subchart that runs the image
+      pins:
+        - digest: queue.cache.image.digest
   ```
 
   `make bom-docs` lists a `launched` image with `enabledBy` like any other
@@ -951,12 +959,17 @@ charts:
   the workload of a subchart that `values.yaml` turns off, is not added to
   the BOM.
   `make bom-docs` still fails on a `rendered` item whose `enabledBy` has a
-  value, since its rendered pin check does not read the key yet, and
-  `aicr mirror list` fails on any item whose `enabledBy` has a value, so
+  value, since its rendered pin check does not read the key yet, so
   `TestDeclaredImagesAnchored` reports a file that has one. Reading the
-  key in `aicr mirror list` follows in
-  [#3659](https://github.com/NVIDIA/aicr/issues/3659), and in the rendered
-  pin check in [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+  key in the rendered pin check follows in
+  [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+
+  `aicr mirror list` reads the key of a `launched` item from the values it
+  renders the chart with, overrides included. It leaves the image out only
+  when they set the value to `false`. When they do not set it, the chart's
+  own default may be on, so the image is listed, with a warning when its
+  `template` does not resolve. A value that is not a bool, or one on its
+  path that is not a map, lists the image with a warning.
 - A component that deploys vendored manifests and neither a Helm chart nor
   a Kustomize source keys its entries on its operator image instead, in a
   top-level `manifests` list. Each entry names `operatorImage`, the
@@ -1041,8 +1054,9 @@ charts:
   [#3659](https://github.com/NVIDIA/aicr/issues/3659).
 - The file is parsed fail-closed. An unknown key, a second YAML document,
   a `component` other than the directory name, more than one of `charts`,
-  `manifests` and `values`, a duplicate entry or image, a `values` entry
-  with a missing key, a malformed `path`, the component itself as
+  `manifests` and `values`, a duplicate entry, two items of one list with
+  the same image and `enabledBy`, a `values` entry with a missing key, a
+  malformed `path`, the component itself as
   `operatorComponent`, or a `path` or `operatorComponent` other than the
   first entry's, a `values` entry with no launched image or with `pins`,
   `template` or `enabledBy` on one,
@@ -1055,12 +1069,14 @@ charts:
   neither of `pins` and `blockedBy`, whose `pins` is empty, that has a pin
   with no form or several or that sets `clearTag` without `digest`, that
   has a path that is empty or malformed or that overlaps another path of
-  any pin of the same or another item, or whose `blockedBy` is not an https
-  URL with a hostname and no credentials. So is a launched item that has
+  any pin of the same or another item, apart from an identical pin of
+  another item that writes the same image the same way, or whose
+  `blockedBy` is not an https URL with a hostname and no credentials. So
+  is a launched item that has
   both `pins` and `blockedBy`, either one on an image with a digest, or
   `pins` on a `manifests` entry, or whose `pins` or `blockedBy` breaks a
-  rule above for a rendered item, apart from having neither or sharing an
-  identical pin. So is an `enabledBy` that is an empty string, that is not a
+  rule above for a rendered item, apart from having neither. So is an
+  `enabledBy` that is an empty string, that is not a
   well-formed dotted path, that equals, contains or lies under a path a
   pin of the same entry writes, or that contains or lies under another
   `enabledBy` of the same entry, and an `enabledBy` with a value on an
@@ -1228,8 +1244,8 @@ post-render or decode that way, when a rendered manifest does not read as
 or names no kind, which Helm rejects, or a line that starts with `---` and
 goes on with anything but blanks or a comment, which kubectl's decoder
 rejects though Helm splits there,
-when the file is invalid, when an item has an `enabledBy` with a value,
-which `aicr mirror list` does not read yet, when a manifest component deploys a
+when the file is invalid, when a `rendered` item has an `enabledBy` with a
+value, which `make bom-docs` does not read yet, when a manifest component deploys a
 manifest that is not a `.yaml` or `.yml` file in its own `manifests`
 directory, when a deployment of one
 names no namespace, or when a component in `launchingComponents` has no
@@ -1283,8 +1299,9 @@ pin bump that touches only `recipes/` runs it.
 
 **`aicr mirror list`.** For each component a recipe deploys, `mirror list`
 adds the `launched` images of the entry for the chart repository, chart
-and version the recipe deploys, matched the same way as for the BOM. It
-reads the file through the recipe's data, so `components/<name>/images.yaml`
+and version the recipe deploys, matched the same way as for the BOM, less
+those whose `enabledBy` value is `false`, as described above. It reads the
+file through the recipe's data, so `components/<name>/images.yaml`
 in a `--data` directory replaces the embedded one. An image with a
 `template` is listed at the reference the template resolves to in the chart
 render, which uses the recipe's values and any value override, so it

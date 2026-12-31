@@ -368,39 +368,79 @@ func TestURLCarriesCredential(t *testing.T) {
 }
 
 // TestValidateCoherenceRefusesSourceCredential checks that an enabled or a
-// disabled ref is refused for a Kustomize source that can carry a credential,
-// without quoting it, and that a plain ssh login or a Helm source is not.
+// disabled ref is refused for a source or chart that can carry a credential,
+// without quoting it, and that a plain ssh login is not.
 func TestValidateCoherenceRefusesSourceCredential(t *testing.T) {
 	const password = "https://zuser:ZFAKESECRET@git.example.com/org/repo"
 	disabled := map[string]any{"enabled": false}
+	const kustomize = `Kustomize component "a" has a source with a "?"`
+	const chart = `component "a" has a chart repository URL (source) or a chart with a "?"`
 	tests := []struct {
 		name    string
 		ref     ComponentRef
-		refused bool
+		problem string
 	}{
 		{"enabled with a query", ComponentRef{Type: ComponentTypeKustomize, Path: "deploy",
-			Source: "https://git.example.com/org/repo?token=ZFAKESECRET"}, true},
-		{"lowercase type", ComponentRef{Type: "kustomize", Overrides: disabled, Source: password}, true},
-		{"no type, with a path", ComponentRef{Overrides: disabled, Path: "deploy", Source: password}, true},
-		{"no type, with a tag", ComponentRef{Overrides: disabled, Tag: "v1", Source: password}, true},
+			Source: "https://git.example.com/org/repo?token=ZFAKESECRET"}, kustomize},
+		{"lowercase type", ComponentRef{Type: "kustomize", Overrides: disabled, Source: password}, kustomize},
+		{"no type, with a path", ComponentRef{Overrides: disabled, Path: "deploy", Source: password}, kustomize},
+		{"no type, with a tag", ComponentRef{Overrides: disabled, Tag: "v1", Source: password}, kustomize},
 		{"ssh login", ComponentRef{Type: ComponentTypeKustomize, Overrides: disabled,
-			Source: "git@github.com:org/repo"}, false},
-		{"Helm with a password", ComponentRef{Type: ComponentTypeHelm, Overrides: disabled, Source: password}, false},
+			Source: "git@github.com:org/repo"}, ""},
+		{"Helm with a password", ComponentRef{Type: ComponentTypeHelm, Overrides: disabled, Source: password}, chart},
+		{"no type, tag or path", ComponentRef{Overrides: disabled, Source: password}, chart},
+		{"chart URL", ComponentRef{Type: ComponentTypeHelm, Overrides: disabled,
+			Source: "https://charts.example.com", Chart: password + "/a.tgz"}, chart},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.ref.Name = "a"
 			r := &RecipeResult{APIVersion: RecipeResultAPIVersion, ComponentRefs: []ComponentRef{tt.ref}}
 			err := r.ValidateCoherence()
-			if !tt.refused {
+			if tt.problem == "" {
 				if err != nil {
 					t.Fatalf("ValidateCoherence() = %v, want nil", err)
 				}
 				return
 			}
-			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `Kustomize component "a" has a source with a "?"`)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.problem)
 			if err != nil && (strings.Contains(err.Error(), "ZFAKE") || strings.Contains(err.Error(), "zuser")) {
 				t.Errorf("ValidateCoherence() = %v, which holds the credential", err)
+			}
+		})
+	}
+}
+
+// TestBuildRecipeResultRefusesChartRepositoryCredential checks that resolving
+// a recipe refuses a chart repository credential that the registry or an
+// overlay supplies.
+func TestBuildRecipeResultRefusesChartRepositoryCredential(t *testing.T) {
+	const clean, secret = "https://charts.example.com", "https://zuser:ZFAKESECRET@charts.example.com"
+	for name, urls := range map[string]struct{ registry, overlay string }{
+		"registry": {registry: secret},
+		"overlay":  {registry: clean, overlay: "      source: " + secret + "\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := newInMemoryProvider("chart-credential-"+name, map[string][]byte{
+				"overlays/base.yaml": []byte("kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: base\n" +
+					"spec:\n  componentRefs:\n    - name: demo\n" + urls.overlay),
+				"registry.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
+					"  - name: demo\n    displayName: Demo\n    helm:\n      defaultChart: demo\n" +
+					"      defaultVersion: 1.0.0\n      defaultRepository: " + urls.registry + "\n"),
+			})
+			t.Cleanup(func() {
+				EvictCachedStore(provider)
+				EvictCachedRegistry(provider)
+				EvictCachedCriteriaRegistry(provider)
+			})
+			store, err := LoadMetadataStoreFor(t.Context(), provider)
+			if err != nil {
+				t.Fatalf("LoadMetadataStoreFor() = %v", err)
+			}
+			_, err = store.BuildRecipeResult(t.Context(), NewCriteria())
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `component "demo" has a chart repository URL`)
+			if err != nil && (strings.Contains(err.Error(), "ZFAKE") || strings.Contains(err.Error(), "zuser")) {
+				t.Errorf("BuildRecipeResult() = %v, which holds the credential", err)
 			}
 		})
 	}
@@ -505,7 +545,7 @@ func TestPrepareAndValidate_PropagatesRegistryError(t *testing.T) {
 	errorstest.WantReportedCode(t, digested.PrepareAndValidate(), errors.ErrCodeInternal)
 
 	// A type-less DISABLED stub must not force a registry load. ValidateCoherence
-	// checks a disabled ref only for a Kustomize source that carries a
+	// checks a disabled ref only for a source or chart that carries a
 	// credential, so a registry failure caused solely by an irrelevant disabled
 	// ref must not fail an otherwise-usable recipe.
 	disabledStub := &RecipeResult{

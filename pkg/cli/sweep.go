@@ -17,6 +17,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	stderrors "errors"
 	"fmt"
@@ -33,6 +34,7 @@ import (
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/internal/termtext"
 	"aicr.run/pkg/serializer"
 )
 
@@ -386,13 +388,13 @@ func renderSweepPlan(buf *bytes.Buffer, plan *aicr.SweepReport) {
 
 // writeSweepTable renders one table of sweep objects into buf. Writes to a
 // bytes.Buffer cannot fail, so only the tabwriter flush could return an
-// error — and it cannot either.
+// error, and it cannot either.
 func writeSweepTable(buf *bytes.Buffer, objects []aicr.SweepObject) {
 	tw := tabwriter.NewWriter(buf, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "KIND\tNAMESPACE\tNAME\tAGE\tACTION\tREASON")
 	for _, o := range objects {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			o.Kind, orDash(o.Namespace), o.Name, o.Age.Round(time.Second), o.Status, orDash(o.Reason))
+			o.Kind, orDash(o.Namespace), termtext.Escape(o.Name), o.Age.Round(time.Second), o.Status, orDash(o.Reason))
 	}
 	_ = tw.Flush() // flushing into a bytes.Buffer cannot fail
 }
@@ -464,7 +466,7 @@ func confirmSweep(in io.Reader, out io.Writer, candidates int, contextName, serv
 	}
 
 	fmt.Fprintf(out, "\nDelete the %d object(s) marked %s above from context %q (server %s)? [y/N]: ",
-		candidates, aicr.SweepWouldDelete, orDash(contextName), orDash(server))
+		candidates, aicr.SweepWouldDelete, cmp.Or(contextName, emptyCell), orDash(server))
 
 	scanner := bufio.NewScanner(in)
 	if !scanner.Scan() {

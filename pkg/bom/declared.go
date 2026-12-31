@@ -169,7 +169,8 @@ func (i DeclaredImage) checkPinsOrBlocker() ([]writtenPath, error) {
 //   - an empty document, an unknown field, a missing required field, or a
 //     second YAML document
 //   - a component other than component, more than one of charts, manifests and
-//     values entries, or a duplicate entry or image
+//     values entries, a duplicate entry, or two items of one list with the
+//     same image and enabledBy
 //   - a charts entry with no launched or rendered image, a manifests or values
 //     entry with no launched image, or a charts entry with no launched image
 //     when component is in LaunchingComponents
@@ -182,15 +183,15 @@ func (i DeclaredImage) checkPinsOrBlocker() ([]writtenPath, error) {
 //     a template that does not parse
 //   - a rendered image with no tag or with a digest, with both or neither of
 //     pins and a blockedBy, with an empty pins, with a pin that has no form or
-//     several or sets clearTag without digest, that names an empty, malformed
-//     or overlapping path, or with a blockedBy that is not an https URL with a
+//     several or sets clearTag without digest, that names an empty or
+//     malformed path, or with a blockedBy that is not an https URL with a
 //     hostname and no credentials
 //   - a launched image with both pins and a blockedBy, with either one and a
 //     digest, with pins on a manifests or values entry, or whose pins or
 //     blockedBy break a rule for a rendered image other than needing one of
-//     them or sharing an identical pin
-//   - a launched pin path that overlaps any other pin path of its entry,
-//     except a pin identical to one of a rendered item of the same image,
+//     them
+//   - a launched or rendered pin path that overlaps any other pin path of its
+//     entry, except a pin identical to one of another item of the same image,
 //     written the same way
 //   - an enabledBy of a launched or rendered image that is an empty string,
 //     is not a well-formed dotted path, equals, contains or lies under a path
@@ -357,7 +358,7 @@ func (d *DeclaredImages) checkEntry(seen map[string]struct{}, key string, images
 		return d.invalid("duplicate entry for " + key)
 	}
 	seen[key] = struct{}{}
-	refs := map[string]struct{}{}
+	items := map[itemKey]struct{}{}
 	for _, i := range images {
 		if err := validImageRef(i.Image); err != nil {
 			return d.invalid(fmt.Sprintf("%s: image %q: %v", key, i.Image, err))
@@ -370,10 +371,11 @@ func (d *DeclaredImages) checkEntry(seen map[string]struct{}, key string, images
 				return d.invalid(fmt.Sprintf("%s: image %q template: %v", key, i.Image, err))
 			}
 		}
-		if _, dup := refs[i.Image]; dup {
-			return d.invalid(fmt.Sprintf("%s lists image %q twice", key, i.Image))
+		item := newItemKey(i.Image, i.EnabledBy)
+		if _, dup := items[item]; dup {
+			return d.invalid(fmt.Sprintf("%s lists image %s twice", key, item.describe()))
 		}
-		refs[i.Image] = struct{}{}
+		items[item] = struct{}{}
 	}
 	return nil
 }
@@ -394,15 +396,15 @@ func (d *DeclaredImages) checkLaunchedPins(key string, items []DeclaredImage, wr
 				return nil, d.invalid(fmt.Sprintf("%s: launched image %q: path %q is not a well-formed dotted path. %s",
 					key, i.Image, w.path, valuePathRule))
 			}
-			w.label, w.image, w.order = launchedLabel, i.Image, len(written)
+			w.label, w.itemKey, w.order = launchedLabel, newItemKey(i.Image, i.EnabledBy), len(written)
 			written = append(written, w)
 		}
 	}
 	// The rendered paths do not overlap one another and come first, so the
 	// later path of an overlap is a launched one.
 	if later, earlier, found := overlappingPaths(written); found {
-		return nil, d.invalid(fmt.Sprintf("%s: %s %q: path %q overlaps path %q, which %s %q already writes",
-			key, later.label, later.image, later.path, earlier.path, earlier.label, earlier.image))
+		return nil, d.invalid(fmt.Sprintf("%s: %s %s: path %q overlaps path %q, which %s %s already writes",
+			key, later.label, later.describe(), later.path, earlier.path, earlier.label, earlier.describe()))
 	}
 	return written, nil
 }
@@ -721,25 +723,6 @@ func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, erro
 	return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 		"component %q has unknown deployment type %q, want %q, %q or %q",
 		d.Component, c.Type, TypeHelm, TypeKustomize, TypeManifest))
-}
-
-// GatedImage returns the first image of a charts entry whose EnabledBy is
-// non-nil, taking entries in file order and an entry's launched images before
-// its rendered ones. ok is false when no image has one.
-func (d *DeclaredImages) GatedImage() (image string, ok bool) {
-	for _, c := range d.Charts {
-		for _, i := range c.Launched {
-			if i.EnabledBy != nil {
-				return i.Image, true
-			}
-		}
-		for _, i := range c.Rendered {
-			if i.EnabledBy != nil {
-				return i.Image, true
-			}
-		}
-	}
-	return "", false
 }
 
 // TemplatedManifestImage returns the first launched image of a manifests

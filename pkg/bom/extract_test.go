@@ -276,6 +276,42 @@ spec:
 			},
 		},
 		{
+			name: "CRD triplet treats a null version as absent",
+			in:   "spec:\n  dcgm: {repository: nvcr.io/nvidia, image: dcgm, version: null}\n",
+			want: []string{"nvcr.io/nvidia/dcgm"},
+		},
+		{
+			name: "CRD triplet trims the newline of a block scalar",
+			in: `spec:
+  repository: nvcr.io/nvidia
+  image: dcgm
+  version: |
+    v1
+`,
+			want: []string{"nvcr.io/nvidia/dcgm:v1"},
+		},
+		{
+			name: "CRD triplet treats a null repository as absent",
+			in:   "spec:\n  dcgm: {repository: null, image: dcgm, version: v1}\n",
+			want: []string{"dcgm:v1"},
+		},
+		{
+			name: "CRD triplet treats a null image as absent",
+			in:   "spec:\n  dcgm: {repository: nvcr.io/nvidia, image: null, version: v1}\n",
+			want: []string{},
+		},
+		{
+			name: "Skyhook Package treats a null containerSHA as absent",
+			in: `spec:
+  tag: {image: ghcr.io/nvidia/tuned, version: 0.1.2, containerSHA: null}
+  digest: {image: ghcr.io/nvidia/setup, version: "sha256:` + strings.Repeat("ab", 32) + `", containerSHA: null}
+`,
+			want: []string{
+				"ghcr.io/nvidia/setup@sha256:" + strings.Repeat("ab", 32),
+				"ghcr.io/nvidia/tuned:0.1.2",
+			},
+		},
+		{
 			// Skyhook Package CRD carries the OCI digest in a sibling
 			// `containerSHA` scalar rather than splicing it into `image`.
 			// The extractor folds it onto the combined ref as `@<sha>`

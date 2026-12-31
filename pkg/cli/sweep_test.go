@@ -31,6 +31,7 @@ import (
 	"github.com/urfave/cli/v3"
 	"gopkg.in/yaml.v3"
 
+	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
@@ -415,6 +416,24 @@ func TestSweepCmd_DryRunNeverPromptsOrDeletes(t *testing.T) {
 	}
 	if !strings.Contains(out, "dry-run") || !strings.Contains(out, "would-delete") {
 		t.Errorf("dry-run output missing mode or candidate:\n%s", out)
+	}
+}
+
+// TestRenderSweepPlanEscapesCells wants kubeconfig and API server text that
+// holds a line break and a terminal sequence to print as text that spells them
+// out.
+func TestRenderSweepPlanEscapesCells(t *testing.T) {
+	render := func(text string) string {
+		var buf bytes.Buffer
+		renderSweepPlan(&buf, &aicr.SweepReport{
+			ClusterContext: text,
+			Server:         text,
+			Objects:        []aicr.SweepObject{{Kind: "Role", Name: text, Namespace: text, Reason: text}},
+		})
+		return buf.String()
+	}
+	if got, want := render("x\x1b[2K\nforged\trow"), render(`x\x1b[2K\nforged\trow`); got != want {
+		t.Errorf("plan = %q, want %q", got, want)
 	}
 }
 

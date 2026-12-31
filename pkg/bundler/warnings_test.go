@@ -35,6 +35,7 @@ import (
 	"aicr.run/pkg/bundler/validations"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/header"
+	"aicr.run/pkg/internal/termtext"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 )
@@ -141,7 +142,7 @@ func TestWarningCatalog(t *testing.T) {
 			if strings.HasPrefix(desc, warningNotePrefix) {
 				t.Errorf("description %q must not start with %q", desc, warningNotePrefix)
 			}
-			if got := sanitizeWarningText(desc); got != desc {
+			if got := termtext.Escape(strings.TrimSpace(desc)); got != desc {
 				t.Errorf("description changes when sanitized: %q -> %q", desc, got)
 			}
 		})
@@ -497,32 +498,6 @@ func TestValidationWarningCode(t *testing.T) {
 	}
 }
 
-func TestSanitizeWarningText(t *testing.T) {
-	tests := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{"plain", "plain text", "plain text"},
-		{"punctuation kept", `a — "b" \ c: d \n`, `a — "b" \ c: d \n`},
-		{"newline, return, tab", "a\nb\rc\td", `a\nb\rc\td`},
-		{"C0 and C1 controls", "a\x00b\x1bc\x7fd\u0085e", `a\x00b\x1bc\x7fd\x85e`},
-		{"format characters", "a\u200bb\u202ec\ufeffd", `a\u200bb\u202ec\ufeffd`},
-		{"supplementary format character", "a\U000E0001b", `a\U000e0001b`},
-		{"invalid UTF-8", "a\xffb", "a\uFFFDb"},
-		{"surrounding whitespace trimmed before escaping", "  msg\n", "msg"},
-		{"long text not truncated", strings.Repeat("x", 200*1024), strings.Repeat("x", 200*1024)},
-		{"empty", "", ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := sanitizeWarningText(tt.in); got != tt.want {
-				t.Errorf("sanitizeWarningText(%q) = %q, want %q", tt.in, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestRecordWarnings(t *testing.T) {
 	desc := func(c warningCode) string { return warningCatalog[c] }
 	w := func(code warningCode, component, message string) bundleinfo.Warning {
@@ -684,7 +659,7 @@ func TestWithRecordedWarningsCountsTheHeader(t *testing.T) {
 }
 
 // TestRecordWarningsEscapesControlAndBidiCharacters requires recorded text to
-// go through sanitizeWarningText, not a plain trim: control and bidi
+// go through termtext.Escape, not a plain trim. Control and bidi
 // characters in a message or component are escaped, never written.
 func TestRecordWarningsEscapesControlAndBidiCharacters(t *testing.T) {
 	got := recordWarnings([]bundleinfo.Warning{{

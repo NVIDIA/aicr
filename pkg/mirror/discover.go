@@ -178,22 +178,26 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 // An image with a template is listed at the reference the template resolves to
 // in the chart render, so it follows value overrides. One with no template, or
 // whose template does not resolve, is listed at the reference the file names,
-// the latter with a warning. An images.yaml that is unreadable, has no entry
-// for that version, matches several entries from other repositories, or has
-// charts entries on a component that deploys no external Helm chart is a
-// warning on the component, except that a missing or ambiguous entry is not
-// when no entry lists launched images. A malformed one, one with values
-// entries, which are not read yet, or a read that is canceled or times out, is
-// a fatal error.
+// the latter with a warning. An image whose enabledBy the component's values
+// set to false is left out. One whose enabledBy they do not set is listed. One
+// whose enabledBy they set to a value that is not a bool, or whose path to it
+// holds a value that is not a map, is listed with a warning. An images.yaml
+// that is unreadable, has no entry for that version, matches several entries
+// from other repositories, or has charts entries on a component that deploys
+// no external Helm chart is a warning on the component, except that a missing
+// or ambiguous entry is not when no entry lists launched images. A malformed
+// one, one with values entries, which are not read yet, or a read that is
+// canceled or times out, is a fatal error.
 //
 // A component's manifest files contribute the images in their render with the
 // component's values, as the local-format deployers render them. An image the
 // file holds as written is listed too, unless the render shows another in its
-// place. A manifest that does not render is a fatal error that names the
-// component and the file. So is a structured image descriptor that is invalid
-// in the file as written. One that only the values make invalid is a warning,
-// and the file then contributes only the images it holds as written. An image
-// that is not a valid reference is left out with a warning.
+// place or the file, or the YAML embedded in it that holds the image, does not
+// parse as written. A manifest that does not render is a fatal error that names
+// the component and the file. So is a structured image descriptor that is
+// invalid in the file as written. One that only the values make invalid is a
+// warning, and the file then contributes only the images it holds as written.
+// An image that is not a valid reference is left out with a warning.
 //
 // A component that deploys neither a chart nor a Kustomize source, and whose
 // images.yaml has manifests entries, contributes the container images its
@@ -506,7 +510,7 @@ func (l *Lister) DiscoverComponent(
 			func(i string) bool { return len(ci.Uses[i]) > 0 }), nil)
 		allImages = append(allImages, manifestImages...)
 	}
-	declared, declaredErr := declaredImages(compRef, declaredFile, declaredReadErr, manifestImages, renders, &ci)
+	declared, declaredErr := declaredImages(compRef, declaredFile, declaredReadErr, manifestImages, values, renders, &ci)
 	if declaredErr != nil {
 		return nil, declaredErr
 	}

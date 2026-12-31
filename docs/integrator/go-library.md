@@ -1744,6 +1744,11 @@ caller-supplied regardless of `Config`, which is why the REST `/v1/bundle`
 handler can set `Config` and `OutputDir`/`Timeout` in the same struct
 literal and have all three take effect.
 
+The credential for vendoring from a private HTTPS chart repository is not an
+option either. `MakeBundle` reads it from the environment of the calling
+process, as the CLI does. See
+[Vendoring Charts for Air-Gap](../user/cli-reference.md#vendoring-charts-for-air-gap).
+
 `MakeBundle` renders into a private `.aicr-stage-*` directory, inside
 `OutputDir` when it exists and beside it when it does not, and moves the
 bundle into `OutputDir` only once it is complete. A call that fails while
@@ -2832,8 +2837,8 @@ you get the deprecation channel for free with no AICR-specific tooling.
 
 A deprecated behavior has no identifier to mark, so it warns through `slog` at
 run time instead. `staticcheck` reports nothing for it, so keep `slog` warnings
-from the SDK visible. These fail from v2.0.0, the last with the exceptions its
-bullet names:
+from the SDK visible. These are some of them. They fail from v2.0.0, the last
+with the exceptions its bullet names:
 
 - `NewClient` and `NewClientContext` still load a `--data` directory the
   startup capture refuses. See

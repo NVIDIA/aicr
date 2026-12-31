@@ -178,7 +178,7 @@ func TestMirrorInventory_AnnouncesEarlierTunedAccelerator(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			notices, _ := captureOutputNotices(t)
-			_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), newRecipeResultForBundleTest(nil, nil, nil),
+			_, err := newClientForBundleTest(t).MirrorInventory(t.Context(), configMapRecipe("nodewright-customizations"),
 				WithMirrorValueOverrides([]MirrorValueOverride{
 					{Component: "nodewright-customizations", Path: "accelerator", Value: &tt.value}}))
 			if err != nil {
