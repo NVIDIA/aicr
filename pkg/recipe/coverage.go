@@ -17,6 +17,7 @@ package recipe
 import (
 	stderrors "errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -143,6 +144,12 @@ func (s *MetadataStore) uncoveredDimensions(criteria *Criteria, appliedOverlays 
 // covers the value with no additions — possible only when it was
 // constraint-excluded) are dropped; the exclusion context tells that story.
 func (s *MetadataStore) completionTuplesFor(criteria *Criteria, dimName, want string) []map[string]string {
+	return minimalTuples(s.completionCandidatesFor(criteria, dimName, want))
+}
+
+// completionCandidatesFor returns the completion tuple of every overlay that
+// contributes one, unreduced and in no particular order.
+func (s *MetadataStore) completionCandidatesFor(criteria *Criteria, dimName, want string) []map[string]string {
 	candidates := []map[string]string{}
 	for _, overlay := range s.Overlays {
 		oc := overlay.Spec.Criteria
@@ -155,7 +162,7 @@ func (s *MetadataStore) completionTuplesFor(criteria *Criteria, dimName, want st
 		}
 		candidates = append(candidates, tuple)
 	}
-	return minimalTuples(candidates)
+	return candidates
 }
 
 // completionTuple extracts the unstated-dimension requirements of overlay
@@ -256,8 +263,16 @@ func isSubsetTuple(sub, super map[string]string) bool {
 // applied overlay. It returns nil when covered, else ErrCodeInvalidRequest
 // carrying per-dimension completion suggestions. excluded/warnings (from the
 // evaluator path) are attached for context when present — a stated dimension
-// whose only coverage was constraint-excluded is still uncovered.
-func (s *MetadataStore) verifyCriteriaCoverage(criteria *Criteria, appliedOverlays []string, excluded []ExcludedOverlay, warnings []ConstraintWarning) error {
+// whose only coverage was constraint-excluded is still uncovered. probe is nil
+// when resolution has no snapshot.
+func (s *MetadataStore) verifyCriteriaCoverage(
+	criteria *Criteria,
+	appliedOverlays []string,
+	excluded []ExcludedOverlay,
+	warnings []ConstraintWarning,
+	probe *snapshotProbe,
+) error {
+
 	uncovered := s.uncoveredDimensions(criteria, appliedOverlays)
 	if len(uncovered) == 0 {
 		// Completeness holds: every stated dimension is carried by something.
@@ -266,12 +281,15 @@ func (s *MetadataStore) verifyCriteriaCoverage(criteria *Criteria, appliedOverla
 		// overlay covers the combination. Joint sufficiency catches that, and
 		// absorbs the retired requireOSIfNeeded guard (issue #1782).
 		if gaps := s.strictDimensionGaps(criteria, appliedOverlays); len(gaps) > 0 {
+			if probe != nil {
+				gaps = probe.filterStrictGaps(criteria, gaps)
+			}
 			return strictGapError(criteria, gaps, excluded, warnings)
 		}
 		return nil
 	}
 
-	clauses, entries := s.uncoveredDimensionDetails(criteria, uncovered, excluded)
+	clauses, entries := s.uncoveredDimensionDetails(criteria, uncovered, excluded, warnings, probe)
 
 	ctx := map[string]any{"uncovered": entries}
 	if len(excluded) > 0 {
@@ -295,17 +313,32 @@ func (s *MetadataStore) verifyCriteriaCoverage(criteria *Criteria, appliedOverla
 // caller, so both must carry this attribution or the surviving error reports
 // the failure with an empty dimension list and pkg/client/v1 cannot tell a
 // constraint-excluded dimension from an absent one.
+//
+// Dimensions whose providers the snapshot excluded share one leading clause
+// that names the failed constraints. Completions are suggested only when the
+// snapshot passes them, and not at all while some dimension has no way out.
 func (s *MetadataStore) uncoveredDimensionDetails(
 	criteria *Criteria,
 	uncovered []string,
 	excluded []ExcludedOverlay,
+	warnings []ConstraintWarning,
+	probe *snapshotProbe,
 ) ([]string, []map[string]any) {
 
-	clauses := make([]string, 0, len(uncovered))
+	clauses := make([]string, 0, len(uncovered)+1)
 	entries := make([]map[string]any, 0, len(uncovered))
+	suggestions := make([]string, 0, len(uncovered))
+	ruledOut := make([]string, 0, len(uncovered))
+	var reasons probeFailure
+	blocked := false
 	for _, dimName := range uncovered {
 		want := criteriaDimensionValue(criteria, dimName)
 		tuples := s.completionTuplesFor(criteria, dimName, want)
+		inCatalog := len(tuples) > 0
+		var failed probeFailure
+		if probe != nil && inCatalog {
+			tuples, failed = probe.viableTuples(criteria, dimName, want)
+		}
 		// constraintExcluded distinguishes WHY the dimension is uncovered: an
 		// overlay carrying it exists but the observed cluster failed its
 		// constraints, versus no overlay states it at all. Callers that relax
@@ -313,8 +346,24 @@ func (s *MetadataStore) uncoveredDimensionDetails(
 		// former — doing so converts "your cluster fails this overlay's
 		// requirements" into a broader recipe that silently succeeds.
 		constraintExcluded := s.excludedOverlayProvides(dimName, want, excluded)
-		onlyExcluded := len(tuples) == 0 && constraintExcluded
-		clauses = append(clauses, completionClause(criteria, dimName, want, tuples, onlyExcluded))
+		if constraintExcluded {
+			failed.warnings = s.warningsForDimension(dimName, want, warnings)
+		}
+		noneViable := len(tuples) == 0 && (constraintExcluded || inCatalog)
+		if constraintExcluded || noneViable {
+			ruledOut = append(ruledOut, fmt.Sprintf("%s '%s'", dimName, want))
+			reasons.warnings = append(reasons.warnings, failed.warnings...)
+		}
+		switch {
+		case noneViable:
+			blocked = true
+			reasons.evaluation = append(reasons.evaluation, failed.evaluation...)
+			reasons.profile = append(reasons.profile, failed.profile...)
+		case len(tuples) > 0:
+			suggestions = append(suggestions, completionClause(criteria, dimName, want, tuples))
+		default:
+			clauses = append(clauses, completionClause(criteria, dimName, want, nil))
+		}
 		entries = append(entries, map[string]any{
 			"dimension":          dimName,
 			"requestedValue":     want,
@@ -322,7 +371,87 @@ func (s *MetadataStore) uncoveredDimensionDetails(
 			"constraintExcluded": constraintExcluded,
 		})
 	}
-	return clauses, entries
+	if blocked {
+		suggestions = nil
+		for _, entry := range entries {
+			entry["validCompletions"] = []map[string]string{}
+		}
+	}
+	if len(ruledOut) > 0 {
+		clauses = append([]string{exclusionClause(criteria, strings.Join(ruledOut, ", "), reasons)}, clauses...)
+	}
+	return append(clauses, suggestions...), entries
+}
+
+// warningsForDimension returns the warnings of overlays that carry
+// dimName=want, leaving out unrelated overlays that also failed.
+func (s *MetadataStore) warningsForDimension(dimName, want string, warnings []ConstraintWarning) []ConstraintWarning {
+	var out []ConstraintWarning
+	for _, w := range warnings {
+		if s.excludedOverlayProvides(dimName, want, []ExcludedOverlay{{Name: w.Overlay}}) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// maxExclusionReasons bounds the constraints an error message spells out.
+const maxExclusionReasons = 5
+
+// failedConstraint names a failed constraint with the value it requires and the
+// value in the snapshot.
+func failedConstraint(w ConstraintWarning) string {
+	observed := "snapshot has " + w.Actual
+	if w.Actual == "" {
+		observed = "snapshot has no value"
+	}
+	return fmt.Sprintf("%s (requires %s, %s)", w.Constraint, w.Expected, observed)
+}
+
+// failedConstraintList names each failed constraint with the value it requires
+// and the value in the snapshot, deduplicated and sorted.
+func failedConstraintList(reasons []ConstraintWarning) string {
+	rendered := make([]string, 0, len(reasons))
+	for _, w := range reasons {
+		rendered = append(rendered, failedConstraint(w))
+	}
+	sort.Strings(rendered)
+	rendered = slices.Compact(rendered)
+	if extra := len(rendered) - maxExclusionReasons; extra > 0 {
+		rendered = append(rendered[:maxExclusionReasons], fmt.Sprintf("and %d more", extra))
+	}
+	return strings.Join(rendered, ", ")
+}
+
+// exclusionClause says why the recipes providing subject cannot be used with
+// the snapshot. A profile mismatch is named only when it is the sole reason,
+// because otherwise the other recipes are the ones worth fixing.
+func exclusionClause(criteria *Criteria, subject string, reasons probeFailure) string {
+	clause := fmt.Sprintf("recipes providing %s for %s ", subject, criteria.String())
+	const excluded = "are excluded by constraints the snapshot does not meet"
+	unchecked := "cannot be checked against the snapshot: " + distinctErrors(reasons.evaluation)
+	switch {
+	case len(reasons.warnings) > 0 && len(reasons.evaluation) > 0:
+		return clause + excluded + ": " + failedConstraintList(reasons.warnings) + "; others " + unchecked
+	case len(reasons.warnings) > 0:
+		return clause + excluded + ": " + failedConstraintList(reasons.warnings)
+	case len(reasons.evaluation) > 0:
+		return clause + unchecked
+	case len(reasons.profile) > 0:
+		return clause + "cannot use the requested profile: " + distinctErrors(reasons.profile)
+	default:
+		return clause + excluded
+	}
+}
+
+// distinctErrors joins the distinct messages of errs in sorted order.
+func distinctErrors(errs []error) string {
+	messages := make([]string, 0, len(errs))
+	for _, err := range errs {
+		messages = append(messages, err.Error())
+	}
+	sort.Strings(messages)
+	return strings.Join(slices.Compact(messages), "; ")
 }
 
 // excludedOverlayProvides reports whether any constraint-excluded overlay
@@ -371,17 +500,12 @@ func criteriaDimensionValue(c *Criteria, dimName string) string {
 
 // completionClause renders one uncovered dimension's error clause.
 // Single-field wording is used ONLY when all minimal tuples are singletons
-// over the same dimension (design 5.1). onlyExcluded distinguishes "the
-// catalog has no such recipe" from "a recipe exists but every provider was
-// constraint-excluded" — saying "no recipe provides" in the latter case
-// would contradict the excludedOverlays context attached to the same error.
-func completionClause(criteria *Criteria, dimName, want string, tuples []map[string]string, onlyExcluded bool) string {
+// over the same dimension (design 5.1). A dimension whose providers were
+// constraint-excluded gets exclusionClause instead: "no recipe provides" would
+// contradict the excludedOverlays context attached to the same error.
+func completionClause(criteria *Criteria, dimName, want string, tuples []map[string]string) string {
 	stated := criteria.String()
 	if len(tuples) == 0 {
-		if onlyExcluded {
-			return fmt.Sprintf("%s '%s' for %s is provided only by overlays excluded by failing constraints (see excludedOverlays)",
-				dimName, want, stated)
-		}
 		return fmt.Sprintf("no recipe provides %s '%s' for %s", dimName, want, stated)
 	}
 	if key, values, ok := sameDimensionSingletons(tuples); ok {
@@ -428,10 +552,14 @@ func isNotFoundEvalError(err error) bool {
 }
 
 // strictGap names a strict dimension the caller must state, with the values
-// that would reach the overlays currently being skipped.
+// that would reach the overlays currently being skipped. validValues is empty
+// when the snapshot fails every one of them; excludedValues and reasons then
+// say which values and why.
 type strictGap struct {
-	dimension   string
-	validValues []string
+	dimension      string
+	validValues    []string
+	excludedValues []string
+	reasons        probeFailure
 }
 
 // jointlyCarriesAllStated reports whether some applied overlay carries every
@@ -628,19 +756,20 @@ func (s *MetadataStore) inheritanceChainNames(overlay *RecipeMetadata) []string 
 // and return the partial recipe that issue #1542 fixed.
 //
 // excluded/warnings are attached exactly as the completeness path attaches
-// them. reachesUnappliedOverlay probes through the UNFILTERED overlay set, so
-// on the evaluator path an overlay that would cover the combination but was
-// removed by a failing constraint still counts as reachable. Without this
-// context the caller is told to state an os, supplies it, and only then meets
-// the real constraint failure. The demand itself is still correct — the
-// combination genuinely is not covered — so this is a diagnosis aid, not a
-// gate: the error stands either way.
+// them. The demand stands even when the snapshot fails every value that would
+// satisfy it: the combination genuinely is not covered. The message then names
+// the failed constraints instead of asking for a value that cannot resolve.
 func strictGapError(criteria *Criteria, gaps []strictGap, excluded []ExcludedOverlay, warnings []ConstraintWarning) error {
 	clauses := make([]string, 0, len(gaps))
 	entries := make([]map[string]any, 0, len(gaps))
+	blocked := ""
 	for _, gap := range gaps {
 		clauses = append(clauses, fmt.Sprintf("%s (valid: %s)",
 			gap.dimension, strings.Join(gap.validValues, ", ")))
+		if len(gap.validValues) == 0 {
+			blocked = exclusionClause(criteria,
+				fmt.Sprintf("%s '%s'", gap.dimension, strings.Join(gap.excludedValues, "', '")), gap.reasons)
+		}
 		entries = append(entries, map[string]any{
 			"dimension":   gap.dimension,
 			"validValues": gap.validValues,
@@ -652,6 +781,9 @@ func strictGapError(criteria *Criteria, gaps []strictGap, excluded []ExcludedOve
 	}
 	if len(warnings) > 0 {
 		ctx["constraintWarnings"] = warnings
+	}
+	if blocked != "" {
+		return aicrerrors.NewWithContext(aicrerrors.ErrCodeInvalidRequest, blocked, ctx)
 	}
 	return aicrerrors.NewWithContext(aicrerrors.ErrCodeInvalidRequest,
 		fmt.Sprintf("%s has no recipe covering that combination; specify %s",
