@@ -384,7 +384,7 @@ _No images extracted._
 
 ### nodewright-operator
 
-- `docker.io/alpine/kubectl:1.36.2@sha256:01d138ce994b684abc62d9cfdff44de42a4c8996dcc12626dd0193afc3fb5a95`
+- `docker.io/alpine/kubectl:1.37.4@sha256:136244cac5bf940974aaf48ff41e9a97337d1c48414609a0bdabad914f483fba`
 - `ghcr.io/nvidia/nodewright/agent:v7.0.0@sha256:7cf394273374142370473cd3df191b9a40d2d1a7f0ac119b922e5c90c88a592b`
 - `ghcr.io/nvidia/nodewright/operator:v0.22.0@sha256:cd2a5f4c4240b81de9bf150c643696af8e03bea2eab416c7839ef2c8751d1e66`
 
