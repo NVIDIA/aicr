@@ -777,19 +777,19 @@ func TestComposesExternalCatalogs(t *testing.T) {
 	}
 	override := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
 	cfg := LayeredProviderConfig{ExternalDir: override}
-	layeredNvidia, err := NewLayeredDataProviderOver(nvidiaOnly, cfg)
+	layeredNvidia, err := NewLayeredDataProviderOver(t.Context(), nvidiaOnly, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	layeredPartner, err := NewLayeredDataProviderOver(withPartner, cfg)
+	layeredPartner, err := NewLayeredDataProviderOver(t.Context(), withPartner, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), cfg)
+	plain, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	nested, err := NewLayeredDataProviderOver(plain, cfg)
+	nested, err := NewLayeredDataProviderOver(t.Context(), plain, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -886,7 +886,7 @@ func TestComposedProviderNeverReadsEmbedded(t *testing.T) {
 	dirs := []string{dirB, dirA}
 	inputs := make([]CatalogInput, 0, len(dirs))
 	for _, dir := range dirs {
-		dp, err := NewLayeredDataProvider(nil, LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+		dp, err := NewLayeredDataProvider(t.Context(), nil, LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -938,7 +938,7 @@ func TestLayeredOverComposed(t *testing.T) {
 		"components/p/vals.yml":   []byte("override: true\n"),
 		"components/new/vals.yml": []byte("new: true\n"),
 	})
-	layered, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+	layered, err := NewLayeredDataProviderOver(t.Context(), composed, LayeredProviderConfig{ExternalDir: override})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProviderOver: %v", err)
 	}
@@ -996,7 +996,7 @@ func TestLayeredOverComposedKeepsExternalValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	override := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
-	layered, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+	layered, err := NewLayeredDataProviderOver(t.Context(), composed, LayeredProviderConfig{ExternalDir: override})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1051,7 +1051,7 @@ func TestComposedWalkDirSkipAll(t *testing.T) {
 		"registry.yaml":           []byte(providertest.EmptyRegistryYAML),
 		"components/new/vals.yml": []byte("new: true\n"),
 	})
-	layered, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+	layered, err := NewLayeredDataProviderOver(t.Context(), composed, LayeredProviderConfig{ExternalDir: override})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1088,8 +1088,8 @@ func TestNewLayeredDataProviderOverRequiresBase(t *testing.T) {
 	config := LayeredProviderConfig{ExternalDir: dir}
 
 	builders := map[string]func() (*LayeredDataProvider, error){
-		"nil base":              func() (*LayeredDataProvider, error) { return NewLayeredDataProviderOver(nil, config) },
-		"nil embedded provider": func() (*LayeredDataProvider, error) { return NewLayeredDataProvider(nil, config) },
+		"nil base":              func() (*LayeredDataProvider, error) { return NewLayeredDataProviderOver(t.Context(), nil, config) },
+		"nil embedded provider": func() (*LayeredDataProvider, error) { return NewLayeredDataProvider(t.Context(), nil, config) },
 	}
 	for name, build := range builders {
 		t.Run(name, func(t *testing.T) {
@@ -1107,7 +1107,7 @@ func TestNewLayeredDataProviderOverRequiresBase(t *testing.T) {
 	}
 
 	external := LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true}
-	if _, err := NewLayeredDataProviderOver(nil, external); err != nil {
+	if _, err := NewLayeredDataProviderOver(t.Context(), nil, external); err != nil {
 		t.Errorf("an external-only provider needs no base, got %v", err)
 	}
 }
@@ -1123,12 +1123,12 @@ func TestIsComposedCatalogAndSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	override := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
-	overComposed, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+	overComposed, err := NewLayeredDataProviderOver(t.Context(), composed, LayeredProviderConfig{ExternalDir: override})
 	if err != nil {
 		t.Fatal(err)
 	}
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	overEmbedded, err := NewLayeredDataProviderOver(embedded, LayeredProviderConfig{ExternalDir: override})
+	overEmbedded, err := NewLayeredDataProviderOver(t.Context(), embedded, LayeredProviderConfig{ExternalDir: override})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1167,7 +1167,7 @@ func TestCaptureArtifactLayersRefusesComposedBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	override := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
-	layered, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+	layered, err := NewLayeredDataProviderOver(t.Context(), composed, LayeredProviderConfig{ExternalDir: override})
 	if err != nil {
 		t.Fatal(err)
 	}

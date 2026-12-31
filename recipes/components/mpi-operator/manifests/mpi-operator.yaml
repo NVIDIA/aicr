@@ -315,7 +315,7 @@ spec:
         - -alsologtostderr
         - --lock-namespace={{ .Release.Namespace }}
         - --monitoring-port=8081
-        # Literal, not templated from values: tools/bom and aicr mirror read
+        # Literal, not templated from values: tools/bom reads
         # embedded manifests without rendering them. The Run:ai operator
         # takes the text after this reference's last colon as the MPI
         # Operator's version and allows suspend from 0.4 up. With the digest

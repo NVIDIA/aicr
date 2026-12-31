@@ -184,6 +184,40 @@ type bundleRun struct {
 // Option defines a functional option for configuring DefaultBundler.
 type Option func(*DefaultBundler)
 
+// validateConfig returns an error if cfg is invalid, or if its repository URL
+// or OCI parent namespace carries a credential, which the deployers would write
+// into the bundle. A URL that the chosen deployer ignores is checked too. The
+// error never quotes the URL.
+func validateConfig(cfg *config.Config) error {
+	if err := cfg.Validate(); err != nil {
+		return errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
+			"invalid bundler configuration")
+	}
+	if repoURLCarriesCredential(cfg.RepoURL()) || strings.ContainsAny(cfg.OCIParentNamespace(), "?@") {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"the GitOps repository URL (repo) or OCI parent namespace has a \"?\", or an \"@\" that is not a "+
+				"plain ssh login such as ssh://git@host/org/repo, so it is refused and not shown, "+
+				"since it can carry a credential. "+
+				"Remove the user name, password and query from the URL, and give the repository credential "+
+				"to Argo CD, Flux or Fleet instead")
+	}
+	return nil
+}
+
+// repoURLCarriesCredential reports whether raw, the GitOps repository URL, can
+// carry a credential. A login with no scheme also counts unless a ":" ends its
+// host, as in git@host:org/repo, since git reads no other such form as ssh. A
+// ":" inside the brackets of an IPv6 host does not end it.
+func repoURLCarriesCredential(raw string) bool {
+	if recipe.URLCarriesCredential(raw) {
+		return true
+	}
+	login, rest, found := strings.Cut(raw, "@")
+	host, _, _ := strings.Cut(rest, "/")
+	afterBrackets := host[strings.LastIndex(host, "]")+1:]
+	return found && !strings.Contains(login, "/") && !strings.Contains(afterBrackets, ":")
+}
+
 // WithConfig sets the bundler configuration.
 // The config contains value overrides, node selectors, tolerations, etc.
 func WithConfig(cfg *config.Config) Option {
@@ -242,9 +276,8 @@ func New(opts ...Option) (*DefaultBundler, error) {
 	for _, opt := range opts {
 		opt(db)
 	}
-	if err := db.Config.Validate(); err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
-			"invalid bundler configuration")
+	if err := validateConfig(db.Config); err != nil {
+		return nil, err
 	}
 
 	// Fail fast: if attestation is requested, verify that the binary attestation
@@ -326,9 +359,8 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"bundler config is required; construct the bundler with New")
 	}
-	if err := r.Config.Validate(); err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
-			"invalid bundler configuration")
+	if err := validateConfig(r.Config); err != nil {
+		return nil, err
 	}
 	if err := r.validateDeployerConfig(); err != nil {
 		return nil, err
@@ -382,7 +414,6 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if ownershipErr := r.enforceNodewrightMonitorOwnership(recipeResult); ownershipErr != nil {
 		return nil, ownershipErr
 	}
-	monitorOmitted := r.omitNodewrightMonitorForHelmOp(recipeResult)
 	// Before values are extracted, so an operator on the wrong deployer
 	// hears that first rather than a required-value hint to declare the
 	// secret --dynamic, which that deployer would then refuse.
@@ -437,7 +468,7 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if monitorErr := InjectNodewrightMonitorNamespace(recipeResult.DataProvider(), platformRefs, componentValues); monitorErr != nil {
 		return nil, monitorErr
 	}
-	if monitorOmitted {
+	if r.omitsNodewrightMonitorForHelmOp() && hasNodewrightMonitor(recipeResult) {
 		if warnErr := r.warnNodewrightMonitorOmission(ctx, recipeResult, componentValues); warnErr != nil {
 			return nil, warnErr
 		}
@@ -1405,10 +1436,10 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 		// --repo is meaningful for --deployer argocd (baked into child
 		// Application sources) but a no-op here: the argocd-helm bundle
 		// is URL-portable and the publish location is supplied at
-		// `helm install` time via `--set repoURL=...`. Warn loudly so
+		// install time through Helm's `--set repoURL=...`. Warn loudly so
 		// users don't think their flag value is taking effect.
 		if b.Config.RepoURL() != "" {
-			slog.Warn("--repo is ignored with --deployer argocd-helm; supply the URL at install time via `helm install --set repoURL=...`",
+			slog.Warn("--repo is ignored with --deployer argocd-helm; supply the URL at install time through Helm's `--set repoURL=...`",
 				"repo", b.Config.RepoURL())
 		}
 		componentPreManifests, err := b.collectComponentPreManifests(ctx, recipeResult)
@@ -4424,6 +4455,15 @@ func (b *DefaultBundler) collectComponentManifestsByPhase(
 				if len(paths) == 0 {
 					continue
 				}
+			}
+		}
+
+		if phase == phasePostManifests && ref.Name == nktpComponentName && b.omitsNodewrightMonitorForHelmOp() {
+			paths = slices.DeleteFunc(slices.Clone(paths), func(p string) bool {
+				return p == nodewrightMonitorManifestPath
+			})
+			if len(paths) == 0 {
+				continue
 			}
 		}
 

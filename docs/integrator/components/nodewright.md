@@ -231,14 +231,28 @@ systemctl daemon-reload
 
 The tuning CR is a normal release-managed resource (no Helm hooks), so once
 its gates leave no package to render (`tuningEnabled=false`, plus
-`rdmaNetnsExclusive` off on `tuning-rke2.yaml`; only `enabled: false` on
-`tuning-oke-gb300.yaml`) it is retracted on all
+`rdmaNetnsExclusive` off on `tuning-rke2.yaml`) it is retracted on all
 deployers — under Helm/Argo (which already stripped the hooks at bundle time) and under
 Flux (where a hook resource would otherwise have been orphaned on the flip,
 since `before-hook-creation` never fires when the CR leaves the render).
 Ordering after the Skyhook CRD install is handled by component dependency
 ordering (`nodewright-customizations` depends on `nodewright-operator`), not an
 intra-release hook.
+
+With `argocd` and `argocd-helm`, set the gates when you build the bundle and
+publish the new bundle. The `nodewright-customizations` Application stays, with
+an empty chart and `allowEmpty: true`, which lets Argo CD prune the CR. Until
+the parent Application has synced that setting, the child can report
+`auto-sync will wipe out all resources`. Argo CD tries again at its next refresh
+of the child, within about three minutes by default. If periodic reconciliation
+is turned off (`timeout.reconciliation: 0`), refresh the parent yourself and,
+once it has synced, the child.
+
+`enabled: false`, the only gate that suppresses the CR on
+`tuning-oke-gb300.yaml`, instead drops the whole component from the bundle. That
+does not retract the CR on every deployer. With `helm` and `helmfile` it stays
+until you uninstall the `nodewright-customizations` release. With Argo CD it
+stays unless the installed bundle was built with `--argocd-cascade-delete`.
 
 One-time Flux migration: a cluster that was **already** running a pre-hook-removal
 bundle created the `tuning` Skyhook as a Helm hook (outside the release
@@ -260,6 +274,15 @@ value passed at bundle time is what the gate waits on, together with the legacy
 during its deprecation window. That check derives its expected names from the
 effective values, rendered by `aicr validate` from the selected catalog, so a
 CR the values suppress is never waited on.
+
+Failed package pods: from v0.18.0, nodewright runs each package stage as a Job
+and keeps the stage's first and latest failed attempts for their logs, even after
+a retry succeeds. They go when the Job's TTL expires, by default one hour after the
+stage succeeds, so `Failed` package pods in the operator's namespace are expected
+after a retry. The operator health check ignores them, identifying them by the
+`nodewright.nvidia.com/package` label. A stage that never succeeds keeps its CR
+from completing, which fails the readiness checks for the CRs a recipe ships. A
+CR you apply yourself is not covered, so check its status directly.
 
 Value-gated readiness: the chainsaw health check asserts a `NodeWright` CR
 reaches `status.status: complete` and cannot read effective values itself.

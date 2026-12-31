@@ -47,8 +47,8 @@ func mirrorListCmd() *cli.Command {
 	return &cli.Command{
 		Name:  "list",
 		Usage: "List all container images and Helm charts referenced by a recipe.",
-		Description: `Discovers container images by rendering Helm charts with recipe-resolved
-values and scanning manifests, and adds the images each component declares in
+		Description: `Discovers container images by rendering Helm charts and manifests
+with recipe-resolved values, and adds the images each component declares in
 its images.yaml for the chart version it deploys, or for the operator image its
 rendered manifests run, such as images its operator launches at run time. The
 output feeds air-gap mirroring tools.

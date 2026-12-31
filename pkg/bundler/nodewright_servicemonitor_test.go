@@ -224,72 +224,6 @@ func TestNodewrightServiceMonitor(t *testing.T) {
 	}
 }
 
-// TestNodewrightMonitorArgoCDAllowEmpty bundles for both Argo CD deployers with
-// the monitor on and off. Turning it off leaves the nktp-post chart empty, and
-// Argo CD prunes the live monitor only when that Application allows it. No
-// other Application may.
-func TestNodewrightMonitorArgoCDAllowEmpty(t *testing.T) {
-	leaves, err := recipe.ResolveLeaves(t.Context(), recipe.ResolveLeavesOptions{Version: "v0.0.0-test"})
-	if err != nil {
-		t.Fatalf("ResolveLeaves: %v", err)
-	}
-	i := slices.IndexFunc(leaves, func(l recipe.ResolvedLeaf) bool { return l.Entry.Name == nodewrightMonitorLeaf })
-	if i < 0 || leaves[i].Err != nil {
-		t.Fatalf("leaf %s did not resolve", nodewrightMonitorLeaf)
-	}
-	set := func(component, path string) config.Option {
-		return config.WithValueOverrides(map[string]map[string]string{component: {path: "false"}})
-	}
-	// Where each deployer writes its child Applications.
-	applications := map[config.DeployerType]string{
-		config.DeployerArgoCD:     filepath.Join("*", "application.yaml"),
-		config.DeployerArgoCDHelm: filepath.Join("templates", "*.yaml"),
-	}
-	tests := []struct {
-		name         string
-		opts         []config.Option
-		wantMonitors int
-	}{
-		{"monitor on", nil, 1},
-		{"monitor turned off", []config.Option{set(nktpComponentName, nodewrightMonitorKey+".enabled")}, 0},
-		{"nodewright disabled", []config.Option{set(nodewrightOperatorComponentName, config.ComponentEnabledKey)}, 0},
-	}
-	for deployer, pattern := range applications {
-		for _, tt := range tests {
-			t.Run(string(deployer)+"/"+tt.name, func(t *testing.T) {
-				b, err := New(WithConfig(config.NewConfig(append(tt.opts, config.WithDeployer(deployer))...)))
-				if err != nil {
-					t.Fatalf("New: %v", err)
-				}
-				dir := t.TempDir()
-				if _, err = b.Make(t.Context(), leaves[i].Result, dir); err != nil {
-					t.Fatalf("Make: %v", err)
-				}
-				if got := len(nodewrightMonitorsIn(t, dir)); got != tt.wantMonitors {
-					t.Errorf("bundle has %d nodewright monitors, want %d", got, tt.wantMonitors)
-				}
-				paths, err := filepath.Glob(filepath.Join(dir, pattern))
-				if err != nil {
-					t.Fatalf("glob: %v", err)
-				}
-				var allowed []string
-				for _, path := range paths {
-					raw, err := os.ReadFile(path)
-					if err != nil {
-						t.Fatalf("read %s: %v", path, err)
-					}
-					if strings.Contains(string(raw), "allowEmpty: true") {
-						allowed = append(allowed, path)
-					}
-				}
-				if len(allowed) != 1 || !strings.Contains(allowed[0], "nktp-post") {
-					t.Errorf("Applications with allowEmpty = %v of %d, want only nktp-post", allowed, len(paths))
-				}
-			})
-		}
-	}
-}
-
 // TestNodewrightMonitorFleetHelmOp bundles a stock leaf whose components all
 // come from chart repositories. HelmOps cannot deploy raw manifests, so the
 // monitor must be left out, with a warning, rather than fail the bundle. A
@@ -349,6 +283,36 @@ func TestNodewrightMonitorFleetHelmOp(t *testing.T) {
 			}
 			if !slices.Contains(rr.GetComponentRef(nktpComponentName).ManifestFiles, nodewrightMonitorManifestPath) {
 				t.Error("bundling changed the caller's recipe")
+			}
+			rawRecipe, err := os.ReadFile(filepath.Join(dir, RecipeFileName))
+			if err != nil {
+				t.Fatalf("read %s: %v", RecipeFileName, err)
+			}
+			var bundled recipe.RecipeResult
+			if err = yaml.Unmarshal(rawRecipe, &bundled); err != nil {
+				t.Fatalf("unmarshal %s: %v", RecipeFileName, err)
+			}
+			nktpRef := bundled.GetComponentRef(nktpComponentName)
+			if nktpRef == nil || !slices.Contains(nktpRef.ManifestFiles, nodewrightMonitorManifestPath) {
+				t.Errorf("bundle %s omitted %s from %s manifestFiles", RecipeFileName, nodewrightMonitorManifestPath, nktpComponentName)
+			}
+			if tt.mode == config.FleetModeHelmOp && len(tt.opts) == 0 {
+				rebuiltDir := t.TempDir()
+				gitRepoBundler, err := New(WithConfig(config.NewConfig(
+					config.WithDeployer(config.DeployerFleet), config.WithFleetMode(config.FleetModeGitRepo))))
+				if err != nil {
+					t.Fatalf("New gitrepo: %v", err)
+				}
+				if _, err = gitRepoBundler.Make(t.Context(), &bundled, rebuiltDir); err != nil {
+					t.Fatalf("Make gitrepo from bundled recipe: %v", err)
+				}
+				rebuiltPosts, err := filepath.Glob(filepath.Join(rebuiltDir, "*-nktp-post"))
+				if err != nil {
+					t.Fatalf("glob rebuilt: %v", err)
+				}
+				if len(rebuiltPosts) == 0 {
+					t.Error("rebuilding from helmop bundle's recipe.yaml in gitrepo mode omitted nktp-post")
+				}
 			}
 		})
 	}

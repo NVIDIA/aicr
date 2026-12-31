@@ -81,7 +81,7 @@ func writeExternalRegistryOverride(t *testing.T, overrides map[string]string) st
 func resolveWithExternalRegistry(t *testing.T, externalDir, overlayName, component string) *ComponentRef {
 	t.Helper()
 
-	layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{
+	layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{
 		ExternalDir: externalDir,
 	})
 	if err != nil {

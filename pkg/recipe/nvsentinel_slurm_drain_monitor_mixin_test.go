@@ -253,7 +253,7 @@ func TestSlurmDrainMonitorOptOutLeaf(t *testing.T) {
 		"registry.yaml":              []byte(providertest.EmptyRegistryYAML),
 		"overlays/" + leaf + ".yaml": optOut,
 	})
-	layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
+	layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProvider: %v", err)
 	}

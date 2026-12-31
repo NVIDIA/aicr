@@ -54,7 +54,7 @@ spec:
       prune: true
       selfHeal: true
 {{- if .AllowEmpty }}
-      # This chart can render no resources. Argo CD would otherwise refuse to prune the last one.
+      # This chart renders no resources. Argo CD would otherwise refuse to prune those an earlier bundle installed.
       allowEmpty: true
 {{- end }}
 {{- with .SyncRetry }}

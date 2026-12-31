@@ -274,5 +274,6 @@ func writeLocalHelmFolder(
 		Parent:          parent,
 		Files:           files,
 		CreateNamespace: effectiveCreateNamespace,
+		RendersNothing:  len(templateRelPaths) == 0,
 	}, nil
 }

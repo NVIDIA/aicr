@@ -340,7 +340,7 @@ func TestParseDeclaredImagesDecodesRendered(t *testing.T) {
 	}
 }
 
-func TestRenderedImagePinValues(t *testing.T) {
+func TestPinnableImagePinValues(t *testing.T) {
 	dgst := "sha256:" + strings.Repeat("1", 64)
 	ptr := func(s string) *string { return &s }
 	tests := []struct {
@@ -430,7 +430,7 @@ func TestRenderedImagePinValues(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := tt.item.PinValues(dgst)
+			got := tt.item.PinnableImage().PinValues(dgst)
 			if !maps.Equal(got, tt.want) || (got == nil) != (tt.want == nil) {
 				t.Errorf("PinValues() = %#v, want %#v", got, tt.want)
 			}

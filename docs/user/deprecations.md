@@ -29,12 +29,14 @@ production. The exception is a behavior with no identifier to mark, such as
 a fallback inside `NewClient`; that one warns through `slog` at run time, so
 keep `slog` warnings from an SDK caller visible.
 
-That announcement is the contract. The one exception is a control that belongs
-to a preview component and goes in the release that removes the component: it
-gets no runtime warning, and is announced on this page and in the release notes
+That announcement is the contract. One exception is a control that belongs to a
+preview component and goes in the release that removes the component: it gets
+no runtime warning, and is announced on this page and in the release notes
 instead (see
 [RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)).
-Anything else removed without an announcement is a bug worth
+Another is input that would write a credential into a generated file. It is
+refused with no runtime warning first, and is announced on this page. Anything
+else removed without an announcement is a bug worth
 [filing](https://github.com/NVIDIA/aicr/issues/new/choose).
 
 ## Active
@@ -103,9 +105,9 @@ rejected. A Go SDK caller passing `deployer:` entries in
 `BundleOptions.ValueOverrides` gets the same warning; use
 `BundleOptions.ArgoCD` instead.
 
-The argocd-helm install-time values are unaffected:
-`helm install --set deployer.namePrefix=...` (a dot, not a colon) is a chart
-value, not this bundle-time option.
+The argocd-helm install-time values are unaffected. Helm's
+`--set deployer.namePrefix=...` (a dot, not a colon) sets a chart value, not
+this bundle-time option.
 
 The spelling is on frozen v1 surfaces, so it keeps working through v1.x and
 is removed in v2.0.0, per the
@@ -770,6 +772,146 @@ for example `--node-selector nvidia.com/gpu.product=NVIDIA-H100-80GB-HBM3`,
 `spec.validate.agent.nodeSelector`, or `WithValidationNodeSelector`. See
 [Where the NCCL workers run](validation.md#where-the-nccl-workers-run).
 
+### `aicr mirror list` passing manifests it did not render
+
+**Surface:** `aicr mirror list`, Go SDK (`Client.MirrorInventory`) ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+From v1.6.0, `aicr mirror list` renders each manifest file of a component with
+the component's values, and lists the images of that render, with those the file
+holds as written that the values leave out. In v1.5 it only scanned the file as
+written, and exited 0 with a list that could lack an image the bundle deploys.
+`Client.MirrorInventory` finds images the same way, and so do `aicr assess` and
+`Client.Assess`, which are new in v1.6. All of them fail in these cases:
+
+- A manifest does not render. The error is `INVALID_REQUEST` and names the
+  component and the file.
+- The values of a component that deploys manifests and no chart do not load, or
+  a value override does not apply to them, such as one that sets a field below a
+  string. In v1.5 the command ignored both unless the recipe's profile covers
+  the component or the recipe records its artifact inputs.
+
+Every recipe in the embedded catalog passes both, so only a manifest or value
+from `--data` or `--with`, or a value override, is affected.
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+both align the permissive path with the strict ones, so they have no notice
+window. In v1.5 the `helm`, `helmfile`, `terraform`, `argocd`,
+`argocd-helm` and `fleet` deployers already fail `aicr bundle` on a manifest that
+does not render, and every deployer fails it on the values and the override. The
+`flux` deployer fails on such a manifest only when its template calls `fail`. For
+a template that does not parse or execute, `flux` logs a warning and writes the
+bundle.
+
+**What to do.** Fix the template, or supply the value it needs. Pass
+`aicr mirror list` the same `--set`, `--set-json` and `--set-file` overrides as
+`aicr bundle`, since a manifest can need a value that only an override sets.
+Also pass the ones a config file sets for the bundle, which `aicr mirror list`
+does not apply. A manifest can also need a value that `aicr bundle` takes from a
+flag of its own, such as `--storage-class`, `--nodes` or
+`--system-node-selector`, or from its default tolerations. Pass such a value with
+`--set-json`. `aicr assess` takes no override at all, so for it, put the value
+in the recipe or the catalog. Pass a value that a `flux` bundle leaves to
+`--dynamic` with `--set`.
+
+A manifest has to render with AICR's own renderer, even one you only bundle for
+`flux`. Rewrite a template that uses a function or field it lacks, such as
+`include` or `.Release.Name`. The [air-gap mirroring guide](air-gap-mirror.md#overview)
+lists the ones it has.
+
+### Invalid images in a manifest `aicr mirror list` reads
+
+**Surface:** CLI, Go SDK (`pkg/client/v1`) ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+`aicr mirror list` and `aicr assess`, and `Client.MirrorInventory` and
+`Client.Assess` in the Go SDK, find an image in a manifest that is not valid in
+two forms:
+
+- An image given as separate fields that the component's values make invalid,
+  such as an unset `repository` inside an `image` mapping, or a `version` beside
+  `image` that holds a truncated digest.
+- An image reference that does not parse, such as
+  `registry.example.com/app@sha256:abc`, from a value or in the file itself.
+
+Through v1.x each adds a warning to the component, `aicr mirror list` exits 0,
+and `aicr assess` counts the component as incomplete. For the first form, the
+list holds the images the manifest file holds as written. Images that values
+supply to that file are missing, and an image they replace can be listed. For
+the second, only that image is left out. v1.5 listed the same images for the
+first form with no warning, and listed the invalid reference of the second when
+the file itself held it. The command also warns once per process that v2.0.0
+rejects such an image. Go SDK callers see that warning through `slog`. No
+identifier is deprecated, so `staticcheck` reports nothing. From v2.0.0 both
+fail with an `INVALID_REQUEST` error.
+
+Some images that lost a part to an unset value are in neither form, and get no
+warning. The [air-gap mirroring guide](air-gap-mirror.md#overview) lists them.
+
+Two cases fail already. One is an image given as separate fields that is
+invalid in the manifest file itself. The other is a container image that does
+not parse, on a component whose `images.yaml` has `manifests` entries.
+
+**What to do.** Correct the value or the manifest file the warning names. A
+digest is `sha256:` and 64 lowercase hexadecimal characters.
+
+### Credentials in Kustomize source and GitOps repository URLs
+
+**Surface:** CLI, REST, Go SDK, bundle and artifact schemas ·
+**Deprecated in:** none (refuses a credential bound for a generated file) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+From v1.6.0, AICR rejects two URLs with `INVALID_REQUEST` (HTTP 400) when they
+hold a `?`, or an `@` that can carry a credential. The deployers write both
+into the bundle, so a credential there ended up in files meant for a Git
+repository, and in errors and logs that quoted the URL.
+
+- **A Kustomize component's `source`.** Rejected when the recipe is resolved
+  or loaded, on every Kustomize component in it, enabled or not. That includes
+  a `source` that comes from an overlay or a registry `defaultSource` in a
+  `--data` or `AICR_DATA_DIR` catalog. A component that sets `tag` or `path`
+  counts as Kustomize whatever its `type`. A `defaultSource` that no component
+  in the recipe uses is not checked.
+- **The GitOps repository URL.** `aicr bundle --repo`,
+  `spec.bundle.deployment.repo`, the `repo` query on `POST /v1/bundle` and
+  `BundleOptions.Repo` are rejected when the bundle is made, even with a
+  deployer that does not write the URL. So is a `?` or any `@` in the OCI
+  parent namespace of an SDK `BundleConfig`, which takes no ssh login.
+
+Both accept one `@` that ends a plain ssh login, as in `git@host:org/repo` or
+`ssh://git@host/org/repo`. Any other `@` is rejected, including one that holds
+no credential, such as an `@` in a repository path or an email address used as
+an ssh login. The error names the component or the field and does not quote
+the value.
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+refusing input that would write a credential into a generated file has no
+notice window.
+
+**What to do.**
+
+- If either URL held a credential in a bundle made before v1.6.0, revoke and
+  reissue the credential first. Changing the URL does not remove it from the
+  history of a Git repository or from a bundle already pushed to a registry.
+- For a Kustomize source, clone over ssh with a key, or give git the
+  credential through a credential helper. Drop the user name from a copied
+  HTTPS clone URL such as `https://user@bitbucket.org/team/repo.git`, and set
+  the git ref in `tag` instead of a query. Do the same in an older recipe that
+  you pass to `--inherit-from` or `aicr upgrade-check`. For an older bundle
+  directory, edit `recipe.yaml` in a copy and pass the copy, since the edited
+  file no longer matches `checksums.txt`. Both commands read the object names
+  from the copy as they would from the original. A bundle that has no
+  `bundle-info.yaml` does not record them, so neither command can pin or
+  compare the names.
+- Remove a credential from the `--data` or `AICR_DATA_DIR` catalog itself.
+  The catalog's files are copied into the bundle's `data/` folder without this
+  check, `registry.yaml` included.
+- For the GitOps repository URL, give Argo CD, Flux or Fleet the repository
+  credential in their own configuration, and write an ssh login as
+  `ssh://git@host/org/repo`. If you drop a user name from the URL, drop it from
+  the URL in the Argo CD repository Secret too, or the Secret no longer matches.
+
 ### `aicr validate` passing runs that strict results would fail
 
 **Surface:** `aicr validate` exit code ·
@@ -888,6 +1030,40 @@ mapping, is refused as before, with the same error code.
 **What to do.** Merge the documents into one mapping. Remove a final `---`
 that has nothing after it.
 
+### Recipes with more than one document
+
+**Surface:** CLI, REST, Go SDK ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+A recipe that `aicr recipe` writes is one document. An `aicr.run/v1` recipe
+with a second document loads its first document only and drops the rest. In
+YAML a second document follows a `---` marker, and in JSON it is anything
+other than whitespace after the first value. A final `---` with nothing after
+it counts as a second document, and so does content that does not parse.
+
+Through v1.x such a recipe still loads its first document, and AICR logs a
+warning that names the recipe and v2.0.0. From v2.0.0 AICR refuses it with an
+`INVALID_REQUEST` error. This covers:
+
+- a recipe that a command or the Go SDK loads, such as one passed with
+  `--recipe`, `--inherit-from`, or the `--from` and `--to` flags of
+  `aicr upgrade-check`
+- a recipe sent to `POST /v1/bundle`, whose response also carries a `Link`
+  header with `rel="deprecation"` that points to this entry
+- the `recipe.yaml` of an evidence bundle that `aicr evidence verify`,
+  `aicr evidence sign` or `aicr evidence publish` reads
+
+Go SDK callers see the warning through `slog`. No identifier is deprecated, so
+`staticcheck` reports nothing. An API server logs the warning once while it
+runs.
+
+An `aicr.run/v1beta2` recipe with a second document is refused as before, and
+so is a prior recipe that `--inherit-from` reads under an artifact inventory or
+that was resolved with one.
+
+**What to do.** Delete everything after the first document, including a final
+`---`. That keeps the result you get today.
+
 ### A base values file that cannot be read under an overlay values file
 
 **Surface:** CLI, Go SDK ·
@@ -912,6 +1088,30 @@ component whose base values file it may not read now fails.
 
 **What to do.** Make the base values file readable, or remove it if the
 component has no base values.
+
+### Profile-owned values under a vendored chart's name in an argocd-helm bundle
+
+**Surface:** Bundle, CLI, Go SDK, aicrd ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+A bundle built with `--deployer argocd-helm --vendor-charts` takes an
+install-time value in two forms, `gpuoperator.<path>` and
+`gpuoperator.gpu-operator.<path>`, where `gpu-operator` is the vendored
+chart's name. When the recipe has a selected profile, the bundle's profile
+lock refused a value on a profile-owned path in the first form only. A bundle
+from v1.6.0 or later refuses both when Helm renders it. `aicr bundle` and
+`POST /v1/bundle` refuse a `--dynamic` or `dynamic` path in the second form
+with `INVALID_REQUEST`, as they already do for the first, and so does the Go
+SDK for `BundleOptions.DynamicValues`.
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+this aligns the permissive path with the strict one, so it has no notice
+window. A bundle that is already built does not change.
+
+**What to do.** Drop the value from the install, and from any Application
+that sets it. To change what the profile decides, regenerate the recipe with
+another `aicr recipe --profile` value.
 
 ## Removed
 
