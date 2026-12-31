@@ -1498,6 +1498,11 @@ func TestSnapshotsMatchingPathsDuplicateNames(t *testing.T) {
 	repeatedSubtype := makeSnapshot(k8s, systemd(svc("failed"), svc("active"), dotted, other))
 	repeatedType := makeSnapshot(k8s, systemd(svc("failed"), dotted, other), systemd(svc("active"), dotted, other))
 	noSystemD := makeSnapshot(k8s)
+	// The comparison excludes workload-images, so its repeated copies can't
+	// make a sibling's identical path ambiguous.
+	images := makeSubtype(measurement.SubtypeK8sWorkloadImages, map[string]measurement.Reading{"cache.state": measurement.Str("warm")})
+	repeatedImages := makeSnapshot(makeMeasurement(measurement.TypeK8s, images, images,
+		makeSubtype(measurement.SubtypeK8sWorkloadImages+".cache", map[string]measurement.Reading{"state": measurement.Str("warm")})))
 
 	tests := []struct {
 		name         string
@@ -1517,6 +1522,7 @@ func TestSnapshotsMatchingPathsDuplicateNames(t *testing.T) {
 		{name: "type repeats in baseline", base: repeatedType, target: single, path: "SystemD.svc2.ActiveState", invalid: true},
 		{name: "sibling of repeated subtype", base: single, target: repeatedSubtype, path: "SystemD.svc2.ActiveState"},
 		{name: "dotted name that extends repeated subtype", base: single, target: repeatedSubtype, path: "SystemD.svc.service.ActiveState"},
+		{name: "sibling of repeated excluded subtype", base: repeatedImages, target: repeatedImages, path: "K8s.workload-images.cache.state"},
 		{name: "other type than repeated", base: single, target: repeatedType, path: "K8s.server.version"},
 	}
 	for _, tt := range tests {

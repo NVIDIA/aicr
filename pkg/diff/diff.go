@@ -259,7 +259,7 @@ func (s pathSelection) markDuplicates(ctx context.Context, measurements []*measu
 		}
 		for i := range m.Subtypes {
 			st := &m.Subtypes[i]
-			if names[st.Name] < 2 {
+			if names[st.Name] < 2 || isWorkloadImageObservation(m.Type, st.Name) {
 				continue
 			}
 			if _, err := addedSubtype(ctx, repeated, string(m.Type)+"."+st.Name, st); err != nil {
