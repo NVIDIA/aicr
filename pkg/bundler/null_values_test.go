@@ -308,7 +308,10 @@ func helmValuesFiles(t *testing.T, dt config.DeployerType, dir string, output *d
 			source, _ = sources[0].(map[string]any)
 		}
 		list(dig(source, "helm", "valueFiles"))
-		inline = dig(source, "helm", "values")
+		// Argo CD ignores values when valuesObject is set.
+		if inline = dig(source, "helm", "valuesObject"); inline == nil {
+			inline = dig(source, "helm", "values")
+		}
 	default:
 		t.Fatalf("no reader for the values of deployer %q", dt)
 	}
