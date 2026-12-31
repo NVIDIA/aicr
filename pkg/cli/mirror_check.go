@@ -50,7 +50,8 @@ It prints one tab-separated line per image the list does not cover:
                               pod pulls by tag
 
 It exits 2 when it prints an image, and also on invalid input, which prints
-nothing to stdout. With --fail-on-mismatch=false only a missing image fails.
+nothing to stdout. A flag that cannot be parsed exits 1 and prints this help.
+With --fail-on-mismatch=false only a missing image fails.
 
 Generate the mirror list with the aicr release, --data directory and overrides
 the deployed bundle used. A pod that is absent at export time is not checked.
