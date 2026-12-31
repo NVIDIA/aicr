@@ -743,6 +743,41 @@ It then takes effect for the first time and can change the recipes you
 resolve. Registry entries belong in the `components` list of the first
 document instead, since a catalog reads one `registry.yaml`.
 
+### Validator catalogs with more than one YAML document
+
+**Surface:** CLI, Go SDK, aicrd serving an `AICR_DATA_DIR` catalog ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+The `validators/catalog.yaml` of an external catalog is read as one YAML
+document. A file with a second document after a `---` marker loads its first
+document only and drops the rest. A validator in the second document then does
+not exist, and with `--data` one meant to replace a built-in validator leaves
+the built-in one in place. A final `---` with nothing after it counts as a
+second document, and so does a second document that does not parse.
+
+Through v1.x such a file still loads its first document, and AICR logs a
+warning that names v2.0.0. This covers `--data`, `--with`, `AICR_DATA_DIR` and
+the Go SDK. From v2.0.0 AICR refuses the file with an `INVALID_REQUEST` error.
+
+A catalog that is read on its own, with `--external-only` or
+`ExternalFilesystemSource`, is covered too. AICR reads its validators only when
+a command needs them, as `aicr validate` does, so the warning appears then and
+not in `aicr recipe`. An API server never reads them, so with
+`AICR_EXTERNAL_ONLY` it logs no warning.
+
+Go SDK callers see the warning through `slog`. No identifier is deprecated, so
+`staticcheck` reports nothing. A process that loads several `--data` catalogs
+logs one warning for all of them. Catalogs composed with `--with` each get
+their own warning, which names the catalog. An API server logs the warning in
+its own log, and responses carry no `Deprecation` or `Link` header for it.
+
+**What to do.** Move the entries of every later document into the `validators`
+and `scale` lists of the first one, and remove a final `---` that has nothing
+after it. Entries you move take effect for the first time. In a `--with`
+catalog, a moved entry with a name that another catalog defines fails the load,
+so rename it or leave it out. To keep the result you get today, delete every
+document after the first instead.
+
 ### NCCL checks on GPU nodes with mixed or partial `nvidia.com/gpu.product` labels
 
 **Surface:** CLI, config file, Go SDK ·
@@ -783,7 +818,9 @@ for example `--node-selector nvidia.com/gpu.product=NVIDIA-H100-80GB-HBM3`,
 
 From v1.6.0, `aicr mirror list` renders each manifest file of a component with
 the component's values, and lists the images of that render, with those the file
-holds as written that the values leave out. In v1.5 it only scanned the file as
+holds as written that the values leave out. When AICR cannot parse a file, or
+YAML embedded in it, before the render, the images the values leave out of it are
+not listed, with no warning. In v1.5 the command only scanned the file as
 written, and exited 0 with a list that could lack an image the bundle deploys.
 `Client.MirrorInventory` finds images the same way, and so do `aicr assess` and
 `Client.Assess`, which are new in v1.6. All of them fail in these cases:
