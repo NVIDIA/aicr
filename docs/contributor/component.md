@@ -621,11 +621,10 @@ Generate the mirror list to match the deployed bundle:
   recipe's values files, manifests and `images.yaml` files from its own
   embedded data.
 - Pass the bundle's `--data` directory.
-- Pass each image-affecting override as a scalar `--set`, including each
-  entry of a config file's `spec.bundle.deployment.set`, which `mirror list`
-  does not read, and each install-time value for a `--dynamic` path. An
-  override that needs `--set-json` or `--set-file` cannot be reproduced, so
-  its image prints as missing unless another listed image covers it.
+- Pass each image-affecting override with the flag the bundle used, `--set`,
+  `--set-json` or `--set-file`. Also pass each entry of a config file's
+  `spec.bundle.deployment.set`, which `mirror list` does not read, and each
+  install-time value for a `--dynamic` path.
 
 Then, from a clone of this repository:
 
@@ -819,10 +818,13 @@ charts:
   item has exactly one of a non-empty `pins` and `blockedBy`. One item
   covers one image, and its `pins` list every values path that renders
   that image. `blockedBy` is the https URL of the upstream issue, for an
-  image no chart value can pin. Each pin names one value that pins the
-  image, as a dot-separated path of map keys into the chart's values, in
-  exactly one form. A path cannot index a list or escape a dot, so
-  `workers[0].image` and `a\.b` are rejected:
+  image no chart value can pin. It also covers an image whose pin the
+  check below cannot verify, and its URL is then the upstream issue asking
+  for the chart change that would let it. Each pin names one value that
+  pins the image, as a dot-separated path of map keys into the chart's
+  values, in exactly one form. A path cannot index a list or escape a dot,
+  so `workers[0].image` and `a\.b` are rejected. The example below shows
+  each form.
 
   ```yaml
   rendered:
@@ -851,24 +853,53 @@ charts:
   registry pin and each overlay or mixin variant. It renders the chart with
   the component's `values.yaml`, and fails when the chart renders an image
   by tag that the list does not name, or the list names an image the chart
-  does not render. It then renders the chart once more, with each pin's own
-  probe digest, derived from its image and its place in `pins`, written to
-  its paths in its form. It fails unless each pin's image renders at that
-  digest with the tag its form gives and no other repository takes the
-  digest, each pinned image no longer renders by tag, and every image no
-  pin writes renders as before. A `reference` pin writes its own
-  repository, and within one repository a `tag` pin or a `digest` pin with
-  `clearTag` also decides which image renders, so that render cannot tell
-  swapped paths from correct ones. When it passes and two or more items
-  have a `reference` pin or share a repository with another item, the
-  chart is rendered once more for each of those items, writing only that
-  item's pins, and every other image must render as before. The
-  `reference` form and the `digest` form with `clearTag` give no tag, the
-  `tag` form keeps the image's tag, and the `digest` form alone may do
-  either. A `blockedBy` item is not probed, so a list of only `blockedBy`
-  items makes no probe render, and the renders of one item are skipped
-  when the first probe render reports a problem. The failure names the
-  component, chart version and image, and the path of a pin that fails.
+  does not render. It then renders the chart once more, with each pin's
+  own probe digest, derived from its image and its place in `pins`,
+  written to its paths in its form, and compares the two renders value
+  by value. Each value that carries a probe digest must have held that
+  pin's image in the first render and show it with the tag the pin's
+  form gives, each value that held a pinned image must carry the digest
+  of one of that image's pins, and every other value must render the
+  same image, in any spelling. So a path that sets an image value of
+  another image fails, even when that image still renders elsewhere. The
+  pins are written together, so the check shows what writing every pin
+  does to each value, not what one pin does without the others, such as
+  set a value another image reads only when its own pin is absent. The
+  check needs every part of a site to stay the same from one render to
+  the other. That covers each object's apiVersion, kind, namespace and
+  name, each list element's name, each env or flag name, and each map
+  key on the path. A chart that derives any of them from the image
+  reference, or renders one that differs each time, such as a random
+  object name, fails it. An image a container passes as `--flag=image`
+  or `-flag=image` in `args` or `command` is found by its flag. One
+  passed there any other way, such as after a separate `--flag` element,
+  is found by its position, so it must keep its position when a pin is
+  written. Two or more pinned images found by position in one list fail
+  the check, whatever their repositories, since it cannot tell their
+  pins apart if the chart reorders the list. Position covers an element
+  found by its index, and images found at one site, which only their
+  order tells apart, such as images in list elements with one name or
+  passed under one repeated flag or env name. Pin one, and give the
+  others a `blockedBy` URL for the upstream issue asking the chart to
+  name those entries. A list with pins fails for a render with a YAML
+  alias, a merge key or a mapping key that is not a scalar, since image
+  sites are not read from one. When the chart renders such YAML, or a
+  site that differs between the two renders, no pin in its list can be
+  checked, so give every item a `blockedBy` URL for the upstream issue
+  asking the chart to change that. The `reference` form and the `digest`
+  form with `clearTag` give no tag, the `tag` form keeps the image's
+  tag, and the `digest` form alone may do either. A `blockedBy` item is
+  not probed, so a list of only `blockedBy` items makes no probe render.
+  The failure names the component and chart version, then lists one
+  problem per line. A problem is an image the list names that the chart
+  does not render or the reverse, a rendered reference that does not
+  parse, a probe render that fails or warns, a render whose image sites
+  cannot be read, a value the probe render gets wrong, a pin whose
+  digest lands on no value, or a group of pinned images placed by
+  position. A problem one pin causes names that pin's image and path.
+  When a value changes that no single pin explains, one line at the end
+  names every pin written. The probe lists its first 20 problems and
+  counts the rest.
   `make bom-pinning-check` runs the BOM with `-skip-helm`, so it does not
   run this check, and neither does `make test`. The check covers the
   images the BOM lists. A reference with no tag, no digest and no registry
@@ -877,15 +908,8 @@ charts:
   listed but not rendered. Nor does the check cover a driver descriptor,
   such as a ClusterPolicy `spec.driver`. Its operator completes the tag
   with the node OS, so no values path pins one image, and the list does not
-  name it.
-
-  The check compares the images each render shows, not the value each one
-  comes from. A pin whose path also sets a workload of another image
-  therefore passes whenever the probe render still shows what that image's
-  checks expect. That happens when the image still renders by tag in
-  another workload, or when its own pins pin its other workloads.
-  Confirming that no pin path sets a workload of another image is still
-  done by hand.
+  name it. The check never resolves a `launched` template with the pins
+  written, so a pin that changes what one resolves to is not caught.
 
   Nothing writes these pins yet. Pinning chart-default images when a
   bundle is built follows in
@@ -952,8 +976,8 @@ charts:
   `pins`. A `manifests` entry has no `rendered` list, so it needs at least
   one launched image. A component that deploys an external Helm chart uses
   `charts` only, a component with neither a chart nor a Kustomize source
-  uses `manifests` only, and the parser rejects a file that has both
-  lists. `make bom-docs`, `TestDeclaredImagesAnchored` and
+  uses `manifests` or `values`, and the parser rejects a file that has more
+  than one of these lists. `make bom-docs`, `TestDeclaredImagesAnchored` and
   `aicr mirror list` reject `manifests` entries on a component that
   deploys a chart, naming the chart.
 
@@ -987,9 +1011,51 @@ charts:
   reads the file of every manifest-only component with a `--dynamic` path,
   so an invalid file fails that bundle with `ErrCodeInvalidRequest`, and an
   unreadable one with the read error.
+- A component can also deploy a resource that another component's operator
+  turns into workloads, with the images coming from inside that operator's
+  own image. It keys its entries on the value that picks them and on the
+  operator's version, in a top-level `values` list. The file belongs to the
+  component that holds the value, not to the operator's component.
+
+  ```yaml
+  component: example-serving
+  values:
+    - path: version
+      value: "1.23.0"
+      operatorComponent: example-operator
+      sourceVersion: v1.23.1
+      launched:
+        - image: registry.example.com/example/activator@sha256:<digest>
+          source: serving/1.23.0/core.yaml in the operator image.
+  ```
+
+  `path` is the dot-separated path of a value of this component, with the
+  same rules as a pin path, and `value` is the text that value prints as.
+  Quote both, since an unquoted `1.20` in `values.yaml` prints as `1.2`.
+  `operatorComponent` names the component whose Helm chart deploys the
+  operator, and `sourceVersion` that chart's version, where a leading `v`
+  does not count. An entry applies only when both the value and the
+  operator's version match, since an operator release can change what it
+  launches for the same value. All entries of a file name the same `path`
+  and `operatorComponent`. A file with `values` entries has no `charts` or
+  `manifests`. Only a component with neither a Helm chart nor a Kustomize
+  source uses them, which the lookup enforces and not the parser. Each entry
+  needs at least one `launched` image. Such an image can take `blockedBy`,
+  but not `pins`, `template` or `enabledBy`. To pin one, set its reference by
+  digest in the resource the operator reads.
+
+  `TestDeclaredImagesAnchored` checks `values` entries, as described below.
+  For a component in the registry, `make bom-docs` and `make lint` (through
+  `bom-pinning-check`) fail on a file that has them, and
+  `aicr mirror list` fails on it for any component. Support there follows in
+  [#3659](https://github.com/NVIDIA/aicr/issues/3659).
 - The file is parsed fail-closed. An unknown key, a second YAML document,
-  a `component` other than the directory name, both `charts` and
-  `manifests` entries, a duplicate entry or image,
+  a `component` other than the directory name, more than one of `charts`,
+  `manifests` and `values`, a duplicate entry or image, a `values` entry
+  with a missing key, a malformed `path`, the component itself as
+  `operatorComponent`, or a `path` or `operatorComponent` other than the
+  first entry's, a `values` entry with no launched image or with `pins`,
+  `template` or `enabledBy` on one,
   a `charts` entry with no launched or rendered image, a `manifests` entry
   with no launched image, no `operatorImage`, or an `operatorImage` with no
   tag or digest, a launched image with no tag or digest, a launched image
@@ -1183,11 +1249,43 @@ from another repository fails only when no other entry matches, or, once no
 deployment runs the old operator, through the old operator's stale entry,
 whose message asks for the replacement's entry first. The test checks only
 that the entry exists and parses, not that what it lists matches.
-`make bom-docs` checks which images a `rendered` list names and that each
-rendered pin pins its own image, for each version it surveys. Re-reading the
-images the operator launches and the values paths their `pins` name, and
-confirming that no pin path also sets a workload of another image, are still
-done by hand. The entry for the old pin or image goes in the same change
+`make bom-docs` checks which images a `rendered` list names and, for each
+image value it extracts from the render, that writing every rendered pin
+together sets that value only to its own image's digest, for each version
+it surveys. It does not check a `launched` item's `pins`, compare driver
+descriptors, resolve a `launched` template with the pins written, or write
+one pin without the others. These are manual checks:
+
+- Re-read the images the operator launches and the values paths their
+  `pins` name.
+- Check that no pin changes a driver descriptor or what a `launched`
+  template resolves to.
+- Check that no pin sets a value another image reads only when its own pin
+  is absent.
+- Check that no pin sets a label, which cannot hold a digest, unless the
+  chart turns the value into a valid label. To tell, render the chart with
+  a digest written through the pin and read the label.
+- Check the `rendered` list of an entry for a repository other than the
+  registry's, since `make bom-docs` renders every version it surveys from
+  the registry's repository.
+
+For a file with `values` entries, the test looks up each deployment of the
+component by its value at `path` and the chart version of the
+`operatorComponent` deployed with it. It does not read the images its
+manifests run, so the namespace, file location and Flux render checks above
+do not apply. The registry's deployment has the component's `values.yaml` and
+the registry's chart versions, and a leaf's has the values and chart versions
+the recipe resolves to. The test fails when a deployment resolves to no
+entry, when no deployment selects an entry, when only a leaf's deployment
+selects one, since `make bom-docs` surveys only the registry's deployment and
+would omit its launched images, when a leaf deploys the component from a
+Kustomize source, when `operatorComponent` is not a Helm component of the
+registry, and when the component has no registry entry. A change of the value
+or a bump of the operator's chart therefore cannot merge until the file has an
+entry for the new pair. Re-read what the operator launches for that pair
+first.
+
+The entry for the old pin, image or pair goes in the same change
 once nothing deploys it. The test reads the recipes and the registry only.
 In CI it runs in the `Race + coverage` job of the merge gate's `tests` job,
 which runs for every change outside `docs/`, Markdown and `LICENSE`, so a
@@ -1199,7 +1297,7 @@ and version the recipe deploys, matched the same way as for the BOM. It
 reads the file through the recipe's data, so `components/<name>/images.yaml`
 in a `--data` directory replaces the embedded one. An image with a
 `template` is listed at the reference the template resolves to in the chart
-render, which uses the recipe's values and any `--set` override, so it
+render, which uses the recipe's values and any value override, so it
 follows an override of the registry or tag the operator reads. The
 component's manifests are not read for it. An image with no template is
 listed at the reference the file names. A template that does not resolve
@@ -1222,28 +1320,28 @@ For a component with no Helm chart or Kustomize source, `mirror list` adds
 the `launched` images of each `manifests` entry whose `operatorImage` is the
 image of a container its manifests run. It renders the `manifestFiles` and
 `preManifestFiles` the recipe deploys with the recipe's values for the
-component and any `--set` override, through the `pkg/componentfiles` code
+component and any value override, through the `pkg/componentfiles` code
 `make bom-docs` and `TestDeclaredImagesAnchored` call, so an override that
 changes the operator's image changes the entries it lists. It lists the
-rendered container images too, since the scan of the files as written does
-not see an image a value supplies. Manifests that run no container run no
+rendered container images too. Manifests that run no container run no
 operator, so they add no `launched` image. An operator image no entry names
 is not an error here, unlike in `make bom-docs` and
 `TestDeclaredImagesAnchored`. Those two hold the embedded manifests to the
 embedded `images.yaml`, so in `mirror list` such an image is one the user put
-in place of a declared one, through `--set`, `--data` or an edited recipe. It
-is listed without the `launched` images of the entry for the image it
+in place of a declared one, through a value override, `--data` or an edited
+recipe. It is listed without the `launched` images of the entry for the image it
 replaces, which were recorded for that image. The images it launches itself
 are unknown, so the component gets a warning, and `aicr assess` counts it as
 incomplete. As a known limit, there is no warning when the replacement comes
 from another repository path and another declared operator still runs. An entry
-whose operator the manifests still run adds its images as usual. The command
-fails, naming the component, when a container image of a component with
-`manifests` entries is not a valid reference, when a manifest cannot be
-read, does not render or does not decode, when a manifest uses a form the
-template rule above refuses, renders a template directive or mentions
-`helm.sh/hook`, when the deployment names no namespace, and when Flux would
-render other container images.
+whose operator the manifests still run adds its images as usual. For any
+component, the command fails when its values do not load, when a value override
+does not apply to them, and when one of its manifests does not render. For a
+component with `manifests` entries it also fails, naming the component, when a
+container image is not a valid reference, when a manifest cannot be read or
+does not decode, when a manifest uses a form the template rule above refuses,
+renders a template directive or mentions `helm.sh/hook`, when the deployment
+names no namespace, and when Flux would render other container images.
 
 A file that is invalid, as described above, a `manifests` entry with a
 `template`, a file with `manifests` entries on a component that deploys a

@@ -412,6 +412,7 @@ constrained:
       RecipeResult.DeprecatedNotice: behavioral
       RecipeResultKind: const
       RuntimeInventoryModes: behavioral
+      WarnExtraDocument: behavioral
   pkg/snapshotter:
     reason: >-
       Three uses, none a resolution gap. First, CLI flag-string parsing with

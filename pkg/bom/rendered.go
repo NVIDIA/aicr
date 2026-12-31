@@ -41,6 +41,21 @@ type RenderedImage struct {
 	EnabledBy *string     `yaml:"enabledBy"`
 }
 
+// PinnableImage returns r's image with what it records about pinning it.
+func (r RenderedImage) PinnableImage() PinnableImage {
+	return PinnableImage(r)
+}
+
+// PinnableImage is an image with the pins that set its digest, the upstream
+// issue that blocks pinning it, or neither. EnabledBy is as on the
+// RenderedImage or DeclaredImage it comes from.
+type PinnableImage struct {
+	Image     string
+	Pins      []*ImagePin
+	BlockedBy *string
+	EnabledBy *string
+}
+
 // ImagePin names one chart value that pins an image by digest, in exactly one
 // of three forms. Each path is a dot-separated path of map keys into the
 // chart's values. It cannot index a list or escape a dot.
@@ -55,23 +70,16 @@ type ImagePin struct {
 	Tag       *string `yaml:"tag"`
 }
 
-// PinValues returns the values that pin r.Image to dgst through all of its
-// pins, keyed by path. It returns nil when r has no pins, and skips a nil pin
+// PinValues returns the values that pin i.Image to dgst through all of its
+// pins, keyed by path. It returns nil when i has no pins, and skips a nil pin
 // and a pin that names no form.
-func (r RenderedImage) PinValues(dgst string) map[string]string {
-	return pinValues(r.Image, r.Pins, dgst)
-}
-
-// pinValues returns the values that pin image to dgst through pins, keyed by
-// path. It returns nil when pins is empty, and skips a nil pin and a pin that
-// names no form.
-func pinValues(image string, pins []*ImagePin, dgst string) map[string]string {
-	if len(pins) == 0 {
+func (i PinnableImage) PinValues(dgst string) map[string]string {
+	if len(i.Pins) == 0 {
 		return nil
 	}
-	repository, tag := splitTag(image)
+	repository, tag := splitTag(i.Image)
 	values := map[string]string{}
-	for _, p := range pins {
+	for _, p := range i.Pins {
 		switch {
 		case p == nil:
 		case p.Reference != nil:
@@ -234,7 +242,8 @@ func compareSegments(a, b string) int {
 // an https URL with a hostname and no credentials.
 func (r RenderedImage) checkPinsOrBlocker() ([]writtenPath, error) {
 	if r.Pins == nil && r.BlockedBy == nil {
-		return nil, stderrors.New("needs pins, or a blockedBy URL when no values path can pin it")
+		return nil, stderrors.New("needs pins, or a blockedBy URL when no values path can pin it or " +
+			"the rendered pin check of make bom-docs cannot verify its pin")
 	}
 	return pinPaths(r.Pins, r.BlockedBy, "Give a pin for every values path that renders the image, or a blockedBy URL")
 }

@@ -53,6 +53,10 @@ spec:
     automated:
       prune: true
       selfHeal: true
+{{- if .AllowEmpty }}
+      # This chart renders no resources. Argo CD would otherwise refuse to prune those an earlier bundle installed.
+      allowEmpty: true
+{{- end }}
 {{- with .SyncRetry }}
     retry:
       limit: {{ .Limit }}

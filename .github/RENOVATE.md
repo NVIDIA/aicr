@@ -28,6 +28,7 @@ Policy choices (schedule, cooldown, auto-merge scope, group consolidation) are d
 | `recipes/components/*/manifests/*.yaml` image references | `kubernetes` (digest rotations share the `component-manifest-digests` group) |
 | `recipes/components/*/manifests/*.yaml` digests in CRD fields (NicClusterPolicy `version: sha256:<hex>`, Skyhook Package `containerSHA`) | dedicated `crd-digest` customManager: digest PRs only, never auto-merged. A NicClusterPolicy digest needs a `# renovate: datasource=docker depName=<image> tag=<tag>` line directly above it, because the digest replaces the tag; change `tag=` and the digest together, or the next rotation moves the digest back to the tag the line still names. `recipes/manifest_digest_renovate_test.go` fails on a digest the manager cannot read, and on a `network-operator-v*` tag that differs from the chart pin |
 | `tools/mdx/package.json` | `npm` (non-major bumps share the `mdx-tools` group) |
+| `fern/fern.config.json` (Fern CLI) | dedicated `npm` customManager; own PR, never auto-merged |
 | `recipes/registry.yaml` (35 chart pins) | custom regex manager (`# renovate:` annotations) — **report-only**, see [Registry drift report](#registry-drift-report) |
 | `.settings.yaml` (39 tool entries) | custom regex manager (`# renovate:` annotations) |
 | `.settings.yaml` `nvkind` SHA | dedicated git-refs digest customManager (`# renovate-digest:`) |
@@ -120,11 +121,27 @@ images the chart renders by tag and every values path that renders each,
 and update that file. `TestDeclaredImagesAnchored` fails `make test` until
 the file has an entry for the new version, but it checks only that the
 entry exists and parses, not that what it lists matches the new version.
-`make bom-docs` checks which images a `rendered` list names and that each
-rendered pin pins its own image, for each version it surveys. Re-reading
-the launched images and the values paths their `pins` name, and confirming
-that no pin path also sets a workload of another image, are still done by
-hand.
+A bump of the chart that a `values` entry names as its `operatorComponent`
+needs the same update, in the `images.yaml` of the component that holds the
+entry and not of the bumped one.
+`make bom-docs` checks which images a `rendered` list names and, for each
+image value it extracts from the render, that writing every rendered pin
+together sets that value only to its own image's digest, for each version
+it surveys. It does not check a `launched` item's `pins`, compare driver
+descriptors, resolve a `launched` template with the pins written, or write
+one pin without the others. These are manual checks:
+
+- Re-read the launched images and the values paths their `pins` name.
+- Check that no pin changes a driver descriptor or what a `launched`
+  template resolves to.
+- Check that no pin sets a value another image reads only when its own pin
+  is absent.
+- Check that no pin sets a label, which cannot hold a digest, unless the
+  chart turns the value into a valid label. To tell, render the chart with
+  a digest written through the pin and read the label.
+- Check the `rendered` list of an entry for a repository other than the
+  registry's, since `make bom-docs` renders every version it surveys from
+  the registry's repository.
 
 Unlike the `.settings.yaml` manager, these annotations carry `registryUrl`
 inline:
@@ -165,7 +182,7 @@ If a Renovate PR's checks are still pinned to a stale SHA after the refresh comm
 
 This is guidance for a Renovate-owned branch. `AGENTS.md`'s branch-hygiene rule — rebase from the CLI, never the **Update branch** button — governs a PR you authored, where the point is to keep inline-comment anchors and history intact. Neither concern applies to a bot branch on a squash-merge-only repo.
 
-A `kubernetes` manager PR that changes the tag or digest of an operator image in `recipes/components/<name>/manifests/` that a `manifests` entry of `recipes/components/<name>/images.yaml` names as its `operatorImage`, or a `helm-values` manager PR that changes the value in `recipes/components/<name>/values.yaml` those manifests render that image from, must also re-read the images that operator launches at the new image and update `images.yaml`. `TestDeclaredImagesAnchored` fails `make test` until `images.yaml` has an entry for the new operator image, and once no deployment runs the old image, until its entry is gone, so the PR replaces the old image's entry with the new one. The test checks only that the entry exists and parses, not that what it lists matches. The golden refresh above regenerates only the golden, so a human updates `images.yaml`.
+A `kubernetes` manager PR that changes the tag or digest of an operator image in `recipes/components/<name>/manifests/` that a `manifests` entry of `recipes/components/<name>/images.yaml` names as its `operatorImage`, or a `helm-values` manager PR that changes the value in `recipes/components/<name>/values.yaml` those manifests render that image from, must also re-read the images that operator launches at the new image and update `images.yaml`. `TestDeclaredImagesAnchored` fails `make test` until `images.yaml` has an entry for the new operator image, and once no deployment runs the old image, until its entry is gone, so the PR replaces the old image's entry with the new one. The test checks only that the entry exists and parses, not that what it lists matches. The golden refresh above regenerates only the golden, so a human updates `images.yaml`. A `helm-values` manager PR that changes the value a `values` entry keys on must also re-read the images the operator launches for the new value and update the `images.yaml` that holds the entry.
 
 ## Digest updates and the release-age cooldown
 

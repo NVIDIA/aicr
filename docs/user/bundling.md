@@ -22,7 +22,7 @@ re-render the same recipe for whatever pipeline you run:
 | `helm` (default) | Per-component Helm values + a `deploy.sh` that installs in dependency order. |
 | `helmfile` | A `helmfile.yaml` release graph. |
 | `argocd` | Argo CD `Application` manifests (app-of-apps), published from a Git repo (`--repo`). |
-| `argocd-helm` | A Helm chart app-of-apps; `repoURL` defaults to the push-target registry — plain `helm install` works with no `--set repoURL` needed. Override with `--set repoURL=oci://mirror` when mirroring. Bringing your own root Application? Set `deployer.includeRootApp=false` to render children-only — see [Argo CD Deployer Options](cli-reference.md#argo-cd-deployer-options). |
+| `argocd-helm` | A Helm chart app-of-apps; `repoURL` defaults to the push-target registry — plain `helm install` works with no `--set repoURL` needed. A bundle built with `--vendor-charts` is usually too large for `helm install` and is [applied with `kubectl`](cli-reference.md#installing-a-vendored-argocd-helm-bundle) instead. Override with `--set repoURL=oci://mirror` when mirroring. Bringing your own root Application? Set `deployer.includeRootApp=false` to render children-only — see [Argo CD Deployer Options](cli-reference.md#argo-cd-deployer-options). |
 | `flux` | Flux `HelmRelease` manifests plus their source objects, and a plain Kustomize `kustomization.yaml` at the bundle root (not a Flux `Kustomization` CR). |
 | `terraform` | A Terraform root module (or child module) calling one module per component, with `depends_on` carrying the recipe's dependency graph. |
 | `fleet` | Rancher Fleet: a `fleet.yaml` per component plus a root `gitrepo.yaml` (`--fleet-mode gitrepo`, the default), or a single `helmops.yaml` with values inlined (`--fleet-mode helmop`). |
@@ -420,7 +420,7 @@ That test is applied per deployer, so `repoURL`, `targetRevision` and
 `appName` appear only where the bundle shows them: all three under `argocd`,
 `repoURL` and `targetRevision` under `flux`, `appName` alone under
 `argocd-helm` (whose chart is URL-portable and takes the publish location at
-`helm install --set repoURL=...` time, which is also why `--repo` warns that
+install time through Helm's `--set repoURL=...`, which is also why `--repo` warns that
 it is ignored there), and none of the three under `helm`, `helmfile` or `terraform`. Where
 a key does not apply it is omitted entirely rather than written empty.
 
@@ -457,6 +457,7 @@ before rendering it as HTML or Markdown.
 | `MARIADB_OPERATOR_OWNERSHIP_UNVERIFIED` | the validated component | The bundle cannot verify which installation owns the MariaDB operator. | v1.6.0 |
 | `NFD_NIC_LABEL_RULE_UNVERIFIED` | `nfd` | NFD has no rule labelling NVIDIA NIC nodes, and its label inputs cannot be checked at bundle time. | v1.6.0 |
 | `NFD_NIC_LABEL_WITHOUT_NETWORK_OPERATOR` | `nfd` | NFD labels NVIDIA NIC nodes, but the network operator is not in this bundle; drop the rule or install the operator. | v1.6.0 |
+| `NODEWRIGHT_MONITOR_OMITTED` | `nktp` | `--fleet-mode helmop` cannot deploy raw manifests, so the bundle leaves out the ServiceMonitor for `nodewright-operator` and NKTP does not collect its metrics. Use `--fleet-mode gitrepo` to keep it. | v1.6.0 |
 | `NODEWRIGHT_SETUP_OS_UNPINNED` | `nodewright-customizations` | Nodewright host setup supports only Ubuntu 24.04 on EKS, but the recipe does not require that OS. Regenerate the recipe with `--os ubuntu` if the GPU nodes run Ubuntu 24.04; otherwise disable the component and set up the hosts another way. | v1.6.0 |
 | `NRI_MANAGEMENT_NAMESPACE_ORPHANED` | `gpu-operator` | The NRI management allowlist names a namespace nothing in the bundle deploys to; remove the entry unless a workload outside the bundle in that namespace still needs management access. | v1.6.0 |
 | `NVSENTINEL_DATASTORE_PREREQUISITES_UNVERIFIED` | the validated component | NVSentinel's datastore prerequisites cannot be verified at bundle time. | v1.6.0 |
@@ -542,19 +543,22 @@ profile's owned paths are locked. The lock is enforced per surface:
   always rejected for the special `enabled` presence key — even when
   the value matches — because they would write a stray literal
   `enabled:` chart value instead of toggling the component.
-- **`aicr mirror list --set` overrides**: mirror exposes only the
-  repeatable scalar `--set` (no `--set-json`/`--set-file`), and the
-  same identical-accepted / divergent-rejected rule applies to it.
+- **`aicr mirror list` overrides** (`--set`, `--set-json`,
+  `--set-file`): the same identical-accepted / divergent-rejected rule
+  applies, and the typed two are always rejected for `enabled`.
   Note that `mirror list` does not apply a config file's
   `spec.bundle.deployment.set` overrides — pass image-affecting
-  overrides to mirror via `--set` explicitly.
+  overrides to mirror explicitly.
 - **`--dynamic` exports**: rejected whenever they merely intersect an
   owned path, regardless of the current value — install-time mutability
   of a locked path is itself the violation.
 - **argocd-helm install-time values**: any install-time key whose path
   equals, contains, or is contained by an owned path is rejected at Helm
   render time, even when the value is identical. Key presence alone
-  trips the guard.
+  trips the guard. With `--vendor-charts`, the same paths are rejected
+  under the vendored chart's name too (for example
+  `gpuoperator.gpu-operator.driver.enabled`), both at render time and as a
+  `--dynamic` declaration.
 - **argocd-helm driver-ownership paths, profiled or not**: independent of
   any profile, an `argocd-helm` bundle that ships `gpu-operator` or
   `gpu-operator-ocp` rejects install-time values on `driver.enabled`,
@@ -566,8 +570,9 @@ profile's owned paths are locked. The lock is enforced per surface:
   verdict. As above, a key that equals, contains, or is contained by a
   guarded path trips the guard on presence alone (`false`, `null`, `[]`,
   a scalar replacing a parent, or an identical value). The guard names
-  the path and remedy; when a scalar replaces the whole component, Helm
-  may report the component template's type error first. Set ownership at
+  the path and remedy; when a scalar replaces the whole component, or all
+  values under a vendored chart's name, Helm may report the component
+  template's type error first. Set ownership at
   bundle time instead (`aicr bundle --set gpuoperator:driver.enabled=...`)
   so bundle-time ownership checks apply; siblings such as
   `gpuoperator.driver.version` stay overridable. When the selected profile
@@ -578,9 +583,10 @@ profile's owned paths are locked. The lock is enforced per surface:
   on a guarded path would stub it into the chart's root `values.yaml`,
   which the guard rejects on every render, so `aicr bundle` rejects it.
   The guard lives in `templates/aicr-driver-ownership-lock.yaml`.
-  With `--vendor-charts`, a component's wrapper chart forwards values to the
-  upstream chart under its dependency name, so the guard also rejects the
-  same paths there (for example `gpuoperator.gpu-operator.driver.enabled`, or
+  With `--vendor-charts`, an install-time value can also be given under the
+  upstream chart's name, where it wins over the same path without that name.
+  The guard rejects the same paths there (for example
+  `gpuoperator.gpu-operator.driver.enabled`, or
   `dradriver.dra-driver-nvidia-gpu.nvidiaDriverRoot`); siblings such as
   `gpuoperator.gpu-operator.driver.version` stay overridable.
   A bundle subset (the REST `bundlers=` filter or the SDK's
@@ -1043,7 +1049,9 @@ renderer cannot evaluate, such as one in an external `--data` directory that
 uses `.Release.Name`, `include` or `required`, is logged as not checked and
 left for Flux to render. The other deployers render with AICR's renderer when
 the bundle is built, so they refuse a manifest it cannot evaluate, but not
-one that reads through a missing key. The check also leaves out a
+one that reads through a missing key. `aicr mirror list` and `aicr assess`
+refuse a manifest that renderer cannot evaluate too, whichever deployer you use
+(see [Air-Gapped Mirroring](air-gap-mirror.md#overview)). The check also leaves out a
 file whose name starts with `_`, which Helm treats as a partial and does not
 render on its own; the other deployers render it like any other manifest.
 
@@ -1290,6 +1298,11 @@ aicr bundle --recipe recipe.yaml --vendor-charts --output ./bundles
 > the fail-loud signal you get when pulling charts live. Container-image pulls
 > may still require network access. For full air-gapped operation, also mirror
 > images; see [Air-Gap Mirror](air-gap-mirror.md).
+
+With `--deployer argocd-helm`, do not run `helm install` on a vendored bundle.
+Render its parent Application and apply that, as
+[Installing a vendored argocd-helm bundle](cli-reference.md#installing-a-vendored-argocd-helm-bundle)
+shows.
 
 Recipe-side manifests of mixed components (AICR-authored manifests shipped
 alongside a vendored upstream chart — for example the network-operator

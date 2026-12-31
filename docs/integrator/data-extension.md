@@ -281,6 +281,10 @@ kind: ComponentRegistry
 components: []
 ```
 
+The file holds one YAML document. AICR rejects a second one after a `---` line,
+here and in every overlay and mixin. A final `---` line with nothing after it
+also counts as a second document.
+
 External components in this file are merged with the embedded registry; on
 name collision, the external definition wins. An entry replaces its embedded
 counterpart **wholesale** — to override just `helm.defaultVersion`, copy the
@@ -491,7 +495,12 @@ an overlay's `componentRef` names it via a
 values → `valuesFile` → inline `overrides`. For a Kustomize component, the
 deployable source is built from the registry entry's `defaultSource` /
 `defaultPath` / `defaultTag` (overridable per `componentRef`) — there is no
-implicit `kustomization.yaml` pickup.
+implicit `kustomization.yaml` pickup. The source a component resolves to is
+rejected if it holds a `?` or an `@`, since either can carry a credential. One
+`@` that ends a plain ssh login, such as `git@host:org/repo`, is accepted. A
+`defaultSource` that no component in the recipe uses is not checked. Remove a
+credential from the catalog itself, since `aicr bundle --data` copies the
+catalog's files into the bundle's `data/` folder without this check.
 
 Reference the component from an overlay's `componentRefs:` to include it in
 recipes that match the overlay's criteria.
@@ -838,10 +847,9 @@ mechanics:
      — even when the value is identical to the selected one — because
      routing the toggle through a typed flag would write a stray literal
      `enabled:` chart value instead of toggling the component
-     (`pkg/cli/bundle_config.go`). `aicr mirror list` exposes only the
-     repeatable scalar `--set` (no typed flags), with the same
-     identical-accepted / divergent-rejected rule; it does not apply a
-     config file's `spec.bundle.deployment.set` overrides
+     (`pkg/cli/bundle_config.go`). `aicr mirror list` takes
+     `--set`, `--set-json` and `--set-file` under the same rules. It
+     does not apply a config file's `spec.bundle.deployment.set` overrides
      (`pkg/cli/mirror.go`).
   2. *`--dynamic` exports*: rejected on mere INTERSECTION with an owned
      path, regardless of value — install-time mutability of a locked path

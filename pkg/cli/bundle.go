@@ -354,8 +354,8 @@ func parseBundleCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*bundleCmdOption
 	// of treating the value as a Git remote.
 	//
 	// argocd-helm is intentionally excluded: that bundle is URL-portable
-	// by design — the publish location is supplied at `helm install`
-	// time via `--set repoURL=...`, and the bundler's --repo flag is a
+	// by design — the publish location is supplied at install
+	// time through Helm's `--set repoURL=...`, and the bundler's --repo flag is a
 	// no-op for it (the helper logs `--repo is ignored with --deployer
 	// argocd-helm`). Auto-filling repoURL here would surface that
 	// "ignored" warning even when the user never passed --repo, which
@@ -1203,8 +1203,9 @@ Write the same artifact as an OCI image layout without pushing, then publish it:
 				Name:  "repo",
 				Value: "",
 				Usage: "Git repository URL for GitOps deployers (used with --deployer argocd, flux, and fleet). " +
+					"Refused with any deployer if it can carry a credential. " +
 					"Ignored by --deployer argocd-helm: that bundle is URL-portable and the publish " +
-					"location is supplied at install time via `helm install --set repoURL=...`. " +
+					"location is supplied at install time through Helm's `--set repoURL=...`. " +
 					"With --deployer argocd-helm and --output oci-layout:, an oci://<registry>/<namespace> " +
 					"value becomes the default repoURL, as oci:// output sets it.",
 				Category: catDeployment,
@@ -1223,7 +1224,7 @@ Write the same artifact as an OCI image layout without pushing, then publish it:
 					"Override when deploying multiple non-overlapping AICR bundles to the same " +
 					"Argo CD namespace so the parent Applications do not collide. " +
 					"For --deployer argocd-helm, the value is the chart default and can be " +
-					"overridden at install time via `helm install --set appName=...`. " +
+					"overridden at install time through Helm's `--set appName=...`. " +
 					"Must be a DNS-1123 subdomain; with --deployer fleet, a DNS-1123 label whose " +
 					"<app-name>-<release> bundle names stay within 63 characters.",
 				Category: catDeployment,
@@ -1887,13 +1888,13 @@ func runBundleCmdWithDependencies(
 			return err
 		}
 		// argocd-helm is the only deployer that publishes a Helm chart
-		// artifact consumers run `helm install` against; for everyone
+		// artifact consumers render or install with Helm. For everyone
 		// else the OCI artifact is a generic AICR bundle with its own
 		// distribution path. Surface the canonical install line so
 		// users don't have to derive it from the registry URL + the
 		// chart's {{ required }} error. See issue #1020.
 		if opts.deployer == config.DeployerArgoCDHelm {
-			printArgoCDHelmOCIInstructions(cmd.Root().Writer, opts.ociRef)
+			printArgoCDHelmOCIInstructions(cmd.Root().Writer, opts.ociRef, opts.vendorCharts)
 		}
 	}
 
@@ -2322,11 +2323,13 @@ func printDeploymentInstructions(w io.Writer, out *result.Output) {
 	}
 }
 
-// printArgoCDHelmOCIInstructions emits the canonical `helm install` line
-// for an argocd-helm bundle pushed to OCI. The post-#1051 contract is:
+// printArgoCDHelmOCIInstructions emits the canonical install command for an
+// argocd-helm bundle pushed to OCI. The contract is:
 //
 //   - `helm install` targets the untagged OCI repository and supplies the
 //     strict semantic chart version through `--version`.
+//   - The parent Application of a bundle with vendored charts is rendered
+//     with `helm template` and applied with kubectl.
 //   - `--set repoURL` carries the PARENT namespace only — the chart's
 //     parent App template appends .Chart.Name itself to assemble the
 //     final reference, so the chart name must NOT be included in
@@ -2335,7 +2338,7 @@ func printDeploymentInstructions(w io.Writer, out *result.Output) {
 // Skips silently for non-OCI references; the OCI-mode call site in
 // runBundleCmd already gates on opts.ociRef != nil, this guard is
 // defense-in-depth for callers that may construct ociRef differently.
-func printArgoCDHelmOCIInstructions(w io.Writer, ref *oci.Reference) {
+func printArgoCDHelmOCIInstructions(w io.Writer, ref *oci.Reference, vendorCharts bool) {
 	if ref == nil || !ref.IsOCI {
 		return
 	}
@@ -2352,8 +2355,13 @@ func printArgoCDHelmOCIInstructions(w io.Writer, ref *oci.Reference) {
 
 	fmt.Fprintf(w, "\nargocd-helm bundle pushed: %s:%s\n", chartRepository, ref.Tag)
 	fmt.Fprintln(w, "\nTo install:")
-	fmt.Fprintf(w, "  helm install <release> %s \\\n", chartRepository)
+	install, apply := "helm install <release>", ""
+	if vendorCharts {
+		install = "helm template"
+		apply = " \\\n    --show-only templates/aicr-stack.yaml | kubectl apply --server-side -f -"
+	}
+	fmt.Fprintf(w, "  %s %s \\\n", install, chartRepository)
 	fmt.Fprintln(w, "    --namespace argocd \\")
-	fmt.Fprintf(w, "    --version %s\n", chartVersion)
+	fmt.Fprintf(w, "    --version %s%s\n", chartVersion, apply)
 	fmt.Fprintf(w, "    # repoURL defaults to %s (override with --set repoURL=oci://mirror if mirroring)\n", repoURL)
 }

@@ -41,6 +41,10 @@ import (
 // component's manifests directory, which can hold files no deployment selects.
 const bomSurvey = "the BOM survey"
 
+// leafValueRemedy ends the problem of a values deployment only a leaf recipe has.
+const leafValueRemedy = "Deploy the value in values.yaml and the registry's operator version in the leaf, set both to " +
+	"the leaf's, or teach make bom-docs and this test to survey the leaf's first"
+
 // chartPin is one chart version a component is deployed or surveyed at.
 type chartPin struct {
 	Repository, Chart, Version string
@@ -64,12 +68,14 @@ func (p chartPin) String() string {
 // that pin them. The BOM also surveys the registry pin, which deployed holds.
 // manifests holds the deployments with no Helm chart or Kustomize source, and
 // the BOM survey of a registry entry with neither, keyed by the images their
-// manifests deploy. registryKustomize reports whether the registry deploys
-// the component from a Kustomize source.
+// manifests deploy. values holds the deployments a values entry is looked up
+// for. registryKustomize reports whether the registry deploys the component
+// from a Kustomize source.
 type componentPins struct {
 	deployed          map[chartPin]sets.Set[string]
 	surveyed          map[chartPin]sets.Set[string]
 	manifests         map[string]*manifestPin
+	values            []valuePin
 	registryKustomize bool
 }
 
@@ -79,6 +85,18 @@ type componentPins struct {
 type manifestPin struct {
 	images []string
 	by     sets.Set[string]
+}
+
+// valuePin is one deployment of a component with no Helm chart or Kustomize
+// source, as bom.DeclaredImages.ValueFor looks it up. It holds the component's
+// resolved values and the chart version of each Helm component deployed with
+// it, by name, with what deploys it. surveyed reports whether it is the one the
+// BOM surveys, which is the registry's.
+type valuePin struct {
+	values        map[string]any
+	chartVersions map[string]string
+	by            string
+	surveyed      bool
 }
 
 // addManifestPin records in pins that by deploys or surveys manifests that
@@ -98,11 +116,10 @@ func addManifestPin(pins map[string]*manifestPin, images []string, by string) {
 //   - Each chart pin the registry or a leaf recipe deploys must resolve to an
 //     entry. A pin bump therefore fails until the file has an entry for the
 //     new pin. The entry only has to parse. make bom-docs checks which
-//     images a rendered list names and that each rendered pin pins its own
-//     image, for each version it surveys. Re-reading the images the operator
-//     launches at the new pin and the values paths their pins name, and
-//     confirming that no pin path also sets a workload of another image, are
-//     still done by hand.
+//     images a rendered list names and, for each image value it extracts
+//     from the render, that writing every rendered pin together sets that
+//     value only to its own image's digest. "Declared Images" in
+//     docs/contributor/component.md lists what stays a manual check.
 //   - Each version the BOM surveys must resolve to an entry, so this test and
 //     make bom-docs agree.
 //   - The container images each manifest deployment of the registry or a
@@ -119,6 +136,13 @@ func addManifestPin(pins map[string]*manifestPin, images []string, by string) {
 //   - For a registry entry with no chart or Kustomize source, the images of
 //     the embedded manifests the BOM surveys must resolve too, so this test
 //     and make bom-docs agree.
+//   - For a file with values entries, each deployment of the registry or a
+//     leaf recipe must resolve to an entry by the component's values and the
+//     chart version of the operator component deployed with it, in place of the
+//     two manifest checks above. A change of the value or a bump of the
+//     operator therefore fails until the file has an entry for the new pair. An
+//     entry that only a leaf recipe matches fails too, since make bom-docs
+//     surveys only the registry's deployment.
 //   - Each entry must match one of those pins or deployments, so a stale entry
 //     fails. A manifests entry only the BOM survey matches is stale too, since
 //     the survey also reads files no deployment selects. One a deployment
@@ -130,8 +154,10 @@ func addManifestPin(pins map[string]*manifestPin, images []string, by string) {
 //   - A component whose registry entry deploys a Kustomize source must have
 //     no file, and no manifests entry may have a template, as make bom-docs
 //     requires.
-//   - A component with manifests entries needs a registry entry, since make
-//     bom-docs surveys only registry components.
+//   - A component with manifests or values entries needs a registry entry,
+//     since make bom-docs surveys only registry components.
+//   - The operatorComponent of values entries must be a Helm component of the
+//     registry.
 //   - No item may have an enabledBy with a value yet, since aicr mirror list
 //     does not read the key.
 func TestDeclaredImagesAnchored(t *testing.T) {
@@ -327,9 +353,12 @@ type anchorInputs struct {
 // for the named component: those of declaredProblems against its chart pins,
 // its manifest deployments and, for a registry entry with no chart or
 // Kustomize source, the BOM survey of its manifests directory, each warning
-// of that survey, and an error that stops the check. A file with manifests
-// entries on a component with no registry entry is also a problem, since make
-// bom-docs never surveys it.
+// of that survey, and an error that stops the check. A file with values entries
+// is checked against the deployments valuePins returns, and not against the
+// images its manifests run. A file with manifests or values entries on a
+// component with no registry entry is also a problem, since make bom-docs never
+// surveys it. So is an operatorComponent that is not a Helm component of the
+// registry, which stops the check.
 func componentProblems(ctx context.Context, in anchorInputs, name string) []string {
 	d, _, err := loadDeclaredImages(in.repoRoot, name)
 	if err != nil {
@@ -340,14 +369,29 @@ func componentProblems(ctx context.Context, in anchorInputs, name string) []stri
 	if rc, ok := in.byName[name]; ok {
 		c = &rc
 	}
-	if c == nil && d != nil && len(d.Manifests) > 0 {
-		problems = append(problems, fmt.Sprintf("component %q has manifests entries in recipes/components/%s/%s "+
+	hasValues := d != nil && len(d.Values) > 0
+	if c == nil && d != nil && len(d.Manifests)+len(d.Values) > 0 {
+		kind := "manifests"
+		if hasValues {
+			kind = "values"
+		}
+		problems = append(problems, fmt.Sprintf("component %q has %s entries in recipes/components/%s/%s "+
 			"but no recipes/registry.yaml entry, and make bom-docs surveys only registry components, so its "+
 			"operator's launched images would miss the BOM. Add a registry entry with no Helm chart or Kustomize "+
-			"source", name, name, bom.DeclaredImagesFile))
+			"source", name, kind, name, bom.DeclaredImagesFile))
 	}
 	pins := chartPins(name, c, in.variants, in.leaves)
-	if pins.manifests, err = manifestPins(ctx, in.dp, in.repoRoot, c, in.registryConfig(name), in.leaves, name); err != nil {
+	if hasValues {
+		if operator := in.byName[d.Values[0].OperatorComponent]; operator.kind() != kindHelm {
+			return append(problems, fmt.Sprintf("component %q has values entries in recipes/components/%s/%s with "+
+				"operatorComponent %q, which is not a Helm component of recipes/registry.yaml. Name the component "+
+				"whose chart deploys the operator", name, name, bom.DeclaredImagesFile, d.Values[0].OperatorComponent))
+		}
+		pins.values, err = valuePins(ctx, in, c, name)
+	} else {
+		pins.manifests, err = manifestPins(ctx, in.dp, in.repoRoot, c, in.registryConfig(name), in.leaves, name)
+	}
+	if err != nil {
 		return append(problems, fmt.Sprintf("component %q: %v", name, err))
 	}
 	if c != nil && c.kind() == kindManifest {
@@ -359,13 +403,69 @@ func componentProblems(ctx context.Context, in anchorInputs, name string) []stri
 			problems = append(problems, fmt.Sprintf(
 				"component %q: the BOM survey of its manifests warns, so make bom-docs fails: %s", name, w))
 		}
-		surveyed, containerErr := manifestContainerImages(in.repoRoot, *c, files)
-		if containerErr != nil {
-			return append(problems, fmt.Sprintf("component %q: %v", name, containerErr))
+		if !hasValues {
+			surveyed, containerErr := manifestContainerImages(in.repoRoot, *c, files)
+			if containerErr != nil {
+				return append(problems, fmt.Sprintf("component %q: %v", name, containerErr))
+			}
+			addManifestPin(pins.manifests, surveyed, bomSurvey)
 		}
-		addManifestPin(pins.manifests, surveyed, bomSurvey)
 	}
 	return append(problems, declaredProblems(name, d, pins)...)
+}
+
+// valuePins returns the deployments of the named component with no Helm chart or
+// Kustomize source: that of c, its registry entry in the BOM's form, when
+// non-nil, and that of each leaf recipe that enables it. The registry's
+// deployment has the component's values.yaml under in.repoRoot and the
+// registry's chart pins, and counts even when the entry names no manifests,
+// since make bom-docs surveys it all the same. A leaf's has the values the
+// bundler resolves for it and the pins of the Helm components the leaf enables.
+// It returns the errors of loadBaseValues, and an error when a leaf deploys the
+// component from a Kustomize source or a leaf's values cannot be resolved.
+func valuePins(ctx context.Context, in anchorInputs, c *component, name string) ([]valuePin, error) {
+	var pins []valuePin
+	if c != nil && c.kind() == kindManifest {
+		values, err := loadBaseValues(in.repoRoot, name)
+		if err != nil {
+			return nil, err
+		}
+		versions := map[string]string{}
+		for _, other := range in.byName {
+			if other.kind() == kindHelm {
+				versions[other.Name] = other.Helm.DefaultVersion
+			}
+		}
+		by := fmt.Sprintf("the registry, whose value components/%s/values.yaml must set", name)
+		pins = append(pins, valuePin{values: values, chartVersions: versions, by: by, surveyed: true})
+	}
+	for _, leaf := range in.leaves {
+		versions := map[string]string{}
+		var deployed *recipe.ComponentRef
+		for i := range leaf.Result.ComponentRefs {
+			ref := &leaf.Result.ComponentRefs[i]
+			switch {
+			case !ref.IsEnabled():
+			case ref.HasExternalChart():
+				versions[ref.Name] = ref.Version
+			case ref.Name == name && ref.IsManifestOnlyHelm():
+				deployed = ref
+			case ref.Name == name:
+				return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+					"leaf recipe %s deploys it from a Kustomize source, which no values entry describes", leaf.Entry.Name))
+			}
+		}
+		if deployed == nil {
+			continue
+		}
+		values, err := recipe.GetComponentValuesWithContext(ctx, in.dp, deployed)
+		if err != nil {
+			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("resolve the values of leaf recipe %s", leaf.Entry.Name))
+		}
+		pins = append(pins, valuePin{values: values, chartVersions: versions, by: "leaf recipe " + leaf.Entry.Name})
+	}
+	return pins, nil
 }
 
 // manifestPins returns the manifest deployments of the named component: that
@@ -514,22 +614,25 @@ func chartPins(name string, c *component, variants []bom.VariantResult, leaves [
 	return pins
 }
 
-// declaredProblems returns the pins and manifest deployments in pins that d,
-// the images.yaml of the named component, has no entry for, and the entries of
-// d that match none of them. A manifests entry that only the BOM survey
-// matches is reported, and so is one a deployment matches that a resolved BOM
-// survey does not, since make bom-docs would omit its launched images. Each is
-// looked up with
-// bom.DeclaredImages.ChartFor or bom.DeclaredImages.ManifestsFor, as make
-// bom-docs looks it up. A surveyed pin that is also deployed is reported once,
-// as deployed. A nil d is a missing file, which is a problem, since only a
-// component in declaredRequiredComponents is checked without one. A file on a
-// component the registry deploys from a Kustomize source is the only problem
-// reported for it, since make bom-docs rejects the file outright. So is any
-// other file with a rendered image that has enabledBy, which make bom-docs
-// rejects too. A file with a launched image that has enabledBy is a problem,
-// since aicr mirror list fails on it. A template on a manifests entry is a
-// problem, as make bom-docs reports it.
+// declaredProblems returns the pins and deployments in pins that d, the
+// images.yaml of the named component, has no entry for, and the entries of d
+// that match none of them. A manifests entry that only the BOM survey matches
+// is reported, and so is one a deployment matches that a resolved BOM survey
+// does not, since make bom-docs would omit its launched images. Each pin and
+// manifest deployment is looked up with bom.DeclaredImages.ChartFor or
+// bom.DeclaredImages.ManifestsFor, as make bom-docs looks it up, and each
+// values deployment with bom.DeclaredImages.ValueFor. Values deployments that
+// need the same missing entry are reported once. A values entry that only a
+// leaf recipe matches is reported when the registry's lookup resolves. A
+// surveyed pin that is also deployed is reported once, as deployed. A nil d is
+// a missing file, which is a problem, since only a component in
+// declaredRequiredComponents is checked without one. A file on a component the
+// registry deploys from a Kustomize source is the only problem reported for it,
+// since make bom-docs rejects the file outright. So is any other file with a
+// rendered image that has enabledBy, which make bom-docs rejects too. A file
+// with a launched image that has enabledBy is a problem, since aicr mirror list
+// fails on it. A template on a manifests entry is a problem, as make bom-docs
+// reports it.
 func declaredProblems(name string, d *bom.DeclaredImages, pins componentPins) []string {
 	if d == nil {
 		return []string{missingDeclaredImages(name).Error()}
@@ -625,6 +728,40 @@ func declaredProblems(name string, d *bom.DeclaredImages, pins componentPins) []
 				"no manifest that the registry, a leaf recipe or the BOM survey reads deploys, is stale. If an operator "+
 				"from another repository replaced it, add an entry for that operator's image first. Then delete it",
 				name, bom.DeclaredImagesFile, m.OperatorImage))
+		}
+	}
+	usedValues := sets.New[*bom.DeclaredValue]()
+	var surveyedValue *bom.DeclaredValue       // nil without a BOM survey that resolves to an entry
+	unmatched := map[string]sets.Set[string]{} // what deploys, by lookup error
+	for _, p := range pins.values {
+		entry, err := d.ValueFor(p.values, p.chartVersions)
+		if err != nil {
+			unmatched[err.Error()] = unmatched[err.Error()].Union(sets.New(p.by))
+			continue
+		}
+		usedValues.Insert(entry)
+		if p.surveyed {
+			surveyedValue = entry
+		}
+	}
+	for _, msg := range slices.Sorted(maps.Keys(unmatched)) {
+		problem := fmt.Sprintf("values of %s: %s", strings.Join(sets.List(unmatched[msg]), ", "), msg)
+		if surveyedValue != nil {
+			problem += ". An entry for it would still fail, since the BOM survey matches another. " + leafValueRemedy
+		}
+		problems = append(problems, problem)
+	}
+	for i := range d.Values {
+		v := &d.Values[i]
+		entry := fmt.Sprintf("the recipes/components/%s/%s entry for %q at %s with %s@%s",
+			name, bom.DeclaredImagesFile, v.Value, v.Path, v.OperatorComponent, v.SourceVersion)
+		switch {
+		case !usedValues.Has(v):
+			problems = append(problems, entry+", which neither the registry nor a leaf recipe deploys, is stale. Delete it")
+		case surveyedValue != nil && v != surveyedValue:
+			problems = append(problems, entry+" matches a leaf recipe's deployment that the BOM survey, of the component's "+
+				"values.yaml and the registry's chart versions, does not match, so make bom-docs would omit its launched "+
+				"images. "+leafValueRemedy)
 		}
 	}
 	return problems
@@ -1138,6 +1275,32 @@ func TestComponentProblems(t *testing.T) {
 	registered := &component{Name: "op"}
 	deploys := &recipe.ComponentConfig{Name: "op", Helm: recipe.HelmConfig{DefaultNamespace: "op-system"},
 		ManifestFiles: []string{"components/op/manifests/operator.yaml"}}
+	operator := component{Name: "operator", Helm: helmCfg{DefaultRepository: "https://charts.example.com", DefaultVersion: "v2.0.0"}}
+	// The bare . is a form componentfiles.ContainerImages refuses.
+	resource := "kind: Operand\nspec:\n  {{- with .Values.op }}\n  {{- toYaml . | nindent 2 }}\n  {{- end }}\n"
+	valueEntry := func(value, version string) string {
+		return "  - path: version\n    value: \"" + value + "\"\n    operatorComponent: operator\n    sourceVersion: " + version +
+			"\n    launched: [{image: docker.io/library/alpine:3.10, source: operator image}]\n"
+	}
+	const base = "version: \"1.0\"\n"
+	valueFiles := func(values string, entries ...string) map[string]string {
+		return map[string]string{
+			"components/op/images.yaml":             "component: op\nvalues:\n" + strings.Join(entries, ""),
+			"components/op/values.yaml":             values,
+			"components/op/values-next.yaml":        "version: \"1.2\"\n",
+			"components/op/manifests/operator.yaml": resource,
+		}
+	}
+	valueLeaf := func(name, valuesFile, operatorVersion string, overrides map[string]any) recipe.ResolvedLeaf {
+		return recipe.ResolvedLeaf{Entry: recipe.CatalogEntry{Name: name}, Result: &recipe.RecipeResult{
+			ComponentRefs: []recipe.ComponentRef{
+				{Name: "op", Type: recipe.ComponentTypeHelm, ValuesFile: "components/op/" + valuesFile, Overrides: overrides,
+					ManifestFiles: []string{"components/op/manifests/operator.yaml"}},
+				{Name: "operator", Type: recipe.ComponentTypeHelm, Source: "https://charts.example.com", Version: operatorVersion,
+					Overrides: map[string]any{"enabled": operatorVersion != ""}},
+			}}}
+	}
+	next := map[string]any{"version": "1.1"}
 
 	tests := []struct {
 		name   string
@@ -1205,10 +1368,75 @@ func TestComponentProblems(t *testing.T) {
 			leaves: []recipe.ResolvedLeaf{{Entry: recipe.CatalogEntry{Name: "l"}, Result: &recipe.RecipeResult{
 				ComponentRefs: []recipe.ComponentRef{{Name: "op", Type: recipe.ComponentTypeHelm, Namespace: "op-system",
 					ManifestFiles: []string{"components/op/manifests/leaf.yaml"}}}}}},
-			want: []string{"but no recipes/registry.yaml entry, and make bom-docs surveys only registry components",
+			want: []string{`"op" has manifests entries in recipes/components/op/images.yaml but no recipes/registry.yaml entry`,
 				`manifests of leaf recipe l: [INVALID_REQUEST] declared images of component ` +
 					`"op": no entry for operator image example.com/op/operator:v2`,
 				"entry for operator image example.com/op/operator:v1, which no manifest"}},
+		{name: "values entry that the registry and a leaf recipe match", c: registered,
+			files: valueFiles(base, valueEntry("1.0", "v2.0.0")),
+			leaves: []recipe.ResolvedLeaf{
+				valueLeaf("a", "values.yaml", "v2.0.0", nil),
+				valueLeaf("off", "values.yaml", "v2.0.0", map[string]any{"enabled": false, "version": "9.9"}),
+			},
+			want: []string{}},
+		{name: "values entries that only a leaf's override, valuesFile or operator pin matches",
+			c: registered, files: valueFiles(base, valueEntry("1.0", "v2.0.0"), valueEntry("1.1", "v2.0.0"), valueEntry("1.2", "v2.0.0"),
+				valueEntry("1.0", "v2.1.0")),
+			leaves: []recipe.ResolvedLeaf{
+				valueLeaf("a", "values.yaml", "v2.0.0", next),
+				valueLeaf("b", "values-next.yaml", "v2.0.0", nil),
+				valueLeaf("c", "values.yaml", "v2.1.0", nil),
+			},
+			want: []string{
+				`entry for "1.1" at version with operator@v2.0.0 matches a leaf recipe's deployment that the BOM survey`,
+				`entry for "1.2" at version with operator@v2.0.0 matches a leaf recipe's deployment that the BOM survey`,
+				`entry for "1.0" at version with operator@v2.1.0 matches a leaf recipe's deployment that the BOM survey`}},
+		{name: "values entry only a leaf recipe matches, with no value at path in values.yaml", c: registered,
+			files:  valueFiles("other: x\n", valueEntry("1.1", "v2.0.0")),
+			leaves: []recipe.ResolvedLeaf{valueLeaf("a", "values.yaml", "v2.0.0", next)},
+			want: []string{"values of the registry, whose value components/op/values.yaml must set: [INVALID_REQUEST] " +
+				`declared images of component "op": no entry for a missing or non-scalar value at version`}},
+		{name: "values entries and a values.yaml that does not parse", c: registered,
+			files: valueFiles("version: [\n", valueEntry("1.0", "v2.0.0")),
+			want:  []string{`component "op": [INVALID_REQUEST] parse components/op/values.yaml`}},
+		{name: "values entries of a component the registry deploys from a chart", c: &component{Name: "op", Helm: operator.Helm},
+			files: valueFiles(base, valueEntry("1.0", "v2.0.0")),
+			want: []string{"values entries do not apply to a component that deploys chart",
+				`entry for "1.0" at version with operator@v2.0.0, which neither the registry nor a leaf recipe deploys, is stale`}},
+		{name: "value and operator version with no values entry", c: registered,
+			files:  valueFiles(base, valueEntry("1.0", "v2.0.0")),
+			leaves: []recipe.ResolvedLeaf{valueLeaf("b", "values.yaml", "v2.0.0", next), valueLeaf("a", "values.yaml", "v2.0.0", next)},
+			want: []string{`values of leaf recipe a, leaf recipe b: [INVALID_REQUEST] declared images of component "op": ` +
+				`no entry for "1.1" at version, deployed with operator@v2.0.0. Add a values entry for that value and operator ` +
+				"version, and re-read the images the operator launches for them. An entry for it would still fail"}},
+		{name: "stale values entry", c: registered,
+			files: valueFiles(base, valueEntry("1.0", "v2.0.0"), valueEntry("0.9", "v2.0.0")),
+			want: []string{`the recipes/components/op/images.yaml entry for "0.9" at version with operator@v2.0.0, which ` +
+				"neither the registry nor a leaf recipe deploys, is stale. Delete it"}},
+		{name: "operatorComponent that is not a Helm component of the registry", c: registered,
+			files: valueFiles(base, strings.Replace(valueEntry("1.0", "v2.0.0"), "Component: operator", "Component: plain", 1)),
+			want: []string{`component "op" has values entries in recipes/components/op/images.yaml with operatorComponent ` +
+				`"plain", which is not a Helm component of recipes/registry.yaml`}},
+		{name: "leaf recipe that disables the operatorComponent", c: registered,
+			files:  valueFiles(base, valueEntry("1.0", "v2.0.0")),
+			leaves: []recipe.ResolvedLeaf{valueLeaf("a", "values.yaml", "", nil)},
+			want: []string{`values of leaf recipe a: [INVALID_REQUEST] declared images of component "op": ` +
+				`no entry for "1.0" at version, deployed with no operator chart`}},
+		{name: "values entries and a leaf recipe that deploys a Kustomize source", c: registered,
+			files: valueFiles(base, valueEntry("1.0", "v2.0.0")),
+			leaves: []recipe.ResolvedLeaf{{Entry: recipe.CatalogEntry{Name: "k"}, Result: &recipe.RecipeResult{
+				ComponentRefs: []recipe.ComponentRef{{Name: "op", Type: recipe.ComponentTypeKustomize,
+					Source: "https://example.com/op", Path: "deploy", Tag: "v1"}}}}},
+			want: []string{`component "op": [INVALID_REQUEST] leaf recipe k deploys it from a Kustomize source`}},
+		{name: "values entries of a component with no registry entry",
+			files:  valueFiles(base, valueEntry("1.0", "v2.0.0")),
+			leaves: []recipe.ResolvedLeaf{valueLeaf("a", "values.yaml", "v2.0.0", nil)},
+			want: []string{`component "op" has values entries in recipes/components/op/images.yaml but no ` +
+				"recipes/registry.yaml entry, and make bom-docs surveys only registry components"}},
+		{name: "values entries and a leaf recipe whose valuesFile is missing", c: registered,
+			files:  valueFiles(base, valueEntry("1.0", "v2.0.0")),
+			leaves: []recipe.ResolvedLeaf{valueLeaf("a", "values-missing.yaml", "v2.0.0", nil)},
+			want:   []string{`component "op": [INTERNAL] failed to read overlay values file "components/op/values-missing.yaml"`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1216,7 +1444,7 @@ func TestComponentProblems(t *testing.T) {
 			for p, data := range tt.files {
 				contents[p] = []byte(data)
 			}
-			byName := map[string]component{}
+			byName := indexComponentsByName([]component{operator, {Name: "plain"}})
 			if tt.c != nil {
 				byName["op"] = *tt.c
 			}

@@ -1035,6 +1035,59 @@ func TestWrite_Kustomize(t *testing.T) {
 	}
 }
 
+// TestWrite_RendersNothing checks that only a local chart whose manifests all
+// rendered empty is marked. A folder that references or vendors an upstream
+// chart never is, because AICR does not know what that chart renders.
+func TestWrite_RendersNothing(t *testing.T) {
+	gated := func(on string) map[string][]byte {
+		return map[string][]byte{"gated.yaml": []byte(
+			"# header\n{{- if " + on + " }}\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: gated\n{{- end }}\n")}
+	}
+	kustomizePath, err := filepath.Abs(filepath.Join("testdata", "kustomize_input"))
+	if err != nil {
+		t.Fatalf("abs path: %v", err)
+	}
+	const repo = "https://charts.example.com"
+	for _, vendor := range []bool{false, true} {
+		t.Run(fmt.Sprintf("vendor=%v", vendor), func(t *testing.T) {
+			res, err := localformat.Write(t.Context(), localformat.Options{
+				OutputDir: t.TempDir(),
+				Components: []localformat.Component{
+					{Name: "chart", Namespace: "x", Repository: repo, ChartName: "chart", Version: "1.0.0"},
+					{Name: "mixed-on", Namespace: "x", Repository: repo, ChartName: "chart", Version: "1.0.0"},
+					{Name: "mixed-off", Namespace: "x", Repository: repo, ChartName: "chart", Version: "1.0.0"},
+					{Name: "manifests-on", Namespace: "x"},
+					{Name: "manifests-off", Namespace: "x"},
+					{Name: "kustomize", Namespace: "x", Path: kustomizePath},
+				},
+				ComponentPostManifests: map[string]map[string][]byte{
+					"mixed-on":      gated("true"),
+					"mixed-off":     gated("false"),
+					"manifests-on":  gated("true"),
+					"manifests-off": gated("false"),
+				},
+				VendorCharts: vendor,
+				Puller:       &fakePuller{},
+			})
+			if err != nil {
+				t.Fatalf("Write: %v", err)
+			}
+			if len(res.Folders) != 8 {
+				t.Fatalf("got %d folders, want 8", len(res.Folders))
+			}
+			var got []string
+			for _, f := range res.Folders {
+				if f.RendersNothing {
+					got = append(got, f.Name)
+				}
+			}
+			if want := []string{"mixed-off-post", "manifests-off"}; !slices.Equal(got, want) {
+				t.Errorf("folders marked RendersNothing = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestWrite_Deterministic(t *testing.T) {
 	kustomizePath, err := filepath.Abs(filepath.Join("testdata", "kustomize_input"))
 	if err != nil {

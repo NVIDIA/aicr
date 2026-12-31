@@ -168,7 +168,7 @@ spec:
     platform: kubeflow
 ```
 
-Mixins use `kind: RecipeMixin` and carry only `constraints`, `componentRefs` and `requiredComponents`, the components the recipe must already include, from its inheritance chain or an earlier mixin, for the mixin to apply. They live in `recipes/mixins/` and are applied after inheritance chain merging. See [Data Architecture](../contributor/recipe.md#mixin-composition) for details.
+Mixins use `kind: RecipeMixin` and carry only `constraints`, `componentRefs` and `requiredComponents`, the components the recipe must already include, from its inheritance chain or an earlier mixin, for the mixin to apply. They live in `recipes/mixins/`, one YAML document per file, and are applied after inheritance chain merging. AICR rejects a second document, and a final `---` line with nothing after it counts as one. See [Data Architecture](../contributor/recipe.md#mixin-composition) for details.
 
 **A mixin only composes when its overlay is part of the resolved catalog.** Passing a leaf overlay file directly — `aicr bundle -r <file>`, `aicr validate -r <file>` — hydrates it by re-resolving `spec.criteria` against the catalog. Only `spec.criteria` is read from the file; `spec.mixins` is not.
 
@@ -463,7 +463,7 @@ the bundle is whether a `path` without a `source` is an existing directory.
 
 | Field | Rule |
 |---|---|
-| `source` | A git repository URL in a form Kustomize clones: an `https`, `http`, `ssh` or `file` URL, `user@host:org/repo.git`, or `github.com/org/repo`, each naming the repository after the host. It cannot begin with `-`, or contain whitespace, a control character, `?`, or `//` after the scheme; set the git ref in `tag`. In an Azure DevOps URL, nothing follows the repository name after `_git/`. A local directory is not a `source`: put it in `path` and leave `source` out. |
+| `source` | A git repository URL in a form Kustomize clones: an `https`, `http`, `ssh` or `file` URL, `user@host:org/repo.git`, or `github.com/org/repo`, each naming the repository after the host. It cannot begin with `-`, or contain whitespace, a control character, `?`, or `//` after the scheme; set the git ref in `tag`. It cannot hold an `@`, which can carry a credential, except to end a plain ssh login such as `git@host:org/repo` or `ssh://git@host/org/repo`. Clone a private repository over ssh with a key, or give git the credential through a credential helper. Drop the user name from a copied HTTPS clone URL such as `https://user@bitbucket.org/team/repo.git`. In an Azure DevOps URL, nothing follows the repository name after `_git/`. A local directory is not a `source`: put it in `path` and leave `source` out. |
 | `path` | With a `source`, a path inside the repository: no `..` that leaves the repository, no `?`, and no `_git/` unless the `source` has one. Without a `source`, an existing local directory, resolved against the working directory. A control character is not accepted in either case. A Kustomize URL or a `?ref=` query in `path` is not accepted; split it into `source`, `path` and `tag`. |
 | `tag` | A git tag, branch or commit ID. It reaches git exactly as written, so a tag such as `v1.0.0+build.5` or `release/1.4` works. It must be a valid git ref name (see `git check-ref-format`): for example, it cannot contain whitespace, a control character, `..`, `@{` or any of `~ ^ : ? * [ \`, or end with `.lock`. It also cannot begin with `-` or `+`. When omitted, the repository's default branch is built. |
 
@@ -1019,10 +1019,9 @@ lock on owned paths is enforced per surface:
   `--set-json`, `--set-file`, config-file): identical values are
   accepted, divergent values fail closed. Typed sources are always
   rejected for the `enabled` presence key, even when identical.
-- **`aicr mirror list --set` overrides**: same identical-accepted /
-  divergent-rejected rule; mirror exposes only the repeatable scalar
-  `--set` (no typed flags) and does not apply a config file's
-  `spec.bundle.deployment.set` overrides.
+- **`aicr mirror list` overrides** (`--set`, `--set-json`,
+  `--set-file`): the same rules. `mirror list` does not apply a config
+  file's `spec.bundle.deployment.set` overrides.
 - **`--dynamic` exports**: fail closed on intersection with an owned
   path, regardless of value.
 - **argocd-helm install-time values**: any owned-key presence fails

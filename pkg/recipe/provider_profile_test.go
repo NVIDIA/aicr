@@ -18,11 +18,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe/providertest"
 )
 
@@ -61,6 +62,7 @@ func TestPatchOverlayProfile(t *testing.T) {
 		name        string
 		patch       string
 		appended    string
+		baseTail    string
 		wantPatched bool
 		wantErr     string
 		wantX       map[string]int
@@ -122,15 +124,19 @@ func TestPatchOverlayProfile(t *testing.T) {
 			patch:   "{metadata: {name: other}, spec: {profile: {values: {z: {}}}}}",
 			wantErr: `is named "other"`,
 		},
+		{
+			name:     "a second document in the embedded overlay is rejected",
+			patch:    addZ,
+			baseTail: "---\nspec: {}\n",
+			wantErr:  "overlay overlays/fam.yaml that the --data profile patch extends contains more than one YAML document",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			external := withPatch(t, "patch.yaml", tt.patch) + tt.appended
-			got, patched, err := patchOverlayProfile("overlays/fam.yaml", embedded, []byte(external))
+			got, patched, err := patchOverlayProfile("overlays/fam.yaml", []byte(string(embedded)+tt.baseTail), []byte(external))
 			if tt.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("error = %v, want %q", err, tt.wantErr)
-				}
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
 				return
 			}
 			if err != nil {
@@ -229,9 +235,7 @@ func TestExternalOverlayContributesProfileValue(t *testing.T) {
 
 			store, err := buildMetadataStore(ctx, layered)
 			if tt.wantLoadErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantLoadErr) {
-					t.Fatalf("buildMetadataStore() error = %v, want %q", err, tt.wantLoadErr)
-				}
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantLoadErr)
 				return
 			}
 			if err != nil {

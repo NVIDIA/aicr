@@ -250,3 +250,9 @@ kube-state-metrics:
         resources:
           requests:
             cpu: 100m
+
+# Read by manifests/nodewright-servicemonitor.yaml, not by the chart. Needs the
+# ServiceMonitor CRD. The bundler adds `namespace`, where the recipe installs
+# nodewright-operator.
+nodewrightServiceMonitor:
+  enabled: true

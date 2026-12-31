@@ -333,10 +333,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 				return headerErr
 			}
 			var mixin RecipeMixin
-			decoder := yaml.NewDecoder(bytes.NewReader(content))
-			decoder.KnownFields(true)
-			if parseErr := decoder.Decode(&mixin); parseErr != nil {
-				return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse mixin %s (unknown fields are not allowed)", path), parseErr)
+			if parseErr := decodeOne(content, true, &mixin, path); parseErr != nil {
+				return aicrerrors.PropagateOrWrap(parseErr, aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse mixin %s (unknown fields are not allowed)", path))
 			}
 			if _, exists := store.Mixins[mixin.Metadata.Name]; exists {
 				return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
@@ -379,7 +377,7 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 		// Read and parse metadata file
 		content, readErr := provider.ReadFile(ctx, path)
 		if readErr != nil {
-			return aicrerrors.Wrap(aicrerrors.ErrCodeInternal, fmt.Sprintf("failed to read %s", path), readErr)
+			return aicrerrors.PropagateOrWrap(readErr, aicrerrors.ErrCodeInternal, fmt.Sprintf("failed to read %s", path))
 		}
 
 		var metadataHeader RecipeMetadataHeader
@@ -418,8 +416,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 					fmt.Sprintf("failed to check trailing content in %s", path), parseErr)
 			case fileformat.OneDocument:
 			}
-		} else if parseErr := yaml.Unmarshal(content, &metadata); parseErr != nil {
-			return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse %s", path), parseErr)
+		} else if parseErr := decodeOne(content, false, &metadata, path); parseErr != nil {
+			return aicrerrors.PropagateOrWrap(parseErr, aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse %s", path))
 		}
 
 		if refsErr := validateAuthoredComponentRefs(metadata.Spec.ComponentRefs, path); refsErr != nil {
@@ -2126,7 +2124,7 @@ func CheckFixedNamespaces(provider DataProvider, refs []ComponentRef) error {
 // checkFixedNamespace rejects an enabled Helm ref whose namespace differs from
 // a registry namespace marked helm.namespaceFixed. It runs after defaults, so
 // an unset namespace has already taken the default and passes. A disabled ref
-// is never deployed, so like ValidateCoherence it cannot fail the recipe.
+// is never deployed, so it passes too.
 func checkFixedNamespace(ref *ComponentRef, config *ComponentConfig) error {
 	if !ref.IsEnabled() || ref.Type != ComponentTypeHelm || !config.Helm.NamespaceFixed || config.Helm.DefaultNamespace == "" {
 		return nil

@@ -130,6 +130,11 @@ type ApplicationData struct {
 	// Slinky resyncs. Argo CD cannot resolve Helm lookup when rendering the
 	// chart, so the Slurm and JWT keys otherwise change on every render.
 	PreserveSlinkyAuthKeys bool
+
+	// AllowEmpty renders spec.syncPolicy.automated.allowEmpty. Without it Argo
+	// CD refuses an automatic sync that would prune every resource, so it is
+	// set only on a chart known to render none.
+	AllowEmpty bool
 }
 
 // AppOfAppsData contains data for rendering the App of Apps manifest.
@@ -964,6 +969,7 @@ func buildApplicationData(comp recipe.ComponentRef, f localformat.Folder, syncWa
 	}
 	data.PreserveSlinkyAuthKeys = f.Name == comp.Name && comp.Name == "slinky-slurm" &&
 		comp.Type == recipe.ComponentTypeHelm && chart == "slurm"
+	data.AllowEmpty = f.RendersNothing
 	switch f.Kind {
 	case localformat.KindLocalHelm:
 		data.IsLocalChart = true

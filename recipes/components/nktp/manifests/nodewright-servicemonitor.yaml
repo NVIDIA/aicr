@@ -1,0 +1,71 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# ServiceMonitor for the nodewright manager (#3268). The nodewright chart renders
+# the metrics Service but no monitor. The manager's memory grows with pod count
+# and per-node package CRs, so its limit cannot be checked without this series.
+#
+# It ships with NKTP, not nodewright-operator: a monitor there needs an edge to
+# prometheus-operator-crds, which moves nodewright, and the node reboots its
+# tuning causes, after the GPU Operator in some recipes.
+#
+# The endpoint needs a bearer token whose ServiceAccount may get /metrics.
+# NKTP's ClusterRole nktp-daemonset-metrics-scrape-<namespace> grants that to
+# nktp-daemonset-collector, so nodewright's metrics.addServiceAccountBinding
+# is not needed.
+{{- $nktp := index .Values "nktp" }}
+{{- if and $nktp $nktp.nodewrightServiceMonitor $nktp.nodewrightServiceMonitor.enabled $nktp.nodewrightServiceMonitor.namespace }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: nodewright-operator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: nodewright-operator
+    app.kubernetes.io/component: metrics
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+  annotations:
+    # Not a hook: the prometheus-operator-crds dependency installs the CRD
+    # first, and a Flux hook would be recreated on every upgrade and left
+    # behind on uninstall.
+    aicr/skip-hook-validation: "true"
+spec:
+  # Only the namespace the recipe installs nodewright in, set by the bundler. The
+  # scraper sends its token to every match without verifying the certificate, so
+  # a Service with these labels elsewhere must not match.
+  namespaceSelector:
+    matchNames:
+      - {{ $nktp.nodewrightServiceMonitor.namespace | quote }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: metrics
+      app.kubernetes.io/part-of: nodewright
+  endpoints:
+    - port: metrics
+      path: /metrics
+      scheme: https
+      interval: 60s
+      bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+      tlsConfig:
+        # Each replica serves its own self-signed certificate.
+        insecureSkipVerify: true
+      metricRelabelings:
+        # Memory sizing needs only these. The operator's own series are
+        # exported twice while publishLegacyMetrics is on.
+        - action: keep
+          sourceLabels: [__name__]
+          regex: process_.+|go_.+|leader_election_master_status
+{{- end }}

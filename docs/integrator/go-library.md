@@ -531,6 +531,12 @@ return `ErrCodeInvalidRequest`, except for one case the entry lists as still
 loading and two it lists as not settled. See
 [Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
 
+Through v1.x `LoadRecipe` loads the first document of an `aicr.run/v1` recipe
+that has a second one, and logs a warning. A final `---` starts a second
+document. From v2.0.0 `LoadRecipe` returns `ErrCodeInvalidRequest` for such a
+recipe. See
+[Recipes with more than one document](../user/deprecations.md#recipes-with-more-than-one-document).
+
 `LoadRecipe` hydrates overlay inputs (`kind: RecipeMetadata`) against the
 Client's own data provider and returns a Client-owned `*RecipeResult`
 ready for `ValidateState` / `BundleComponents` — it passes the same
@@ -2826,8 +2832,8 @@ you get the deprecation channel for free with no AICR-specific tooling.
 
 A deprecated behavior has no identifier to mark, so it warns through `slog` at
 run time instead. `staticcheck` reports nothing for it, so keep `slog` warnings
-from the SDK visible. Four are active. The first three fail from v2.0.0, and
-the fourth does with the exceptions its bullet names:
+from the SDK visible. These fail from v2.0.0, the last with the exceptions its
+bullet names:
 
 - `NewClient` and `NewClientContext` still load a `--data` directory the
   startup capture refuses. See
@@ -2841,6 +2847,9 @@ the fourth does with the exceptions its bullet names:
 - Without `WithTrustPolicy`, `NewClient` and `NewClientContext` still load an
   `OCISource` catalog that no trust rule admits. See
   [`OCISource` loading a catalog no trust rule admits](../user/deprecations.md#ocisource-loading-a-catalog-no-trust-rule-admits).
+- `LoadRecipe` still loads the first document of an `aicr.run/v1` recipe that
+  has a second one. See
+  [Recipes with more than one document](../user/deprecations.md#recipes-with-more-than-one-document).
 - `LoadRecipe` and `AdoptRecipe` still accept a recipe that records a catalog
   other than the Client's. A recipe from the embedded catalog of another
   `aicr` release, loaded against the embedded catalog, is not deprecated and

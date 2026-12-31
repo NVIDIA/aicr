@@ -16,6 +16,7 @@ package aicr
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"aicr.run/pkg/bundler"
@@ -86,9 +87,9 @@ type MirrorComponent struct {
 	// Warnings records non-fatal problems found while discovering this
 	// component, such as a chart that rendered with warnings, an
 	// images.yaml with no entry for the deployed chart version or operator
-	// image, or a declared image template that does not resolve. Discovery
-	// succeeded; these are reported rather than raised so one noisy chart
-	// does not fail an otherwise usable inventory.
+	// image, a declared image template that does not resolve, or an image in a
+	// manifest that is not valid. Discovery succeeded; these are reported rather
+	// than raised so one noisy chart does not fail an otherwise usable inventory.
 	Warnings []string
 }
 
@@ -112,11 +113,28 @@ type MirrorValueOverride struct {
 	Value *string
 }
 
+// MirrorTypedValueOverride sets one component value to a list, an object or a
+// scalar before discovery.
+type MirrorTypedValueOverride struct {
+	// Component is the value-override key for the component, matching what
+	// `--set-json <component>:<path>=<json>` accepts.
+	Component string
+
+	// Path is the dotted path within that component's values. It cannot be
+	// "enabled", which only a MirrorValueOverride sets.
+	Path string
+
+	// Value is the override, in the types encoding/json decodes into an any.
+	// Nil sets the path to null.
+	Value any
+}
+
 // MirrorInventoryOption configures a mirror inventory request.
 type MirrorInventoryOption func(*mirrorInventoryOptions)
 
 type mirrorInventoryOptions struct {
 	valueOverrides []MirrorValueOverride
+	typedOverrides []MirrorTypedValueOverride
 	kubeVersion    string
 }
 
@@ -137,6 +155,20 @@ func WithMirrorValueOverrides(overrides []MirrorValueOverride) MirrorInventoryOp
 	}
 }
 
+// WithMirrorTypedValueOverrides applies list, object and scalar overrides of
+// component values before discovery, as `aicr bundle` applies --set-json and
+// --set-file. They apply after the ones WithMirrorValueOverrides gives. An
+// object merges into the object at its path, where a null member deletes its
+// key, and a list or scalar replaces what is there. The last override with the
+// same Component and Path wins, and one under a component's name wins over one
+// under its alias. MirrorInventory returns an ErrCodeInvalidRequest error when
+// one has the path "enabled" or names a component the recipe does not declare.
+func WithMirrorTypedValueOverrides(overrides []MirrorTypedValueOverride) MirrorInventoryOption {
+	return func(o *mirrorInventoryOptions) {
+		o.typedOverrides = overrides
+	}
+}
+
 // WithMirrorKubeVersion pins the Kubernetes version charts render against.
 //
 // Charts branch on .Capabilities.KubeVersion, so an unset version can discover
@@ -149,7 +181,7 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 }
 
 // MirrorInventory discovers every container image and Helm chart a recipe
-// references, by rendering its charts and scanning the resulting manifests.
+// references, by rendering its charts and manifests and scanning the result.
 // It adds the images each component declares in its images.yaml for the
 // chart version it deploys, or, for a component with no chart or Kustomize
 // source, for the container images its rendered manifests run, which it lists
@@ -160,11 +192,12 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 // another declared operator still runs. An image with a template is listed at
 // the reference the template resolves to in the chart render, and one with no
 // template, or whose template does not resolve, at the reference the file
-// names, the latter with a warning. It fails on a malformed images.yaml, on
-// manifests entries that have an image with a template or whose component
-// deploys a chart or Kustomize source, and on manifests of a component with
-// manifests entries that cannot be read, do not render or run a container image
-// that is not a valid reference.
+// names, the latter with a warning. It fails on a component's values that do not
+// load, on a value override that does not apply to them, on a manifest that does
+// not render, on a malformed images.yaml, on manifests entries that have an
+// image with a template or whose component deploys a chart or Kustomize source,
+// and on manifests of a component with manifests entries that cannot be read or
+// run a container image that is not a valid reference.
 //
 // This performs real work: it renders every component's chart. Callers should
 // pass a context with a deadline appropriate to the recipe's size.
@@ -220,7 +253,7 @@ func (c *Client) MirrorInventory(
 	ctx, cancel := context.WithTimeout(ctx, defaults.RecipeOperationTimeout)
 	defer cancel()
 
-	resolver, err := mirrorValueResolver(ctx, internal, settings.valueOverrides)
+	resolver, err := mirrorValueResolver(ctx, internal, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -239,18 +272,42 @@ func (c *Client) MirrorInventory(
 }
 
 // mirrorValueResolver returns the bundler that resolves rec's component values
-// with overrides. It announces an override that sets the tuning accelerator in
-// its earlier spelling. It returns an error when there are overrides and rec is
-// not valid or its component registry does not load, since the registry holds
-// the aliases an override can name a component by.
-func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, overrides []MirrorValueOverride) (*bundler.DefaultBundler, error) {
-	cfg := bundlerconfig.NewConfig(bundlerconfig.WithValueOverridePaths(toInternalOverrides(overrides)))
-	if set := cfg.ValueOverrides(); len(set) > 0 {
+// with the overrides of settings. It announces an override that sets the tuning
+// accelerator in its earlier spelling. It returns an error when a typed
+// override sets a component's enabled toggle or names a component rec does not
+// declare, and when there are overrides and rec is not valid or its component
+// registry does not load, since the registry holds the aliases an override can
+// name a component by.
+func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, settings *mirrorInventoryOptions) (*bundler.DefaultBundler, error) {
+	typed := make([]bundlerconfig.TypedComponentPath, 0, len(settings.typedOverrides))
+	for _, override := range settings.typedOverrides {
+		// The bundler refuses this only for a component whose values it
+		// resolves, and discovery does not resolve every component's.
+		if override.Path == bundlerconfig.ComponentEnabledKey {
+			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"%q turns component %q on or off and must be set with WithMirrorValueOverrides, not WithMirrorTypedValueOverrides",
+				override.Path, override.Component))
+		}
+		typed = append(typed, bundlerconfig.TypedComponentPath(override))
+	}
+	withTyped := bundlerconfig.WithValueOverridesTypedPaths(typed)
+	cfg := bundlerconfig.NewConfig(
+		bundlerconfig.WithValueOverridePaths(toInternalOverrides(settings.valueOverrides)), withTyped)
+	if set := cfg.ValueOverrides(); len(set) > 0 || len(typed) > 0 {
 		// Validation changes the recipe, so it runs on a copy.
 		validated := *rec
 		validated.ComponentRefs = slices.Clone(rec.ComponentRefs)
 		if err := validated.PrepareAndValidateWithContext(ctx); err != nil {
 			return nil, err
+		}
+		// Typed overrides apply after the scalar ones, so the last typed value
+		// of a path is the one to announce. One that is not a string leaves
+		// no spelling to announce.
+		for _, override := range typed {
+			if set[override.Component] == nil {
+				set[override.Component] = make(map[string]string)
+			}
+			set[override.Component][override.Path], _ = override.Value.(string)
 		}
 		if notice, deprecated := recipe.DeprecatedTunedOverride(set, rec.DataProvider()); deprecated {
 			warnDeprecation(notice)
@@ -259,6 +316,12 @@ func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, override
 		if _, err := recipe.GetComponentRegistryFor(rec.DataProvider()); err != nil && len(rec.ComponentRefs) > 0 {
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to resolve component aliases for mirror overrides")
+		}
+		// A scalar override of a component rec does not declare is ignored, so
+		// only the typed ones are checked.
+		typedOnly := &bundler.DefaultBundler{Config: bundlerconfig.NewConfig(withTyped)}
+		if err := typedOnly.RejectOverridesForUndeclaredComponents(rec); err != nil {
+			return nil, err
 		}
 	}
 	return bundler.New(bundler.WithConfig(cfg))

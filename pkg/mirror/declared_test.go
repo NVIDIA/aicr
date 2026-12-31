@@ -459,6 +459,16 @@ func TestDeclaredImages(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "does not support a Kustomize source",
 		},
 		{
+			name: "values entries",
+			ref:  recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm},
+			file: `component: op
+values:
+  - {path: version, value: "1", operatorComponent: o, sourceVersion: "1", launched: [{image: "a:1", source: s}]}
+`,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg:  `component "op" has values entries in images.yaml, which mirror list does not read yet`,
+		},
+		{
 			name:     "enabledBy on a Helm ref",
 			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
 			file:     gatedFixture,
@@ -789,19 +799,17 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 		refPath  string // the manifest path the ref names, manifestPath when empty
 		readFail bool   // the read of manifestPath fails
 		want     []string
-		// wantRenderOnly holds the images with a manifest use that names no
-		// document, which only the render found.
-		wantRenderOnly []string
-		wantWarn       bool             // that its declared images are omitted
-		wantMsg        string           // substring of the error, none when empty
-		wantCode       errors.ErrorCode // of that error, ErrCodeInvalidRequest when empty
+		// wantBareUse holds the images with a manifest use that names no document.
+		wantBareUse []string
+		wantWarn    bool             // that its declared images are omitted
+		wantMsg     string           // substring of the error, none when empty
+		wantCode    errors.ErrorCode // of that error, ErrCodeInvalidRequest when empty
 	}{
 		{name: "entry for the operator the manifests run", manifest: deployment(operator1),
 			want: []string{"example.com/op/initc:1.0.0", operator1}},
 		{name: "values that change the operator image choose its entry", file: twoEntries,
 			manifest: deployment("'{{ .Values.op.image }}'"), override: "op:image=example.com/op/operator:2.0.0",
-			want:           []string{"example.com/op/initc:2.0.0", "example.com/op/operator:2.0.0"},
-			wantRenderOnly: []string{"example.com/op/operator:2.0.0"}},
+			want: []string{"example.com/op/initc:2.0.0", "example.com/op/operator:2.0.0"}},
 		{name: "values that set an invalid operator image", manifest: deployment("'{{ .Values.op.image }}'"),
 			override: "op:image=example.com/op/operator:1.0.0@sha256:bad",
 			wantMsg:  `runs container image "example.com/op/operator:1.0.0@sha256:bad": `},
@@ -812,8 +820,11 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 			manifest: deployment("'{{ .Values.op.image }}'") + "      - name: second\n        image: example.com/op/operator:2.0.0\n",
 			override: "op:image=example.com/op/operator:9.0.0",
 			want: []string{"example.com/op/initc:2.0.0", "example.com/op/operator:2.0.0",
-				"example.com/op/operator:9.0.0"},
-			wantRenderOnly: []string{"example.com/op/operator:9.0.0"}},
+				"example.com/op/operator:9.0.0"}},
+		{name: "container image with no tag",
+			manifest:    deployment(operator1) + "      - name: sidecar\n        image: op/sidecar\n",
+			want:        []string{"example.com/op/initc:1.0.0", operator1, "op/sidecar"},
+			wantBareUse: []string{"op/sidecar"}},
 		{name: "manifests that run no container", manifest: configMap},
 		{name: "manifest path that is not clean", manifest: deployment(operator1),
 			refPath: "components/op/manifests/./operator.yaml", want: []string{"example.com/op/initc:1.0.0", operator1}},
@@ -877,7 +888,7 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 			if !slices.Equal(got.Images, tt.want) {
 				t.Errorf("images = %v, want %v", got.Images, tt.want)
 			}
-			var renderOnly []string
+			var bareUse []string
 			for _, c := range got.Components {
 				if tt.wantWarn {
 					if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "declared images omitted") {
@@ -888,12 +899,12 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 				}
 				for _, img := range slices.Sorted(maps.Keys(c.Uses)) {
 					if slices.Contains(c.Uses[img], ImageUse{Source: SourceManifest}) {
-						renderOnly = append(renderOnly, img)
+						bareUse = append(bareUse, img)
 					}
 				}
 			}
-			if !slices.Equal(renderOnly, tt.wantRenderOnly) {
-				t.Errorf("images with a manifest use that names no document = %v, want %v", renderOnly, tt.wantRenderOnly)
+			if !slices.Equal(bareUse, tt.wantBareUse) {
+				t.Errorf("images with a manifest use that names no document = %v, want %v", bareUse, tt.wantBareUse)
 			}
 		})
 	}

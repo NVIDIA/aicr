@@ -27,7 +27,7 @@ import (
 	"aicr.run/pkg/valuepath"
 )
 
-// pinRenderedImage pins item.Image to dgst by writing each string of
+// pinImage pins item.Image to dgst by writing each string of
 // item.PinValues(dgst) into values at its dotted path, creating missing
 // intermediate maps. item must come from bom.ParseDeclaredImages, which checks
 // its image and that its paths are well formed and overlap no other path of
@@ -50,7 +50,7 @@ import (
 //     that another of item's paths writes.
 //
 // Errors never quote a value from values.
-func pinRenderedImage(values map[string]any, item bom.RenderedImage, dgst string) error {
+func pinImage(values map[string]any, item bom.PinnableImage, dgst string) error {
 	refuse := func(reason string) error {
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("pin image %q: %s", item.Image, reason))
 	}
@@ -61,7 +61,7 @@ func pinRenderedImage(values map[string]any, item bom.RenderedImage, dgst string
 		return refuse(fmt.Sprintf("%q is not a digest AICR accepts, such as sha256:<64 lowercase hex>", dgst))
 	}
 	if item.BlockedBy != nil {
-		return refuse("the image is blocked upstream, so no values path can pin it")
+		return refuse("the image is blocked upstream, because no values path can pin it or make bom-docs cannot verify its pin")
 	}
 	if len(item.Pins) == 0 {
 		return refuse("the image lists no pins")

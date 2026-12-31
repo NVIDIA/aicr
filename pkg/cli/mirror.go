@@ -47,8 +47,8 @@ func mirrorListCmd() *cli.Command {
 	return &cli.Command{
 		Name:  "list",
 		Usage: "List all container images and Helm charts referenced by a recipe.",
-		Description: `Discovers container images by rendering Helm charts with recipe-resolved
-values and scanning manifests, and adds the images each component declares in
+		Description: `Discovers container images by rendering Helm charts and manifests
+with recipe-resolved values, and adds the images each component declares in
 its images.yaml for the chart version it deploys, or for the operator image its
 rendered manifests run, such as images its operator launches at run time. The
 output feeds air-gap mirroring tools.
@@ -58,10 +58,12 @@ Accepts recipe input the same two ways as other commands:
   2. Query parameters (--service, --accelerator, etc.) to resolve a recipe
 
 Use --set to override values that affect which images appear (e.g.,
-enabling/disabling sub-components). A declared image with a template is
-listed at the reference the template resolves to in the chart render, so it
-follows --set. One with no template, or whose template does not resolve, is
-listed at the reference its images.yaml names, the latter with a warning.
+enabling/disabling sub-components), and --set-json or --set-file for a list, an
+object or a value that holds a comma. Pass the overrides you bundle with. A
+declared image with a template is listed at the reference the template resolves
+to in the chart render, so it follows them. One with no template, or whose
+template does not resolve, is listed at the reference its images.yaml names,
+the latter with a warning.
 
 Output formats:
   yaml    Machine-readable YAML (default)
@@ -85,6 +87,9 @@ Output Zarf package config:
 
 Override a value that affects image discovery:
   aicr mirror list --recipe recipe.yaml --set gpuoperator:driver.enabled=false
+
+Override an object value, read from a file:
+  aicr mirror list --recipe recipe.yaml --set-file gpuoperator:driver=driver.yaml
 
 Save to a file:
   aicr mirror list --recipe recipe.yaml --format hauler --output manifest.yaml`,
@@ -119,7 +124,25 @@ func mirrorListFlags() []cli.Flag {
 		&cli.StringSliceFlag{
 			Name: "set",
 			Usage: `Override values that affect image discovery
-	(format: component:path.to.field=value, e.g., --set gpuoperator:driver.enabled=false)`,
+	(format: component:path.to.field=value, e.g., --set gpuoperator:driver.enabled=false).
+	A comma separates two overrides. Use --set-json for a value that holds one.`,
+			Category: catInput,
+		},
+		&cli.GenericFlag{
+			Name:  "set-json",
+			Value: &wholeValues{},
+			Usage: `Override values with a JSON-encoded scalar, list, or object
+	(format: component:path.to.field=<json>, can be repeated).
+	Object values deep-merge into existing maps. Lists and scalars replace.
+	Takes precedence over --set on the same path.`,
+			Category: catInput,
+		},
+		&cli.GenericFlag{
+			Name:  "set-file",
+			Value: &wholeValues{},
+			Usage: `Override values by reading a JSON/YAML value from a file
+	(format: component:path.to.field=<filepath>, can be repeated). Merge
+	semantics match --set-json, which wins on the same path.`,
 			Category: catInput,
 		},
 		withCompletions(&cli.StringFlag{
@@ -190,13 +213,22 @@ func runMirrorListCmd(ctx context.Context, cmd *cli.Command) (err error) {
 			return errors.Wrap(errors.ErrCodeInvalidRequest, "invalid --set", err)
 		}
 	}
+	parsed, err := resolveTypedOverrides(cmd)
+	if err != nil {
+		return err
+	}
+	typedOverrides := make([]aicr.MirrorTypedValueOverride, 0, len(parsed))
+	for _, override := range parsed {
+		typedOverrides = append(typedOverrides, aicr.MirrorTypedValueOverride(override))
+	}
 
 	// Discovery runs through the facade (#2025); this command stays a thin
 	// adapter that renders what it returns.
 	slog.Info("discovering images and charts", "components", len(rec.ComponentRefs))
 
 	inventory, err := client.MirrorInventory(ctx, aicr.WrapResolved(rec),
-		aicr.WithMirrorValueOverrides(facadeValueOverrides(valueOverrides)))
+		aicr.WithMirrorValueOverrides(facadeValueOverrides(valueOverrides)),
+		aicr.WithMirrorTypedValueOverrides(typedOverrides))
 	if err != nil {
 		return err
 	}
