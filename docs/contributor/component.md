@@ -560,6 +560,8 @@ regenerated file in the **same PR** whenever you:
 - Change a `values.yaml` in a way that affects which images render
   (image-repo override, subchart enable/disable, etc.)
 - Change a component's `images.yaml`
+- Change `MirrorExtraAPIVersions` in `pkg/defaults`, the API versions every
+  chart is rendered with on top of Helm's own
 
 The BOM's version column and component set are gated at PR time
 (`TestCommittedBOMVersionsMatchRegistry` plus the `bom-freshness`

@@ -31,6 +31,10 @@ contain a `.` or be `localhost`, optionally with a port. A chart passes an
 operator an image it launches at run time as such an argument or environment
 value.
 
+By default, the `aws-ebs-csi-driver` chart deploys its snapshotter sidecar only
+on a cluster that serves a `snapshot.storage.k8s.io` API. The list names the
+sidecar's image either way.
+
 An image in a manifest is listed as the recipe's values and any value override
 render it. An image written in a manifest that those values replace is not
 listed, and its replacement is. One that they leave out stays listed. So the

@@ -30,7 +30,7 @@ The catalog lists the driver version that the default chart render carries. Vers
 ## Summary
 
 - Components: **66**
-- Unique images: **209**
+- Unique images: **210**
 - Distinct registries: **13**
 
 Registries: `602401143452.dkr.ecr.us-west-2.amazonaws.com`, `cr.agentgateway.dev`, `cr.eu-north1.nebius.cloud`, `docker.io`, `gcr.io`, `ghcr.io`, `gke.gcr.io`, `nvcr.io`, `public.ecr.aws`, `quay.io`, `registry.access.redhat.com`, `registry.k8s.io`, `us-docker.pkg.dev`
@@ -43,7 +43,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 |-----------|------|-------|----------------|--------|
 | agentgateway | helm | agentgateway | v1.8.1 | 2 |
 | agentgateway-crds | helm | agentgateway-crds | v1.8.1 | 0 |
-| aws-ebs-csi-driver | helm | aws-ebs-csi-driver/aws-ebs-csi-driver | 2.70.0 | 6 |
+| aws-ebs-csi-driver | helm | aws-ebs-csi-driver/aws-ebs-csi-driver | 2.70.0 | 7 |
 | aws-efa | helm | aws-efa-k8s-device-plugin | v0.5.29 | 1 |
 | cert-manager | helm | jetstack/cert-manager | v1.21.4 | 5 |
 | cert-manager-ocp | manifest | — | — | 0 |
@@ -136,6 +136,7 @@ _No images extracted._
 - `public.ecr.aws/csi-components/csi-node-driver-registrar:v2.18.1-eksbuild.1`
 - `public.ecr.aws/csi-components/csi-provisioner:v6.4.1-eksbuild.1`
 - `public.ecr.aws/csi-components/csi-resizer:v2.3.1-eksbuild.1`
+- `public.ecr.aws/csi-components/csi-snapshotter:v8.7.1-eksbuild.1`
 - `public.ecr.aws/csi-components/livenessprobe:v2.20.1-eksbuild.1`
 - `public.ecr.aws/ebs-csi-driver/aws-ebs-csi-driver:v1.70.0`
 
