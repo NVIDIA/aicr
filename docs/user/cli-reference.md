@@ -39,6 +39,7 @@ AICR supports three logging modes:
 1. **CLI Mode (default)**: Minimal user-friendly output
    - Just message text without timestamps or metadata
    - Error messages display in red (ANSI color)
+   - Extra lines of a multi-line message are indented
    - Example: `Snapshot captured successfully`
 
 2. **Text Mode (`--debug`)**: Debug output with full metadata
@@ -48,6 +49,8 @@ AICR supports three logging modes:
 3. **JSON Mode (`--log-json`)**: Structured JSON for automation
    - Machine-readable format for log aggregation
    - Example: `{"time":"2025-01-06T10:30:00.123Z","level":"INFO","msg":"snapshot started"}`
+
+In CLI Mode messages and in text tables and reports, control characters from a file or a cluster, such as terminal escape sequences, print escaped (`\x1b`). The value from `aicr query --selector` and the log lines of the snapshot agent pod print as they are.
 
 **Examples:**
 ```shell
@@ -4281,8 +4284,8 @@ aicr mirror list [flags]
 | `--profile` | | string | | Profile selection in exact `name=value` form when resolving from criteria. Cannot be combined with `--recipe`. |
 | `--inherit-from` | | string | | Prior recipe file, or bundle directory, whose component namespace, chart, source, path, manifest files and pre-manifest files the resolved recipe keeps instead of re-deriving them from the registry; a bundle directory also supplies its object names. When both artifacts state a deployment type and they differ, such as a Helm to Kustomize change, only the namespace is kept for that component and `aicr upgrade-check` reports the type move. Applies to criteria-based resolution only, and cannot be combined with `--recipe`, because that file already records the identity it resolved to. See [Upgrading a Deployed Stack](upgrading.md#pinning-the-namespaces-you-already-deployed-into). |
 | `--inherit` | | string | `all` | Select what to keep from `--inherit-from`: `all` preserves full component identity; `namespace` preserves only namespaces and rebinds health checks, leaving chart, source, path, manifest sets and object names as newly resolved. Requires `--inherit-from`; cannot be combined with `--recipe`. |
-| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. A comma separates two overrides, so a value that holds a comma needs `--set-json`. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. For a component with no chart or Kustomize source, an override that changes the operator image its manifests run also changes which entry's images are listed. Otherwise an override changes a declared image only through the image's `template`. |
-| `--set-json` | | string[] | | Override values with a JSON-encoded scalar, list or object (format: `component:path.to.field=<json>`). Repeatable, and each value is taken whole, commas included. The value merges as on `aicr bundle` (see [List and Object Value Overrides](#list-and-object-value-overrides)) and changes the listed images as `--set` does, except that it cannot set `enabled` and that naming a component the recipe does not declare is an error. |
+| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. A comma separates two overrides, so a value that holds a comma needs `--set-json`. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. For a component with no chart or Kustomize source, an override that changes the operator image its manifests run also changes which entry's images are listed. Otherwise an override changes a declared image only through the image's `template`. Except for `enabled=false` on a component the recipe declares, an override of a component the list leaves out is rejected as on `aicr bundle`. See [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected). |
+| `--set-json` | | string[] | | Override values with a JSON-encoded scalar, list or object (format: `component:path.to.field=<json>`). Repeatable, and each value is taken whole, commas included. The value merges as on `aicr bundle` (see [List and Object Value Overrides](#list-and-object-value-overrides)) and changes the listed images as `--set` does, except that it cannot set `enabled`. An override of a component the list leaves out is rejected as for `--set`. |
 | `--set-file` | | string[] | | Override values with a JSON or YAML value read from a file (format: `component:path.to.field=<filepath>`). Otherwise the same as `--set-json`, which wins on the same path. |
 | `--data` | | string | | External data directory to overlay on embedded data. Overlay-provided component values, manifests and `images.yaml` files feed image discovery (see [External Data](#external-data-directory)). |
 | `--external-only` | | bool | false | Use only `--data`, without embedded catalog merging or fallback |

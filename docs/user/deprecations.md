@@ -1279,6 +1279,37 @@ window. A bundle that is already built does not change.
 that sets it. To change what the profile decides, regenerate the recipe with
 another `aicr recipe --profile` value.
 
+### `aicr mirror list` overrides of a component the list leaves out
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+`aicr mirror list` ignored a `--set` that cannot take effect. It exited 0 with
+the same list as without that override, so a typo in a component name left the
+image the override chose out of the mirror. From v1.6.0 the command fails with
+`INVALID_REQUEST` (exit code 2) in these cases:
+
+- The recipe does not declare the component.
+- The recipe declares the component but disables it, or
+  `--set <component>:enabled=false` removes it. The check accepts that
+  `enabled=false` override itself on any component the recipe declares.
+
+`--set-json` and `--set-file` fail in the same cases. `Client.MirrorInventory`
+returns the same error for an override passed with `WithMirrorValueOverrides` or
+`WithMirrorTypedValueOverrides`.
+
+`aicr bundle` already rejects each of these overrides for the same recipe, so
+under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+this aligns the permissive path with the strict one and has no notice window.
+No ADR governs this check, so this entry records the rationale.
+
+**What to do.** Correct the component name, or remove the override. A script
+that passes one list of overrides for several recipes has to leave out those
+whose component a recipe does not deploy, as it already does for
+`aicr bundle`. See
+[Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values
