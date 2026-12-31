@@ -198,7 +198,7 @@ argocd app delete "${CHILD}" --cascade
 
 Remove nfd from the bundle source before turning the parent's auto-sync back on.
 
-A completed deletion does not prove the prune ran. Through at least Argo CD 3.5.5, a [race in delete-hook handling](https://github.com/argoproj/argo-cd/issues/29100) can delete the prune Job before it starts and still finish deleting the Application, and the Job deletes itself when it succeeds. Check the nodes instead. This prints every node that still carries an NFD label or annotation, and prints nothing once the prune has run:
+A completed deletion does not prove the prune ran. A [race in delete-hook handling](https://github.com/argoproj/argo-cd/issues/29100) can delete the prune Job before it starts and still finish deleting the Application, and the Job deletes itself when it succeeds. Argo CD 3.4.15, 3.5.9, and 3.6.3 fix the race. Check the nodes instead. This prints every node that still carries an NFD label or annotation, and prints nothing once the prune has run:
 
 ```bash
 kubectl get nodes -o json | jq -r '.items[] | select((.metadata.labels // {}) + (.metadata.annotations // {}) | keys | any(startswith("feature.node.kubernetes.io/") or startswith("nfd.node.kubernetes.io/"))) | .metadata.name'
@@ -3198,16 +3198,19 @@ Argo CD 3.2 and earlier ignore the pre-delete Job and run only the certificate J
 that Job finds no node, it fails after five minutes, and those versions then finish the
 deletion and leave the Secrets behind. Start the block within five minutes of the
 delete. If the Application is already gone, delete the Secrets by hand as described
-below.
+below. Also delete the failed Job with its ServiceAccount, Role, and RoleBinding. All
+four have the label `app.kubernetes.io/name=nktp-cert-cleanup`. If the Job stays, the
+next removal does not run a new one.
 
 Build the replacement bundle before you delete the Application, so that a build error
 cannot stop you halfway. Use `--set nktp:enabled=false` and the flags the original
 bundle used, but leave out every other override on `nktp`, such as
 `--set nktp:metrics-server.enabled=false`. The bundler rejects those once `nktp` is
-disabled. If the original used `--config`, remove them from the config and add
-`nktp:enabled=false` to its `spec.bundle.deployment.set` list instead, because a `--set`
-flag replaces that list. Write the bundle to a local directory for now, because an
-`oci://` output publishes it.
+disabled. If the original used `--config`, remove them from the config too. If it used
+`--config` and no `--set` flag, add `nktp:enabled=false` to the config's
+`spec.bundle.deployment.set` list instead of passing `--set`, because a `--set` flag
+replaces that list. Write the bundle to a local directory for now, because an `oci://`
+output publishes it.
 
 Run the block after `argocd app delete` for `nktp`, or on an Application that is already
 stuck. It ends when the Application is gone. Where the Jobs can schedule, it normally
@@ -3247,10 +3250,12 @@ After a delete with cascade, the last command should list none of NKTP's collect
 certificate Secrets. The names of both start with `nktp-`, and those Secrets end in
 `-ca`, `-cert`, or `-tls`. Delete any that match, and nothing else the command lists. A
 [race in delete-hook handling](https://github.com/argoproj/argo-cd/issues/29100) can
-finish the deletion before a Job has run. Argo CD 3.4.15, 3.5.9, and 3.6.3 fix it.
+finish the deletion before a Job has run. Argo CD 3.4.15, 3.5.9, and 3.6.3 fix it. The
+3.3 releases have no fix as of 3.3.19.
 
 After the block ends, publish the replacement bundle. For an `oci://` bundle, run the
-same build again with that output. Then turn the parent's auto-sync back on. Step 2 of the
+same build again with an `oci://` output under a new tag. Then turn the parent's
+auto-sync back on. Step 2 of the
 [k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) has the commands.
 Publishing earlier can make Argo CD skip both Jobs, which leaves the certificate Secrets
 behind. Keep this order, with auto-sync off, for a bundle built with
