@@ -177,7 +177,7 @@ for the recipe/bundle stages, and a `kubectl`-capable image for snapshot/deploy.
 
 ### Pattern 3: GitOps Deployment with Argo CD
 
-Use Argo CD for declarative, GitOps-based deployments with automatic sync-wave ordering.
+Use Argo CD for declarative, GitOps-based deployments with components ordered by sync waves. Argo CD needs [the Application health check](../user/cli-reference.md#sync-waves-and-child-health) before a wave waits for the wave before it to become healthy.
 
 **Use case:** Automated deployment pipeline with Argo CD
 
@@ -265,7 +265,7 @@ metadata:
   name: gpu-operator
   namespace: argocd
   annotations:
-    argocd.argoproj.io/sync-wave: "<N>"  # dependency level × 4 + 1 (primary folder), so it follows cert-manager and its other dependencies
+    argocd.argoproj.io/sync-wave: "<N>"  # dependency level × 4 + 1 (primary folder), so it is created after cert-manager and its other dependencies
 spec:
   project: default
   sources:

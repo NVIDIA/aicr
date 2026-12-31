@@ -489,7 +489,7 @@ Both phases emit `KindLocalHelm` folders, which all existing deployers handle:
 aicr bundle -r recipe.yaml --deployer argocd --readiness-hooks -o ./ocp-bundle
 ```
 
-Argo CD bundles emit `Application` CRs with sync-wave annotations that enforce the OLM → readiness → CR ordering within Argo CD's sync mechanism.
+Argo CD bundles emit `Application` CRs with sync-wave annotations that put them in order, OLM first, then readiness, then the CR. Each step waits for the one before it only under the conditions in [Sync Waves and Child Health](../user/cli-reference.md#sync-waves-and-child-health).
 
 **Without readiness hooks:**
 

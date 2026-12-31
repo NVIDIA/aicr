@@ -1547,7 +1547,10 @@ components:
       name: serial
       in: query
       required: false
-      description: Sequence components strictly in deployment order.
+      description: >-
+        Sequence components strictly in deployment order. The Argo CD
+        deployers wait for each component only as "Sync Waves and Child
+        Health" in the CLI reference describes.
       schema:
         type: boolean
         default: false

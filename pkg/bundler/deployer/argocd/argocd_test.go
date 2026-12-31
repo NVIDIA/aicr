@@ -2040,9 +2040,7 @@ func TestBundleGolden_MixedWithPre(t *testing.T) {
 // ships a readiness gate (ComponentReadiness populated, as the bundler does
 // for --readiness-hooks). localformat emits the gate as a local-helm folder
 // immediately after the component's primary folder, so the argocd deployer
-// assigns it the next sync-wave (1 > the component's 0). Argo CD blocks that
-// wave on the gate Job via its built-in batch/Job health — no custom Lua.
-// See #904.
+// assigns it a later sync-wave (3) than the component (1).
 //
 //	go test ./pkg/bundler/deployer/argocd/... -run TestBundleGolden -args -update
 func TestBundleGolden_ReadinessGate(t *testing.T) {
@@ -2259,10 +2257,8 @@ func TestGenerate_RejectsInvalidSyncRetry(t *testing.T) {
 	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 }
 
-// TestReadinessGateSyncWaveOrdering asserts the core ArgoCD gating invariant:
-// the readiness gate Application carries a strictly higher sync-wave than its
-// component's primary Application, so Argo CD applies — and blocks on — the
-// gate Job after the component installs. See #904.
+// TestReadinessGateSyncWaveOrdering asserts that the readiness gate Application
+// carries a strictly higher sync-wave than its component's primary Application.
 func TestReadinessGateSyncWaveOrdering(t *testing.T) {
 	ctx := context.Background()
 	outputDir := t.TempDir()
@@ -2304,7 +2300,7 @@ func TestReadinessGateSyncWaveOrdering(t *testing.T) {
 	readinessWave := syncWaveOf(t, readinessApp)
 
 	if readinessWave <= primaryWave {
-		t.Errorf("readiness sync-wave (%d) must be greater than component sync-wave (%d) so Argo gates after install",
+		t.Errorf("readiness sync-wave (%d) must be greater than component sync-wave (%d)",
 			readinessWave, primaryWave)
 	}
 
@@ -2352,13 +2348,12 @@ func TestWaveForFolder(t *testing.T) {
 }
 
 // TestGenerate_LevelBasedSyncWaves is the end-to-end proof that independent
-// components deploy in parallel while genuine dependencies still gate. The
-// graph: cert-manager and nfd have no dependencies (level 0); gpu-operator
+// components share a wave while genuine dependencies get later ones. In the
+// graph, cert-manager and nfd have no dependencies (level 0), and gpu-operator
 // depends on both (level 1). Each carries a readiness gate. Under level-based
 // scheduling cert-manager and nfd must share the level-0 primary wave (deploy
 // together), and gpu-operator must land in a strictly higher band than every
-// level-0 folder — including the level-0 gate Jobs — so Argo CD holds it until
-// the whole prior level is Healthy.
+// level-0 folder, the level-0 gate Jobs included.
 func TestGenerate_LevelBasedSyncWaves(t *testing.T) {
 	ctx := context.Background()
 	outputDir := t.TempDir()
@@ -2414,7 +2409,7 @@ func TestGenerate_LevelBasedSyncWaves(t *testing.T) {
 		t.Errorf("independent level-0 components must share a wave: cert-manager=%d nfd=%d", certWave, nfdWave)
 	}
 	// The dependent lands in a strictly higher band than every level-0 folder,
-	// gate Jobs included, so it cannot start until level 0 is Healthy.
+	// gate Jobs included.
 	for _, l0 := range []int{certWave, nfdWave, certGate, nfdGate} {
 		if gpuWave <= l0 {
 			t.Errorf("gpu-operator wave (%d) must exceed every level-0 wave, got level-0 wave %d", gpuWave, l0)
@@ -2428,10 +2423,9 @@ func TestGenerate_LevelBasedSyncWaves(t *testing.T) {
 }
 
 // TestGenerate_SerialSyncWaves is the escape-hatch counterpart to
-// TestGenerate_LevelBasedSyncWaves: with Serial set, every folder takes a
+// TestGenerate_LevelBasedSyncWaves. With Serial set, every folder takes a
 // sync-wave equal to its linear position, so even independent components
-// (cert-manager, nfd) get distinct, strictly increasing waves and deploy one
-// at a time — the pre-parallelism behavior restored by --serial.
+// (cert-manager, nfd) get distinct, strictly increasing waves.
 func TestGenerate_SerialSyncWaves(t *testing.T) {
 	ctx := context.Background()
 	outputDir := t.TempDir()

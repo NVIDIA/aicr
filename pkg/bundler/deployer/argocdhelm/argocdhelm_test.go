@@ -3058,10 +3058,9 @@ func TestBundleGolden_OCI_BakesRepoURL(t *testing.T) {
 
 // TestBundleGolden_ReadinessGate freezes the argocd-helm bundle output when a
 // component ships a readiness gate. The delegated argocd.Generator emits a
-// 002-<name>-readiness/ local-helm folder after the primary; the argocdhelm
+// 002-<name>-readiness/ local-helm folder after the primary. The argocdhelm
 // transform flips it into a path-based child App (templates/<name>-readiness.yaml)
-// that inherits the next sync-wave, so Argo CD blocks on the gate Job via its
-// built-in batch/Job health. See #904.
+// that inherits the next sync-wave.
 func TestBundleGolden_ReadinessGate(t *testing.T) {
 	ctx := context.Background()
 	outputDir := t.TempDir()
@@ -4386,8 +4385,8 @@ func TestGenerate_UpgradeNotice(t *testing.T) {
 				if strings.Contains(readme, "Before You Upgrade") {
 					t.Errorf("README rendered an upgrade notice that was not set:\n%s", readme)
 				}
-				if !strings.Contains(readme, "different registry.\n\n## Deploy\n") {
-					t.Errorf("intro paragraph must be followed by one blank line and Deploy:\n%s", readme)
+				if !strings.Contains(readme, "different registry.\n\n## Prerequisites\n") {
+					t.Errorf("intro paragraph must be followed by one blank line and Prerequisites:\n%s", readme)
 				}
 				return
 			}
@@ -4398,8 +4397,8 @@ func TestGenerate_UpgradeNotice(t *testing.T) {
 			if !strings.HasSuffix(readme[:idx], "different registry.\n\n") {
 				t.Errorf("upgrade notice must follow the intro paragraph after one blank line:\n%s", readme)
 			}
-			if !strings.HasPrefix(readme[idx+len(tt.notice):], "## Deploy\n") {
-				t.Errorf("upgrade notice must directly precede ## Deploy:\n%s", readme)
+			if !strings.HasPrefix(readme[idx+len(tt.notice):], "## Prerequisites\n") {
+				t.Errorf("upgrade notice must directly precede ## Prerequisites:\n%s", readme)
 			}
 		})
 	}

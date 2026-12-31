@@ -7690,8 +7690,8 @@ ocp-inference-nim:
   015-prometheus-adapter-ocp-post/values.yaml: d23ce06da82f2face90890f0a5f2cc736976d9f2cf302c0d4ddf47072ab6199f
   README.md: be22d9ff9f1558f25524c471592411c34c59123dd405cb6477c322d756942346
   UPGRADING.md: 1bfd4842009e306d952c298e47acd3a10aa8139fe04057adba905971ff67c01f
-  bundle-info.yaml: f6e05149e8a06e7ef02b8958b1392cb4686381da99e5ec06465a2f8b504e8371
-  checksums.txt: 52508ea5deaf50aafe39946a08ba010c0b7e5fd8873adc75075788e2aa6ca950
+  bundle-info.yaml: f175a7dbec8132b9321f9dd834ce8bc386d7a95455fba15097cc98141ed9c87a
+  checksums.txt: e8a1425a1249819b1a6d077874a1bd7520cd7135cef05e24c9d2763f255e52bd
   deploy.sh: 5b0b0c6eb9b2631fd0480d0c2d0e999ca5f43049c37df5f9eb313eb319489fc2
   recipe.yaml: 91534364e83dc363d75b44dfe4c4c2a999b1e5149c81091d3f824ae553c12925
 ocp-training:
@@ -7765,8 +7765,8 @@ ocp-training:
   013-prometheus-adapter-ocp-post/templates/rbac.yaml: 567580818c4f38b273cdbc9f4d1dc045453cec41c6311c76d089f4f159623f60
   013-prometheus-adapter-ocp-post/values.yaml: d23ce06da82f2face90890f0a5f2cc736976d9f2cf302c0d4ddf47072ab6199f
   README.md: 09087aa8a75f9ec4a1012a67fa5c51ba7f2a7baecebc917b4cedbd274eb88bea
-  bundle-info.yaml: 75653e57934c3d1936800e9881609edb7846f53c4cde275bf76e64a94c021051
-  checksums.txt: 56a9ae1bd5fbee3ca07fce88a389962aa78a63e35ec55db1a43c95b05039fdcf
+  bundle-info.yaml: 81d7033e8e82aecacbab692704d98c994f34f329979eaca3f2603458116bbd5f
+  checksums.txt: 20c646a05babe16e8b4dba837652d15b967f232428ab65e9584d641ca4caef56
   deploy.sh: 8b9bf94a6d1a6d5b1cef85483873885a632407aa56867e5e76b5ddfe42fb9be3
   recipe.yaml: 26ab82de31cb8ccbdd8f51c2b638c6b2da78211313cce8233f0b96fe1e2f0851
 rke2-sles:
