@@ -121,9 +121,9 @@ func readExternalFileWith(ctx context.Context, name string, maxBytes int64, open
 	})
 }
 
-// statExternal returns stat(name), bounded by ctx as readExternalFile bounds a
+// StatExternal returns stat(name), bounded by ctx as readExternalFile bounds a
 // read. stat is os.Stat or os.Lstat.
-func statExternal(ctx context.Context, name string, stat func(string) (fs.FileInfo, error)) (fs.FileInfo, error) {
+func StatExternal(ctx context.Context, name string, stat func(string) (fs.FileInfo, error)) (fs.FileInfo, error) {
 	return awaitExternal(ctx, func() (fs.FileInfo, error) {
 		return stat(name)
 	}, func(err error) error {
@@ -260,9 +260,9 @@ func requireRegularExternalFile(relPath string, info os.FileInfo) error {
 // The blocked syscall cannot be interrupted, so it keeps a goroutine until
 // it returns. A caller that finds another caller's merge of the registry
 // or validator catalog in flight waits for that merge, which the other
-// caller's context bounds. WalkDir honors cancellation between entries,
-// not during a blocked stat or readdir. Embedded reads are in-memory and
-// cannot hang. They honor cancellation before each I/O for symmetry.
+// caller's context bounds. WalkDir stops waiting for external filesystem
+// calls when ctx ends, but always lets a running callback finish. Embedded
+// walks check ctx between entries.
 // Source is pure metadata and is not context-aware.
 type DataProvider interface {
 	// ReadFile reads a file by path (relative to data directory). Returns
@@ -319,7 +319,7 @@ func (p *EmbeddedDataProvider) WalkDir(ctx context.Context, root string, fn fs.W
 		// can't hang but a slow callback (e.g. one that does its own
 		// I/O) still benefits from short-circuiting on cancel.
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, "context canceled during embedded walk", ctxErr)
+			return aicrerrors.WrapCtxErr(ctxErr, aicrerrors.ErrCodeTimeout, "context ended during embedded walk")
 		}
 		// Strip the prefix before passing to callback
 		var relPath string
@@ -332,7 +332,11 @@ func (p *EmbeddedDataProvider) WalkDir(ctx context.Context, root string, fn fs.W
 				relPath = ""
 			}
 		}
-		return fn(relPath, d, err)
+		decision := fn(relPath, d, err)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return aicrerrors.WrapCtxErr(ctxErr, aicrerrors.ErrCodeTimeout, "context ended during embedded walk")
+		}
+		return decision
 	})
 }
 
@@ -426,19 +430,20 @@ const (
 )
 
 // NewLayeredDataProvider creates a provider that layers external data over embedded.
+// The caller stops waiting for filesystem operations when ctx ends.
 // Returns an error if:
 // - External directory doesn't exist
 // - External directory doesn't contain registryFileName
 // - Path traversal is detected
 // - File size exceeds limits
-func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProviderConfig) (*LayeredDataProvider, error) {
+func NewLayeredDataProvider(ctx context.Context, embedded *EmbeddedDataProvider, config LayeredProviderConfig) (*LayeredDataProvider, error) {
 	// Keep a nil *EmbeddedDataProvider a nil interface, not a non-nil
 	// interface holding a nil pointer.
 	var base DataProvider
 	if embedded != nil {
 		base = embedded
 	}
-	return NewLayeredDataProviderOver(base, config)
+	return NewLayeredDataProviderOver(ctx, base, config)
 }
 
 // NewLayeredDataProviderOver layers the external directory in config over
@@ -449,7 +454,13 @@ func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProvid
 // base may be nil only when config.ExternalOnly is set; without it, a nil base
 // is rejected here with ErrCodeInvalidRequest rather than panicking on the first
 // read that falls through to it.
-func NewLayeredDataProviderOver(base DataProvider, config LayeredProviderConfig) (*LayeredDataProvider, error) {
+func NewLayeredDataProviderOver(ctx context.Context, base DataProvider, config LayeredProviderConfig) (*LayeredDataProvider, error) {
+	return newLayeredDataProviderOver(ctx, base, config, filepath.WalkDir)
+}
+
+type externalWalkFunc func(string, fs.WalkDirFunc) error
+
+func newLayeredDataProviderOver(ctx context.Context, base DataProvider, config LayeredProviderConfig, walk externalWalkFunc) (*LayeredDataProvider, error) {
 	slog.Debug("creating layered data provider",
 		"external_dir", config.ExternalDir,
 		"max_file_size", config.MaxFileSize,
@@ -474,8 +485,11 @@ func NewLayeredDataProviderOver(base DataProvider, config LayeredProviderConfig)
 
 	// Validate external directory exists
 	slog.Debug("validating external directory")
-	info, err := os.Stat(config.ExternalDir)
+	info, err := StatExternal(ctx, config.ExternalDir, os.Stat)
 	if err != nil {
+		if isTransientLoadError(err) {
+			return nil, err
+		}
 		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeNotFound,
 			fmt.Sprintf("external data directory not found: %s", config.ExternalDir), err)
 	}
@@ -487,7 +501,10 @@ func NewLayeredDataProviderOver(base DataProvider, config LayeredProviderConfig)
 	// Validate registryFileName exists in external directory
 	registryPath := filepath.Join(config.ExternalDir, registryFileName)
 	slog.Debug("checking for required registry file", "path", registryPath)
-	if _, statErr := os.Stat(registryPath); statErr != nil {
+	if _, statErr := StatExternal(ctx, registryPath, os.Stat); statErr != nil {
+		if isTransientLoadError(statErr) {
+			return nil, statErr
+		}
 		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 			fmt.Sprintf("%s is required in external data directory: %s", registryFileName, config.ExternalDir))
 	}
@@ -495,8 +512,82 @@ func NewLayeredDataProviderOver(base DataProvider, config LayeredProviderConfig)
 
 	// Validate external directory for security issues
 	slog.Debug("scanning external directory for security issues")
+	externalFiles, err := awaitExternal(ctx, func() (map[string]bool, error) {
+		return scanExternalDir(ctx, config, walk)
+	}, func(err error) error {
+		return externalCheckEnded(err, config.ExternalDir)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	slog.Info("layered data provider initialized",
+		"external_dir", config.ExternalDir,
+		"external_files", len(externalFiles))
+
+	// Log all external files at debug level for troubleshooting
+	for path := range externalFiles {
+		slog.Debug("external file registered", "path", path)
+	}
+	// A file still at the path it had before the accelerator rename keeps
+	// replacing the renamed embedded file. Say so: nothing in the file
+	// itself may use an earlier spelling, and at the removal it would stop
+	// replacing anything without a word.
+	for _, path := range slices.Sorted(maps.Keys(externalFiles)) {
+		current, renamed := currentCatalogPath(path)
+		if !renamed {
+			continue
+		}
+		if _, overlay := currentOverlayPath(path); overlay && externalFiles[current] {
+			if err := sameOverlayUnderBothNames(ctx, config, path, current); err != nil {
+				return nil, err
+			}
+		}
+		warnDeprecated(overlayNameNotice("file", path, current, "the external data directory"))
+	}
+
+	// A renamed manifest can be asked for by either path, and the external
+	// directory can ship it under either. A request for the path it does
+	// not ship reads the one it does, so the external copy wins over the
+	// embedded one whichever spelling is used. Shipping both is refused:
+	// the two paths name one manifest, and which file a recipe got would
+	// depend on the spelling it happened to carry.
+	earlierPaths := make(map[string]string)
+	for earlier, current := range renamedManifests {
+		switch {
+		case externalFiles[earlier] && externalFiles[current]:
+			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"external data directory ships %s and %s, one manifest under its earlier and its current name; keep one of them",
+				earlier, current))
+		case externalFiles[earlier]:
+			earlierPaths[current] = earlier
+		case externalFiles[current]:
+			earlierPaths[earlier] = current
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, externalCheckEnded(err, config.ExternalDir)
+	}
+	return &LayeredDataProvider{
+		externalOnly:  config.ExternalOnly,
+		embedded:      base,
+		externalDir:   config.ExternalDir,
+		maxFileSize:   config.MaxFileSize,
+		allowSymlinks: config.AllowSymlinks,
+		externalFiles: externalFiles,
+		earlierPaths:  earlierPaths,
+	}, nil
+}
+
+// scanExternalDir owns its index until the entire scan succeeds. A blocked
+// syscall may outlive the caller, but no partial index escapes the worker.
+func scanExternalDir(ctx context.Context, config LayeredProviderConfig, walk externalWalkFunc) (map[string]bool, error) {
 	externalFiles := make(map[string]bool)
-	err = filepath.WalkDir(config.ExternalDir, func(path string, d fs.DirEntry, err error) error {
+	err := walk(config.ExternalDir, func(path string, d fs.DirEntry, err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		if err != nil {
 			return aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to walk external directory", err)
 		}
@@ -533,6 +624,9 @@ func NewLayeredDataProviderOver(base DataProvider, config LayeredProviderConfig)
 		}
 
 		// Check file size
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		info, statErr := d.Info()
 		if statErr != nil {
 			return aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to get file info", statErr)
@@ -551,61 +645,7 @@ func NewLayeredDataProviderOver(base DataProvider, config LayeredProviderConfig)
 	if err != nil {
 		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "external directory validation failed", err)
 	}
-
-	slog.Info("layered data provider initialized",
-		"external_dir", config.ExternalDir,
-		"external_files", len(externalFiles))
-
-	// Log all external files at debug level for troubleshooting
-	for path := range externalFiles {
-		slog.Debug("external file registered", "path", path)
-	}
-	// A file still at the path it had before the accelerator rename keeps
-	// replacing the renamed embedded file. Say so: nothing in the file
-	// itself may use an earlier spelling, and at the removal it would stop
-	// replacing anything without a word.
-	for _, path := range slices.Sorted(maps.Keys(externalFiles)) {
-		current, renamed := currentCatalogPath(path)
-		if !renamed {
-			continue
-		}
-		if _, overlay := currentOverlayPath(path); overlay && externalFiles[current] {
-			if err := sameOverlayUnderBothNames(config, path, current); err != nil {
-				return nil, err
-			}
-		}
-		warnDeprecated(overlayNameNotice("file", path, current, "the external data directory"))
-	}
-
-	// A renamed manifest can be asked for by either path, and the external
-	// directory can ship it under either. A request for the path it does
-	// not ship reads the one it does, so the external copy wins over the
-	// embedded one whichever spelling is used. Shipping both is refused:
-	// the two paths name one manifest, and which file a recipe got would
-	// depend on the spelling it happened to carry.
-	earlierPaths := make(map[string]string)
-	for earlier, current := range renamedManifests {
-		switch {
-		case externalFiles[earlier] && externalFiles[current]:
-			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"external data directory ships %s and %s, one manifest under its earlier and its current name; keep one of them",
-				earlier, current))
-		case externalFiles[earlier]:
-			earlierPaths[current] = earlier
-		case externalFiles[current]:
-			earlierPaths[earlier] = current
-		}
-	}
-
-	return &LayeredDataProvider{
-		externalOnly:  config.ExternalOnly,
-		embedded:      base,
-		externalDir:   config.ExternalDir,
-		maxFileSize:   config.MaxFileSize,
-		allowSymlinks: config.AllowSymlinks,
-		externalFiles: externalFiles,
-		earlierPaths:  earlierPaths,
-	}, nil
+	return externalFiles, nil
 }
 
 // sameOverlayUnderBothNames returns an error when the two files, which
@@ -619,17 +659,9 @@ func NewLayeredDataProviderOver(base DataProvider, config LayeredProviderConfig)
 // cannot be read or parsed is left to the catalog load. A read that misses
 // defaults.FileReadTimeout returns its timeout error, since the pair is then
 // unchecked.
-//
-//nolint:contextcheck // NewLayeredDataProvider has no caller context to pass.
-func sameOverlayUnderBothNames(config LayeredProviderConfig, earlier, current string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), defaults.FileReadTimeout)
+func sameOverlayUnderBothNames(ctx context.Context, config LayeredProviderConfig, earlier, current string) error {
+	ctx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
 	defer cancel()
-	return sameOverlayUnderBothNamesContext(ctx, config, earlier, current)
-}
-
-// sameOverlayUnderBothNamesContext is sameOverlayUnderBothNames with its
-// reads bounded by ctx.
-func sameOverlayUnderBothNamesContext(ctx context.Context, config LayeredProviderConfig, earlier, current string) error {
 	declared := func(path string) (string, error) {
 		data, err := readExternalFile(ctx, config.ExternalDir, path, config.MaxFileSize, config.AllowSymlinks)
 		if err != nil {
@@ -771,11 +803,59 @@ func (p *LayeredDataProvider) ReadFile(ctx context.Context, path string) ([]byte
 	return p.embedded.ReadFile(ctx, lookupPath)
 }
 
+// walkExternal leaves filesystem calls to a worker but runs fn synchronously
+// on the caller. The worker waits for each decision (including SkipDir and
+// SkipAll) before advancing. Closing resume releases it even if fn panics.
+func walkExternal(ctx context.Context, root string, walk externalWalkFunc, fn fs.WalkDirFunc) error {
+	type visit struct {
+		path  string
+		entry fs.DirEntry
+		err   error
+	}
+	visits := make(chan visit)
+	resume := make(chan error)
+	defer close(resume)
+	var walkErr error
+	go func() {
+		defer close(visits)
+		walkErr = walk(root, func(path string, d fs.DirEntry, err error) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case visits <- visit{path, d, err}:
+				decision, ok := <-resume
+				if !ok {
+					return fs.SkipAll
+				}
+				return decision
+			}
+		})
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return externalCheckEnded(ctx.Err(), root)
+		case v, ok := <-visits:
+			if err := ctx.Err(); err != nil {
+				return externalCheckEnded(err, root)
+			}
+			if !ok {
+				return walkErr
+			}
+			decision := fn(v.path, v.entry, v.err)
+			if err := ctx.Err(); err != nil {
+				return externalCheckEnded(err, root)
+			}
+			resume <- decision
+		}
+	}
+}
+
 // WalkDir walks both embedded and external directories.
 // External files take precedence over embedded files.
 func (p *LayeredDataProvider) WalkDir(ctx context.Context, root string, fn fs.WalkDirFunc) error {
 	if err := ctx.Err(); err != nil {
-		return aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, fmt.Sprintf("context canceled before walking %q", root), err)
+		return aicrerrors.WrapCtxErr(err, aicrerrors.ErrCodeTimeout, fmt.Sprintf("context ended before walking %q", root))
 	}
 	slog.Debug("walking layered data directory", "root", root)
 
@@ -788,15 +868,11 @@ func (p *LayeredDataProvider) WalkDir(ctx context.Context, root string, fn fs.Wa
 
 	// Walk external directory first
 	externalRoot := filepath.Join(p.externalDir, root)
-	if _, err := os.Stat(externalRoot); err == nil {
+	if _, err := StatExternal(ctx, externalRoot, os.Stat); isTransientLoadError(err) {
+		return err
+	} else if err == nil {
 		slog.Debug("walking external directory", "path", externalRoot)
-		err := filepath.WalkDir(externalRoot, func(path string, d fs.DirEntry, err error) error {
-			// Honor caller cancellation between entries — a slow
-			// network-mounted --data directory can otherwise hold the
-			// walk goroutine indefinitely on stat / readdirent.
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, "context canceled during external walk", ctxErr)
-			}
+		err := walkExternal(ctx, externalRoot, filepath.WalkDir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to walk external directory", err)
 			}

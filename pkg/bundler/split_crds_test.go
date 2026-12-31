@@ -91,7 +91,7 @@ func TestMakeSplit_VendoredCRDOwnershipSpansClasses(t *testing.T) {
 				rr.DeploymentOrder = append(rr.DeploymentOrder, name)
 			}
 			dir := providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: []byte(registry)})
-			dp, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""), recipe.LayeredProviderConfig{ExternalDir: dir})
+			dp, err := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""), recipe.LayeredProviderConfig{ExternalDir: dir})
 			if err != nil {
 				t.Fatal(err)
 			}

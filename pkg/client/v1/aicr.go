@@ -470,11 +470,11 @@ func newClientWithContextAndDependencies(
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"recipe source is required — pass WithRecipeSource")
 	}
-	if err := validateSourceConfiguration(c); err != nil {
+	if err := validateSourceConfiguration(ctx, c); err != nil {
 		return nil, err
 	}
 
-	if err := c.recordCatalogDir(); err != nil {
+	if err := c.recordCatalogDir(ctx); err != nil {
 		return nil, err
 	}
 	dp, err := c.buildSource(ctx, deps)
@@ -581,12 +581,16 @@ func newClientWithContextAndDependencies(
 // recordCatalogDir records a filesystem source's directory at construction: its
 // identity, and its absolute path, so a later change of working directory moves
 // neither CheckOutputPath nor the catalog evidence gate's re-capture.
-func (c *Client) recordCatalogDir() error {
+func (c *Client) recordCatalogDir(ctx context.Context) error {
 	if c.source.kind != sourceKindFilesystem {
 		return nil
 	}
 	// A directory that cannot be read is reported by the provider.
-	if info, statErr := os.Stat(c.source.path); statErr == nil {
+	info, statErr := recipe.StatExternal(ctx, c.source.path, os.Stat)
+	if stderrors.Is(statErr, context.Canceled) || stderrors.Is(statErr, context.DeadlineExceeded) {
+		return statErr
+	}
+	if statErr == nil {
 		c.catalogDir = info
 	}
 	abs, err := filepath.Abs(c.source.path)
@@ -600,7 +604,7 @@ func (c *Client) recordCatalogDir() error {
 
 // validateSourceConfiguration validates the order-independent combination of
 // recipe-source and source-only options before any provider or registry I/O.
-func validateSourceConfiguration(c *Client) error {
+func validateSourceConfiguration(ctx context.Context, c *Client) error {
 	// WithRequiredCatalogCapture promises a captured catalog, whose identity a
 	// recipe records. A composition has no captured identity yet: per-catalog
 	// digests are a later phase.
@@ -640,23 +644,23 @@ func validateSourceConfiguration(c *Client) error {
 			"OCI recipe source requires a sha256 manifest digest selector")
 	}
 	if c.ociSource.tempDir != nil {
-		if err := validateOCITempDir(*c.ociSource.tempDir); err != nil {
+		if err := validateOCITempDir(ctx, *c.ociSource.tempDir); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateOCITempDir(parent string) error {
+func validateOCITempDir(ctx context.Context, parent string) error {
 	abs, err := filepath.Abs(parent)
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInvalidRequest,
 			"resolve OCI source temporary-directory parent", err)
 	}
-	info, err := os.Lstat(abs)
+	info, err := recipe.StatExternal(ctx, abs, os.Lstat)
 	if err != nil {
-		return errors.Wrap(errors.ErrCodeInvalidRequest,
-			"inspect OCI source temporary-directory parent", err)
+		return errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
+			"inspect OCI source temporary-directory parent")
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return errors.New(errors.ErrCodeInvalidRequest,
@@ -1793,7 +1797,7 @@ func buildDataProvider(
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "no recipe source configured")
 	case sourceKindFilesystem:
 		embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ".")
-		layered, err := recipe.NewLayeredDataProvider(embedded, recipe.LayeredProviderConfig{
+		layered, err := recipe.NewLayeredDataProvider(ctx, embedded, recipe.LayeredProviderConfig{
 			ExternalDir:  s.path,
 			ExternalOnly: s.externalOnly,
 		})
@@ -1833,7 +1837,7 @@ func buildComposedDataProvider(ctx context.Context, s recipeSource) (recipe.Data
 			if err != nil {
 				return nil, err
 			}
-			dir, err := recipe.NewLayeredDataProvider(nil, recipe.LayeredProviderConfig{
+			dir, err := recipe.NewLayeredDataProvider(ctx, nil, recipe.LayeredProviderConfig{
 				ExternalDir:  dirPath,
 				ExternalOnly: true,
 			})
@@ -1859,7 +1863,7 @@ func buildComposedDataProvider(ctx context.Context, s recipeSource) (recipe.Data
 	if err != nil {
 		return nil, err
 	}
-	layered, err := recipe.NewLayeredDataProviderOver(composed, recipe.LayeredProviderConfig{ExternalDir: overrideDir})
+	layered, err := recipe.NewLayeredDataProviderOver(ctx, composed, recipe.LayeredProviderConfig{ExternalDir: overrideDir})
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("layer %q over the composed catalogs", override))
@@ -1885,10 +1889,9 @@ func absCatalogDir(dir string) (string, error) {
 }
 
 // layeredProviderError returns the error for a failure to open a
-// filesystem recipe source. A timeout keeps its code. A directory that
-// could not be read in time is not an invalid source.
+// filesystem recipe source. Cancellation and timeout keep their codes.
 func layeredProviderError(err error) error {
-	if errors.IsTransient(err) {
+	if errors.IsTransient(err) || stderrors.Is(err, context.Canceled) {
 		return err
 	}
 	return errors.Wrap(errors.ErrCodeInvalidRequest, "construct layered data provider", err)

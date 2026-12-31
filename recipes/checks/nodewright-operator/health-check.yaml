@@ -15,7 +15,7 @@
 # Nodewright Operator Health Check
 #
 # Validates that the Nodewright Operator is running and healthy in the
-# skyhook namespace:
+# nodewright namespace:
 # 1. skyhooks.skyhook.nvidia.com CRD Established=True (the apiserver
 #    will accept Skyhook CRs that nodewright-customizations declares).
 #    Both the pre- and post-rename charts render this CRD; the v0.18.0
@@ -28,7 +28,12 @@
 #    available replica. Chainsaw cannot count, so the Go readiness check
 #    separately requires exactly one such Deployment.
 # 3. No pods stuck in Pending/Failed/Unknown phases or known-bad
-#    container-waiting states.
+#    container-waiting states. Failed package pods are exempt: the operator
+#    keeps a stage's first and latest failed attempts for their logs after a
+#    retry succeeds (#3861). A stage that never succeeds leaves its NodeWright
+#    CR short of complete, which the component that ships the CR checks. The
+#    container-waiting asserts skip every Failed pod, because one can keep the
+#    waiting reason it had when it failed.
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:
@@ -89,6 +94,7 @@ spec:
               kind: Pod
               metadata:
                 namespace: nodewright
+                (labels."nodewright.nvidia.com/package" == null): true
               status:
                 phase: Failed
         - error:
@@ -114,6 +120,7 @@ spec:
               metadata:
                 namespace: nodewright
               status:
+                (phase != 'Failed'): true
                 ((containerStatuses || `[]`)[?state.waiting.reason == 'CrashLoopBackOff' || state.waiting.reason == 'ImagePullBackOff' || state.waiting.reason == 'ErrImagePull' || state.waiting.reason == 'CreateContainerConfigError'] | length(@) > `0`): true
         - error:
             resource:
@@ -122,4 +129,5 @@ spec:
               metadata:
                 namespace: nodewright
               status:
+                (phase != 'Failed'): true
                 ((initContainerStatuses || `[]`)[?state.waiting.reason == 'CrashLoopBackOff' || state.waiting.reason == 'ImagePullBackOff' || state.waiting.reason == 'ErrImagePull' || state.waiting.reason == 'CreateContainerConfigError'] | length(@) > `0`): true

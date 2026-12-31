@@ -46,7 +46,7 @@ func standaloneFixtureDir(t *testing.T) string {
 // secondary-network-attachment check the fixture's overlay declares.
 func fixtureValidationInput(t *testing.T, dir string) (recipe.DataProvider, *catalog.ValidatorCatalog, *v1.ValidationInput) {
 	t.Helper()
-	dp, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
+	dp, err := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
 		recipe.LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 	if err != nil {
 		t.Fatal(err)
