@@ -97,7 +97,8 @@ func TestRejectOverridesForAbsentComponents(t *testing.T) {
 			overrides: map[string]map[string]string{"certmanager": {"installCRDs": "true"}},
 			wantErr:   true,
 			wantContains: []string{
-				"component \"cert-manager\" is not in the generated bundle because the recipe disables it",
+				"component \"cert-manager\" is not in the generated bundle because the recipe disables it. " +
+					"Drop the override, or keep the component in the bundle",
 			},
 		},
 		{
@@ -260,7 +261,7 @@ func TestRejectOverridesForAbsentComponents(t *testing.T) {
 			if filterErr != nil {
 				t.Fatalf("filterEnabledComponents() error = %v", filterErr)
 			}
-			err := b.rejectOverridesForAbsentComponents(rr, selection.emitted, selection.excluded)
+			err := b.rejectOverridesForAbsentComponents(rr, selection.emitted, selection.excluded, "bundle")
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -279,27 +280,23 @@ func TestRejectOverridesForAbsentComponents(t *testing.T) {
 	}
 }
 
-func TestRejectOverridesForUndeclaredComponents(t *testing.T) {
+func TestRejectIneffectiveOverrides(t *testing.T) {
 	t.Parallel()
-	rec := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
-		{Name: "gpu-operator"},
-		{Name: "cert-manager", Overrides: map[string]any{"enabled": false}},
-	}}
+	rec := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "dra-node-labeler"}}}
 	for component, wantMsg := range map[string]string{
-		"gpuoperator":  "",
-		"cert-manager": "",
-		"gpu-operater": `unknown component "gpu-operater"; recipe declares: gpu-operator, cert-manager`,
-		"deployer":     "deployer options are not component values",
+		// A bundle flag decides whether it ships, which rec does not record.
+		"dra-node-labeler": "",
+		"deployer":         "deployer options are not component values",
 	} {
 		t.Run(component, func(t *testing.T) {
 			t.Parallel()
 			b := &DefaultBundler{Config: config.NewConfig(config.WithValueOverridesTypedPaths(
 				[]config.TypedComponentPath{{Component: component, Path: "a", Value: "b"}}))}
-			err := b.RejectOverridesForUndeclaredComponents(rec)
+			err := b.RejectIneffectiveOverrides(rec, "bundle")
 			if wantMsg != "" {
 				errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, wantMsg)
 			} else if err != nil {
-				t.Errorf("RejectOverridesForUndeclaredComponents() error = %v", err)
+				t.Errorf("RejectIneffectiveOverrides() error = %v", err)
 			}
 		})
 	}
