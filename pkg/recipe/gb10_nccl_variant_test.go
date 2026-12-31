@@ -115,7 +115,7 @@ func TestGB10TrainingUsesNETNCCLCheck(t *testing.T) {
 				"nvIpam.enabled":             false,
 				"secondaryNetwork.deploy":    false,
 				"nfd.enabled":                false,
-				"nfd.deployNodeFeatureRules": true,
+				"nfd.deployNodeFeatureRules": false,
 			} {
 				if got, _ := valuepath.Get(values, path); got != want {
 					t.Errorf("network-operator %s = %v, want %v", path, got, want)
