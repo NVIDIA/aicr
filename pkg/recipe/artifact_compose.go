@@ -69,7 +69,7 @@ func ComposeArtifacts(ctx context.Context, provider DataProvider, options artifa
 func artifactInventoryActive(ctx context.Context, provider DataProvider, options artifact.Options) (bool, error) {
 	active := options.Inventory != ""
 	if p, ok := provider.(*LayeredDataProvider); ok && !active {
-		_, err := statExternal(ctx, filepath.Join(p.externalDir, artifactInventoryPath), os.Lstat)
+		_, err := StatExternal(ctx, filepath.Join(p.externalDir, artifactInventoryPath), os.Lstat)
 		if err != nil && !stderrors.Is(err, fs.ErrNotExist) {
 			return false, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "locate artifact inventory")
 		}

@@ -105,7 +105,7 @@ func TestLayeredDataProvider_RequiresRegistry(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	_, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	_, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 
@@ -130,7 +130,7 @@ components:
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -174,6 +174,7 @@ func TestLayeredDataProvider_ValidatesRawExternalRegistryBeforeMerge(t *testing.
 				registryFileName: []byte(registry),
 			})
 			provider, err := NewLayeredDataProvider(
+				t.Context(),
 				NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 				LayeredProviderConfig{ExternalDir: tmpDir},
 			)
@@ -219,7 +220,7 @@ spec:
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -261,7 +262,7 @@ spec:
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -314,7 +315,7 @@ func TestLayeredDataProvider_ReadExternalFile(t *testing.T) {
 			t.Skipf("FIFO unsupported: %v", err)
 		}
 		embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-		provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 			ExternalDir: tmpDir, MaxFileSize: 128, AllowSymlinks: allowSymlinks,
 		})
 		if err != nil {
@@ -360,7 +361,7 @@ func TestLayeredDataProvider_SecurityChecks(t *testing.T) {
 		}
 
 		embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-		_, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		_, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 			ExternalDir:   tmpDir,
 			AllowSymlinks: false,
 		})
@@ -380,7 +381,7 @@ func TestLayeredDataProvider_SecurityChecks(t *testing.T) {
 		}
 
 		embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-		_, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		_, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 			ExternalDir: tmpDir,
 			MaxFileSize: 10, // Very small limit
 		})
@@ -392,7 +393,7 @@ func TestLayeredDataProvider_SecurityChecks(t *testing.T) {
 
 	t.Run("rejects missing directory", func(t *testing.T) {
 		embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-		_, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		_, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 			ExternalDir: "/non/existent/path",
 		})
 
@@ -626,6 +627,139 @@ func TestReadExternalFileContextEnds(t *testing.T) {
 	}
 }
 
+func TestLayeredProviderContextEnds(t *testing.T) {
+	// An ended context takes precedence over failures to stat the directory.
+	config := LayeredProviderConfig{ExternalDir: filepath.Join(t.TempDir(), "missing"), ExternalOnly: true}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithTimeout(t.Context(), 0)
+	defer stop()
+	for _, tt := range []struct {
+		name string
+		ctx  context.Context
+		code aicrerrors.ErrorCode
+	}{
+		{"canceled", canceled, aicrerrors.ErrCodeCanceled},
+		{"expired", expired, aicrerrors.ErrCodeTimeout},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := NewLayeredDataProvider(tt.ctx, nil, config)
+			errorstest.WantReportedCode(t, err, tt.code)
+			if p != nil || !stderrors.Is(err, tt.ctx.Err()) {
+				t.Fatalf("constructor returned %v, %v, want nil, %v", p, err, tt.ctx.Err())
+			}
+
+			layered := &LayeredDataProvider{externalDir: config.ExternalDir, externalOnly: true}
+			err = layered.WalkDir(tt.ctx, ".", func(string, fs.DirEntry, error) error {
+				t.Error("visited an entry after the context ended")
+				return nil
+			})
+			errorstest.WantReportedCode(t, err, tt.code)
+			if !stderrors.Is(err, tt.ctx.Err()) {
+				t.Errorf("WalkDir error = %v, want %v", err, tt.ctx.Err())
+			}
+		})
+	}
+}
+
+// testExternalStall holds a filesystem operation until the caller returns.
+// Fake time advances only once the worker stalls. A caller still waiting
+// for the worker at that point deadlocks the bubble and fails the test.
+func testExternalStall(t *testing.T, run func(*testing.T, context.Context, <-chan struct{}) error) {
+	t.Helper()
+	for _, tt := range []struct {
+		name string
+		code aicrerrors.ErrorCode
+	}{
+		{"canceled", aicrerrors.ErrCodeCanceled},
+		{"expired", aicrerrors.ErrCodeTimeout},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				if tt.code == aicrerrors.ErrCodeCanceled {
+					time.AfterFunc(time.Millisecond, cancel)
+				}
+				release := make(chan struct{})
+				defer close(release)
+				err := run(t, ctx, release)
+				errorstest.WantReportedCode(t, err, tt.code)
+				if !stderrors.Is(err, ctx.Err()) {
+					t.Fatalf("error = %v, want %v", err, ctx.Err())
+				}
+			})
+		})
+	}
+}
+
+func TestLayeredProviderStalledScan(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{registryFileName: nil})
+	testExternalStall(t, func(t *testing.T, ctx context.Context, release <-chan struct{}) error {
+		walk := func(root string, visit fs.WalkDirFunc) error {
+			if err := filepath.WalkDir(root, visit); err != nil {
+				return err
+			}
+			<-release // the index already contains the registry
+			return nil
+		}
+		p, err := newLayeredDataProviderOver(ctx, nil, LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true}, walk)
+		if p != nil {
+			t.Error("published a provider before the scan completed")
+		}
+		return err
+	})
+}
+
+func TestWalkExternalStalledRead(t *testing.T) {
+	testExternalStall(t, func(t *testing.T, ctx context.Context, release <-chan struct{}) error {
+		walk := func(root string, visit fs.WalkDirFunc) error {
+			if err := visit(root, nil, nil); err != nil {
+				return err
+			}
+			<-release
+			return visit("late", nil, nil)
+		}
+		calls := 0
+		err := walkExternal(ctx, ".", walk, func(path string, _ fs.DirEntry, _ error) error {
+			calls++
+			if path != "." {
+				t.Errorf("unexpected callback for %q after WalkDir returned", path)
+			}
+			return nil
+		})
+		if calls != 1 {
+			t.Errorf("visits = %d, want only the root", calls)
+		}
+		return err
+	})
+}
+
+func TestLayeredWalkWaitsForCallback(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{registryFileName: nil})
+	p, err := NewLayeredDataProvider(t.Context(), nil, LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		finished := false
+		calls := 0
+		err := p.WalkDir(ctx, ".", func(string, fs.DirEntry, error) error {
+			calls++
+			cancel()
+			time.Sleep(time.Second) // fake time; the caller must wait for this callback
+			finished = true
+			return nil
+		})
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+		if !finished || calls != 1 || !stderrors.Is(err, context.Canceled) {
+			t.Fatalf("WalkDir returned %v, finished = %t, visits = %d", err, finished, calls)
+		}
+	})
+}
+
 func TestStatExternalContextEnds(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -670,7 +804,7 @@ func TestStatExternalContextEnds(t *testing.T) {
 					time.AfterFunc(time.Second, cancel)
 				}
 
-				info, err := statExternal(ctx, dir, stat)
+				info, err := StatExternal(ctx, dir, stat)
 				close(release)
 				if tt.wantCode != "" {
 					errorstest.WantError(t, err, tt.wantCode, dir)
@@ -680,7 +814,7 @@ func TestStatExternalContextEnds(t *testing.T) {
 					return
 				}
 				if err != nil {
-					t.Fatalf("statExternal: %v", err)
+					t.Fatalf("StatExternal: %v", err)
 				}
 				if !info.IsDir() {
 					t.Errorf("info.IsDir() = false for %s", dir)
@@ -745,7 +879,7 @@ func TestLayeredDataProvider_FallsBackToEmbedded(t *testing.T) {
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -788,7 +922,7 @@ components:
 
 	// Create layered provider
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	layered, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -846,7 +980,7 @@ customField: customValue
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -891,7 +1025,7 @@ spec:
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -969,7 +1103,7 @@ spec:
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1016,7 +1150,7 @@ func TestLayeredDataProvider_SourceForRegistry(t *testing.T) {
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1044,7 +1178,7 @@ func TestLayeredDataProvider_SourceHostNativeNestedPath(t *testing.T) {
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1067,7 +1201,7 @@ func TestLayeredDataProvider_WalkDirDeduplication(t *testing.T) {
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1109,7 +1243,7 @@ components:
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1167,7 +1301,7 @@ func TestLayeredDataProvider_NotDirectory(t *testing.T) {
 	defer os.Remove(tmpFile.Name())
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	_, err = NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	_, err = NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpFile.Name(),
 	})
 
@@ -1188,7 +1322,7 @@ components:
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1211,7 +1345,7 @@ func TestLayeredDataProvider_ReadExternalFileError(t *testing.T) {
 	testFile := filepath.Join(tmpDir, "test-file.yaml")
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1246,7 +1380,7 @@ func TestLayeredDataProvider_AllowSymlinks(t *testing.T) {
 	}
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir:   tmpDir,
 		AllowSymlinks: true, // Allow symlinks
 	})
@@ -1273,7 +1407,7 @@ func TestLayeredDataProvider_ExternalFiles(t *testing.T) {
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1299,7 +1433,7 @@ func TestLayeredDataProvider_ExternalDir(t *testing.T) {
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1366,6 +1500,7 @@ func TestLayeredDataProvider_ValidatorCatalogRemainsOutsideADR022Gate(t *testing
 			catalogContent := tt.header + "validators:\n  - name: adr-022-scope-boundary\n"
 			tmpDir := setupCatalogTestDir(t, catalogContent)
 			provider, err := NewLayeredDataProvider(
+				t.Context(),
 				NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 				LayeredProviderConfig{ExternalDir: tmpDir},
 			)
@@ -1449,7 +1584,7 @@ func TestLayeredDataProvider_MergesCatalog(t *testing.T) {
 	tmpDir := setupCatalogTestDir(t, testExternalCatalogContent)
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1499,7 +1634,7 @@ validators:
 	tmpDir := setupCatalogTestDir(t, overrideCatalog)
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1543,7 +1678,7 @@ func TestLayeredDataProvider_CatalogNoCatalogInExternal(t *testing.T) {
 	tmpDir := setupCatalogTestDir(t, "") // No catalog in external
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1573,7 +1708,7 @@ func TestLayeredDataProvider_CatalogSourceMerged(t *testing.T) {
 	tmpDir := setupCatalogTestDir(t, testExternalCatalogContent)
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1597,7 +1732,7 @@ func TestLayeredDataProvider_CachedCatalog(t *testing.T) {
 	tmpDir := setupCatalogTestDir(t, testExternalCatalogContent)
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1631,7 +1766,7 @@ validators:
 	tmpDir := setupCatalogTestDir(t, invalidCatalog)
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1672,7 +1807,7 @@ validators:
 	tmpDir := setupCatalogTestDir(t, externalCatalog)
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1724,7 +1859,7 @@ func TestDataProvider_HonorsContextCancellation(t *testing.T) {
 	})
 
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{ExternalDir: tmpDir})
+	layered, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{ExternalDir: tmpDir})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProvider: %v", err)
 	}
@@ -1796,6 +1931,7 @@ func TestLayeredDataProvider_MergeCacheRetriesCanceledLoad(t *testing.T) {
 				catalogFileName:  []byte(catalog),
 			})
 			provider, err := NewLayeredDataProvider(
+				t.Context(),
 				NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 				LayeredProviderConfig{ExternalDir: tmpDir},
 			)
@@ -1829,6 +1965,7 @@ func TestLayeredDataProvider_MergeCacheKeepsDeterministicError(t *testing.T) {
 		registryFileName: []byte("apiVersion: aicr.run/v9\nkind: ComponentRegistry\ncomponents: []\n"),
 	})
 	provider, err := NewLayeredDataProvider(
+		t.Context(),
 		NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 		LayeredProviderConfig{ExternalDir: tmpDir},
 	)

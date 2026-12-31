@@ -35,7 +35,7 @@ import (
 // base is nil.
 func mustLayer(t *testing.T, base DataProvider, files map[string][]byte) *LayeredDataProvider {
 	t.Helper()
-	p, err := NewLayeredDataProviderOver(base,
+	p, err := NewLayeredDataProviderOver(t.Context(), base,
 		LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, files), ExternalOnly: base == nil})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProviderOver() error = %v", err)

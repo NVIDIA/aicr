@@ -711,7 +711,7 @@ validators:
 
 	// Set up layered provider
 	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
-	layered, err := recipe.NewLayeredDataProvider(embedded, recipe.LayeredProviderConfig{
+	layered, err := recipe.NewLayeredDataProvider(t.Context(), embedded, recipe.LayeredProviderConfig{
 		ExternalDir: tmpDir,
 	})
 	if err != nil {
@@ -1978,7 +1978,7 @@ func TestLoadWithExternalCatalogScaleMerge(t *testing.T) {
 		"validators/catalog.yaml": []byte(external),
 	})
 	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
-	layered, err := recipe.NewLayeredDataProvider(embedded, recipe.LayeredProviderConfig{ExternalDir: tmpDir})
+	layered, err := recipe.NewLayeredDataProvider(t.Context(), embedded, recipe.LayeredProviderConfig{ExternalDir: tmpDir})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProvider: %v", err)
 	}
