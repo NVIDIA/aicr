@@ -576,7 +576,7 @@ func resolveOptInLeaf(ctx context.Context, t *testing.T, entry recipe.CatalogEnt
 	}
 	name := entry.Name
 	if fx.overlay != nil {
-		opts.Provider = fx.overlay.dataProvider(t, entry)
+		opts.Provider = fx.overlay.dataProvider(ctx, t, entry)
 		name = optInOverlayName
 	}
 	leaves, err := recipe.ResolveLeaves(ctx, opts)
@@ -596,7 +596,7 @@ func resolveOptInLeaf(ctx context.Context, t *testing.T, entry recipe.CatalogEnt
 // over the embedded catalog, the way `aicr recipe --data` layers a
 // user-authored overlay. The overlay takes over as the leaf for leaf's
 // criteria, and leaf's own file is read unchanged.
-func (a *overlayAddition) dataProvider(t *testing.T, leaf recipe.CatalogEntry) recipe.DataProvider {
+func (a *overlayAddition) dataProvider(ctx context.Context, t *testing.T, leaf recipe.CatalogEntry) recipe.DataProvider {
 	t.Helper()
 	overlay := recipe.RecipeMetadata{
 		Spec: recipe.RecipeMetadataSpec{
@@ -620,7 +620,7 @@ func (a *overlayAddition) dataProvider(t *testing.T, leaf recipe.CatalogEntry) r
 		recipe.RegistryFileName:                  []byte(providertest.EmptyRegistryYAML),
 		"overlays/" + optInOverlayName + ".yaml": overlayYAML,
 	})
-	return dataDirProvider(t, dir)
+	return dataDirProviderWithContext(ctx, t, dir)
 }
 
 // unrenderedRegistryComponents returns the registry components that render in

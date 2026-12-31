@@ -112,7 +112,7 @@ func TestMake_AttestRejectsComposedDirectoryCatalog(t *testing.T) {
 		override := providertest.WriteDir(t, map[string][]byte{
 			"registry.yaml": []byte(providertest.EmptyRegistryYAML),
 		})
-		layered, err := recipe.NewLayeredDataProviderOver(composedProvider(t, false),
+		layered, err := recipe.NewLayeredDataProviderOver(t.Context(), composedProvider(t, false),
 			recipe.LayeredProviderConfig{ExternalDir: override})
 		if err != nil {
 			t.Fatalf("NewLayeredDataProviderOver: %v", err)

@@ -35,6 +35,7 @@ const profileOverlayDir = "testdata/profile-overlay"
 func profiledBuilder(t *testing.T) *Builder {
 	t.Helper()
 	provider, err := NewLayeredDataProvider(
+		t.Context(),
 		NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 		LayeredProviderConfig{ExternalDir: profileOverlayDir},
 	)

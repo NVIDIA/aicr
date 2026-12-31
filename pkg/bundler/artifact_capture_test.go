@@ -39,7 +39,7 @@ func TestArtifactBundleCaptureRetainsOriginalInputs(t *testing.T) {
 		"artifacts/bindings.yaml":        []byte("apiVersion: aicr.run/v1beta1\nkind: ArtifactBindings\ncharts: {}\nimages: {}\nignoredArtifacts:\n  notes: {reason: release notes}\n"),
 		"artifacts/inventory.yaml":       []byte("apiVersion: aicr.run/v1beta1\nkind: ArtifactInventory\nartifacts:\n- name: notes\n  type: other\n  reference: oci://example.test/notes\n  version: v1\n  manifestDigest: sha256:" + strings.Repeat("a", 64) + "\n"),
 	})
-	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipes.FS, ""), recipe.LayeredProviderConfig{ExternalDir: dir})
+	layered, err := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipes.FS, ""), recipe.LayeredProviderConfig{ExternalDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestArtifactBundleCaptureRetainsOriginalInputs(t *testing.T) {
 	if string(got) != string(original) {
 		t.Fatalf("bundle re-read mutable input: %s", got)
 	}
-	replay, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipes.FS, ""), recipe.LayeredProviderConfig{ExternalDir: filepath.Join(dest, "data")})
+	replay, err := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipes.FS, ""), recipe.LayeredProviderConfig{ExternalDir: filepath.Join(dest, "data")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestArtifactBundleReusePreservesInputsOnFailure(t *testing.T) {
 		"artifacts/bindings.yaml":  bindings,
 		"artifacts/inventory.yaml": inventory,
 	})
-	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipes.FS, ""), recipe.LayeredProviderConfig{ExternalDir: dir})
+	layered, err := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipes.FS, ""), recipe.LayeredProviderConfig{ExternalDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestCopyDataFilesFromCatalogSnapshot(t *testing.T) {
 	if err := os.Chmod(filepath.Join(dir, "scripts/hook.sh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipes.FS, ""), recipe.LayeredProviderConfig{ExternalDir: dir})
+	layered, err := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipes.FS, ""), recipe.LayeredProviderConfig{ExternalDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

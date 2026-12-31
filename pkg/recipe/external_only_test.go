@@ -34,7 +34,7 @@ func TestExternalOnlyProviderNeverReadsEmbedded(t *testing.T) {
 	}
 	dir := providertest.WriteDir(t, files)
 	// A nil embedded provider panics if any fallback, merge or walk touches it.
-	dp, err := NewLayeredDataProvider(nil, LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	dp, err := NewLayeredDataProvider(t.Context(), nil, LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}

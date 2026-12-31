@@ -54,7 +54,7 @@ const identityTestRegistry = "apiVersion: " + ComponentRegistryAPIVersion + "\nk
 func newIdentitySnapshot(t *testing.T, files map[string][]byte, externalOnly bool) (*CatalogSnapshot, string) {
 	t.Helper()
 	dir := providertest.WriteDir(t, files)
-	layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+	layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 		LayeredProviderConfig{ExternalDir: dir, ExternalOnly: externalOnly})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProvider() error = %v", err)
@@ -313,7 +313,7 @@ func TestCatalogSnapshotMatchesLayeredReads(t *testing.T) {
 		"notes/unreferenced": []byte("external"),
 	}
 	snapshot, dir := newIdentitySnapshot(t, files, false)
-	layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+	layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 		LayeredProviderConfig{ExternalDir: dir})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProvider() error = %v", err)
@@ -373,7 +373,7 @@ func TestCatalogSnapshotRecordsExecBits(t *testing.T) {
 	if err := os.Chmod(filepath.Join(dir, "scripts", "hook.sh"), 0o750); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
-	layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+	layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 		LayeredProviderConfig{ExternalDir: dir})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProvider() error = %v", err)
@@ -463,7 +463,7 @@ func TestCatalogSnapshotRechecksCapturedFiles(t *testing.T) {
 				registryFileName:     []byte(identityTestRegistry),
 				"notes/unreferenced": []byte("kept"),
 			})
-			layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+			layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 				LayeredProviderConfig{ExternalDir: dir})
 			if err != nil {
 				t.Fatalf("NewLayeredDataProvider() error = %v", err)
@@ -513,7 +513,7 @@ func TestCatalogIdentityArtifactProviderMatchesProvenance(t *testing.T) {
 			files, inventory := artifactCatalogFixture()
 			files[artifactInventoryPath] = inventory
 			dir := writeArtifactCatalog(t, files)
-			layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+			layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 				LayeredProviderConfig{ExternalDir: dir, ExternalOnly: tt.externalOnly})
 			if err != nil {
 				t.Fatalf("NewLayeredDataProvider() error = %v", err)
@@ -639,7 +639,7 @@ func TestNewCatalogSnapshotNotCaptured(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
-			layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+			layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 				LayeredProviderConfig{ExternalDir: dir})
 			if err != nil {
 				t.Fatalf("NewLayeredDataProvider() error = %v", err)
@@ -832,7 +832,7 @@ func TestCatalogSnapshotOnCaseInsensitiveDirectory(t *testing.T) {
 			registryFileName:                []byte(identityTestRegistry),
 			"components/custom/Values.yaml": []byte("marker: captured\n"),
 		})
-		layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
+		layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -859,7 +859,7 @@ func TestCatalogSnapshotOnCaseInsensitiveDirectory(t *testing.T) {
 	t.Run("external-only is not captured", func(t *testing.T) {
 		forceCaseInsensitive(t)
 		dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
-		layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+		layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 			LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 		if err != nil {
 			t.Fatal(err)
@@ -875,7 +875,7 @@ func TestCatalogSnapshotOnCaseInsensitiveDirectory(t *testing.T) {
 			registryFileName:           []byte(identityTestRegistry),
 			"artifacts/Inventory.yaml": []byte("kind: ArtifactInventory\n"),
 		})
-		layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
+		layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -887,7 +887,7 @@ func TestCatalogSnapshotOnCaseInsensitiveDirectory(t *testing.T) {
 	t.Run("canceled caller reports CANCELED, not a refusal", func(t *testing.T) {
 		forceCaseInsensitive(t)
 		dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
-		layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+		layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 			LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 		if err != nil {
 			t.Fatal(err)
@@ -948,7 +948,7 @@ func TestNewCatalogSnapshotChecksDeadlineAfterReads(t *testing.T) {
 		t.Cleanup(func() { afterCatalogCapture = saved })
 		afterCatalogCapture = cancel
 		dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
-		layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
+		layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -962,7 +962,7 @@ func TestNewCatalogSnapshotChecksDeadlineAfterReads(t *testing.T) {
 		savedHook, savedBudget := afterCatalogCapture, catalogCaptureTimeout
 		t.Cleanup(func() { afterCatalogCapture, catalogCaptureTimeout = savedHook, savedBudget })
 		dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
-		layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
+		layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -973,6 +973,40 @@ func TestNewCatalogSnapshotChecksDeadlineAfterReads(t *testing.T) {
 		if !IsCatalogNotCaptured(err) {
 			t.Errorf("NewCatalogSnapshot() error = %v, want a capture refusal for an expired budget", err)
 		}
+	})
+}
+
+type stalledInfoEntry struct {
+	snapshotEntry
+	release <-chan struct{}
+}
+
+func (e stalledInfoEntry) Info() (fs.FileInfo, error) {
+	<-e.release
+	return e.snapshotEntry, nil
+}
+
+type stalledInfoProvider struct {
+	DataProvider
+	entry stalledInfoEntry
+}
+
+func (p stalledInfoProvider) WalkDir(_ context.Context, _ string, fn fs.WalkDirFunc) error {
+	return fn(p.entry.Name(), p.entry, nil)
+}
+
+func TestCaptureArtifactFilesStalledInfo(t *testing.T) {
+	testExternalStall(t, func(t *testing.T, ctx context.Context, release <-chan struct{}) error {
+		provider := stalledInfoProvider{
+			DataProvider: providertest.NewMap(map[string][]byte{registryFileName: nil}),
+			entry:        stalledInfoEntry{snapshotEntry{name: registryFileName}, release},
+		}
+		modes := map[string]fs.FileMode{}
+		files, err := captureArtifactFiles(ctx, provider, modes)
+		if files != nil || len(modes) != 0 {
+			t.Error("returned a file or recorded a mode before Info completed")
+		}
+		return err
 	})
 }
 
@@ -989,7 +1023,7 @@ func TestNewCatalogSnapshotBoundsTheCaseProbe(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
-			layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
+			layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
 			if err != nil {
 				t.Fatal(err)
 			}
