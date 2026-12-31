@@ -841,6 +841,41 @@ charts:
 	}
 }
 
+// TestProbeProblemsOfTwoItems probes two items of one image, each behind its
+// own gate, against a chart that reads logger.a.tag and logger.b.tag.
+func TestProbeProblemsOfTwoItems(t *testing.T) {
+	const image = "example.com/op/logger:1.0.0"
+	tag := func(p string) *bom.ImagePin { return &bom.ImagePin{Tag: &p} }
+	tests := []struct {
+		name          string
+		first, second *bom.ImagePin
+		images        []string
+		want          []string // a substring of each problem
+	}{
+		{name: "the second with a pin the chart does not read", first: tag("logger.a.tag"), second: tag("logger.c.tag"),
+			images: []string{"logger1", "logger2"},
+			want: []string{`with pin tag logger.c.tag: writing probe digest ` + probeDigest(image, 1) + ` does not render`,
+				`containers[logger2].image still renders "` + image + `"`}},
+		{name: "sharing a pin", first: tag("logger.a.tag"), second: tag("logger.a.tag"), images: []string{"logger1"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			chart := &fakeChart{images: tt.images}
+			first, second := "a.enabled", "b.enabled"
+			got, err := probeProblems(context.Background(), declaredTree(t, ""), helmOp(), chart, []bom.PinnableImage{
+				{Image: image, Pins: []*bom.ImagePin{tt.first}, EnabledBy: &first},
+				{Image: image, Pins: []*bom.ImagePin{tt.second}, EnabledBy: &second},
+			}, chart.defaultRender(t))
+			if err != nil {
+				t.Fatalf("probeProblems() error = %v", err)
+			}
+			if !slices.EqualFunc(got, tt.want, strings.Contains) {
+				t.Errorf("problems = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestPlacedImagesPairsBySiteAndOrder(t *testing.T) {
 	before := map[string]bom.ImageSite{"d:a": {Images: []string{"x:1"}}, "d:b": {Images: []string{"y:1", "z:1"}}}
 	after := map[string]bom.ImageSite{"d:b": {Images: []string{"y:2"}}, "d:c": {Images: []string{"w:1"}}}

@@ -23,6 +23,7 @@ import (
 
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/internal/termtext"
 )
 
 // recipeValidateNoCompositionFmt is the rejection for a catalog composition
@@ -107,7 +108,7 @@ Examples:
 				}
 			default:
 				for _, d := range diagnostics {
-					if _, err := fmt.Fprintf(w, "%s: %s: %s: %s\n", d.Severity, d.File, d.Field, d.Message); err != nil {
+					if _, err := fmt.Fprintln(w, termtext.EscapeLines(fmt.Sprintf("%s: %s: %s: %s", d.Severity, d.File, d.Field, d.Message))); err != nil {
 						return errors.Wrap(errors.ErrCodeInternal, "failed to write validation report", err)
 					}
 				}
