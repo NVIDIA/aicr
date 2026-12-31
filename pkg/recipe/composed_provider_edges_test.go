@@ -328,7 +328,7 @@ func dirCatalogInput(t *testing.T, files map[string]string) CatalogInput {
 		data[name] = []byte(content)
 	}
 	dir := providertest.WriteDir(t, data)
-	dp, err := NewLayeredDataProvider(nil, LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	dp, err := NewLayeredDataProvider(t.Context(), nil, LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -563,7 +563,7 @@ func TestLayeredOverHeaderlessComposition(t *testing.T) {
 		"registry.yaml": []byte(providertest.EmptyRegistryYAML),
 		catalogFileName: []byte("validators:\n  - name: override-check\n"),
 	})
-	layered, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+	layered, err := NewLayeredDataProviderOver(t.Context(), composed, LayeredProviderConfig{ExternalDir: override})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -606,7 +606,7 @@ func TestLayeredValidatorOverrideMatchesNumericNames(t *testing.T) {
 				"registry.yaml": []byte(providertest.EmptyRegistryYAML),
 				catalogFileName: []byte("validators:\n  - name: " + tc.override + "\n    image: override\n"),
 			})
-			layered, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+			layered, err := NewLayeredDataProviderOver(t.Context(), composed, LayeredProviderConfig{ExternalDir: override})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -684,7 +684,7 @@ func TestValidatorEntriesKeepTheirScalars(t *testing.T) {
 		"registry.yaml": []byte(providertest.EmptyRegistryYAML),
 		catalogFileName: []byte("validators:\n  - name: other\n    args: [0755]\n"),
 	})
-	layered, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+	layered, err := NewLayeredDataProviderOver(t.Context(), composed, LayeredProviderConfig{ExternalDir: override})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -791,7 +791,7 @@ func TestValidatorEntriesExpandAliases(t *testing.T) {
 			"registry.yaml": []byte(providertest.EmptyRegistryYAML),
 			catalogFileName: []byte("validators:\n  - name: a-new\n    image: &img shared:v1\n  - name: b-check\n    image: *img\n"),
 		})
-		layered, err := NewLayeredDataProviderOver(base(), LayeredProviderConfig{ExternalDir: override})
+		layered, err := NewLayeredDataProviderOver(t.Context(), base(), LayeredProviderConfig{ExternalDir: override})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -810,7 +810,7 @@ func TestValidatorEntriesExpandAliases(t *testing.T) {
 			"registry.yaml": []byte(providertest.EmptyRegistryYAML),
 			catalogFileName: []byte("validators:\n  - args: [&dispatch b-check]\n    name: *dispatch\n    image: override-b\n"),
 		})
-		layered, err := NewLayeredDataProviderOver(base(), LayeredProviderConfig{ExternalDir: override})
+		layered, err := NewLayeredDataProviderOver(t.Context(), base(), LayeredProviderConfig{ExternalDir: override})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -872,7 +872,7 @@ func TestValidatorNamesFromMergeKeys(t *testing.T) {
 			"registry.yaml": []byte(providertest.EmptyRegistryYAML),
 			catalogFileName: []byte(shared),
 		})
-		layered, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+		layered, err := NewLayeredDataProviderOver(t.Context(), composed, LayeredProviderConfig{ExternalDir: override})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -938,7 +938,7 @@ func TestComposedProviderServesFilesALaterLayerNames(t *testing.T) {
 			"registry.yaml":     []byte(providertest.EmptyRegistryYAML),
 			"overlays/ovr.yaml": []byte(overlayWithRefs("ovr", "presets/ha.yml", "components/gpu/vals.yml")),
 		})
-		layered, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+		layered, err := NewLayeredDataProviderOver(t.Context(), composed, LayeredProviderConfig{ExternalDir: override})
 		if err != nil {
 			t.Fatal(err)
 		}

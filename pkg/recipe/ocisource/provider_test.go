@@ -162,6 +162,7 @@ func successfulDependencies(
 			return artifact, nil
 		},
 		newLayered: func(
+			context.Context,
 			*recipe.EmbeddedDataProvider,
 			recipe.LayeredProviderConfig,
 		) (recipe.DataProvider, error) {
@@ -324,11 +325,12 @@ func TestNewUsesOneContextAndExactPhaseOrder(t *testing.T) {
 			return artifact, nil
 		},
 		newLayered: func(
+			ctx context.Context,
 			embedded *recipe.EmbeddedDataProvider,
 			got recipe.LayeredProviderConfig,
 		) (recipe.DataProvider, error) {
 
-			calls = append(calls, "layered")
+			recordContext("layered", ctx)
 			if embedded == nil {
 				t.Fatal("layered constructor received nil embedded provider")
 			}
@@ -549,6 +551,7 @@ func TestNewFailureCleanupAndCodes(t *testing.T) {
 			name: "layered construction failure",
 			configure: func(deps *dependencies, _ *fakeStagedArtifact) {
 				deps.newLayered = func(
+					context.Context,
 					*recipe.EmbeddedDataProvider,
 					recipe.LayeredProviderConfig,
 				) (recipe.DataProvider, error) {
@@ -562,6 +565,7 @@ func TestNewFailureCleanupAndCodes(t *testing.T) {
 			name: "layered returns nil provider",
 			configure: func(deps *dependencies, _ *fakeStagedArtifact) {
 				deps.newLayered = func(
+					context.Context,
 					*recipe.EmbeddedDataProvider,
 					recipe.LayeredProviderConfig,
 				) (recipe.DataProvider, error) {
@@ -1159,7 +1163,7 @@ func TestProviderReadsFileLayers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read embedded file: %v", err)
 	}
-	delegate, err := recipe.NewLayeredDataProvider(embedded, recipe.LayeredProviderConfig{
+	delegate, err := recipe.NewLayeredDataProvider(t.Context(), embedded, recipe.LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			recipe.RegistryFileName: []byte(providertest.EmptyRegistryYAML),
 			name:                    []byte("oci: true\n"),
@@ -1184,7 +1188,7 @@ func TestProviderReadsFileLayers(t *testing.T) {
 		t.Errorf("ReadFileLayers() = %q, want %q", got, want)
 	}
 
-	over, err := recipe.NewLayeredDataProviderOver(provider, recipe.LayeredProviderConfig{
+	over, err := recipe.NewLayeredDataProviderOver(t.Context(), provider, recipe.LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			recipe.RegistryFileName: []byte(providertest.EmptyRegistryYAML),
 			name:                    []byte("user: true\n"),
@@ -1301,7 +1305,7 @@ func trustArtifact(t *testing.T, name string, referrerErr error, bundles ...[]by
 func trustDependencies(artifact *fakeStagedArtifact, trustedRoot attestation.TrustedRootSource, layered *int) dependencies {
 	deps := successfulDependencies(artifact, &fakeDataProvider{})
 	deps.trustedRoot = trustedRoot
-	deps.newLayered = func(*recipe.EmbeddedDataProvider, recipe.LayeredProviderConfig) (recipe.DataProvider, error) {
+	deps.newLayered = func(context.Context, *recipe.EmbeddedDataProvider, recipe.LayeredProviderConfig) (recipe.DataProvider, error) {
 		*layered++
 		return &fakeDataProvider{}, nil
 	}
