@@ -1,0 +1,25 @@
+{
+  "version": "v1.0.0",
+  "files": [
+    {"path": "README.txt", "mode": "0644"},
+    {"path": "component.txt", "mode": "0644"},
+    {"path": "component/templates/config.txt", "mode": "0644"},
+    {"path": "component/values.txt", "mode": "0600"},
+    {"path": "scripts/apply", "mode": "0755"}
+  ],
+  "entries": [
+    {"name": "README.txt", "mode": "0644"},
+    {"name": "component.txt", "mode": "0644"},
+    {"name": "component/", "mode": "0755"},
+    {"name": "component/templates/", "mode": "0755"},
+    {"name": "component/templates/config.txt", "mode": "0644"},
+    {"name": "component/values.txt", "mode": "0600"},
+    {"name": "scripts/", "mode": "0755"},
+    {"name": "scripts/apply", "mode": "0755"}
+  ],
+  "tarDigest": "sha256:761fec005996886169fd8f8ed48b07e0216365b459c20f57707a06c62883ead2",
+  "layerDigest": "sha256:8d109fb324fb8f88b8b34e9c14f176474cd1f2df4e7381dd8a89c28271b2b1c7",
+  "layerSize": 364,
+  "manifestDigest": "sha256:5d2ce6ecdd99e5a027a7178f48c494ab47d3ef2fe3a13e1a25006b0fa6e481c7",
+  "manifestSize": 929
+}
