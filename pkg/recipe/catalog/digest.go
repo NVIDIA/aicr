@@ -112,11 +112,15 @@ func ContentDigest(ctx context.Context, dir string) (string, error) {
 // the same bytes. A tree that holds artifacts/inventory.yaml is
 // ErrCodeInvalidRequest: it has no content digest.
 func CaptureDir(ctx context.Context, dir string) (*recipe.CatalogSnapshot, error) {
-	layered, err := openExternalOnly(dir)
+	layered, err := openExternalOnly(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	if holdsInventory(layered) {
+	hasInventory, err := holdsInventory(ctx, layered)
+	if err != nil {
+		return nil, err
+	}
+	if hasInventory {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "catalog directory "+dir+" holds "+artifactInventoryFile+
 			"; a content digest is computed only for a catalog without an artifact inventory")
 	}
@@ -125,8 +129,8 @@ func CaptureDir(ctx context.Context, dir string) (*recipe.CatalogSnapshot, error
 
 // openExternalOnly opens the catalog tree at dir alone, without the embedded
 // catalog under it.
-func openExternalOnly(dir string) (*recipe.LayeredDataProvider, error) {
-	layered, err := recipe.NewLayeredDataProvider(nil, recipe.LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+func openExternalOnly(ctx context.Context, dir string) (*recipe.LayeredDataProvider, error) {
+	layered, err := recipe.NewLayeredDataProvider(ctx, nil, recipe.LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "load the catalog at "+dir)
 	}
@@ -137,16 +141,19 @@ func openExternalOnly(dir string) (*recipe.LayeredDataProvider, error) {
 // inventory. Callers check it before capture: NewCatalogSnapshot takes an
 // inventory to have appeared after the tree was opened. A differently cased
 // file is the inventory when the filesystem resolves the inventory path to it.
-func holdsInventory(layered *recipe.LayeredDataProvider) bool {
+func holdsInventory(ctx context.Context, layered *recipe.LayeredDataProvider) (bool, error) {
 	files := layered.ExternalFiles()
 	if slices.Contains(files, artifactInventoryFile) {
-		return true
+		return true, nil
 	}
 	if !slices.ContainsFunc(files, func(f string) bool { return strings.EqualFold(f, artifactInventoryFile) }) {
-		return false
+		return false, nil
 	}
-	_, err := lstat(filepath.Join(layered.ExternalDir(), filepath.FromSlash(artifactInventoryFile)))
-	return err == nil
+	_, err := recipe.StatExternal(ctx, filepath.Join(layered.ExternalDir(), filepath.FromSlash(artifactInventoryFile)), lstat)
+	if ctx.Err() != nil {
+		return false, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "check catalog inventory")
+	}
+	return err == nil, nil
 }
 
 // lstat is os.Lstat, replaced in tests to stand in for a case-insensitive
