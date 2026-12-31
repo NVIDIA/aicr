@@ -878,10 +878,10 @@ list holds the images the manifest file holds as written. Images that values
 supply to that file are missing, and an image they replace can be listed. For
 the second, only that image is left out. v1.5 listed the same images for the
 first form with no warning, and listed the invalid reference of the second when
-the file itself held it. The command also warns once per process that v2.0.0
-rejects such an image. Go SDK callers see that warning through `slog`. No
-identifier is deprecated, so `staticcheck` reports nothing. From v2.0.0 both
-fail with an `INVALID_REQUEST` error.
+the file itself held it with a tag, a digest or a registry host. The command
+also warns once per process that v2.0.0 rejects such an image. Go SDK callers
+see that warning through `slog`. No identifier is deprecated, so `staticcheck`
+reports nothing. From v2.0.0 both fail with an `INVALID_REQUEST` error.
 
 Some images that lost a part to an unset value are in neither form, and get no
 warning. The [air-gap mirroring guide](air-gap-mirror.md#overview) lists them.

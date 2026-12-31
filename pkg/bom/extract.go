@@ -85,6 +85,10 @@ const (
 	keyEnv     = "env"
 )
 
+// containerListKeys names the lists of a pod spec that hold containers. The API
+// server refuses ephemeralContainers in a new pod, so it is not one.
+var containerListKeys = []string{"containers", "initContainers"}
+
 var helmTemplateRE = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 
 // stripHelmTemplates pre-processes a YAML document so the parser doesn't
@@ -99,7 +103,7 @@ var helmTemplateRE = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 //  2. On surviving lines, replace inline directives with a placeholder so a
 //     value like `key: {{ .Values.x }}` becomes `key: _aicr_helm_template_`
 //     instead of breaking YAML parsing. The placeholder is filtered out by
-//     isLikelyImage so it never appears as an "image".
+//     mayBeImage so it never appears as an "image".
 func stripHelmTemplates(data []byte) []byte {
 	lines := bytes.Split(data, []byte("\n"))
 	out := make([][]byte, 0, len(lines))
@@ -118,7 +122,10 @@ func stripHelmTemplates(data []byte) []byte {
 // sorted, de-duplicated set of container image references. It recognizes both
 // scalar `image:` values and operator-style `image: {name, repository, tag}`
 // mappings. Empty or null scalar `image:` values and values still containing an
-// unrendered Go template directive are skipped. A recognized structured
+// unrendered Go template directive are skipped. One with no tag, digest or
+// registry host, such as nvidia/app, is returned as written when a container
+// or init container holds it, in any object. Elsewhere it is skipped, since it
+// can be the placeholder of a section that is turned off. A recognized structured
 // descriptor returns an invalid-request error when a present name or
 // repository field is null, empty, or non-scalar, when a tag or digest field
 // is non-scalar, or when a registry member is present (which cannot be folded
@@ -791,7 +798,7 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 			if err != nil {
 				return err
 			}
-			if isLikelyImage(withDigest) {
+			if isImageUnder(parentKey, withDigest) {
 				if driverKind, site, ok := driverKindFor(x.kind, parentKey); ok {
 					x.addDriver(newDriverImage(driverKind, site, withDigest, n, x.driverOff))
 				} else {
@@ -800,7 +807,7 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 			}
 		}
 		if imgScalar == "" && fields.repository == nil && fields.version == nil && fields.containerSHA == nil {
-			if inherited := scalarValue(fields.image); isLikelyImage(inherited) {
+			if inherited := scalarValue(fields.image); isImageUnder(parentKey, inherited) {
 				if _, _, driver := driverKindFor(x.kind, parentKey); !driver {
 					x.add(inherited, pullPolicy, imageKey, "")
 				}
@@ -1178,19 +1185,20 @@ func invalidDescriptorMember(field string, node *yaml.Node, reason string) error
 	)
 }
 
+// isImageUnder reports whether v, the image scalar of a mapping under
+// parentKey, is an image. A container's image is one with no tag, digest or
+// registry host too. A mapping set directly under one of containerListKeys
+// counts as a container, as an entry of the list does.
+func isImageUnder(parentKey, v string) bool {
+	if slices.Contains(containerListKeys, parentKey) {
+		return mayBeImage(v)
+	}
+	return isLikelyImage(v)
+}
+
+// isLikelyImage reports whether v, a value that need not name an image, reads
+// as one.
 func isLikelyImage(v string) bool {
-	if v == "" || v == "null" || strings.EqualFold(v, "true") || strings.EqualFold(v, "false") {
-		return false
-	}
-	if strings.Contains(v, "{{") || strings.Contains(v, "}}") {
-		return false
-	}
-	if strings.Contains(v, helmTemplatePlaceholder) {
-		return false
-	}
-	if strings.HasPrefix(v, "/") || strings.HasPrefix(v, "./") {
-		return false
-	}
 	// A real container image reference carries at least one of:
 	//   - a registry host as the first path segment (contains "." or ":"
 	//     or equals "localhost"),
@@ -1201,10 +1209,22 @@ func isLikelyImage(v string) bool {
 	// sub-images whose enclosing section sets `enabled: false`) don't
 	// represent real deployments and dilute the published BOM. Reject
 	// them here rather than chase per-chart enable flags.
-	if !hasTagOrDigest(v) && !hasRegistryFirstSegment(v) {
+	return mayBeImage(v) && (hasTagOrDigest(v) || hasRegistryFirstSegment(v))
+}
+
+// mayBeImage reports whether v is other than empty, a boolean, a null, a path
+// or a value that holds an unrendered template directive.
+func mayBeImage(v string) bool {
+	if v == "" || v == "null" || strings.EqualFold(v, "true") || strings.EqualFold(v, "false") {
 		return false
 	}
-	return true
+	if strings.Contains(v, "{{") || strings.Contains(v, "}}") {
+		return false
+	}
+	if strings.Contains(v, helmTemplatePlaceholder) {
+		return false
+	}
+	return !strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "./")
 }
 
 // hasTagOrDigest reports whether v carries a `:tag` after its last `/`

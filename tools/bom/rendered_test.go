@@ -719,18 +719,17 @@ func TestVerifyRenderedPins(t *testing.T) {
 			wantMsgs: []string{`the chart renders image "example.com/op/bare", which the list does not name. ` +
 				`Add an item for "example.com/op/bare:latest"`},
 		},
-		// The check covers the images the BOM lists, and the BOM skips a
-		// reference with no tag, no digest and no registry host.
 		{
-			name:   "short name with no tag is not checked",
+			name:   "short name with no tag is checked",
 			file:   renderedFixture(blockedItem),
 			images: []string{"shortbare", "blocked"},
+			wantMsgs: []string{`the chart renders image "busybox", which the list does not name. ` +
+				`Add an item for "busybox:latest"`},
 		},
 		{
-			name:     "short name with no tag cannot have an item",
-			file:     renderedFixture(blockedItem, `{image: "busybox:latest", blockedBy: "https://example.com/1"}`),
-			images:   []string{"shortbare", "blocked"},
-			wantMsgs: []string{`image "busybox:latest" is listed but the chart does not render it`},
+			name:   "short name with no tag has an item at latest",
+			file:   renderedFixture(blockedItem, `{image: "busybox:latest", blockedBy: "https://example.com/1"}`),
+			images: []string{"shortbare", "blocked"},
 		},
 		{
 			name:   "short name tagged latest is checked",

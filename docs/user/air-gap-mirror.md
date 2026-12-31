@@ -56,8 +56,12 @@ list with no warning, so check that every value a manifest's images use is set:
 
 - One that starts with `/`, such as `/app:v1` with its registry unset, is not
   listed.
-- One with no tag, digest or registry host, such as `nvidia/app`, is not listed,
-  even when the manifest is written that way.
+- One with no tag, digest or registry host, such as `nvidia/app`, is listed as
+  written when it is the `image` of a container or init container. A mirror tool
+  resolves such a name as containerd does, to `docker.io/nvidia/app:latest`.
+  CRI-O can resolve it to another registry or refuse it, so write the image in
+  full for a cluster that runs CRI-O. In any other `image` field, such as one in
+  a `ClusterPolicy`, a name like this is not listed.
 - One that lost its tag but has a registry host, such as
   `nvcr.io/nvidia/cloud-native/dcgm`, is listed with no tag, which means
   `latest`. This happens when the tag is a field of its own, such as `version`

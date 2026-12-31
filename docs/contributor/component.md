@@ -894,9 +894,9 @@ charts:
   `make bom-pinning-check` runs the BOM with `-skip-helm`, so it does not
   run this check, and neither does `make test`. The check covers the
   images the BOM lists. A reference with no tag, no digest and no registry
-  host, such as `busybox`, is not in the BOM, so the list cannot name it
-  yet. An item for it needs a tag, such as `busybox:latest`, and fails as
-  listed but not rendered. Nor does the check cover a driver descriptor,
+  host, such as `busybox`, is in the BOM only as a container's image, and
+  its item names it as `busybox:latest`. Elsewhere an item for it fails as
+  listed but not rendered. The check does not cover a driver descriptor,
   such as a ClusterPolicy `spec.driver`. Its operator completes the tag
   with the node OS, so no values path pins one image, and the list does not
   name it. The check never resolves a `launched` template with the pins
