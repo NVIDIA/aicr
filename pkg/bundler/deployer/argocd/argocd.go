@@ -132,7 +132,8 @@ type ApplicationData struct {
 	PreserveSlinkyAuthKeys bool
 
 	// AllowEmpty renders spec.syncPolicy.automated.allowEmpty. Without it Argo
-	// CD refuses an automatic sync that would prune every resource.
+	// CD refuses an automatic sync that would prune every resource, so it is
+	// set only on a chart known to render none.
 	AllowEmpty bool
 }
 
@@ -968,9 +969,7 @@ func buildApplicationData(comp recipe.ComponentRef, f localformat.Folder, syncWa
 	}
 	data.PreserveSlinkyAuthKeys = f.Name == comp.Name && comp.Name == "slinky-slurm" &&
 		comp.Type == recipe.ComponentTypeHelm && chart == "slurm"
-	// The nodewright ServiceMonitor is all nktp-post holds, so turning the
-	// monitor off empties the chart.
-	data.AllowEmpty = comp.Name == "nktp" && f.Name == comp.Name+"-post"
+	data.AllowEmpty = f.RendersNothing
 	switch f.Kind {
 	case localformat.KindLocalHelm:
 		data.IsLocalChart = true
