@@ -35,6 +35,7 @@ func newTestLayeredProvider(t *testing.T) *LayeredDataProvider {
 		"registry.yaml": []byte(providertest.EmptyRegistryYAML),
 	})
 	layered, err := NewLayeredDataProvider(
+		t.Context(),
 		NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 		LayeredProviderConfig{ExternalDir: tmp},
 	)
@@ -159,6 +160,7 @@ spec:
 		})
 		path := filepath.Join(externalDir, "overlays", "direct-profile.yaml")
 		layered, err := NewLayeredDataProvider(
+			t.Context(),
 			NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 			LayeredProviderConfig{ExternalDir: externalDir},
 		)
@@ -300,6 +302,7 @@ spec:
 		})
 		path := filepath.Join(externalDir, "overlays", "two-value-profile.yaml")
 		layered, err := NewLayeredDataProvider(
+			t.Context(),
 			NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
 			LayeredProviderConfig{ExternalDir: externalDir},
 		)

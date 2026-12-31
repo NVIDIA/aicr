@@ -94,7 +94,7 @@ func WriteTelemetryRegistry(t testing.TB, telemetry map[string]recipe.TelemetryC
 // embedded catalog.
 func TelemetryDataProvider(t testing.TB, telemetry map[string]recipe.TelemetryConfig) recipe.DataProvider {
 	t.Helper()
-	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
+	layered, err := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
 		recipe.LayeredProviderConfig{ExternalDir: WriteTelemetryRegistry(t, telemetry)})
 	if err != nil {
 		t.Fatalf("layer telemetry registry: %v", err)

@@ -181,6 +181,7 @@ func TestMake_DriverOwnershipRejectsStaleOutputBeforeData(t *testing.T) {
 		"notes/extra.yaml":      []byte("marker: data\n"),
 	})
 	provider, err := recipe.NewLayeredDataProvider(
+		t.Context(),
 		recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
 		recipe.LayeredProviderConfig{ExternalDir: dataDir},
 	)
