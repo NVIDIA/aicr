@@ -3186,6 +3186,10 @@ namespace. Skip its step 3. Those AIBOM and CRD deletions belong to
 `k8s-aibom`, and NKTP keeps its CRDs on uninstall. Remove `nktp-post` the same
 way, before `nktp`. A `--fleet-mode helmop` bundle has no `nktp-post`.
 
+For `argocd` and `argocd-helm`, take only the commands from step 2 and run them in the
+order below. Delete `nktp-post` and then `nktp`, both with cascade, before you publish
+the replacement bundle or turn auto-sync back on.
+
 Under `argocd` and `argocd-helm` with Argo CD 3.3 or later, deleting the `nktp`
 Application runs the same two Jobs, and Argo CD waits for each one. If every node has a
 taint, the Application stays in deletion with a Pending pod in `nktp`'s namespace.
