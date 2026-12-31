@@ -465,15 +465,22 @@ The available intents and platforms follow the same overlay inheritance pattern 
 
 The Network Operator completes the DOCA driver tag with the node's OS and architecture. The OS comes from two labels that NFD puts on each node, `feature.node.kubernetes.io/system-os_release.ID` and `feature.node.kubernetes.io/system-os_release.VERSION_ID`. The OpenShift recipes do not know these values, so `aicr mirror list` leaves the image out with a warning, and `aicr assess` reports `network-operator-ocp` as incomplete, until you state them.
 
-Read them from the nodes that have an NVIDIA NIC:
+List them for every node, and use the values of the nodes that have an NVIDIA NIC:
 
 ```bash
-oc get nodes -l feature.node.kubernetes.io/pci-15b3.present=true \
+oc get nodes \
   -L feature.node.kubernetes.io/system-os_release.ID \
   -L feature.node.kubernetes.io/system-os_release.VERSION_ID
 ```
 
-NFD copies the labels from `ID` and `VERSION_ID` in each node's `/etc/os-release`. Read that file instead when NFD is not installed yet, for example with `oc debug node/$NODE -- chroot /host cat /etc/os-release`. If `ID` is not `rhel`, the list cannot name the tag, so mirror it yourself.
+NFD copies the labels from `ID` and `VERSION_ID` in each node's `/etc/os-release`. Read that file instead when NFD is not installed yet:
+
+```bash
+NODE="my-node"  # replace with a node that has an NVIDIA NIC
+oc debug node/"${NODE}" -- chroot /host cat /etc/os-release
+```
+
+If `ID` is not `rhel`, the list cannot name the tag, so mirror it yourself.
 
 State the values in an overlay in a [`--data` directory](data-extension.md). This one applies to every OpenShift recipe, whatever its intent and platform:
 
