@@ -355,9 +355,9 @@ func TestMakeBundleChecksItsAbsoluteDirectory(t *testing.T) {
 // TestMakeBundleRefusesEarlierBundleInCatalog pins that a second argocd-helm
 // run into the --data directory is refused, because the chart templates of the
 // first are read as overlays. Only a run into the same output directory hears
-// that the earlier bundle is the cause.
+// that an earlier bundle there can be the cause.
 func TestMakeBundleRefusesEarlierBundleInCatalog(t *testing.T) {
-	const pointer = "an earlier bundle in it is read as part of the catalog"
+	const pointer = "If it holds an earlier bundle, that bundle is read as part of the catalog"
 	dir := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
 	open := func() *Client {
 		client, err := NewClientContext(t.Context(), WithRecipeSource(FilesystemSource(dir)))
