@@ -3233,6 +3233,9 @@ kubectl label application "${APP}" -n argocd "${KEY:-app.kubernetes.io/instance}
    ```shell
    APP="aicr-stack"  # replace with the parent Application, if --app-name or appName set another name
 
+   # Continue when this prints nothing. A sync that is still running can put the finalizer back.
+   kubectl get application "${APP}" -n argocd -o jsonpath='{.operation}'
+
    kubectl patch application "${APP}" -n argocd --type=merge \
      -p '{"metadata":{"finalizers":null},"spec":{"syncPolicy":{"automated":null}}}' &&
      kubectl delete application "${APP}" -n argocd
