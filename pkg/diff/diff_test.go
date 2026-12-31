@@ -1416,3 +1416,58 @@ func TestSnapshotsMatchingPathsCanceled(t *testing.T) {
 		t.Fatalf("canceled result = %v, %d", got, count)
 	}
 }
+
+func TestSnapshotsMatchingPathsEmptyItemList(t *testing.T) {
+	absent := makeSnapshot(makeMeasurement(measurement.TypeK8s))
+	empty := makeSnapshot(makeMeasurement(measurement.TypeK8s,
+		measurement.Subtype{Name: "policy", Items: []measurement.ItemEntry{}}))
+	nonempty := makeSnapshot(makeMeasurement(measurement.TypeK8s,
+		measurement.Subtype{Name: "policy", Items: []measurement.ItemEntry{{Context: map[string]string{"name": "one"}}}}))
+	for _, tt := range []struct {
+		name         string
+		base, target *snapshotter.Snapshot
+		count        int
+		invalid      bool
+	}{
+		{name: "shared explicit empty", base: empty, target: empty},
+		{name: "empty subtype added", base: absent, target: empty, invalid: true},
+		{name: "empty subtype removed", base: empty, target: absent, invalid: true},
+		{name: "nonempty subtype added", base: absent, target: nonempty, count: 1},
+		{name: "nonempty subtype removed", base: nonempty, target: absent, count: 1},
+		{name: "shared count changes to empty", base: nonempty, target: empty, count: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, count, err := SnapshotsMatchingPaths(t.Context(), tt.base, tt.target, []string{"K8s.policy.items.length"})
+			if tt.invalid {
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+				if got != nil || count != 0 {
+					t.Fatalf("invalid result = %v, %d", got, count)
+				}
+				return
+			}
+			if err != nil || count != tt.count || !reflect.DeepEqual(got, Snapshots(tt.base, tt.target)) {
+				t.Fatalf("got %v, %d, %v; want full report and count %d", got, count, err, tt.count)
+			}
+		})
+	}
+}
+
+func TestSnapshotsMatchingPathsAmbiguous(t *testing.T) {
+	// Both subtype/key combinations render the same dotted report path.
+	// One field is unchanged, so inspecting just changes cannot detect this.
+	makeSide := func(value string) *snapshotter.Snapshot {
+		return makeSnapshot(makeMeasurement(measurement.TypeSystemD,
+			makeSubtype("svc", map[string]measurement.Reading{"service.ActiveState": measurement.Str(value)}),
+			makeSubtype("svc.service", map[string]measurement.Reading{"ActiveState": measurement.Str("active")})))
+	}
+	base, target := makeSide("before"), makeSide("after")
+	full := Snapshots(base, target)
+	if full.Summary.Total != 1 || full.Changes[0].Path != "SystemD.svc.service.ActiveState" {
+		t.Fatalf("unexpected unfiltered change: %+v", full)
+	}
+	got, count, err := SnapshotsMatchingPaths(t.Context(), base, target, []string{"SystemD.svc.service.ActiveState"})
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+	if !strings.Contains(err.Error(), "matches multiple compared fields") || got != nil || count != 0 {
+		t.Fatalf("ambiguous result = %v, %d, %v", got, count, err)
+	}
+}

@@ -107,7 +107,8 @@ func (c *Client) DiffSnapshots(
 // DiffSnapshotsMatchingPaths returns the complete diff and the number of
 // changes matching any of the exact report paths. An empty path list counts
 // all changes. A path absent from both compared snapshots returns an invalid
-// request error (including fields excluded by the comparison itself).
+// request error (including fields excluded by the comparison itself), as does
+// a path that represents multiple compared fields.
 func (c *Client) DiffSnapshotsMatchingPaths(
 	ctx context.Context,
 	baseline, target *Snapshot,

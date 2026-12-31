@@ -133,7 +133,7 @@ func SnapshotsWithContext(ctx context.Context, baseline, target *snapshotter.Sna
 // SnapshotsMatchingPaths returns the complete diff and the number of changes
 // matching any requested exact report path. An empty list counts all changes.
 // Every supplied path must be observed in at least one compared snapshot;
-// unknown paths are invalid even if some other paths match.
+// unknown or ambiguous paths are invalid even if some other paths match.
 func SnapshotsMatchingPaths(ctx context.Context, baseline, target *snapshotter.Snapshot, paths []string) (*Result, int, error) {
 	if ctx == nil {
 		return nil, 0, errors.New(errors.ErrCodeInvalidRequest, "snapshot diff context is required (got nil)")
@@ -145,7 +145,7 @@ func SnapshotsMatchingPaths(ctx context.Context, baseline, target *snapshotter.S
 			if err := ctx.Err(); err != nil {
 				return nil, 0, snapshotContextError(err)
 			}
-			selection[path] = false
+			selection[path] = 0
 		}
 	}
 	result, err := snapshots(ctx, selection, baseline, target)
@@ -160,9 +160,13 @@ func SnapshotsMatchingPaths(ctx context.Context, baseline, target *snapshotter.S
 		if err := ctx.Err(); err != nil {
 			return nil, 0, snapshotContextError(err)
 		}
-		if !selection[path] {
+		switch selection[path] {
+		case 0:
 			return nil, 0, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("drift path %q is not present in either compared snapshot", path))
+		case 2:
+			return nil, 0, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("drift path %q matches multiple compared fields", path))
 		}
 	}
 	count := 0
@@ -170,7 +174,7 @@ func SnapshotsMatchingPaths(ctx context.Context, baseline, target *snapshotter.S
 		if err := ctx.Err(); err != nil {
 			return nil, 0, snapshotContextError(err)
 		}
-		if selection[change.Path] {
+		if selection[change.Path] == 1 {
 			count++
 		}
 	}
@@ -181,11 +185,13 @@ func SnapshotsMatchingPaths(ctx context.Context, baseline, target *snapshotter.S
 }
 
 // pathSelection records only requested paths; nil is the unfiltered fast path.
-type pathSelection map[string]bool
+// Counts saturate at two so colliding report paths cannot silently gate on
+// multiple distinct fields, including when one of them did not change.
+type pathSelection map[string]uint8
 
 func (s pathSelection) observe(path string) {
-	if _, ok := s[path]; ok {
-		s[path] = true
+	if count, ok := s[path]; ok && count < 2 {
+		s[path] = count + 1
 	}
 }
 
@@ -604,12 +610,10 @@ func removedItem(ctx context.Context, selection pathSelection, prefix string, it
 }
 
 func addedItems(ctx context.Context, selection pathSelection, prefix string, items []measurement.ItemEntry) ([]Change, error) {
-	if items != nil {
-		selection.observe(prefix + itemLengthSuffix)
-	}
 	if len(items) == 0 {
 		return nil, nil
 	}
+	selection.observe(prefix + itemLengthSuffix)
 
 	changes := []Change{
 		lengthChange(prefix, Added, nil, strPtr(strconv.Itoa(len(items)))),
@@ -628,12 +632,10 @@ func addedItems(ctx context.Context, selection pathSelection, prefix string, ite
 }
 
 func removedItems(ctx context.Context, selection pathSelection, prefix string, items []measurement.ItemEntry) ([]Change, error) {
-	if items != nil {
-		selection.observe(prefix + itemLengthSuffix)
-	}
 	if len(items) == 0 {
 		return nil, nil
 	}
+	selection.observe(prefix + itemLengthSuffix)
 
 	changes := []Change{
 		lengthChange(prefix, Removed, strPtr(strconv.Itoa(len(items))), nil),

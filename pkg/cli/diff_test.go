@@ -511,14 +511,14 @@ measurements:
 				}
 			}
 			if tt.code == errors.ErrCodeInvalidRequest {
-				if _, err := os.Stat(output); !os.IsNotExist(err) {
-					t.Fatalf("invalid filter wrote a report: %v", err)
+				if _, statErr := os.Stat(output); !os.IsNotExist(statErr) {
+					t.Fatalf("invalid filter wrote a report: %v", statErr)
 				}
 				return
 			}
 			unfiltered := filepath.Join(t.TempDir(), "full.json")
-			if err := run(tt.target, unfiltered); err != nil {
-				t.Fatal(err)
+			if runErr := run(tt.target, unfiltered); runErr != nil {
+				t.Fatal(runErr)
 			}
 			got, err := os.ReadFile(output)
 			if err != nil {

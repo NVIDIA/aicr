@@ -483,9 +483,9 @@ func TestDiffSnapshotsMatchingPaths(t *testing.T) {
 		{"K8s.server.version", 1}, {"K8s.server.unchanged", 0},
 	} {
 		t.Run(tt.path, func(t *testing.T) {
-			got, count, err := client.DiffSnapshotsMatchingPaths(t.Context(), before, after, opts, []string{tt.path})
-			if err != nil || count != tt.count || !reflect.DeepEqual(got, full) {
-				t.Fatalf("got %+v, %d, %v; want full report and %d", got, count, err, tt.count)
+			got, count, matchErr := client.DiffSnapshotsMatchingPaths(t.Context(), before, after, opts, []string{tt.path})
+			if matchErr != nil || count != tt.count || !reflect.DeepEqual(got, full) {
+				t.Fatalf("got %+v, %d, %v; want full report and %d", got, count, matchErr, tt.count)
 			}
 		})
 	}
