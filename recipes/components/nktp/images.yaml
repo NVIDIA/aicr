@@ -1,0 +1,52 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Values paths that pin the images this component's chart renders. See
+# "Declared Images" in docs/contributor/component.md.
+component: nktp
+charts:
+  - repository: https://helm.ngc.nvidia.com/nvidia
+    chart: nktp
+    sourceVersion: 0.5.0
+    rendered:
+      - image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-k8s:0.166.0
+        pins:
+          - tag: otelcol_image.tag
+      - image: ghcr.io/open-telemetry/opentelemetry-operator/opentelemetry-operator:0.162.0
+        pins:
+          # The chart also writes this tag to the app.kubernetes.io/version label,
+          # after it turns the tag into a valid label value.
+          - tag: opentelemetry-kube-stack.opentelemetry-operator.manager.image.tag
+      - image: ghcr.io/open-telemetry/opentelemetry-operator/target-allocator:0.162.0
+        pins:
+          - tag: targetallocator_image.tag
+          - tag: opentelemetry-kube-stack.opentelemetry-operator.manager.targetAllocatorImage.tag
+      - image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0
+        pins:
+          - tag: kube-state-metrics.image.tag
+      - image: quay.io/prometheus/node-exporter:v1.13.1
+        pins:
+          - digest: node-exporter.image.digest
+      - image: docker.io/grafana/otel-lgtm:0.42.0
+        pins:
+          - tag: otel-lgtm.image.tag
+      - image: registry.k8s.io/kubectl:v1.35.11
+        pins:
+          - tag: namespace.labeling.image.tag
+      - image: registry.k8s.io/kubectl:v1.35.12
+        pins:
+          - digest: opentelemetry-kube-stack.cleanupJob.image.digest
+      - image: busybox:latest
+        pins:
+          - tag: opentelemetry-kube-stack.opentelemetry-operator.testFramework.image.tag

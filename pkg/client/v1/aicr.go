@@ -2132,6 +2132,11 @@ func facadeResultFromInternal(r *recipe.RecipeResult, name string) *RecipeResult
 // passes ValidateState / BundleComponents' assertOwns check — same as a
 // RecipeResult produced by ResolveRecipe.
 //
+// Through v1.x an aicr.run/v1 recipe with a second document, which a final
+// "---" also starts, loads its first document with a warning. From v2.0.0
+// LoadRecipe returns ErrCodeInvalidRequest for it. See
+// https://github.com/NVIDIA/aicr/blob/main/docs/user/deprecations.md#recipes-with-more-than-one-document.
+//
 // # Catalog identity
 //
 // A saved recipe records the catalog it was resolved from (metadata.catalog).

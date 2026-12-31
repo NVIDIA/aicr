@@ -66,9 +66,9 @@
 //
 // # Deployment requires a chart-source backend (git or OCI)
 //
-// The canonical deploy path is to apply the bundle's top-level
-// `application.yaml` after publishing the bundle to an OCI Helm registry
-// (or a git repo Argo can read). The bundle works end-to-end with
+// The canonical deploy path is to publish the bundle to an OCI Helm
+// registry (or a git repo Argo can read) and then run `helm install` on
+// the published chart. The bundle works end-to-end with
 // `helm install ./bundle` only when the recipe contains pure-Helm
 // components — multi-source Argo Applications fetch their charts from
 // public Helm repos, so no published bundle is needed for those.
@@ -81,6 +81,11 @@
 // the bundle to a chart-source backend is therefore mandatory for those
 // recipes — that's the build-once-deploy-many architecture from
 // ADR-025 / #516.
+//
+// A bundle with vendored charts must be published too. Its parent
+// Application is rendered with `helm template` and applied with kubectl, and
+// Argo CD creates the children from it. Helm records the whole chart in the
+// release Secret, and the vendored archives can exceed the size of a Secret.
 package argocdhelm
 
 import (
@@ -91,6 +96,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -256,7 +262,7 @@ type Generator struct {
 	// ("aicr-stack") via `{{ .Values.appName | default ... }}`. When set,
 	// the value is written into the bundle's root values.yaml so it is
 	// the chart's default at install time; operators can still override
-	// it on the command line with `helm install --set appName=...`. This
+	// it at install time through Helm's `--set appName=...`. This
 	// is the multi-bundle collision fix — see issue #1011.
 	AppName string
 
@@ -269,7 +275,7 @@ type Generator struct {
 	// NamePrefix is prepended to every child Application metadata.name.
 	// The parent Application name is covered by AppName. Written into
 	// the bundle's root values.yaml as an install-time default; operators
-	// override with `helm install --set deployer.namePrefix=...`.
+	// override with Helm's `--set deployer.namePrefix=...`.
 	// Composed names are validated as DNS-1123 subdomains at generation
 	// time. See #1625.
 	NamePrefix string
@@ -278,7 +284,7 @@ type Generator struct {
 	// Applications only; empty falls back to
 	// argocd.DefaultDestinationServer. Written into the bundle's root
 	// values.yaml as an install-time default; operators override with
-	// `helm install --set deployer.destinationServer=...`. The parent
+	// Helm's `--set deployer.destinationServer=...`. The parent
 	// stays on the control-plane cluster — Application CRs are reconciled
 	// only from the cluster running Argo CD. See #1625.
 	DestinationServer string
@@ -286,7 +292,7 @@ type Generator struct {
 	// Project overrides spec.project on child Applications only; empty
 	// falls back to argocd.DefaultProject. Written into the bundle's root
 	// values.yaml as an install-time default; operators override with
-	// `helm install --set deployer.project=...`. The parent stays in
+	// Helm's `--set deployer.project=...`. The parent stays in
 	// "default" — a project able to create Applications in the Argo CD
 	// namespace is effectively admin. See #1625.
 	Project string
@@ -374,6 +380,9 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "RecipeResult is required")
 	}
 	if err := ValidateDriverOwnership(ctx, g.RecipeResult, g.DynamicValues, g.VendorCharts, outputDir); err != nil {
+		return nil, err
+	}
+	if err := g.validateVendoredProfilePaths(); err != nil {
 		return nil, err
 	}
 	if g.BundleChartVersion != "" {
@@ -567,11 +576,7 @@ func ValidateDriverOwnership(
 // dependency, the ref's EffectiveChart, so that form is matched too.
 func validateDriverOwnershipDynamicPaths(result *recipe.RecipeResult, dynamicValues map[string][]string, vendorCharts bool) error {
 	for _, guard := range driverOwnershipGuards(result) {
-		prefixes := []string{""}
-		ref := result.GetComponentRef(guard.component)
-		if vendorCharts && localformat.ShouldVendor(localformat.Component{Repository: ref.Source, Tag: ref.Tag, Path: ref.Path}) {
-			prefixes = append(prefixes, ref.EffectiveChart()+".")
-		}
+		prefixes := slices.Compact([]string{"", vendoredPathPrefix(result, guard.component, vendorCharts)})
 		for _, dynamicPath := range dynamicValues[guard.component] {
 			for _, prefix := range prefixes {
 				for _, guardedPath := range guard.paths {
@@ -587,6 +592,42 @@ func validateDriverOwnershipDynamicPaths(result *recipe.RecipeResult, dynamicVal
 							"argocd-helm driver-ownership lock would reject on every render; %s",
 						guard.component, dynamicPath, guard.component, prefix, guardedPath,
 						driverOwnershipRemedy(result, guard.component, overrideKey, guardedPath)))
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// vendoredPathPrefix returns the prefix of the value paths a component's
+// wrapper chart forwards to its vendored chart, or "" when the component is
+// absent or its chart is not vendored.
+func vendoredPathPrefix(result *recipe.RecipeResult, component string, vendorCharts bool) string {
+	ref := result.GetComponentRef(component)
+	if ref == nil || !vendorCharts ||
+		!localformat.ShouldVendor(localformat.Component{Repository: ref.Source, Tag: ref.Tag, Path: ref.Path}) {
+
+		return ""
+	}
+	return ref.EffectiveChart() + "."
+}
+
+// validateVendoredProfilePaths rejects a dynamic path that intersects a
+// profile-owned path under a vendored chart's dependency name. The profile
+// lock would reject its stub in the root values.yaml on every render.
+func (g *Generator) validateVendoredProfilePaths() error {
+	lockSet := g.RecipeResult.EffectiveLockSet()
+	for _, name := range slices.Sorted(maps.Keys(g.DynamicValues)) {
+		prefix := vendoredPathPrefix(g.RecipeResult, name, g.VendorCharts)
+		if prefix == "" {
+			continue
+		}
+		for _, dynamicPath := range g.DynamicValues[name] {
+			for _, lockedPath := range lockSet[name] {
+				if recipe.PathsIntersect(dynamicPath, prefix+lockedPath) {
+					return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+						"install-time path %s.%s intersects profile-owned path %s.%s%s",
+						name, dynamicPath, name, prefix, lockedPath))
 				}
 			}
 		}
@@ -668,7 +709,7 @@ func (g *Generator) writeLockTemplates(
 	}
 	for _, writeLock := range []func(string) (string, int64, error){
 		func(dir string) (string, int64, error) {
-			return g.writeProfileLockTemplate(dir, rootDefaults)
+			return g.writeProfileLockTemplate(dir, rootDefaults, subcharts)
 		},
 		func(dir string) (string, int64, error) {
 			return g.writeDriverOwnershipLockTemplate(dir, rootDefaults, subcharts)
@@ -720,7 +761,8 @@ func (g *Generator) validateOptions() error {
 // used throughout, so false, null, empty maps, and empty lists cannot bypass
 // the lock, and an ancestor rootDefaults populates must stay present, so a
 // null cannot erase it either. Unprofiled bundles emit no profile guard.
-func (g *Generator) writeProfileLockTemplate(templatesDir string, rootDefaults map[string]any) (string, int64, error) {
+// subcharts is the result of vendoredSubcharts.
+func (g *Generator) writeProfileLockTemplate(templatesDir string, rootDefaults map[string]any, subcharts map[string]string) (string, int64, error) {
 	if g.RecipeResult == nil || g.RecipeResult.Metadata.SelectedProfile == nil {
 		return writeGuardTemplate(templatesDir, profileLockTemplate, "", false)
 	}
@@ -751,13 +793,11 @@ func (g *Generator) writeProfileLockTemplate(templatesDir string, rootDefaults m
 			return "", 0, err
 		}
 		for pathIndex, lockedPath := range lockSet[componentName] {
-			displayPath := componentName + "." + lockedPath
-			writePathGuard(
+			writeValueGuards(
 				&buf,
-				".Values",
-				append([]string{overrideKey}, strings.Split(lockedPath, ".")...),
-				fmt.Sprintf("aicrProfile%d_%d", componentIndex, pathIndex),
-				"install-time value intersects profile-owned path "+displayPath,
+				overrideKey, subcharts[componentName], lockedPath,
+				"aicrProfile", fmt.Sprintf("%d_%d", componentIndex, pathIndex),
+				"install-time value intersects profile-owned path "+componentName+"."+lockedPath,
 				rootDefaults,
 			)
 		}
@@ -792,9 +832,7 @@ type driverOwnershipGuard struct {
 
 // writeDriverOwnershipLockTemplate preserves the bundle-time ownership
 // verdict against install-time edits, independently of profile selection.
-// subcharts maps a vendored component to the dependency its wrapper chart
-// forwards values under; Helm hands the upstream chart only that subtree, so
-// the same paths are guarded there too.
+// subcharts is the result of vendoredSubcharts.
 func (g *Generator) writeDriverOwnershipLockTemplate(templatesDir string, rootDefaults map[string]any, subcharts map[string]string) (string, int64, error) {
 	guards := driverOwnershipGuards(g.RecipeResult)
 	if len(guards) == 0 {
@@ -812,69 +850,69 @@ func (g *Generator) writeDriverOwnershipLockTemplate(templatesDir string, rootDe
 			failMessage := fmt.Sprintf("install-time value intersects driver-ownership path %s.%s; %s",
 				guard.component, guardedPath,
 				driverOwnershipRemedy(g.RecipeResult, guard.component, overrideKey, guardedPath))
-			segments := strings.Split(guardedPath, ".")
-			writePathGuard(
+			writeValueGuards(
 				&buf,
-				".Values",
-				append([]string{overrideKey}, segments...),
-				fmt.Sprintf("aicrDriver%d_%d", componentIndex, pathIndex),
+				overrideKey, subcharts[guard.component], guardedPath,
+				"aicrDriver", fmt.Sprintf("%d_%d", componentIndex, pathIndex),
 				failMessage,
 				rootDefaults,
 			)
-			if subchart := subcharts[guard.component]; subchart != "" {
-				writePathGuard(
-					&buf,
-					".Values",
-					append([]string{overrideKey, subchart}, segments...),
-					fmt.Sprintf("aicrDriverVendored%d_%d", componentIndex, pathIndex),
-					failMessage,
-					rootDefaults,
-				)
-			}
 		}
 	}
 	return writeGuardTemplate(templatesDir, driverOwnershipLockTemplate, buf.String(), true)
 }
 
 // vendoredSubcharts maps each component whose primary folder is a
-// --vendor-charts wrapper to the dependency name that wrapper forwards values
-// under. Like bundleinfo, it reads the name from the wrapper Chart.yaml the
-// delegated generator wrote instead of deriving it from the component name:
-// the two differ when a chart is not named after its component
-// (nvidia-dra-driver-gpu vendors dra-driver-nvidia-gpu). A folder with no
-// Chart.yaml (upstream Helm) or no dependency (local chart) is not vendored.
+// --vendor-charts wrapper to the vendoredSubchart of that folder.
 func vendoredSubcharts(srcDir string, releases []deployer.Release) (map[string]string, error) {
 	subcharts := make(map[string]string)
 	for _, release := range releases {
 		if release.Name != release.Component {
 			continue
 		}
-		chartPath, err := deployer.SafeJoin(srcDir, filepath.Join(release.Path, fileChart))
+		subchart, err := vendoredSubchart(srcDir, release.Path)
 		if err != nil {
 			return nil, err
 		}
-		data, err := os.ReadFile(chartPath)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal,
-				fmt.Sprintf("failed to read %s for %s", fileChart, release.Component), err)
-		}
-		var chart struct {
-			Dependencies []struct {
-				Name string `yaml:"name"`
-			} `yaml:"dependencies"`
-		}
-		if parseErr := yaml.Unmarshal(data, &chart); parseErr != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal,
-				fmt.Sprintf("failed to parse %s for %s", fileChart, release.Component), parseErr)
-		}
-		if len(chart.Dependencies) > 0 {
-			subcharts[release.Component] = chart.Dependencies[0].Name
+		if subchart != "" {
+			subcharts[release.Component] = subchart
 		}
 	}
 	return subcharts, nil
+}
+
+// vendoredSubchart returns the dependency name that the --vendor-charts
+// wrapper chart in folder forwards values under, or "" when folder is not a
+// wrapper. It reads the name from the wrapper Chart.yaml the delegated
+// generator wrote, because a chart need not be named after its component
+// (nvidia-dra-driver-gpu vendors dra-driver-nvidia-gpu). A folder with no
+// Chart.yaml (upstream Helm) or no dependency (local chart) is not vendored.
+func vendoredSubchart(srcDir, folder string) (string, error) {
+	chartPath, err := deployer.SafeJoin(srcDir, filepath.Join(folder, fileChart))
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(chartPath)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to read %s in %s", fileChart, folder), err)
+	}
+	var chart struct {
+		Dependencies []struct {
+			Name string `yaml:"name"`
+		} `yaml:"dependencies"`
+	}
+	if parseErr := yaml.Unmarshal(data, &chart); parseErr != nil {
+		return "", errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to parse %s in %s", fileChart, folder), parseErr)
+	}
+	if len(chart.Dependencies) == 0 {
+		return "", nil
+	}
+	return chart.Dependencies[0].Name, nil
 }
 
 // reservedTemplateNames lists the deployer-owned templates this generation
@@ -961,6 +999,27 @@ func hasGeneratedGuardHeader(reader io.Reader, header string) (bool, error) {
 	return n == len(prefix) && string(prefix) == header, nil
 }
 
+// writeValueGuards guards path under a component's override key, and for a
+// vendored component under its subchart name as well, since an install-time
+// value reaches the chart from either place. subchart is "" when the
+// component's chart is not vendored.
+func writeValueGuards(
+	buf *strings.Builder,
+	overrideKey, subchart, path string,
+	varPrefix, varSuffix string,
+	failMessage string,
+	defaults map[string]any,
+) {
+
+	segments := strings.Split(path, ".")
+	writePathGuard(buf, ".Values", append([]string{overrideKey}, segments...),
+		varPrefix+varSuffix, failMessage, defaults)
+	if subchart != "" {
+		writePathGuard(buf, ".Values", append([]string{overrideKey, subchart}, segments...),
+			varPrefix+"Vendored"+varSuffix, failMessage, defaults)
+	}
+}
+
 // writePathGuard rejects a guarded leaf or a non-map ancestor. An ancestor
 // present in defaults must remain present: Helm coalescing erases null values
 // against defaults before templates see them, so disappearance is a violation.
@@ -1022,7 +1081,7 @@ func (g *Generator) writeValuesFiles(outputDir string, output *deployer.Output) 
 	// non-default name. The parent App template reads `.Values.appName`
 	// with the DefaultAppName fallback, so omitting the key on default
 	// bundles keeps values.yaml empty when no other dynamic values exist.
-	// Install-time `helm install --set appName=...` still overrides this.
+	// Helm's `--set appName=...` at install time still overrides this.
 	if g.AppName != "" {
 		dynamicOnlyValues[rootValuesAppNameKey] = g.AppName
 	}
@@ -1054,7 +1113,7 @@ func (g *Generator) writeValuesFiles(outputDir string, output *deployer.Output) 
 
 // deployerValues builds the root values.yaml `deployer:` map. Baked
 // values become the chart's install-time defaults; every key is
-// overridable with `helm install --set deployer.<key>=...`. cascadeDelete
+// overridable with Helm's `--set deployer.<key>=...`. cascadeDelete
 // is intentionally absent — finalizers is a list field that cannot be
 // round-tripped as a template expression, so it is bundle-time only.
 func (g *Generator) deployerValues() map[string]any {
@@ -1089,9 +1148,18 @@ func (g *Generator) finalizeOutput(ctx context.Context, output *deployer.Output,
 		}
 	}
 	output.Duration = time.Since(start)
-	output.DeploymentSteps = []string{
-		fmt.Sprintf("cd %s", outputDir),
-		fmt.Sprintf("helm install %s .", g.chartName()),
+	if g.VendorCharts {
+		output.DeploymentSteps = []string{
+			fmt.Sprintf("cd %s", outputDir),
+			"helm package . --destination /tmp/",
+			fmt.Sprintf("helm push /tmp/%s-%s.tgz oci://<your-registry>/<path>", g.chartName(), g.chartVersion()),
+			"helm template . --namespace argocd --show-only templates/aicr-stack.yaml --set repoURL=oci://<your-registry>/<path> | kubectl apply --server-side -f -",
+		}
+	} else {
+		output.DeploymentSteps = []string{
+			fmt.Sprintf("cd %s", outputDir),
+			fmt.Sprintf("helm install %s .", g.chartName()),
+		}
 	}
 	return nil
 }
@@ -1557,7 +1625,7 @@ func writeRootValuesFile(values map[string]any, outputDir string, sized bool) (s
 //
 // The parent App's helm.valuesObject forwards .Values through, so when
 // Argo subsequently renders the chart from OCI it sees the same per-
-// cluster overrides the user passed at helm install — keeping the
+// cluster overrides the user passed at install time — keeping the
 // dynamic-values story working end-to-end.
 //
 // # Two render shapes, dispatched on repoURL scheme
@@ -1801,8 +1869,9 @@ func (g *Generator) processFolders(ctx context.Context, tmpDir, outputDir, templ
 //     helm.values that merges static values (.Files.Get) and dynamic overrides
 //     (.Values.<overrideKey>).
 //   - spec.source (single-source path-based): inject helm.values that exposes
-//     just the dynamic .Values.<overrideKey> overrides; the wrapped chart at
-//     the path provides its own values.yaml as the static layer.
+//     just the dynamic .Values.<overrideKey> overrides, nested under the
+//     dependency name when the path is a --vendor-charts wrapper. The chart
+//     at the path provides its own values.yaml as the static layer.
 func transformApplication(
 	srcDir, templatesDir, folderName, componentName, overrideKey string,
 	reservedTemplates []string,
@@ -1860,7 +1929,11 @@ func transformApplication(
 			return "", 0, errors.New(errors.ErrCodeInternal,
 				fmt.Sprintf("component %s has install-time sizing rows but renders as a path-based Application", componentName))
 		}
-		if transformErr := injectValuesIntoSingleSource(app, overrideKey); transformErr != nil {
+		subchart, subchartErr := vendoredSubchart(srcDir, folderName)
+		if subchartErr != nil {
+			return "", 0, subchartErr
+		}
+		if transformErr := injectValuesIntoSingleSource(app, overrideKey, subchart); transformErr != nil {
 			return "", 0, errors.Wrap(errors.ErrCodeInternal,
 				fmt.Sprintf("failed to inject values into single-source application for %s", componentName), transformErr)
 		}
@@ -2018,7 +2091,7 @@ func applyDeployerTemplates(app map[string]any, childName string) error {
 // or repoURL, the bundle should fail loudly here rather than produce a
 // template that kubectl will reject at install time with cryptic schema
 // errors.
-func injectValuesIntoSingleSource(app map[string]any, overrideKey string) error {
+func injectValuesIntoSingleSource(app map[string]any, overrideKey, subchart string) error {
 	spec, ok := app["spec"].(map[string]any)
 	if !ok {
 		return errors.New(errors.ErrCodeInternal, "application manifest missing 'spec'")
@@ -2085,6 +2158,18 @@ func injectValuesIntoSingleSource(app map[string]any, overrideKey string) error 
 		`{{- $dynamic := index .Values %q | default dict -}}`+"\n"+
 			`{{- toYaml $dynamic | nindent 16 }}`,
 		overrideKey)
+	if subchart != "" {
+		// Helm forwards only the values under the dependency name to a
+		// subchart. A user can also pass that form, <overrideKey>.<subchart>,
+		// and it wins over the bundle's default for the same path. The copy
+		// keeps the merge from changing .Values, which the parent Application
+		// passes on whole.
+		valuesTmpl = fmt.Sprintf(
+			`{{- $dynamic := index .Values %[1]q | default dict | mustDeepCopy -}}`+"\n"+
+				`{{- $nested := index $dynamic %[2]q | default dict -}}`+"\n"+
+				`{{- dict %[2]q (mustMergeOverwrite (omit $dynamic %[2]q) $nested) | toYaml | nindent 16 }}`,
+			overrideKey, subchart)
+	}
 
 	helm, _ := source["helm"].(map[string]any)
 	if helm == nil {
@@ -2398,6 +2483,10 @@ func (g *Generator) writeReadme(outputDir string) (string, int64, error) {
 	}
 
 	chartName := g.chartName()
+	dynamicSetFlags, flagsErr := buildDynamicSetFlags(g.DynamicValues, g.RecipeResult.DataProvider())
+	if flagsErr != nil {
+		return "", 0, flagsErr
+	}
 
 	var buf strings.Builder
 	buf.WriteString("# Argo CD Helm Chart Deployment Bundle\n\n")
@@ -2417,34 +2506,18 @@ func (g *Generator) writeReadme(outputDir string) (string, int64, error) {
 	buf.WriteString("include the chart name in `--set repoURL` or it will be appended\n")
 	buf.WriteString("twice and the parent Application will fail to resolve.\n\n")
 	buf.WriteString("```bash\n")
-	buf.WriteString("# 1. Publish to your chart registry (any HTTPS OCI / Helm chart repo).\n")
+	registry := "your chart registry (any HTTPS OCI / Helm chart repo)"
+	if g.VendorCharts {
+		registry = "your OCI registry"
+	}
+	fmt.Fprintf(&buf, "# 1. Publish to %s.\n", registry)
 	buf.WriteString("helm package . --destination /tmp/\n")
 	fmt.Fprintf(&buf, "helm push /tmp/%s-*.tgz oci://<your-registry>/<path>\n\n", chartName)
-	buf.WriteString("# 2. Install from the published chart — supply repoURL (the\n")
-	buf.WriteString("#    parent namespace, NOT including the chart name) and\n")
-	buf.WriteString("#    targetRevision so the parent Application and path-based child\n")
-	buf.WriteString("#    Applications can pull from the registry you pushed to.\n")
-	fmt.Fprintf(&buf, "helm install %s oci://<your-registry>/<path>/%s \\\n", chartName, chartName)
-	buf.WriteString("  --version <chart-version> -n argocd \\\n")
-	buf.WriteString("  --set repoURL=oci://<your-registry>/<path> \\\n")
-	buf.WriteString("  --set targetRevision=<chart-version>\n")
-	buf.WriteString("```\n\n")
-
-	buf.WriteString("`helm install` against this local directory works only when the\n")
-	buf.WriteString("recipe contains pure-Helm components — child Applications whose\n")
-	buf.WriteString("source is path-based (manifest-only, mixed `-post`) need Argo's\n")
-	buf.WriteString("repo-server to fetch from a remote, so the chart must be published\n")
-	buf.WriteString("first for those cases.\n\n")
-	fmt.Fprintf(&buf, "```bash\n# Local install (pure-Helm-only recipes)\nhelm install %s . -n argocd \\\n  --set repoURL=oci://<your-registry>/<path> \\\n  --set targetRevision=<chart-version>", chartName)
-
-	dynamicSetFlags, flagsErr := buildDynamicSetFlags(g.DynamicValues, g.RecipeResult.DataProvider())
-	if flagsErr != nil {
-		return "", 0, flagsErr
+	if g.VendorCharts {
+		writeVendoredInstallReadme(&buf, chartName, dynamicSetFlags)
+	} else {
+		writeInstallReadme(&buf, chartName, dynamicSetFlags)
 	}
-	if len(dynamicSetFlags) > 0 {
-		buf.WriteString(" \\\n  " + strings.Join(dynamicSetFlags, " \\\n  "))
-	}
-	buf.WriteString("\n```\n")
 
 	buf.WriteString("\n## Deployer Options\n\n")
 	buf.WriteString("Child Application deployer options are install-time overridable:\n\n")
@@ -2488,6 +2561,75 @@ func (g *Generator) writeReadme(outputDir string) (string, int64, error) {
 		return "", 0, errors.Wrap(errors.ErrCodeInternal, "failed to write README.md", writeErr)
 	}
 	return readmePath, int64(len(content)), nil
+}
+
+// writeInstallReadme writes the Deploy steps that follow publishing a bundle
+// whose charts Argo CD fetches from their own repositories. It closes the
+// code block that the publish step opens.
+func writeInstallReadme(buf *strings.Builder, chartName string, dynamicSetFlags []string) {
+	buf.WriteString("# 2. Install from the published chart — supply repoURL (the\n")
+	buf.WriteString("#    parent namespace, NOT including the chart name) and\n")
+	buf.WriteString("#    targetRevision so the parent Application and path-based child\n")
+	buf.WriteString("#    Applications can pull from the registry you pushed to.\n")
+	fmt.Fprintf(buf, "helm install %s oci://<your-registry>/<path>/%s \\\n", chartName, chartName)
+	buf.WriteString("  --version <chart-version> -n argocd \\\n")
+	buf.WriteString("  --set repoURL=oci://<your-registry>/<path> \\\n")
+	buf.WriteString("  --set targetRevision=<chart-version>\n")
+	buf.WriteString("```\n\n")
+
+	buf.WriteString("`helm install` against this local directory works only when the\n")
+	buf.WriteString("recipe contains pure-Helm components — child Applications whose\n")
+	buf.WriteString("source is path-based (manifest-only, mixed `-post`) need Argo's\n")
+	buf.WriteString("repo-server to fetch from a remote, so the chart must be published\n")
+	buf.WriteString("first for those cases.\n\n")
+	fmt.Fprintf(buf, "```bash\n# Local install (pure-Helm-only recipes)\nhelm install %s . -n argocd \\\n  --set repoURL=oci://<your-registry>/<path> \\\n  --set targetRevision=<chart-version>", chartName)
+	if len(dynamicSetFlags) > 0 {
+		buf.WriteString(" \\\n  " + strings.Join(dynamicSetFlags, " \\\n  "))
+	}
+	buf.WriteString("\n```\n")
+}
+
+// writeVendoredInstallReadme writes the Deploy steps that follow publishing a
+// bundle that carries its chart archives. It closes the code block that the
+// publish step opens.
+func writeVendoredInstallReadme(buf *strings.Builder, chartName string, dynamicSetFlags []string) {
+	buf.WriteString("# 2. Render the parent Application and apply it. Argo CD creates the\n")
+	buf.WriteString("#    others from it. Supply repoURL (the parent namespace, NOT\n")
+	buf.WriteString("#    including the chart name) and targetRevision so they can pull\n")
+	buf.WriteString("#    from the registry you pushed to.\n")
+	fmt.Fprintf(buf, "helm template oci://<your-registry>/<path>/%s \\\n", chartName)
+	buf.WriteString("  --version <chart-version> -n argocd \\\n")
+	buf.WriteString("  --show-only templates/aicr-stack.yaml \\\n")
+	buf.WriteString("  --set repoURL=oci://<your-registry>/<path> \\\n")
+	buf.WriteString("  --set targetRevision=<chart-version> \\\n")
+	for _, flag := range dynamicSetFlags {
+		buf.WriteString("  " + flag + " \\\n")
+	}
+	buf.WriteString("  | kubectl apply --server-side -f -\n")
+	buf.WriteString("```\n\n")
+	buf.WriteString("Do not run `helm install` on this bundle. Helm stores the whole chart\n" +
+		"in the Secret that records a release, and the vendored chart archives\n" +
+		"can exceed the size a Secret may have, which fails the install.\n\n")
+	buf.WriteString("An existing Application with the same name as one of the bundle's can\n" +
+		"be overwritten, so check `kubectl get applications -n argocd` before\n" +
+		"the first apply.\n\n")
+	buf.WriteString("There is no Helm release, so `helm list`, `helm upgrade` and\n" +
+		"`helm uninstall` do not cover this bundle:\n\n")
+	buf.WriteString("- **Status:** `kubectl get applications -n argocd`.\n" +
+		"- **Upgrade:** build the new version and publish it. Keep the\n" +
+		"  `aicr bundle` settings of this one, such as `--app-name` and\n" +
+		"  `--argocd-name-prefix`, because they become the new chart's\n" +
+		"  defaults. Then run step 2 with `kubectl replace -f -` in place of\n" +
+		"  `kubectl apply --server-side -f -`. Set `--version` and\n" +
+		"  `targetRevision` to the new version, and pass again every other\n" +
+		"  value the running bundle was given, because the new render keeps\n" +
+		"  nothing from the old one.\n" +
+		"  `kubectl apply` can conflict with Argo CD here, or keep a value you\n" +
+		"  no longer pass. The parent deletes the Application of a component\n" +
+		"  the new version drops. The component itself can keep running. In a\n" +
+		"  script, run `set -o pipefail` first, because `kubectl replace` exits\n" +
+		"  0 when it receives nothing.\n" +
+		"- **Uninstall:** see \"Bundle Uninstall\" in the AICR CLI reference.\n")
 }
 
 func buildDynamicSetFlags(dynamicValues map[string][]string, provider recipe.DataProvider) ([]string, error) {
