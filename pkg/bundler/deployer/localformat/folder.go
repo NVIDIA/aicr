@@ -84,6 +84,10 @@ type Folder struct {
 	// (helmfile emits a presync hook from it), so the hook cannot name a
 	// script the writers did not emit.
 	AppliesCRDs bool
+	// RendersNothing is true when AICR rendered every manifest of this local
+	// chart and none produced an object. It stays false for folders that
+	// reference or vendor an upstream chart, which AICR does not render.
+	RendersNothing bool
 }
 
 // IsReadiness reports whether f is the readiness gate folder injected for its
