@@ -3220,9 +3220,9 @@ leaves the rest of the release running, and cert-manager issues the Secrets agai
 the parent's auto-sync on with `nktp` still in the source to deploy it again, then
 delete it with cascade.
 
-After a delete with cascade, the last command should list no collector and no
-certificate Secret. The names of those Secrets start with `nktp-` and end in `-ca`,
-`-cert`, or `-tls`. Delete any still listed. A
+After a delete with cascade, the last command should list none of NKTP's collectors or
+certificate Secrets. The names of both start with `nktp-`, and those Secrets end in
+`-ca`, `-cert`, or `-tls`. Delete any that match, and nothing else the command lists. A
 [race in delete-hook handling](https://github.com/argoproj/argo-cd/issues/29100),
 present through at least Argo CD 3.5.5, can finish the deletion before a Job has run.
 
