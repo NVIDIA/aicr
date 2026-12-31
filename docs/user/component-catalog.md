@@ -3190,17 +3190,30 @@ Jobs, and Argo CD waits for each one. If every node has a taint, the Application
 in deletion with a Pending pod in `nktp`'s namespace. Kubernetes allows adding a
 toleration to a pod that already exists. The block below adds one to every Job pod in
 the namespace that has no node yet, so the Jobs delete the collectors and the
-certificate Secrets themselves. By default only NKTP's own Jobs run there. Run the block
-after `argocd app delete` for `nktp`, or on an Application that is already stuck. It
-ends when the Application is gone. Where the Jobs can schedule, it normally changes
-nothing. Run it while every node is Ready, because the toleration also lets a pod land
-on a node that is not.
+certificate Secrets themselves. By default only NKTP's own Jobs run there.
+
+Build the replacement bundle before you delete the Application, so that a build error
+cannot stop you halfway. Use `--set nktp:enabled=false` and the flags the original
+bundle used, but leave out every other override on `nktp`, such as
+`--set nktp:metrics-server.enabled=false`. The bundler rejects those once `nktp` is
+disabled. If the original used `--config`, remove them from the config and add
+`nktp:enabled=false` to its `spec.bundle.deployment.set` list instead, because a `--set`
+flag replaces that list. Write the bundle to a local directory for now, because an
+`oci://` output publishes it.
+
+Run the block after `argocd app delete` for `nktp`, or on an Application that is already
+stuck. It ends when the Application is gone. Where the Jobs can schedule, it normally
+changes nothing. Run it while every node is Ready, because the toleration also lets a
+pod land on a node that is not.
 
 ```shell
-CHILD="nktp"      # prepend the deployer namePrefix, if the bundle set one
-NAMESPACE="nktp"  # use privileged-nktp with the os-talos mixin
+# Prepend the deployer namePrefix, if the bundle set one.
+CHILD="nktp"
+# Use privileged-nktp with the os-talos mixin.
+NAMESPACE="nktp"
 
 # A toleration with operator Exists and no key matches every taint.
+[ -n "${CHILD}" ] && [ -n "${NAMESPACE}" ] &&
 until LEFT="$(kubectl get applications.argoproj.io "${CHILD}" -n argocd --ignore-not-found -o name)" &&
   [ -z "${LEFT}" ]; do
   kubectl get pods -n "${NAMESPACE}" -o name -l batch.kubernetes.io/job-name \
@@ -3212,8 +3225,8 @@ done
 kubectl get opentelemetrycollectors,secrets -n "${NAMESPACE}"
 ```
 
-If the block ends at once, check `CHILD`. The block was checked with Argo CD v3.6.4 and
-needs Argo CD to run in the cluster it deploys to.
+If the block ends at once, check `CHILD` and `NAMESPACE`. The block was checked with
+Argo CD v3.6.4 and needs Argo CD to run in the cluster it deploys to.
 
 A delete without cascade, such as the parent pruning `nktp`, runs the Jobs too but
 leaves the rest of the release running, and cert-manager issues the Secrets again. Turn
@@ -3223,13 +3236,11 @@ delete it with cascade.
 After a delete with cascade, the last command should list none of NKTP's collectors or
 certificate Secrets. The names of both start with `nktp-`, and those Secrets end in
 `-ca`, `-cert`, or `-tls`. Delete any that match, and nothing else the command lists. A
-[race in delete-hook handling](https://github.com/argoproj/argo-cd/issues/29100),
-present through at least Argo CD 3.5.5, can finish the deletion before a Job has run.
+[race in delete-hook handling](https://github.com/argoproj/argo-cd/issues/29100) can
+finish the deletion before a Job has run. Argo CD 3.4.15, 3.5.9, and 3.6.3 fix it.
 
-After the block ends, publish a bundle built with `--set nktp:enabled=false` and every
-flag the original bundle used. If the original used `--config`, add `nktp:enabled=false`
-to the config's `spec.bundle.deployment.set` list instead, because a `--set` flag
-replaces that list. Then turn the parent's auto-sync back on. Step 2 of the
+After the block ends, publish the replacement bundle. For an `oci://` bundle, run the
+same build again with that output. Then turn the parent's auto-sync back on. Step 2 of the
 [k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) has the commands.
 Publishing earlier can make Argo CD skip both Jobs, which leaves the certificate Secrets
 behind. Keep this order, with auto-sync off, for a bundle built with
@@ -3244,7 +3255,8 @@ about two minutes for the old Lease to expire before it creates collectors, so d
 the Lease before a reinstall too. When retiring NKTP, delete them after uninstall:
 
 ```shell
-NAMESPACE="nktp"  # use privileged-nktp with the os-talos mixin
+# Use privileged-nktp with the os-talos mixin.
+NAMESPACE="nktp"
 # No release-name term. Flux names the release nktp-nktp, the other deployers nktp.
 SELECTOR="app.kubernetes.io/name=nktp-namespace-labeling,nktp.nvidia.io/release-namespace=${NAMESPACE}"
 
