@@ -393,10 +393,11 @@ GPU driver, GDRCopy (`gdrdrv`), GDS (`nvidia-fs`) and vGPU Manager
 (`vgpuManager`, when enabled) (for example `570.86.16-ubuntu24.04` and
 `v2.6-ubuntu24.04`) and `<version>-<os><os-version>-<arch>` for the DOCA
 driver. `mirror list` reads the OS from the recipe's `OS.release.ID` and
-`OS.release.VERSION_ID` constraints (`ubuntu` and `rhel` are supported; for
-`rhel` the GPU Operator tags use only the major version, for example
-`580.173.02-rhel9`) and the DOCA architecture from the accelerator (`gb200`, `gb300`, and `vera-rubin-nvl72` are
-`arm64`; other accelerators are `amd64`). A driver whose tag cannot be resolved
+`OS.release.VERSION_ID` constraints, and the DOCA architecture from the
+accelerator. The supported OS values are `ubuntu` and `rhel`. For `rhel` the GPU
+Operator tags use only the major version, for example `580.173.02-rhel9`. The
+accelerators `gb10`, `gb200`, `gb300` and `vera-rubin-nvl72` are `arm64`, and
+other accelerators are `amd64`. A driver whose tag cannot be resolved
 for the recipe is not listed. This happens when the recipe does not pin one OS,
 the OS has no known tag pattern, the accelerator is `any` (DOCA driver only),
 or the driver is precompiled (its tags also name the node kernel). That driver is named in the
