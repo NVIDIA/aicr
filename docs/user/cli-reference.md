@@ -4198,7 +4198,10 @@ mirroring. Renders each component's Helm chart with recipe-resolved values, and
 scans referenced manifests as those values render them, to produce a
 deduplicated image and chart list. An image written in a manifest that the
 values leave out stays listed, so the list can name one that a given bundle does
-not deploy. A manifest that does not render fails the command, and so do a
+not deploy. In a manifest file, or YAML embedded in one, that AICR cannot parse
+before the render, such an image is not listed (see
+[Air-Gapped Mirroring](air-gap-mirror.md#overview)).
+A manifest that does not render fails the command, and so do a
 component's values that do not load or a value override that does not apply to
 them. A saved recipe does not record a `--data` directory, so pass
 `--data <dir>` to `aicr mirror list` again when the recipe was resolved with one.
