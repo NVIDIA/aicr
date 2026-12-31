@@ -3016,7 +3016,11 @@ With the check in place, a child that has a problem stops the rollout:
 
 These cases are still not ordered, or need care:
 
-- **A Git bundle that tracks a branch.** `aicr` writes `targetRevision: main` into a Git bundle. A commit that changes only values or manifests then reaches every child at the same time, because the child Applications themselves do not change. For an upgrade that must go in order, set `targetRevision` to a new tag in `app-of-apps.yaml` and in every `application.yaml`, but only for sources whose `repoURL` is your Git repository. On a source with a `chart`, `targetRevision` is the chart version, so leave it as the new bundle has it.
+- **A Git bundle that tracks a branch.** `aicr` writes `targetRevision: main` into a Git bundle. A commit to `main` that changes only values or manifests then reaches every child at the same time, because the child Applications themselves do not change. For an upgrade that must go in order:
+  1. Commit the new bundle to another branch. Keep it off `main` for now, because a child that still tracks `main` would sync it at once.
+  2. In that commit, set `targetRevision` to a new tag in `app-of-apps.yaml` and in every `application.yaml`, but only for sources whose `repoURL` is your Git repository. On a source with a `chart`, `targetRevision` is the chart version, so leave it as the new bundle has it.
+  3. Push the tag, then run `kubectl apply -f app-of-apps.yaml`. The parent does not read that file from Git, so pushing it is not enough. The parent now reads the children from the tag and moves them to it wave by wave.
+  4. Merge to `main` once every child tracks the tag.
 - **A change to other fields of a child**, such as `helm.parameters` or `helm.valueFiles`. The check compares only versions and inline Helm values (`helm.values` and `helm.valuesObject`), so the next wave can start before the child has looked at the change.
 - **A child that a sync window holds back.** It stays `Healthy` on its old version, so the next wave starts.
 - **A child that stays `OutOfSync` after a successful sync**, for example because another controller keeps changing a field, can hold every later wave until Argo CD next refreshes it. Remove the lasting difference.
