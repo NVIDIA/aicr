@@ -51,7 +51,9 @@ import (
 // It returns an ErrCodeInvalidRequest error when:
 //   - a key of files is not a clean relative path, or primary or pre names a
 //     path that is not a key of files;
-//   - a file calls a named template or printf, or reads data Flux renders differently;
+//   - a template action in a file calls or defines a named template, calls
+//     printf, names a field for a method of Helm's Values type, reads .Chart or
+//     .Release data that Flux renders differently, or uses the root data whole;
 //   - a file does not render or decode, or its render still holds a template
 //     directive, which the local-format deployers render again at install;
 //   - a file's render mentions helm.sh/hook;
@@ -91,9 +93,9 @@ func ContainerImages(name string, input manifest.RenderInput, files map[string][
 	local := make(map[string][]string, len(files))
 	var out []string
 	for _, p := range slices.Sorted(maps.Keys(files)) {
-		rendered, err := manifest.Render(files[p], input)
+		rendered, err := RenderManifest(p, files[p], input)
 		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "render "+p, err)
+			return nil, err
 		}
 		images, err := renderedContainerImages(p, rendered)
 		if err != nil {
@@ -222,15 +224,14 @@ func fluxPostRender(p string, rendered []byte) ([]byte, error) {
 	return nil, errors.Wrap(errors.ErrCodeInvalidRequest, p+" does not read as Flux's post-renderer reads it", err)
 }
 
-// renderedContainerImages returns the container images of rendered, the render
-// of the manifest at p, as the local-format deployers apply it. They write the
-// render as localformat.NormalizeYAMLDocs re-encodes it, less any sync-phase
-// hook annotations, and Helm then reads it. It returns an ErrCodeInvalidRequest
-// error naming p when the render still holds a template directive, which the
-// local-format deployers render again at install, and the errors hookMention
-// and containerImages return.
+// renderedContainerImages returns the container images of rendered, the
+// manifest at p as RenderManifest returns it, as the local-format deployers
+// apply it. They write the render as localformat.NormalizeYAMLDocs re-encodes
+// it, less any sync-phase hook annotations, and Helm then reads it. It returns
+// an ErrCodeInvalidRequest error naming p when the render still holds a
+// template directive, which the local-format deployers render again at install,
+// and the errors hookMention and containerImages return.
 func renderedContainerImages(p string, rendered []byte) ([]string, error) {
-	rendered = stripNoValue(rendered)
 	directive := errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("%s renders a template directive, which "+
 		"the local-format deployers render again at install, so its container images cannot be known", p))
 	if bytes.Contains(rendered, []byte("{{")) {
