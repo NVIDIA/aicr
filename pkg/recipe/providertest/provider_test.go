@@ -84,7 +84,7 @@ func TestWriteDir(t *testing.T) {
 			t.Errorf("read %s = %q, %v, want %q", name, got, err, want)
 		}
 	}
-	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
+	layered, err := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
 		recipe.LayeredProviderConfig{ExternalDir: dir})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProvider: %v", err)
