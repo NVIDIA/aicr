@@ -3073,10 +3073,14 @@ aicr bundle -r recipe.yaml \
 
 The `--vendor-charts` flag pulls upstream Helm chart bytes into the bundle at bundle time. With the flag set, every Helm-typed component becomes a local chart inside the generated bundle and the resulting artifact deploys end-to-end with zero registry egress. Without the flag, deploy-time `helm upgrade --install` calls fetch from the upstream repository — which works for connected clusters but breaks in air-gapped environments.
 
-**Bundle-time requirement:** the `helm` binary must be on `$PATH` when `aicr bundle --vendor-charts` runs. Authentication for private chart registries flows through Helm's own conventions:
+**Bundle-time requirement:** the `helm` binary must be on `$PATH` when `aicr bundle --vendor-charts` runs. A chart repository URL that holds a `?` or an `@` is refused, since either can carry a credential (see [Deprecations](deprecations.md#credentials-in-helm-chart-repository-urls)). Give the credential for a private repository this way instead:
 
-- **HTTP(S) repositories** — `HELM_REPOSITORY_USERNAME` / `HELM_REPOSITORY_PASSWORD` environment variables.
-- **OCI registries** — standard docker config (`~/.docker/config.json` or `$DOCKER_CONFIG`); run `docker login <registry>` ahead of time.
+- **HTTPS repositories.** Set `HELM_REPOSITORY_USERNAME`, `HELM_REPOSITORY_PASSWORD` and `AICR_HELM_REPOSITORY_HOST`. The host is the one in the repository URL, with its port if the URL has one. AICR sends the credential only to that host, only over `https`, and passes it to `helm` in a temporary file that only your user can read. The file is removed after the pull, but a run that is killed can leave it in the temporary directory. If that host redirects the chart download to another port, a subdomain or plain `http`, `helm` sends the credential there too. Use helm v3.18.0 or later, since earlier versions can send it to another host that the repository's index or a redirect names. Set all three to a value that is not empty, or the pull is not authenticated. One run takes one host and one credential, so it cannot vendor from two private hosts.
+- **OCI registries.** Use the standard docker config (`~/.docker/config.json` or `$DOCKER_CONFIG`), for example with `docker login <registry>` ahead of time.
+
+`--vendor-charts` refuses a repository host that resolves to a private, loopback, link-local or cloud-metadata address, with or without a credential. For a chart repository on a private network, leave the flag off and give the credential to the deployer, or serve the chart from an OCI registry that the deployer is logged in to.
+
+These variables apply to `--vendor-charts` only. `aicr mirror list` and `aicr assess` render charts without them, so for a chart in a private HTTPS repository they report a warning and miss the images that only the chart names.
 
 **Digest pinning.** `--vendor-charts` compares the SHA-256 of each pulled chart archive with the digest pinned for it: the registry entry's `helm.defaultDigest` when the recipe keeps that entry's chart source, name and version, or else the recipe's own `componentRefs[].archiveDigest`. On a mismatch the bundle fails with a `CONFLICT` error (exit code 2) before the archive is written, so a chart substituted upstream under the same version never lands in the bundle. A recipe whose `archiveDigest` differs from the registry's digest for the same chart pin fails with the same error whenever the recipe is loaded, with or without `--vendor-charts`. A chart with neither digest is vendored unchecked, and that is most charts today: few embedded registry entries set `helm.defaultDigest` yet, and AICR does not write `archiveDigest` into recipes yet ([#3221](https://github.com/NVIDIA/aicr/issues/3221)). The registry's digest names its own pin, and overlays cannot set `archiveDigest`, so an overlay or mixin that pins another chart source, name or version leaves that component unchecked in every recipe that inherits the pin. To tell whether a component is checked, see whether its ref sets `archiveDigest`, or compare its `source`, `chart` and `version` in `aicr recipe` output with its registry entry and see whether the entry sets `helm.defaultDigest`. Bundles built without `--vendor-charts` fetch charts at deploy time, so their chart bytes are not checked. The digest is the `sha256` that `provenance.yaml` records for a vendored chart, prefixed with `sha256:`.
 
@@ -3140,9 +3144,10 @@ aicr bundle --recipe recipe.yaml --vendor-charts -o ./bundle
 docker login nvcr.io
 aicr bundle --recipe recipe.yaml --vendor-charts -o ./bundle
 
-# Vendor with private HTTP(S) chart repo credentials
+# Vendor with private HTTPS chart repo credentials
 HELM_REPOSITORY_USERNAME=robot \
 HELM_REPOSITORY_PASSWORD=secret \
+AICR_HELM_REPOSITORY_HOST=charts.example.com \
   aicr bundle --recipe recipe.yaml --vendor-charts -o ./bundle
 ```
 
@@ -5237,6 +5242,8 @@ AICR respects standard environment variables:
 | `AICR_REQUESTS` | Default for `aicr snapshot --requests`. Comma-separated `name=quantity` pairs (e.g. `cpu=500m,memory=1Gi,ephemeral-storage=1Gi`). Unspecified resources keep the built-in privileged or restricted defaults. | unset |
 | `AICR_LIMITS` | Default for `aicr snapshot --limits`. Comma-separated `name=quantity` pairs (e.g. `cpu=1,memory=2Gi,ephemeral-storage=2Gi`). Unspecified resources keep the built-in defaults. With `--require-gpu` in privileged mode, the default `nvidia.com/gpu=1` is applied only when this list does not already contain that key. An explicit `nvidia.com/gpu=N` wins. | unset |
 | `AICR_CRITERIA_STRICT` | When set to `1` / `true` / `yes` / `on`, equivalent to `--criteria-strict` on every `aicr recipe` invocation: rejects criteria values not in the embedded OSS catalog regardless of `--data` contributions. Intended for OSS CI gates; `make qualify` exports it automatically for the unit-test step. | unset |
+| `AICR_HELM_REPOSITORY_HOST` | The one chart repository host, with its port if the URL has one, that `aicr bundle --vendor-charts` may send the two variables below to. See [Vendoring Charts for Air-Gap](#vendoring-charts-for-air-gap). | unset |
+| `HELM_REPOSITORY_USERNAME`, `HELM_REPOSITORY_PASSWORD` | Credential for a private HTTPS chart repository, for `aicr bundle --vendor-charts` | unset |
 | `AICR_REQUIRE_EVIDENCE` | When set to `1` / `true` / `yes` / `on`, equivalent to `--require-evidence` on `aicr recipe` and `aicr query`: reject a resolved recipe with no committed evidence pointer. Resolving with `--data` or `--with` fails the check, and `aicr query --recipe` is rejected. A false spelling (`0`, `false`, `no`, `off`) does not turn the check off when the flag or config already enables it, and an unrecognized value does not enable it. Does not affect `aicr bundle` or `aicr mirror`. The `aicrd` process honors the same variable on `/v1/recipe` and `/v1/query`. | unset |
 | `NO_COLOR` | Suppress ANSI color codes in CLI logger output (de-facto standard, see [no-color.org](https://no-color.org/)) | unset |
 

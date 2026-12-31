@@ -238,7 +238,12 @@ charts:
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [
       {image: "a:1", enabledBy: x.enabled, source: s}, {image: "a:1", enabledBy: y.enabled, source: s}]}
-`, `chart r c@1 lists image "a:1" twice`},
+`, ""},
+		{"launched image twice behind one value", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [
+      {image: "a:1", enabledBy: x.enabled, source: s}, {image: "a:1", enabledBy: x.enabled, source: s}]}
+`, `chart r c@1 lists image "a:1" with enabledBy "x.enabled" twice`},
 		{"image in both lists of an entry behind two values", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.enabled, source: s}],
@@ -1221,6 +1226,14 @@ charts:
 				`[{image: "example.com/a:1", pins: [{tag: a.tag}]}]`),
 			`chart r c@1: launched image "example.com/b:1": path "a.tag" overlaps path "a.tag", which rendered image ` +
 				`"example.com/a:1" already writes`},
+		{"one launched image behind two values sharing a pin", launchedDoc(`[
+      {image: "a:1", enabledBy: x.enabled, pins: [{tag: a.tag}], source: s},
+      {image: "a:1", enabledBy: y.enabled, pins: [{tag: a.tag}], source: s}]`, ""), ""},
+		{"one launched image behind two values in two forms at one path", launchedDoc(`[
+      {image: "a:1", enabledBy: x.enabled, pins: [{tag: a.tag}], source: s},
+      {image: "a:1", enabledBy: y.enabled, pins: [{digest: a.tag}], source: s}]`, ""),
+			`chart r c@1: launched image "a:1" with enabledBy "y.enabled": path "a.tag" overlaps path "a.tag", ` +
+				`which launched image "a:1" with enabledBy "x.enabled" already writes`},
 		{"one launched image with the same pin twice", launchedDoc(`[{image: "a:1", pins: [{tag: a.tag}, {tag: a.tag}], source: s}]`, ""),
 			`chart r c@1: launched image "a:1": path "a.tag" overlaps path "a.tag", which launched image "a:1" already writes`},
 		{"enabledBy at a path one image shares across both lists",
@@ -1393,7 +1406,8 @@ func TestParseDeclaredImagesSharedPinValues(t *testing.T) {
 
 func TestSharedPin(t *testing.T) {
 	pin := &ImagePin{Digest: new("a.digest"), ClearTag: new("a.tag")}
-	launched := writtenPath{path: "a.digest", pin: pin, label: launchedLabel, image: "example.com/a:1"}
+	a := itemKey{image: "example.com/a:1"}
+	launched := writtenPath{path: "a.digest", pin: pin, label: launchedLabel, itemKey: a}
 	tests := []struct {
 		name string
 		b    writtenPath
@@ -1401,13 +1415,14 @@ func TestSharedPin(t *testing.T) {
 	}{
 		{"same path, image and an equal pin in the other list",
 			writtenPath{path: "a.digest", pin: &ImagePin{Digest: new("a.digest"), ClearTag: new("a.tag")}, label: renderedLabel,
-				image: "example.com/a:1"}, true},
+				itemKey: a}, true},
 		{"another path of the same pin",
-			writtenPath{path: "a.tag", pin: pin, label: renderedLabel, image: "example.com/a:1"}, false},
-		{"same list", writtenPath{path: "a.digest", pin: pin, label: launchedLabel, image: "example.com/a:1"}, false},
-		{"another image", writtenPath{path: "a.digest", pin: pin, label: renderedLabel, image: "example.com/b:1"}, false},
+			writtenPath{path: "a.tag", pin: pin, label: renderedLabel, itemKey: a}, false},
+		{"same item", writtenPath{path: "a.digest", pin: pin, label: launchedLabel, itemKey: a}, false},
+		{"another image", writtenPath{path: "a.digest", pin: pin, label: renderedLabel,
+			itemKey: itemKey{image: "example.com/b:1"}}, false},
 		{"another pin", writtenPath{path: "a.digest", pin: &ImagePin{Digest: new("a.digest")}, label: renderedLabel,
-			image: "example.com/a:1"}, false},
+			itemKey: a}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
