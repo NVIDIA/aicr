@@ -40,8 +40,7 @@ spec:
     - nvsentinel-nic-health-monitor
 
   # No os-ubuntu mixin: it pins VERSION_ID 24.04 / kernel >= 6.8, while GB300
-  # on NVKE runs Ubuntu 26.04 on a 7.0.0-*-nvidia-64k arm64 kernel. Restated
-  # from nvke for K8s: snapshot resolution checks a leaf's own constraints, and
+  # on NVKE runs Ubuntu 26.04 on a 7.0.0-*-nvidia-64k arm64 kernel. Kubernetes
   # >= 1.34 keeps the GA DRA API that ComputeDomain and IMEX need.
   constraints:
     - name: K8s.server.version

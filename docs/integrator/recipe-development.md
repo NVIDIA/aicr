@@ -853,10 +853,12 @@ dot-free subtypes and possibly dotted keys, which is what makes
 `OS.sysctl./proc/sys/kernel/osrelease` and
 `NodeTopology.label.nvidia.com/gpu.present` resolve.
 
-Constraints are then evaluated against the snapshot when one is supplied. A
-path that is addressable but absent from a particular snapshot is still the
-designed graceful-exclusion signal: the catalog describes what a producer *can*
-emit, not what any one cluster does.
+Constraints are then evaluated against the snapshot when one is supplied,
+including those an overlay inherits through `spec.base`, so a leaf does not have
+to repeat its parent's constraints. An inherited value that the leaf or another
+matching overlay overrides is not evaluated. A path that is addressable but absent from a
+particular snapshot is still the designed graceful-exclusion signal: the catalog
+describes what a producer *can* emit, not what any one cluster does.
 
 Do not borrow paths from `validation.deployment.constraints`, such as
 `Deployment.gpu-operator.version`. Those are deployment-phase validator keys

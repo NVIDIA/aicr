@@ -38,8 +38,6 @@ spec:
   constraints:
     - name: K8s.server.version
       value: ">= 1.33"
-    # Snapshot resolution checks only a leaf's own constraints, so this leaf
-    # declares the add-on gate itself.
     - name: K8s.oke-addons.nvidia-network-operator
       value: absent
       remediation: >-

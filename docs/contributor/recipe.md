@@ -508,10 +508,12 @@ an overlay composes at most one of them.
   unrestricted `valuesFile`/`overrides`, exactly as before this
   mechanism existed. `nvsentinel-observability` is the reference example —
   see its own file and `recipes/registry.yaml`'s `nvsentinel` entry.
-- When a snapshot evaluator is wired in, mixin constraints are
-  evaluated against it after merging; failure invalidates the entire
-  composed candidate. In plain query mode mixin constraints are
-  merged but not evaluated.
+- When a snapshot evaluator is wired in, each matching overlay's own
+  constraints are evaluated first, then the ones it inherits. An inherited
+  value counts only if the composed recipe carries it, so one that another
+  surviving overlay overrides is skipped. Mixin constraints are evaluated after
+  merging; failure invalidates the entire composed candidate. In plain query
+  mode constraints are merged but not evaluated.
 
 ## Criteria Wildcard Overlays
 

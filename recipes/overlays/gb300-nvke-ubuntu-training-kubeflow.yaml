@@ -36,8 +36,6 @@ spec:
   mixins:
     - platform-kubeflow
 
-  # Restated from the base: snapshot resolution checks a leaf's own
-  # constraints.
   constraints:
     - name: K8s.server.version
       value: ">= 1.34"

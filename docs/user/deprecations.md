@@ -1220,6 +1220,31 @@ whose component a recipe does not deploy, as it already does for
 `aicr bundle`. See
 [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
 
+### Snapshot recipes that fail an inherited constraint
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+`aicr recipe --snapshot`, `aicr query --snapshot` and the Go SDK's snapshot
+resolvers checked only the constraints written in the matching overlays, not
+the ones those overlays inherit through `spec.base`. A cluster that failed an
+inherited constraint got a recipe that carried it, with no warning. Such an
+overlay is now excluded, and the query fails with `INVALID_REQUEST` when no
+other overlay covers what it states. For example, the Vera Rubin NVL72 recipes
+for RKE2 with `--platform dynamo` or `--platform kubeflow` no longer resolve
+from a snapshot with Ubuntu 24.04.
+
+`aicr validate` already refused these recipes for the same snapshot. Under
+[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+this aligns the permissive path with the strict one, so it has no notice
+window. Queries without a snapshot do not change.
+
+**What to do.** Bring the cluster up to the recipe's constraints. If your
+cluster is known to work below one, add an overlay under `--data` that has the
+refused overlay as its `spec.base`, states the same criteria, and overrides
+that constraint.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values

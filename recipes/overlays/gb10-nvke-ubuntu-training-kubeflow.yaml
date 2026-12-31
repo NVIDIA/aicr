@@ -33,7 +33,6 @@ spec:
     - platform-kubeflow
 
   constraints:
-    # Restated from nvke: snapshot resolution checks a leaf's own constraints.
     - name: K8s.server.version
       value: ">= 1.34"
 
