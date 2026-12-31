@@ -462,8 +462,9 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-          # Literal, not templated from values: tools/bom reads
-          # embedded manifests without rendering them. The tag and the digest
+          # Literal, not templated from values. It must equal operatorImage in
+          # images.yaml. A new image needs that entry updated and the images the
+          # operator launches read again from its source. The tag and the digest
           # are both keys the Run:ai operator maps to a version through
           # runai-cluster's trainingOperatorImageTags
           # (components/runai-cluster/values.yaml): it reads the text after the

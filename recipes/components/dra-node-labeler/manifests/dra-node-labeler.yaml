@@ -131,8 +131,8 @@ spec:
           emptyDir: {}
       containers:
         - name: labeler
-          # Literal, not templated from values: tools/bom inventories embedded
-          # manifests without rendering values, and the mirror flow rewrites literal
+          # Literal, not templated from values. tools/bom inventories embedded
+          # manifests without rendering values, so here the BOM would omit templated
           # references. Pinned independently of nodewright-operator's
           # webhook.removalImage, which comes from the upstream chart's defaults
           # and is not pinned in this repo's values.yaml, so nothing holds the two
