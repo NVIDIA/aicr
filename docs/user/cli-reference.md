@@ -3233,11 +3233,14 @@ kubectl label application "${APP}" -n argocd "${KEY:-app.kubernetes.io/instance}
    ```shell
    APP="aicr-stack"  # replace with the parent Application, if --app-name or appName set another name
 
-   # Repeat these two commands until the second prints nothing.
-   # A sync that was already running can turn auto-sync on again.
+   # Turn auto-sync off and request a refresh.
    kubectl patch application "${APP}" -n argocd --type=merge \
-     -p '{"spec":{"syncPolicy":{"automated":null}}}'
-   kubectl get application "${APP}" -n argocd -o jsonpath='{.operation}{.spec.syncPolicy.automated}'
+     -p '{"metadata":{"annotations":{"argocd.argoproj.io/refresh":"normal"}},"spec":{"syncPolicy":{"automated":null}}}'
+
+   # Repeat this until it prints nothing. Every earlier refresh and sync has then ended.
+   # If only the auto-sync settings are left, a sync turned auto-sync on again. Run the patch above again first.
+   kubectl get application "${APP}" -n argocd \
+     -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/refresh}{.operation}{.spec.syncPolicy.automated}'
 
    kubectl patch application "${APP}" -n argocd --type=merge -p '{"metadata":{"finalizers":null}}' &&
      kubectl delete application "${APP}" -n argocd
