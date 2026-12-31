@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"aicr.run/pkg/errors"
 
@@ -196,4 +198,23 @@ func TestContentDigest(t *testing.T) {
 	tree["artifacts/inventory.yaml"] = []byte("must not be interpreted\n")
 	_, err = catalog.ContentDigest(t.Context(), providertest.WriteDir(t, tree))
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "holds artifacts/inventory.yaml")
+}
+
+func TestCaptureDirStalledInventoryLookup(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{
+		recipe.RegistryFileName:    nil,
+		"Artifacts/Inventory.yaml": nil,
+	})
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		defer close(release)
+		catalog.SetLstat(t, func(string) (fs.FileInfo, error) {
+			<-release
+			return nil, fs.ErrNotExist
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err := catalog.CaptureDir(ctx, dir)
+		errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
+	})
 }
