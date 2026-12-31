@@ -3230,7 +3230,9 @@ that component, and from `--fleet-mode helmop` bundles, which cannot deploy raw
 manifests. To leave it out otherwise, set
 `--set nktp:nodewrightServiceMonitor.enabled=false`. Whenever the monitor is left
 out, an Argo CD bundle still has an empty `nktp-post` Application, so that Argo CD
-removes a monitor it already installed.
+removes a monitor it already installed. The removal can wait for Argo CD's next
+refresh; see
+[Tuning and Setup](../integrator/components/nodewright.md#tuning-and-setup).
 
 `nktp` itself needs the `monitoring.coreos.com` CRDs, with or without this
 monitor. Keep `prometheus-operator-crds` enabled, or install those CRDs another
