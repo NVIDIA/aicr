@@ -31,7 +31,7 @@ in the [Go library integration guide](./go-library.md).
 | `pkg/bom` | Internal | Bill-of-materials / image inventory generation. |
 | `pkg/config` | Internal | Config-file loading and flag/spec resolution. |
 | `pkg/corroborate` | Internal | Recipe corroboration consensus model and the interim-evidence dashboard. |
-| `pkg/diff` | Internal | Structural snapshot comparison implementation. External consumers use `Client.DiffSnapshots` and `aicr.WriteSnapshotDiffTable`. |
+| `pkg/diff` | Internal | Structural snapshot comparison implementation. External consumers use `Client.DiffSnapshots`, `Client.DiffSnapshotsMatchingPaths` and `aicr.WriteSnapshotDiffTable`. |
 | `pkg/fileformat` | Internal | File format checks by file name extension, and the decode of a stream that must hold one document. |
 | `pkg/fingerprint` | Internal | Cluster/provider fingerprint detection. |
 | `pkg/health` | Internal | Per-recipe structural health scoring (ADR-009). External consumers use `Client.ComputeHealth`. |

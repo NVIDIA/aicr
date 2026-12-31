@@ -1331,3 +1331,88 @@ func TestWriteTable_PropagatesWriteErrors(t *testing.T) {
 		})
 	}
 }
+
+// The matcher observes fields in the same traversal as the diff, including
+// unchanged paths, structured fields, and fields on only one side.
+func TestSnapshotsMatchingPaths(t *testing.T) {
+	base := makeSnapshot(makeMeasurement(measurement.TypeK8s,
+		measurement.Subtype{Name: "policy", Data: map[string]measurement.Reading{
+			"driver.kernelModuleType": measurement.Str("open"),
+			"driver.enabled":          measurement.Bool(true),
+			"context.node":            measurement.Str("scalar-before"),
+			"removed":                 measurement.Str(""),
+		}, Context: map[string]string{"node": "same"},
+			Items: []measurement.ItemEntry{{Data: map[string]measurement.Reading{"mtu": measurement.Int(1500)}}}},
+		makeSubtype("workload-images", map[string]measurement.Reading{"coverage": measurement.Str("complete")})))
+	target := makeSnapshot(makeMeasurement(measurement.TypeK8s,
+		measurement.Subtype{Name: "policy", Data: map[string]measurement.Reading{
+			"driver.kernelModuleType": measurement.Str("proprietary"),
+			"driver.enabled":          measurement.Bool(true),
+			"context.node":            measurement.Str("scalar-after"),
+			"added":                   measurement.Str(""),
+		}, Context: map[string]string{"node": "same"},
+			Items: []measurement.ItemEntry{
+				{Data: map[string]measurement.Reading{"mtu": measurement.Int(9000)}},
+				{Context: map[string]string{"name": "new"}},
+			}},
+		makeSubtype("workload-images", map[string]measurement.Reading{"coverage": measurement.Str("complete")})))
+	full := Snapshots(base, target)
+	tests := []struct {
+		name    string
+		paths   []string
+		want    int
+		invalid bool
+	}{
+		{name: "unfiltered", want: full.Summary.Total},
+		{name: "exact unchanged", paths: []string{"K8s.policy.driver.enabled"}},
+		{name: "modified", paths: []string{"K8s.policy.driver.kernelModuleType"}, want: 1},
+		{name: "added and removed", paths: []string{"K8s.policy.added", "K8s.policy.removed"}, want: 2},
+		{name: "duplicates", paths: []string{"K8s.policy.added", "K8s.policy.added"}, want: 1},
+		{name: "quoted data distinct from context", paths: []string{`K8s.policy["context.node"]`}, want: 1},
+		{name: "context unchanged", paths: []string{"K8s.policy.context.node"}},
+		{name: "item leaves and length", paths: []string{"K8s.policy.items[0].data.mtu", "K8s.policy.items.length", "K8s.policy.items[1].context.name"}, want: 3},
+		{name: "not a prefix or glob", paths: []string{"K8s.policy.driver.*"}, invalid: true},
+		{name: "unknown alongside known", paths: []string{"K8s.policy.driver.enabled", "K8s.policy.typo"}, invalid: true},
+		{name: "excluded observation", paths: []string{"K8s.workload-images.coverage"}, invalid: true},
+		{name: "empty", paths: []string{""}, invalid: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, count, err := SnapshotsMatchingPaths(t.Context(), base, target, tt.paths)
+			if tt.invalid {
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+				if got != nil || count != 0 {
+					t.Fatalf("invalid result = %v, %d", got, count)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, full) || count != tt.want {
+				t.Fatalf("full report or count changed: got %+v, count %d, want %+v, count %d", got, count, full, tt.want)
+			}
+		})
+	}
+}
+
+func TestSnapshotsMatchingPathsTopology(t *testing.T) {
+	folded, items := collidingCluster()
+	base := topologySnap(folded, nil, false)
+	target := topologySnap(folded, items, true)
+	// The mixed-vintage comparison drops the item representation. A path
+	// that is present on disk but not in the comparison must not pass.
+	_, _, err := SnapshotsMatchingPaths(t.Context(), base, target, []string{"NodeTopology.label.items[0].context.key"})
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+}
+
+func TestSnapshotsMatchingPathsCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	snap := makeSnapshot(makeMeasurement(measurement.TypeK8s))
+	got, count, err := SnapshotsMatchingPaths(ctx, snap, snap, []string{"K8s.policy.driver.enabled"})
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+	if got != nil || count != 0 {
+		t.Fatalf("canceled result = %v, %d", got, count)
+	}
+}

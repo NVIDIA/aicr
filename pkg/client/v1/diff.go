@@ -100,27 +100,41 @@ func (c *Client) DiffSnapshots(
 	baseline, target *Snapshot,
 	opts SnapshotDiffOptions,
 ) (*SnapshotDiff, error) {
+	result, _, err := c.DiffSnapshotsMatchingPaths(ctx, baseline, target, opts, nil)
+	return result, err
+}
+
+// DiffSnapshotsMatchingPaths returns the complete diff and the number of
+// changes matching any of the exact report paths. An empty path list counts
+// all changes. A path absent from both compared snapshots returns an invalid
+// request error (including fields excluded by the comparison itself).
+func (c *Client) DiffSnapshotsMatchingPaths(
+	ctx context.Context,
+	baseline, target *Snapshot,
+	opts SnapshotDiffOptions,
+	paths []string,
+) (*SnapshotDiff, int, error) {
 
 	if c == nil {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
+		return nil, 0, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
 	}
 	if ctx == nil {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, "context is required (got nil)")
+		return nil, 0, errors.New(errors.ErrCodeInvalidRequest, "context is required (got nil)")
 	}
 	baselineInternal, err := requireSnapshotDiffPayload(baseline, "baseline")
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	targetInternal, err := requireSnapshotDiffPayload(target, "target")
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if openErr := c.assertOpen(); openErr != nil {
-		return nil, openErr
+		return nil, 0, openErr
 	}
-	result, err := diff.SnapshotsWithContext(ctx, baselineInternal, targetInternal)
+	result, matched, err := diff.SnapshotsMatchingPaths(ctx, baselineInternal, targetInternal, paths)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	out := &SnapshotDiff{
@@ -136,7 +150,7 @@ func (c *Client) DiffSnapshots(
 	}
 	for i := range result.Changes {
 		if err := snapshotDiffContextError(ctx); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		out.Changes[i] = SnapshotChange{
 			Kind:     SnapshotChangeKind(result.Changes[i].Kind),
@@ -146,7 +160,7 @@ func (c *Client) DiffSnapshots(
 			Target:   copySnapshotDiffString(result.Changes[i].Target),
 		}
 	}
-	return out, nil
+	return out, matched, nil
 }
 
 // WriteSnapshotDiffTable writes a human-readable snapshot diff table.

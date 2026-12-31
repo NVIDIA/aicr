@@ -177,6 +177,7 @@ func TestStability_SnapshotDiff(t *testing.T) {
 	t.Parallel()
 
 	requireSignature[func(*aicr.Client, context.Context, *aicr.Snapshot, *aicr.Snapshot, aicr.SnapshotDiffOptions) (*aicr.SnapshotDiff, error)]((*aicr.Client).DiffSnapshots)
+	requireSignature[func(*aicr.Client, context.Context, *aicr.Snapshot, *aicr.Snapshot, aicr.SnapshotDiffOptions, []string) (*aicr.SnapshotDiff, int, error)]((*aicr.Client).DiffSnapshotsMatchingPaths)
 	requireSignature[func(io.Writer, *aicr.SnapshotDiff) error](aicr.WriteSnapshotDiffTable)
 	requireSignature[func(*aicr.SnapshotDiff) bool]((*aicr.SnapshotDiff).HasDrift)
 

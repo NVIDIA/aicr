@@ -113,7 +113,7 @@ func (r *Result) HasDrift() bool {
 // The baseline is the reference state; the target is the current state.
 // If either baseline or target is nil, returns an empty Result (no drift).
 func Snapshots(baseline, target *snapshotter.Snapshot) *Result {
-	result, err := snapshots(context.Background(), baseline, target)
+	result, err := snapshots(context.Background(), nil, baseline, target)
 	if err != nil {
 		// context.Background cannot be canceled. Keep the legacy no-error API
 		// total if that invariant ever changes.
@@ -126,18 +126,70 @@ func Snapshots(baseline, target *snapshotter.Snapshot) *Result {
 // throughout the in-memory traversal. It returns no partial result when the
 // context is canceled or its deadline expires.
 func SnapshotsWithContext(ctx context.Context, baseline, target *snapshotter.Snapshot) (*Result, error) {
-	if ctx == nil {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, "snapshot diff context is required (got nil)")
-	}
-
-	result, err := snapshots(ctx, baseline, target)
-	if err != nil {
-		return nil, snapshotContextError(err)
-	}
-	return result, nil
+	result, _, err := SnapshotsMatchingPaths(ctx, baseline, target, nil)
+	return result, err
 }
 
-func snapshots(ctx context.Context, baseline, target *snapshotter.Snapshot) (*Result, error) {
+// SnapshotsMatchingPaths returns the complete diff and the number of changes
+// matching any requested exact report path. An empty list counts all changes.
+// Every supplied path must be observed in at least one compared snapshot;
+// unknown paths are invalid even if some other paths match.
+func SnapshotsMatchingPaths(ctx context.Context, baseline, target *snapshotter.Snapshot, paths []string) (*Result, int, error) {
+	if ctx == nil {
+		return nil, 0, errors.New(errors.ErrCodeInvalidRequest, "snapshot diff context is required (got nil)")
+	}
+	var selection pathSelection
+	if len(paths) > 0 {
+		selection = make(pathSelection, len(paths))
+		for _, path := range paths {
+			if err := ctx.Err(); err != nil {
+				return nil, 0, snapshotContextError(err)
+			}
+			selection[path] = false
+		}
+	}
+	result, err := snapshots(ctx, selection, baseline, target)
+	if err != nil {
+		return nil, 0, snapshotContextError(err)
+	}
+	if len(selection) == 0 {
+		return result, result.Summary.Total, nil
+	}
+	// Keep request order when reporting the first unmatched path.
+	for _, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, snapshotContextError(err)
+		}
+		if !selection[path] {
+			return nil, 0, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("drift path %q is not present in either compared snapshot", path))
+		}
+	}
+	count := 0
+	for _, change := range result.Changes {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, snapshotContextError(err)
+		}
+		if selection[change.Path] {
+			count++
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, 0, snapshotContextError(err)
+	}
+	return result, count, nil
+}
+
+// pathSelection records only requested paths; nil is the unfiltered fast path.
+type pathSelection map[string]bool
+
+func (s pathSelection) observe(path string) {
+	if _, ok := s[path]; ok {
+		s[path] = true
+	}
+}
+
+func snapshots(ctx context.Context, selection pathSelection, baseline, target *snapshotter.Snapshot) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -178,7 +230,7 @@ func snapshots(ctx context.Context, baseline, target *snapshotter.Snapshot) (*Re
 		targetMeasurement, targetExists := targetByType[typeName]
 
 		if !baseExists {
-			changes, err := addedMeasurement(ctx, targetMeasurement)
+			changes, err := addedMeasurement(ctx, selection, targetMeasurement)
 			if err != nil {
 				return nil, err
 			}
@@ -186,7 +238,7 @@ func snapshots(ctx context.Context, baseline, target *snapshotter.Snapshot) (*Re
 			continue
 		}
 		if !targetExists {
-			changes, err := removedMeasurement(ctx, baseMeasurement)
+			changes, err := removedMeasurement(ctx, selection, baseMeasurement)
 			if err != nil {
 				return nil, err
 			}
@@ -194,7 +246,7 @@ func snapshots(ctx context.Context, baseline, target *snapshotter.Snapshot) (*Re
 			continue
 		}
 
-		changes, err := compareMeasurements(ctx, baseMeasurement, targetMeasurement)
+		changes, err := compareMeasurements(ctx, selection, baseMeasurement, targetMeasurement)
 		if err != nil {
 			return nil, err
 		}
@@ -267,7 +319,7 @@ func indexMeasurements(ctx context.Context, measurements []*measurement.Measurem
 	return idx, nil
 }
 
-func compareMeasurements(ctx context.Context, base, target *measurement.Measurement) ([]Change, error) {
+func compareMeasurements(ctx context.Context, selection pathSelection, base, target *measurement.Measurement) ([]Change, error) {
 	var changes []Change
 
 	var err error
@@ -310,7 +362,7 @@ func compareMeasurements(ctx context.Context, base, target *measurement.Measurem
 		prefix := string(base.Type) + "." + name
 
 		if !baseExists {
-			added, err := addedSubtype(ctx, prefix, targetSt)
+			added, err := addedSubtype(ctx, selection, prefix, targetSt)
 			if err != nil {
 				return nil, err
 			}
@@ -318,7 +370,7 @@ func compareMeasurements(ctx context.Context, base, target *measurement.Measurem
 			continue
 		}
 		if !targetExists {
-			removed, err := removedSubtype(ctx, prefix, baseSt)
+			removed, err := removedSubtype(ctx, selection, prefix, baseSt)
 			if err != nil {
 				return nil, err
 			}
@@ -326,17 +378,17 @@ func compareMeasurements(ctx context.Context, base, target *measurement.Measurem
 			continue
 		}
 
-		readingChanges, err := compareReadings(ctx, prefix, baseSt.Data, targetSt.Data)
+		readingChanges, err := compareReadings(ctx, selection, prefix, baseSt.Data, targetSt.Data)
 		if err != nil {
 			return nil, err
 		}
 		changes = append(changes, readingChanges...)
-		stringChanges, err := compareStrings(ctx, prefix+".context", baseSt.Context, targetSt.Context)
+		stringChanges, err := compareStrings(ctx, selection, prefix+".context", baseSt.Context, targetSt.Context)
 		if err != nil {
 			return nil, err
 		}
 		changes = append(changes, stringChanges...)
-		itemChanges, err := compareItems(ctx, prefix, baseSt.Items, targetSt.Items)
+		itemChanges, err := compareItems(ctx, selection, prefix, baseSt.Items, targetSt.Items)
 		if err != nil {
 			return nil, err
 		}
@@ -346,7 +398,7 @@ func compareMeasurements(ctx context.Context, base, target *measurement.Measurem
 	return changes, nil
 }
 
-func compareReadings(ctx context.Context, prefix string, base, target map[string]measurement.Reading) ([]Change, error) {
+func compareReadings(ctx context.Context, selection pathSelection, prefix string, base, target map[string]measurement.Reading) ([]Change, error) {
 	var changes []Change
 
 	allKeys, err := mergeKeys(ctx, base, target)
@@ -366,6 +418,7 @@ func compareReadings(ctx context.Context, prefix string, base, target map[string
 			return nil, err
 		}
 		path := dataPath(prefix, key)
+		selection.observe(path)
 		baseReading, baseExists := base[key]
 		targetReading, targetExists := target[key]
 
@@ -400,15 +453,15 @@ func dataPath(prefix, key string) string {
 	return prefix + "." + key
 }
 
-func addedReadings(ctx context.Context, prefix string, values map[string]measurement.Reading) ([]Change, error) {
-	return compareReadings(ctx, prefix, nil, values)
+func addedReadings(ctx context.Context, selection pathSelection, prefix string, values map[string]measurement.Reading) ([]Change, error) {
+	return compareReadings(ctx, selection, prefix, nil, values)
 }
 
-func removedReadings(ctx context.Context, prefix string, values map[string]measurement.Reading) ([]Change, error) {
-	return compareReadings(ctx, prefix, values, nil)
+func removedReadings(ctx context.Context, selection pathSelection, prefix string, values map[string]measurement.Reading) ([]Change, error) {
+	return compareReadings(ctx, selection, prefix, values, nil)
 }
 
-func compareStrings(ctx context.Context, prefix string, base, target map[string]string) ([]Change, error) {
+func compareStrings(ctx context.Context, selection pathSelection, prefix string, base, target map[string]string) ([]Change, error) {
 	changes := make([]Change, 0)
 	keys, err := mergeKeys(ctx, base, target)
 	if err != nil {
@@ -427,6 +480,7 @@ func compareStrings(ctx context.Context, prefix string, base, target map[string]
 			return nil, err
 		}
 		path := prefix + "." + key
+		selection.observe(path)
 		baseValue, baseExists := base[key]
 		targetValue, targetExists := target[key]
 
@@ -443,32 +497,37 @@ func compareStrings(ctx context.Context, prefix string, base, target map[string]
 	return changes, nil
 }
 
-func addedStrings(ctx context.Context, prefix string, values map[string]string) ([]Change, error) {
-	return compareStrings(ctx, prefix, nil, values)
+func addedStrings(ctx context.Context, selection pathSelection, prefix string, values map[string]string) ([]Change, error) {
+	return compareStrings(ctx, selection, prefix, nil, values)
 }
 
-func removedStrings(ctx context.Context, prefix string, values map[string]string) ([]Change, error) {
-	return compareStrings(ctx, prefix, values, nil)
+func removedStrings(ctx context.Context, selection pathSelection, prefix string, values map[string]string) ([]Change, error) {
+	return compareStrings(ctx, selection, prefix, values, nil)
 }
 
 func itemPrefix(prefix string, index int) string {
 	return fmt.Sprintf("%s.items[%d]", prefix, index)
 }
 
+const itemLengthSuffix = ".items.length"
+
 func lengthChange(prefix string, kind ChangeKind, baseline, target *string) Change {
 	return Change{
 		Kind:     kind,
 		Severity: SeverityInfo,
-		Path:     prefix + ".items.length",
+		Path:     prefix + itemLengthSuffix,
 		Baseline: baseline,
 		Target:   target,
 	}
 }
 
-func compareItems(ctx context.Context, prefix string, base, target []measurement.ItemEntry) ([]Change, error) {
+func compareItems(ctx context.Context, selection pathSelection, prefix string, base, target []measurement.ItemEntry) ([]Change, error) {
 	changes := make([]Change, 0)
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if base != nil || target != nil {
+		selection.observe(prefix + itemLengthSuffix)
 	}
 	if len(base) != len(target) {
 		changes = append(changes, lengthChange(
@@ -485,12 +544,12 @@ func compareItems(ctx context.Context, prefix string, base, target []measurement
 			return nil, err
 		}
 		path := itemPrefix(prefix, i)
-		stringChanges, err := compareStrings(ctx, path+".context", base[i].Context, target[i].Context)
+		stringChanges, err := compareStrings(ctx, selection, path+".context", base[i].Context, target[i].Context)
 		if err != nil {
 			return nil, err
 		}
 		changes = append(changes, stringChanges...)
-		readingChanges, err := compareReadings(ctx, path+".data", base[i].Data, target[i].Data)
+		readingChanges, err := compareReadings(ctx, selection, path+".data", base[i].Data, target[i].Data)
 		if err != nil {
 			return nil, err
 		}
@@ -500,7 +559,7 @@ func compareItems(ctx context.Context, prefix string, base, target []measurement
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		added, err := addedItem(ctx, itemPrefix(prefix, i), &target[i])
+		added, err := addedItem(ctx, selection, itemPrefix(prefix, i), &target[i])
 		if err != nil {
 			return nil, err
 		}
@@ -510,7 +569,7 @@ func compareItems(ctx context.Context, prefix string, base, target []measurement
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		removed, err := removedItem(ctx, itemPrefix(prefix, i), &base[i])
+		removed, err := removedItem(ctx, selection, itemPrefix(prefix, i), &base[i])
 		if err != nil {
 			return nil, err
 		}
@@ -520,31 +579,34 @@ func compareItems(ctx context.Context, prefix string, base, target []measurement
 	return changes, nil
 }
 
-func addedItem(ctx context.Context, prefix string, item *measurement.ItemEntry) ([]Change, error) {
-	changes, err := addedStrings(ctx, prefix+".context", item.Context)
+func addedItem(ctx context.Context, selection pathSelection, prefix string, item *measurement.ItemEntry) ([]Change, error) {
+	changes, err := addedStrings(ctx, selection, prefix+".context", item.Context)
 	if err != nil {
 		return nil, err
 	}
-	readings, err := addedReadings(ctx, prefix+".data", item.Data)
-	if err != nil {
-		return nil, err
-	}
-	return append(changes, readings...), nil
-}
-
-func removedItem(ctx context.Context, prefix string, item *measurement.ItemEntry) ([]Change, error) {
-	changes, err := removedStrings(ctx, prefix+".context", item.Context)
-	if err != nil {
-		return nil, err
-	}
-	readings, err := removedReadings(ctx, prefix+".data", item.Data)
+	readings, err := addedReadings(ctx, selection, prefix+".data", item.Data)
 	if err != nil {
 		return nil, err
 	}
 	return append(changes, readings...), nil
 }
 
-func addedItems(ctx context.Context, prefix string, items []measurement.ItemEntry) ([]Change, error) {
+func removedItem(ctx context.Context, selection pathSelection, prefix string, item *measurement.ItemEntry) ([]Change, error) {
+	changes, err := removedStrings(ctx, selection, prefix+".context", item.Context)
+	if err != nil {
+		return nil, err
+	}
+	readings, err := removedReadings(ctx, selection, prefix+".data", item.Data)
+	if err != nil {
+		return nil, err
+	}
+	return append(changes, readings...), nil
+}
+
+func addedItems(ctx context.Context, selection pathSelection, prefix string, items []measurement.ItemEntry) ([]Change, error) {
+	if items != nil {
+		selection.observe(prefix + itemLengthSuffix)
+	}
 	if len(items) == 0 {
 		return nil, nil
 	}
@@ -556,7 +618,7 @@ func addedItems(ctx context.Context, prefix string, items []measurement.ItemEntr
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		added, err := addedItem(ctx, itemPrefix(prefix, i), &items[i])
+		added, err := addedItem(ctx, selection, itemPrefix(prefix, i), &items[i])
 		if err != nil {
 			return nil, err
 		}
@@ -565,7 +627,10 @@ func addedItems(ctx context.Context, prefix string, items []measurement.ItemEntr
 	return changes, nil
 }
 
-func removedItems(ctx context.Context, prefix string, items []measurement.ItemEntry) ([]Change, error) {
+func removedItems(ctx context.Context, selection pathSelection, prefix string, items []measurement.ItemEntry) ([]Change, error) {
+	if items != nil {
+		selection.observe(prefix + itemLengthSuffix)
+	}
 	if len(items) == 0 {
 		return nil, nil
 	}
@@ -577,7 +642,7 @@ func removedItems(ctx context.Context, prefix string, items []measurement.ItemEn
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		removed, err := removedItem(ctx, itemPrefix(prefix, i), &items[i])
+		removed, err := removedItem(ctx, selection, itemPrefix(prefix, i), &items[i])
 		if err != nil {
 			return nil, err
 		}
@@ -586,7 +651,7 @@ func removedItems(ctx context.Context, prefix string, items []measurement.ItemEn
 	return changes, nil
 }
 
-func addedMeasurement(ctx context.Context, m *measurement.Measurement) ([]Change, error) {
+func addedMeasurement(ctx context.Context, selection pathSelection, m *measurement.Measurement) ([]Change, error) {
 	changes := make([]Change, 0, len(m.Subtypes))
 	for i := range m.Subtypes {
 		if err := ctx.Err(); err != nil {
@@ -595,7 +660,7 @@ func addedMeasurement(ctx context.Context, m *measurement.Measurement) ([]Change
 		if isWorkloadImageObservation(m.Type, m.Subtypes[i].Name) {
 			continue
 		}
-		added, err := addedSubtype(ctx, string(m.Type)+"."+m.Subtypes[i].Name, &m.Subtypes[i])
+		added, err := addedSubtype(ctx, selection, string(m.Type)+"."+m.Subtypes[i].Name, &m.Subtypes[i])
 		if err != nil {
 			return nil, err
 		}
@@ -604,7 +669,7 @@ func addedMeasurement(ctx context.Context, m *measurement.Measurement) ([]Change
 	return changes, nil
 }
 
-func removedMeasurement(ctx context.Context, m *measurement.Measurement) ([]Change, error) {
+func removedMeasurement(ctx context.Context, selection pathSelection, m *measurement.Measurement) ([]Change, error) {
 	changes := make([]Change, 0, len(m.Subtypes))
 	for i := range m.Subtypes {
 		if err := ctx.Err(); err != nil {
@@ -613,7 +678,7 @@ func removedMeasurement(ctx context.Context, m *measurement.Measurement) ([]Chan
 		if isWorkloadImageObservation(m.Type, m.Subtypes[i].Name) {
 			continue
 		}
-		removed, err := removedSubtype(ctx, string(m.Type)+"."+m.Subtypes[i].Name, &m.Subtypes[i])
+		removed, err := removedSubtype(ctx, selection, string(m.Type)+"."+m.Subtypes[i].Name, &m.Subtypes[i])
 		if err != nil {
 			return nil, err
 		}
@@ -622,34 +687,34 @@ func removedMeasurement(ctx context.Context, m *measurement.Measurement) ([]Chan
 	return changes, nil
 }
 
-func addedSubtype(ctx context.Context, prefix string, st *measurement.Subtype) ([]Change, error) {
-	changes, err := addedReadings(ctx, prefix, st.Data)
+func addedSubtype(ctx context.Context, selection pathSelection, prefix string, st *measurement.Subtype) ([]Change, error) {
+	changes, err := addedReadings(ctx, selection, prefix, st.Data)
 	if err != nil {
 		return nil, err
 	}
-	stringChanges, err := addedStrings(ctx, prefix+".context", st.Context)
+	stringChanges, err := addedStrings(ctx, selection, prefix+".context", st.Context)
 	if err != nil {
 		return nil, err
 	}
 	changes = append(changes, stringChanges...)
-	items, err := addedItems(ctx, prefix, st.Items)
+	items, err := addedItems(ctx, selection, prefix, st.Items)
 	if err != nil {
 		return nil, err
 	}
 	return append(changes, items...), nil
 }
 
-func removedSubtype(ctx context.Context, prefix string, st *measurement.Subtype) ([]Change, error) {
-	changes, err := removedReadings(ctx, prefix, st.Data)
+func removedSubtype(ctx context.Context, selection pathSelection, prefix string, st *measurement.Subtype) ([]Change, error) {
+	changes, err := removedReadings(ctx, selection, prefix, st.Data)
 	if err != nil {
 		return nil, err
 	}
-	stringChanges, err := removedStrings(ctx, prefix+".context", st.Context)
+	stringChanges, err := removedStrings(ctx, selection, prefix+".context", st.Context)
 	if err != nil {
 		return nil, err
 	}
 	changes = append(changes, stringChanges...)
-	items, err := removedItems(ctx, prefix, st.Items)
+	items, err := removedItems(ctx, selection, prefix, st.Items)
 	if err != nil {
 		return nil, err
 	}
