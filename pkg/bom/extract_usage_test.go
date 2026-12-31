@@ -138,6 +138,17 @@ data:
         - name: probe
           image: ghcr.io/example/probe:v2
           imagePullPolicy: Never
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  generateName: unset-
+  name: null
+spec:
+  containers:
+    - name: unset
+      image: ghcr.io/example/unset:v3
+      imagePullPolicy: null
 `
 	set, err := ExtractImageSetFromYAML([]byte(rendered))
 	if err != nil {
@@ -150,6 +161,7 @@ data:
 		},
 		"gke.gcr.io/pause:3.10":    {{Kind: "DaemonSet", Name: "nvidia-driver-installer", PullPolicy: "IfNotPresent"}},
 		"ghcr.io/example/probe:v2": {{Kind: "Pod", Name: "probe", PullPolicy: "Never"}},
+		"ghcr.io/example/unset:v3": {{Kind: "Pod"}},
 	}
 	if !reflect.DeepEqual(set.Usage, want) {
 		t.Errorf("Usage = %+v\nwant %+v", set.Usage, want)
