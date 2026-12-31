@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"path"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -104,7 +105,7 @@ func verifyRenderedPins(ctx context.Context, repoRoot string, c component, r hel
 		}
 	}
 	// The render can spell one image several ways, such as busybox:1.36 and
-	// docker.io/library/busybox:1.36, and the list takes one item for it.
+	// docker.io/library/busybox:1.36, and an item covers every spelling.
 	unlisted := sets.New[string]()
 	for _, ref := range defaults {
 		if ref.err != nil {
@@ -385,14 +386,21 @@ func shown(ref string) string {
 }
 
 // probeValues returns the values that write each pin's own probe digest
-// through every pin of items, and those pins.
+// through every pin of items, and those pins, with a pin that several items
+// share once.
 func probeValues(items []bom.PinnableImage) (map[string]any, []probePin) {
 	values := map[string]any{}
 	var pins []probePin
+	written := map[string]int{} // the number of pins of each image in pins
 	for _, item := range items {
 		want := parseRenderedRef(item.Image)
-		for i, pin := range item.Pins {
-			p := probePin{image: item.Image, want: want, pin: pin, digest: probeDigest(item.Image, i)}
+		for _, pin := range item.Pins {
+			shared := func(p probePin) bool { return p.image == item.Image && reflect.DeepEqual(p.pin, pin) }
+			if slices.ContainsFunc(pins, shared) {
+				continue
+			}
+			p := probePin{image: item.Image, want: want, pin: pin, digest: probeDigest(item.Image, written[item.Image])}
+			written[item.Image]++
 			one := bom.PinnableImage{Image: item.Image, Pins: []*bom.ImagePin{pin}}
 			for valuePath, v := range one.PinValues(p.digest) {
 				pkgcomponent.SetValueByPath(values, valuePath, v)
@@ -427,9 +435,9 @@ func describePin(p probePin) string {
 	return s
 }
 
-// probeDigest returns the digest the check writes through pin i of image's
-// item. It is derived from both, so each pin gets its own digest and every
-// run writes the same.
+// probeDigest returns the digest the check writes through pin i of image,
+// counted across its items. It is derived from both, so each pin gets its own
+// digest and every run writes the same.
 func probeDigest(image string, i int) string {
 	return digest.FromString("aicr-bom-probe " + image + " " + strconv.Itoa(i)).String()
 }

@@ -113,6 +113,10 @@
 //	Snapshot captured successfully
 //	Failed to connect  (in red ANSI color)
 //
+// Control characters and invisible format characters in the message or an
+// attribute are written as escapes. A newline is kept, and the line after it is
+// indented, so only a record starts at the left margin.
+//
 // **Text Mode (--debug)**: Key=value format with metadata
 //
 //	time=2025-01-06T10:30:00.123Z level=INFO module=aicr version=v1.0.0 msg="server started" port=8080
