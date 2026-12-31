@@ -110,8 +110,8 @@ func (c *Client) pointToEarlierBundle(err error, dir string) error {
 		return err
 	}
 	return errors.NewWithContext(refusal.Code, refusal.Message+". The output directory of this run is inside the --data "+
-		"directory, so an earlier bundle in it is read as part of the catalog. Write the bundle outside the --data "+
-		"directory, or remove the earlier one", refusal.Context)
+		"directory, so an earlier bundle in it is read as part of the catalog. Remove the earlier bundle or move it out of "+
+		"the --data directory, and write the new one outside that directory", refusal.Context)
 }
 
 // maxOutputPathLinks bounds the symlinks with missing targets that

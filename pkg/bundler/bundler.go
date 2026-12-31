@@ -19,6 +19,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"io"
@@ -3969,37 +3970,46 @@ func refuseCatalogCredentials(ctx context.Context, provider recipe.DataProvider)
 func catalogCredentialFields(data []byte) []string {
 	var found []string
 	check := func(component, field, value string) {
-		if recipe.URLCarriesCredential(value) {
-			found = append(found, fmt.Sprintf("%s of component %q", field, component))
+		if !recipe.URLCarriesCredential(value) {
+			return
+		}
+		if name := fmt.Sprintf("%s of component %q", field, component); !slices.Contains(found, name) {
+			found = append(found, name)
 		}
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	for {
-		var doc struct {
-			Components    []recipe.ComponentConfig `yaml:"components"`
-			ComponentRefs []recipe.ComponentRef    `yaml:"componentRefs"`
-			Spec          struct {
-				ComponentRefs []recipe.ComponentRef `yaml:"componentRefs"`
-			} `yaml:"spec"`
-		}
-		// yaml.v3 fills the fields that decode even when it returns an error
-		// for one that does not, and only a TypeError lets it read on.
-		err := dec.Decode(&doc)
-		for i := range doc.Components {
-			c := &doc.Components[i]
-			check(c.Name, "helm.defaultRepository", c.Helm.DefaultRepository)
-			check(c.Name, "helm.defaultChart", c.Helm.DefaultChart)
-			check(c.Name, "kustomize.defaultSource", c.Kustomize.DefaultSource)
-		}
-		for _, ref := range slices.Concat(doc.ComponentRefs, doc.Spec.ComponentRefs) {
-			check(ref.Name, "source", ref.Source)
-			check(ref.Name, "chart", ref.Chart)
-		}
-		var typeErr *yaml.TypeError
-		if err != nil && !stderrors.As(err, &typeErr) {
-			return found
+	// AICR reads a JSON recipe with encoding/json, which accepts some files that
+	// yaml.v3 does not, such as one with a repeated key or an escaped slash.
+	for _, dec := range []interface{ Decode(v any) error }{
+		yaml.NewDecoder(bytes.NewReader(data)), json.NewDecoder(bytes.NewReader(data)),
+	} {
+		for {
+			var doc struct {
+				Components    []recipe.ComponentConfig `yaml:"components" json:"components"`
+				ComponentRefs []recipe.ComponentRef    `yaml:"componentRefs" json:"componentRefs"`
+				Spec          struct {
+					ComponentRefs []recipe.ComponentRef `yaml:"componentRefs" json:"componentRefs"`
+				} `yaml:"spec" json:"spec"`
+			}
+			// Decode fills the fields that decode even when it returns an error
+			// for one that does not. yaml.v3 can read on after a TypeError.
+			err := dec.Decode(&doc)
+			for i := range doc.Components {
+				c := &doc.Components[i]
+				check(c.Name, "helm.defaultRepository", c.Helm.DefaultRepository)
+				check(c.Name, "helm.defaultChart", c.Helm.DefaultChart)
+				check(c.Name, "kustomize.defaultSource", c.Kustomize.DefaultSource)
+			}
+			for _, ref := range slices.Concat(doc.ComponentRefs, doc.Spec.ComponentRefs) {
+				check(ref.Name, "source", ref.Source)
+				check(ref.Name, "chart", ref.Chart)
+			}
+			var typeErr *yaml.TypeError
+			if err != nil && !stderrors.As(err, &typeErr) {
+				break
+			}
 		}
 	}
+	return found
 }
 
 // copySnapshotDataFiles writes a snapshot's captured external files under

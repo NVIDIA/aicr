@@ -1020,7 +1020,10 @@ they resolve uses the component.
 
 The check reads only these fields, and looks only for `@` and `?`. A secret
 anywhere else in the catalog, such as in a values file or in the path of a URL,
-is still copied into the bundle.
+is still copied into the bundle. So is one in a JSON value that a later repeat
+of its key replaces. A file that is neither valid YAML nor valid JSON, such as a
+YAML recipe with a repeated key, is not checked. It is copied unless AICR reads
+it as an [overlay or mixin](#unreadable-overlays-and-mixins-in-a-catalog-copied-into-a-bundle).
 
 Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
 refusing input that would write a credential into a generated file has no
