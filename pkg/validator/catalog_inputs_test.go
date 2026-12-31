@@ -375,7 +375,7 @@ func TestReportNamesTheArtifactComposition(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
+		layered, err := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
 			recipe.LayeredProviderConfig{ExternalDir: dir})
 		if err != nil {
 			t.Fatal(err)

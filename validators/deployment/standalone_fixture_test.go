@@ -38,7 +38,7 @@ func fixtureAttachmentContext(t *testing.T, client *k8sfake.Clientset) *validato
 	if err != nil {
 		t.Fatal(err)
 	}
-	dp, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
+	dp, err := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
 		recipe.LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 	if err != nil {
 		t.Fatal(err)

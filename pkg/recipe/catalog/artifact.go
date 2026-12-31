@@ -483,11 +483,15 @@ type statementSubject struct {
 // that holds an artifact inventory is refused whether or not the check is
 // enforced, as the SDK refuses such an OCI catalog after loading it.
 func checkExtracted(ctx context.Context, dir string, v *ArtifactVerification, admitted *candidate, enforce bool) error {
-	layered, err := openExternalOnly(dir)
+	layered, err := openExternalOnly(ctx, dir)
 	if err != nil {
 		return unchecked(ctx, v, enforce, err)
 	}
-	if holdsInventory(layered) {
+	hasInventory, err := holdsInventory(ctx, layered)
+	if err != nil {
+		return unchecked(ctx, v, enforce, err)
+	}
+	if hasInventory {
 		return artifact.Invalid("artifact-source-unsupported",
 			"OCI catalogs cannot supply an artifact inventory: catalog "+v.Reference+" holds "+artifactInventoryFile)
 	}
