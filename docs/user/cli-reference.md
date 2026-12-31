@@ -2891,7 +2891,7 @@ A flag overrides the same field in `--config`, field by field. An unset flag is 
 
 **Install-time overrides with argocd-helm:** for `--deployer argocd-helm`, the name prefix, destination server and project ship as defaults in the bundle chart's root `values.yaml` and can also be overridden at install time through Helm's `--set deployer.<key>=...` (`deployer.namePrefix`, `deployer.destinationServer`, `deployer.project`). The bundle ships a `values.schema.json` that Helm applies on install/upgrade/template/lint: unknown `deployer.*` keys (e.g. a `destinationSever` typo) and malformed values are rejected at install time instead of silently falling back to defaults. Cascade delete and sync retry are bundle-time only. Cascade delete adds the [`resources-finalizer.argocd.argoproj.io` finalizer](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/) (a list field, not overridable via `--set`) so deleting an Application also deletes its deployed resources.
 
-**Children-only rendering (`deployer.includeRootApp`, install-time only):** argocd-helm bundles render the parent app-of-apps Application as a chart template, so an *externally managed* root Application pointed at the published chart — for example one created by a controller such as a Cluster API addon provider — would otherwise render a second parent (`aicr-stack`) that owns the same child Applications and fights the external root through its automated prune/selfHeal sync policy. Set `deployer.includeRootApp: false` in that root Application's `spec.source.helm.valuesObject` (or pass Helm's `--set deployer.includeRootApp=false` at install time) to render children-only. The default (`true`) keeps the standalone `helm install` flow unchanged; the same published bundle serves both consumption modes. This is a **boolean** key — pass it with plain `--set` (not `--set-string`), and note it has no bundle-time `--argocd-*` flag.
+**Children-only rendering (`deployer.includeRootApp`, install-time only):** argocd-helm bundles render the parent app-of-apps Application as a chart template, so an *externally managed* root Application pointed at the published chart, for example one created by a controller such as a Cluster API addon provider, would otherwise render a second parent (`aicr-stack`) that owns the same child Applications and fights the external root through its automated prune/selfHeal sync policy. Set `deployer.includeRootApp: false` in that root Application's `spec.source.helm.valuesObject` (or pass Helm's `--set deployer.includeRootApp=false` at install time) to render children-only. Set it too when you render the bundle with `helm template` and your own root Application applies the output. Without it, the output also holds the bundled parent. Your root then applies a second parent that fights it over the children, or skips the bundled parent when the `helm template` release name is that parent's name. If your root already applied the bundled parent, first remove it as [Upgrading an argocd-helm bundle](#upgrading-an-argocd-helm-bundle) shows. The default (`true`) keeps the standalone `helm install` flow unchanged. The same published bundle serves both consumption modes. This is a **boolean** key. Pass it with plain `--set` (not `--set-string`), and note it has no bundle-time `--argocd-*` flag.
 
 **Use `--set-string` for values Helm would type-infer:** apart from the boolean `deployer.includeRootApp` and the integer `deployer.sizing.nodeCount`, the schema is intentionally string-typed, and Helm's plain `--set` parses booleans and bare numbers into their inferred types — `helm install ... --set deployer.project=true` delivers a boolean, which the schema rejects. Pass such values with `--set-string` so they stay strings: `helm install ... --set-string deployer.project=true`. Pass `deployer.sizing.nodeCount` with plain `--set`: `--set-string deployer.sizing.nodeCount=200` delivers a string, which the schema rejects.
 
@@ -3195,6 +3195,43 @@ No Helm release is created, so `helm list`, `helm upgrade`, `helm rollback` and 
 
 If your own root Application deploys the published chart with `deployer.includeRootApp=false`, publish the bundle and skip these commands. To upgrade, publish the new version, then set the `targetRevision` of that Application's source to it. If the Application also passes the chart's `targetRevision` value, change that too. Before an upgrade from v1.5 or earlier, first review the values it sets, as described above.
 
+#### Upgrading an argocd-helm bundle
+
+The parent Application does not manage itself. When the parent renders the chart, its own entry carries `argocd.argoproj.io/hook: Skip`, so Argo CD does not apply it. A change to the parent arrives only through `helm upgrade` or, for a [vendored bundle](#installing-a-vendored-argocd-helm-bundle), `kubectl replace`. Argo CD does not revert a hand edit to the parent. It still syncs the child Applications from the parent and reverts hand edits to them.
+
+**From a bundle built with v1.5 or earlier:** in those bundles the parent tracks itself, and a [cascade delete](#bundle-uninstall) of it never finishes. `kubectl replace` removes the tracking mark from the parent, but `helm upgrade` keeps it. After a `helm upgrade`, remove the mark once.
+
+The mark depends on how Argo CD tracks resources, which `application.resourceTrackingMethod` in the `argocd-cm` ConfigMap sets. Argo CD v3.0 and later use the annotation `argocd.argoproj.io/tracking-id` by default, and earlier versions use a label. The label is `app.kubernetes.io/instance` unless `application.instanceLabelKey` names another, which the Argo CD Helm chart does.
+
+```shell
+APP="aicr-stack"  # replace with the parent Application, if --app-name or appName set another name
+
+# Continue when this prints Synced and the new chart version
+kubectl get application "${APP}" -n argocd -o jsonpath='{.status.sync.status} {.status.sync.comparedTo.source.targetRevision}{"\n"}'
+
+# Tracking by annotation
+kubectl annotate application "${APP}" -n argocd argocd.argoproj.io/tracking-id-
+
+# Tracking by label
+KEY=$(kubectl get configmap argocd-cm -n argocd -o jsonpath='{.data.application\.instanceLabelKey}')
+kubectl label application "${APP}" -n argocd "${KEY:-app.kubernetes.io/instance}-"
+```
+
+**When your own root Application applied the bundled parent:** a root that applies the output of `helm template` may have created the bundled parent from an earlier bundle. Do not go straight to `deployer.includeRootApp=false`. Your root can then prune the parent. If the parent has the cascade finalizer, that can delete components, which your root then creates again, or leave the parent stuck in deletion.
+
+1. Render the new bundle with the parent's name as the `helm template` release name, and publish the output. Your root then leaves the old parent alone.
+2. When your root has synced, remove the old parent and keep its children. The patch also turns off the parent's auto-sync, which would put the finalizer back:
+
+   ```shell
+   APP="aicr-stack"  # replace with the parent Application, if --app-name or appName set another name
+
+   kubectl patch application "${APP}" -n argocd --type=merge \
+     -p '{"metadata":{"finalizers":null},"spec":{"syncPolicy":{"automated":null}}}'
+   kubectl delete application "${APP}" -n argocd
+   ```
+
+3. Render with `--set deployer.includeRootApp=false` from then on.
+
 #### Readiness Gates
 
 The `--readiness-hooks` flag makes a deploy block on **component-specific readiness signals** rather than just the chart's own resources reporting Ready. A component opts in by shipping a `recipes/components/<name>/readiness.yaml` Chainsaw test that asserts the signal that actually means "ready" — for example, `gpu-operator` waits for its `ClusterPolicy` to reach `status.state: ready`, which Helm and Argo CD cannot assess natively.
@@ -3460,6 +3497,8 @@ helm install aicr-bundle "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VE
 ```
 
 The chart's `templates/aicr-stack.yaml` renders the parent Argo Application with `.Values.repoURL` and `.Values.targetRevision` substituted in. The parent Application then triggers Argo to render the chart again from the OCI source, creating the per-component child Applications with sync-wave ordering preserved. Child Applications whose source is path-based (manifest-only and mixed-component `-pre` / `-post` folders) inherit `.Values.repoURL` and append `.Chart.Name` so they pull from the same published artifact as the parent.
+
+Argo CD does not apply the parent from its own chart. See [Upgrading an argocd-helm bundle](#upgrading-an-argocd-helm-bundle) for how to change it.
 
 **Argo CD OCI prerequisites.** Path-based child Applications use Argo CD's generic OCI artifact source type (introduced in Argo CD v2.13). The argocd-helm bundle therefore requires:
 - Argo CD **≥ v2.13** on the target cluster.
@@ -4121,6 +4160,13 @@ argocd app delete "${APP}" --cascade --propagation-policy foreground
 
 The kubectl + finalizer-patch fallback from the **argocd** walkthrough
 applies here too, and CRD / PVC cleanup follows the **helm** notes above.
+
+If the parent was first installed from a bundle built with v1.5 or earlier,
+the parent can wait for itself, and the delete then never finishes. While the
+delete is still running, remove the parent's tracking mark as
+[Upgrading an argocd-helm bundle](#upgrading-an-argocd-helm-bundle) shows. The
+delete goes on at Argo CD's next refresh of the parent, which takes a few
+minutes at most by default.
 
 See the [Argo CD Helm user guide](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/)
 and the [Argo CD FAQ entry on `helm ls`](https://argo-cd.readthedocs.io/en/stable/faq/#after-deploying-my-helm-application-with-argo-cd-i-cannot-see-it-with-helm-ls-and-other-helm-commands)
