@@ -1252,7 +1252,9 @@ one pin without the others. These are manual checks:
   template resolves to.
 - Check that no pin sets a value another image reads only when its own pin
   is absent.
-- Check that no pin sets a label, which cannot hold a digest.
+- Check that no pin sets a label, which cannot hold a digest, unless the
+  chart turns the value into a valid label. To tell, render the chart with
+  a digest written through the pin and read the label.
 - Check the `rendered` list of an entry for a repository other than the
   registry's, since `make bom-docs` renders every version it surveys from
   the registry's repository.

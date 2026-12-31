@@ -16,6 +16,7 @@ package bom
 
 import (
 	"fmt"
+	"path"
 
 	"github.com/distribution/reference"
 
@@ -63,4 +64,16 @@ func ParseNormalizedImageRef(ref string) (NormalizedImageRef, error) {
 		n.Digest = d.Digest().String()
 	}
 	return n, nil
+}
+
+// SameBuild reports whether r and other count as the same build of an image.
+// When both have a digest, the digests alone decide. Otherwise only their tags
+// and the last path segments of their names are compared. A copy at another
+// registry or path then matches, and so does an unrelated image with the same
+// last segment and tag, so true is not proof of the same build.
+func (r NormalizedImageRef) SameBuild(other NormalizedImageRef) bool {
+	if r.Digest != "" && other.Digest != "" {
+		return r.Digest == other.Digest
+	}
+	return r.Tag == other.Tag && path.Base(r.Name) == path.Base(other.Name)
 }
