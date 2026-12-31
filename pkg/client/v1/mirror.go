@@ -148,7 +148,13 @@ type mirrorInventoryOptions struct {
 // For a component with no chart or Kustomize source, an override that changes
 // the operator image its manifests run also changes which entry's images are
 // listed. Otherwise an image a component declares in its images.yaml follows
-// overrides only through a template that resolves in the chart render.
+// overrides only through a template that resolves in the chart render, or an
+// enabledBy, which leaves the image out when its value is false.
+//
+// MirrorInventory returns an ErrCodeInvalidRequest error when an override with
+// a Value names a component the recipe does not declare, disables, or loses to
+// an "enabled" override of "false". This check accepts that override itself on
+// any component the recipe declares.
 func WithMirrorValueOverrides(overrides []MirrorValueOverride) MirrorInventoryOption {
 	return func(o *mirrorInventoryOptions) {
 		o.valueOverrides = overrides
@@ -162,7 +168,7 @@ func WithMirrorValueOverrides(overrides []MirrorValueOverride) MirrorInventoryOp
 // key, and a list or scalar replaces what is there. The last override with the
 // same Component and Path wins, and one under a component's name wins over one
 // under its alias. MirrorInventory returns an ErrCodeInvalidRequest error when
-// one has the path "enabled" or names a component the recipe does not declare.
+// one has the path "enabled" or names a component the inventory does not list.
 func WithMirrorTypedValueOverrides(overrides []MirrorTypedValueOverride) MirrorInventoryOption {
 	return func(o *mirrorInventoryOptions) {
 		o.typedOverrides = overrides
@@ -189,15 +195,16 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 // image that replaces a declared one is listed without the images declared for
 // the one it replaces, and with a warning because the images it launches are
 // unknown. There is no warning when it comes from another repository path and
-// another declared operator still runs. An image with a template is listed at
-// the reference the template resolves to in the chart render, and one with no
-// template, or whose template does not resolve, at the reference the file
-// names, the latter with a warning. It fails on a component's values that do not
-// load, on a value override that does not apply to them, on a manifest that does
-// not render, on a malformed images.yaml, on manifests entries that have an
-// image with a template or whose component deploys a chart or Kustomize source,
-// and on manifests of a component with manifests entries that cannot be read or
-// run a container image that is not a valid reference.
+// another declared operator still runs. An image whose enabledBy the
+// component's values set to false is left out. An image with a template is
+// listed at the reference the template resolves to in the chart render, and
+// one with no template, or whose template does not resolve, at the reference
+// the file names, the latter with a warning. It fails on a component's values
+// that do not load, on a value override that does not apply to them, on a
+// manifest that does not render, on a malformed images.yaml, on manifests
+// entries that have an image with a template or whose component deploys a chart
+// or Kustomize source, and on manifests of a component with manifests entries
+// that cannot be read or run a container image that is not a valid reference.
 //
 // This performs real work: it renders every component's chart. Callers should
 // pass a context with a deadline appropriate to the recipe's size.
@@ -274,10 +281,10 @@ func (c *Client) MirrorInventory(
 // mirrorValueResolver returns the bundler that resolves rec's component values
 // with the overrides of settings. It announces an override that sets the tuning
 // accelerator in its earlier spelling. It returns an error when a typed
-// override sets a component's enabled toggle or names a component rec does not
-// declare, and when there are overrides and rec is not valid or its component
-// registry does not load, since the registry holds the aliases an override can
-// name a component by.
+// override sets a component's enabled toggle, when an override names a
+// component discovery does not list, and when there are overrides and rec is
+// not valid or its component registry does not load, since the registry holds
+// the aliases an override can name a component by.
 func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, settings *mirrorInventoryOptions) (*bundler.DefaultBundler, error) {
 	typed := make([]bundlerconfig.TypedComponentPath, 0, len(settings.typedOverrides))
 	for _, override := range settings.typedOverrides {
@@ -290,9 +297,13 @@ func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, settings
 		}
 		typed = append(typed, bundlerconfig.TypedComponentPath(override))
 	}
-	withTyped := bundlerconfig.WithValueOverridesTypedPaths(typed)
 	cfg := bundlerconfig.NewConfig(
-		bundlerconfig.WithValueOverridePaths(toInternalOverrides(settings.valueOverrides)), withTyped)
+		bundlerconfig.WithValueOverridePaths(toInternalOverrides(settings.valueOverrides)),
+		bundlerconfig.WithValueOverridesTypedPaths(typed))
+	resolver, err := bundler.New(bundler.WithConfig(cfg))
+	if err != nil {
+		return nil, err
+	}
 	if set := cfg.ValueOverrides(); len(set) > 0 || len(typed) > 0 {
 		// Validation changes the recipe, so it runs on a copy.
 		validated := *rec
@@ -317,14 +328,11 @@ func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, settings
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to resolve component aliases for mirror overrides")
 		}
-		// A scalar override of a component rec does not declare is ignored, so
-		// only the typed ones are checked.
-		typedOnly := &bundler.DefaultBundler{Config: bundlerconfig.NewConfig(withTyped)}
-		if err := typedOnly.RejectOverridesForUndeclaredComponents(rec); err != nil {
+		if err := resolver.RejectIneffectiveOverrides(&validated, "image list"); err != nil {
 			return nil, err
 		}
 	}
-	return bundler.New(bundler.WithConfig(cfg))
+	return resolver, nil
 }
 
 // toInternalOverrides projects facade overrides onto the bundler's shape.

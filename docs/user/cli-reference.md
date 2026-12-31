@@ -39,6 +39,7 @@ AICR supports three logging modes:
 1. **CLI Mode (default)**: Minimal user-friendly output
    - Just message text without timestamps or metadata
    - Error messages display in red (ANSI color)
+   - Extra lines of a multi-line message are indented
    - Example: `Snapshot captured successfully`
 
 2. **Text Mode (`--debug`)**: Debug output with full metadata
@@ -48,6 +49,8 @@ AICR supports three logging modes:
 3. **JSON Mode (`--log-json`)**: Structured JSON for automation
    - Machine-readable format for log aggregation
    - Example: `{"time":"2025-01-06T10:30:00.123Z","level":"INFO","msg":"snapshot started"}`
+
+In CLI Mode messages and in text tables and reports, control characters from a file or a cluster, such as terminal escape sequences, print escaped (`\x1b`). The value from `aicr query --selector` and the log lines of the snapshot agent pod print as they are.
 
 **Examples:**
 ```shell
@@ -3172,10 +3175,14 @@ aicr bundle -r recipe.yaml \
 
 The `--vendor-charts` flag pulls upstream Helm chart bytes into the bundle at bundle time. With the flag set, every Helm-typed component becomes a local chart inside the generated bundle and the resulting artifact deploys end-to-end with zero registry egress. Without the flag, deploy-time `helm upgrade --install` calls fetch from the upstream repository — which works for connected clusters but breaks in air-gapped environments.
 
-**Bundle-time requirement:** the `helm` binary must be on `$PATH` when `aicr bundle --vendor-charts` runs. Authentication for private chart registries flows through Helm's own conventions:
+**Bundle-time requirement:** the `helm` binary must be on `$PATH` when `aicr bundle --vendor-charts` runs. A chart repository URL that holds a `?` or an `@` is refused, since either can carry a credential (see [Deprecations](deprecations.md#credentials-in-helm-chart-repository-urls)). Give the credential for a private repository this way instead:
 
-- **HTTP(S) repositories** — `HELM_REPOSITORY_USERNAME` / `HELM_REPOSITORY_PASSWORD` environment variables.
-- **OCI registries** — standard docker config (`~/.docker/config.json` or `$DOCKER_CONFIG`); run `docker login <registry>` ahead of time.
+- **HTTPS repositories.** Set `HELM_REPOSITORY_USERNAME`, `HELM_REPOSITORY_PASSWORD` and `AICR_HELM_REPOSITORY_HOST`. The host is the one in the repository URL, with its port if the URL has one. AICR sends the credential only to that host, only over `https`, and passes it to `helm` in a temporary file that only your user can read. The file is removed after the pull, but a run that is killed can leave it in the temporary directory. If that host redirects the chart download to another port, a subdomain or plain `http`, `helm` sends the credential there too. Use helm v3.18.0 or later, since earlier versions can send it to another host that the repository's index or a redirect names. Set all three to a value that is not empty, or the pull is not authenticated. One run takes one host and one credential, so it cannot vendor from two private hosts.
+- **OCI registries.** Use the standard docker config (`~/.docker/config.json` or `$DOCKER_CONFIG`), for example with `docker login <registry>` ahead of time.
+
+`--vendor-charts` refuses a repository host that resolves to a private, loopback, link-local or cloud-metadata address, with or without a credential. For a chart repository on a private network, leave the flag off and give the credential to the deployer, or serve the chart from an OCI registry that the deployer is logged in to.
+
+These variables apply to `--vendor-charts` only. `aicr mirror list` and `aicr assess` render charts without them, so for a chart in a private HTTPS repository they report a warning and miss the images that only the chart names.
 
 **Digest pinning.** `--vendor-charts` compares the SHA-256 of each pulled chart archive with the digest pinned for it: the registry entry's `helm.defaultDigest` when the recipe keeps that entry's chart source, name and version, or else the recipe's own `componentRefs[].archiveDigest`. On a mismatch the bundle fails with a `CONFLICT` error (exit code 2) before the archive is written, so a chart substituted upstream under the same version never lands in the bundle. A recipe whose `archiveDigest` differs from the registry's digest for the same chart pin fails with the same error whenever the recipe is loaded, with or without `--vendor-charts`. A chart with neither digest is vendored unchecked, and that is most charts today: few embedded registry entries set `helm.defaultDigest` yet, and AICR does not write `archiveDigest` into recipes yet ([#3221](https://github.com/NVIDIA/aicr/issues/3221)). The registry's digest names its own pin, and overlays cannot set `archiveDigest`, so an overlay or mixin that pins another chart source, name or version leaves that component unchecked in every recipe that inherits the pin. To tell whether a component is checked, see whether its ref sets `archiveDigest`, or compare its `source`, `chart` and `version` in `aicr recipe` output with its registry entry and see whether the entry sets `helm.defaultDigest`. Bundles built without `--vendor-charts` fetch charts at deploy time, so their chart bytes are not checked. The digest is the `sha256` that `provenance.yaml` records for a vendored chart, prefixed with `sha256:`.
 
@@ -3239,9 +3246,10 @@ aicr bundle --recipe recipe.yaml --vendor-charts -o ./bundle
 docker login nvcr.io
 aicr bundle --recipe recipe.yaml --vendor-charts -o ./bundle
 
-# Vendor with private HTTP(S) chart repo credentials
+# Vendor with private HTTPS chart repo credentials
 HELM_REPOSITORY_USERNAME=robot \
 HELM_REPOSITORY_PASSWORD=secret \
+AICR_HELM_REPOSITORY_HOST=charts.example.com \
   aicr bundle --recipe recipe.yaml --vendor-charts -o ./bundle
 ```
 
@@ -3623,10 +3631,10 @@ Previous releases used a flat `<component>/` layout with `manifests/` siblings a
 
 The argocd deployer uses the same uniform `NNN-<component>/` folder layout as `--deployer helm`. Each folder carries an `application.yaml` whose Application shape is decided by the folder kind:
 
-- **`Chart.yaml` absent** (KindUpstreamHelm — pure Helm components): today's multi-source Application pointing at the upstream Helm repository plus a values $ref to the user's git repo. Unchanged for current users.
-- **`Chart.yaml` present** (KindLocalHelm — manifest-only, kustomize-wrapped, mixed `-post`): single-source path-based Application with `source.path: NNN-<name>` against the user's repo.
+- **`Chart.yaml` absent** (KindUpstreamHelm, for pure Helm components): today's multi-source Application pointing at the upstream Helm repository plus a values $ref to the user's git repo. Unchanged for current users. In a bundle built for an `oci://` repository, this Application has one source instead, with the component's values inlined as a string under `spec.source.helm.values`, because Argo CD resolves a values $ref only from Git. Argo CD does not read the folder's `values.yaml` in that case. To change a value there, rebuild the bundle with `--set`. The parent Application reverts an edit made on the cluster. Do not add `spec.source.helm.valuesObject`. Argo CD ignores `values` when `valuesObject` is set, so the component would lose every value in the bundle.
+- **`Chart.yaml` present** (KindLocalHelm, for manifest-only, kustomize-wrapped, mixed `-post` and vendored charts): single-source path-based Application with `source.path: NNN-<name>` against the user's repo. For a vendored chart it also lists the folder's `values.yaml` under `spec.source.helm.valueFiles`. Keep that entry. Without it, Helm 4 ignores a null that `values.yaml` sets to remove a chart default.
 
-The argocd deployer emits only what Argo CD's repo-server consumes: `application.yaml`, `values.yaml` (multi-source `helm.valueFiles` for upstream-helm, or local-chart Helm rendering for KindLocalHelm), and `Chart.yaml`/`templates/` for KindLocalHelm. The helm-deployer orchestration files (`install.sh`, `upstream.env`, `cluster-values.yaml`) are stripped — Argo doesn't run shell scripts or source shell env, and `--dynamic` is rejected with `--deployer argocd` (use `--deployer argocd-helm` for install-time values).
+The argocd deployer emits only what Argo CD's repo-server consumes: `application.yaml`, `values.yaml` (multi-source `helm.valueFiles` for upstream-helm, single-source `helm.valueFiles` for a vendored chart, the chart's own defaults for any other KindLocalHelm, and a record that only `--inherit-from` and `aicr upgrade-check` read where an `oci://` bundle inlines the values), and `Chart.yaml`/`templates/` for KindLocalHelm. The helm-deployer orchestration files (`install.sh`, `upstream.env`, `cluster-values.yaml`) are stripped. Argo doesn't run shell scripts or source shell env, and `--dynamic` is rejected with `--deployer argocd` (use `--deployer argocd-helm` for install-time values).
 
 ```text
 bundles/
@@ -4298,7 +4306,10 @@ mirroring. Renders each component's Helm chart with recipe-resolved values, and
 scans referenced manifests as those values render them, to produce a
 deduplicated image and chart list. An image written in a manifest that the
 values leave out stays listed, so the list can name one that a given bundle does
-not deploy. A manifest that does not render fails the command, and so do a
+not deploy. In a manifest file, or YAML embedded in one, that AICR cannot parse
+before the render, such an image is not listed (see
+[Air-Gapped Mirroring](air-gap-mirror.md#overview)).
+A manifest that does not render fails the command, and so do a
 component's values that do not load or a value override that does not apply to
 them. A saved recipe does not record a `--data` directory, so pass
 `--data <dir>` to `aicr mirror list` again when the recipe was resolved with one.
@@ -4336,7 +4347,9 @@ is listed at the reference the file names, whatever the value overrides, unless 
 `template` in its `images.yaml` entry. An image with a
 template is listed at the reference the template resolves to in the chart render, so it
 follows a value override. A template that does not resolve lists its image at the reference the file
-names with a warning. A deployed chart
+names with a warning. An image with an `enabledBy` is left out when the recipe's values or a
+value override set the chart value it names to `false` (see
+[Air-Gapped Mirroring](air-gap-mirror.md#overriding-component-values)). A deployed chart
 version with no entry omits that component's declared images with a warning, unless
 no entry in the file lists `launched` images, since then no declared image is omitted.
 For a component with no chart or Kustomize source whose `images.yaml` has `manifests`
@@ -4352,8 +4365,7 @@ exactly as the container's image, tag and digest included (see
 [Air-Gapped Mirroring](air-gap-mirror.md)). For such a component, manifests that cannot
 be read or run a container image that is not a valid reference fail the
 command. So do `manifests` entries on a component that deploys a chart or Kustomize
-source, a `template` on an image of a `manifests` entry, a malformed `images.yaml`, and
-one with an `enabledBy` that has a value, which `mirror list` does not read yet (see
+source, a `template` on an image of a `manifests` entry, and a malformed `images.yaml` (see
 [Declared Images](../contributor/component.md#declared-images)).
 
 For an end-to-end walkthrough covering Hauler and Zarf workflows, see
@@ -4376,8 +4388,8 @@ aicr mirror list [flags]
 | `--profile` | | string | | Profile selection in exact `name=value` form when resolving from criteria. Cannot be combined with `--recipe`. |
 | `--inherit-from` | | string | | Prior recipe file, or bundle directory, whose component namespace, chart, source, path, manifest files and pre-manifest files the resolved recipe keeps instead of re-deriving them from the registry; a bundle directory also supplies its object names. When both artifacts state a deployment type and they differ, such as a Helm to Kustomize change, only the namespace is kept for that component and `aicr upgrade-check` reports the type move. Applies to criteria-based resolution only, and cannot be combined with `--recipe`, because that file already records the identity it resolved to. See [Upgrading a Deployed Stack](upgrading.md#pinning-the-namespaces-you-already-deployed-into). |
 | `--inherit` | | string | `all` | Select what to keep from `--inherit-from`: `all` preserves full component identity; `namespace` preserves only namespaces and rebinds health checks, leaving chart, source, path, manifest sets and object names as newly resolved. Requires `--inherit-from`; cannot be combined with `--recipe`. |
-| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. A comma separates two overrides, so a value that holds a comma needs `--set-json`. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. For a component with no chart or Kustomize source, an override that changes the operator image its manifests run also changes which entry's images are listed. Otherwise an override changes a declared image only through the image's `template`. |
-| `--set-json` | | string[] | | Override values with a JSON-encoded scalar, list or object (format: `component:path.to.field=<json>`). Repeatable, and each value is taken whole, commas included. The value merges as on `aicr bundle` (see [List and Object Value Overrides](#list-and-object-value-overrides)) and changes the listed images as `--set` does, except that it cannot set `enabled` and that naming a component the recipe does not declare is an error. |
+| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. A comma separates two overrides, so a value that holds a comma needs `--set-json`. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. For a component with no chart or Kustomize source, an override that changes the operator image its manifests run also changes which entry's images are listed. Otherwise an override changes a declared image only through the image's `template` or `enabledBy`. Except for `enabled=false` on a component the recipe declares, an override of a component the list leaves out is rejected as on `aicr bundle`. See [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected). |
+| `--set-json` | | string[] | | Override values with a JSON-encoded scalar, list or object (format: `component:path.to.field=<json>`). Repeatable, and each value is taken whole, commas included. The value merges as on `aicr bundle` (see [List and Object Value Overrides](#list-and-object-value-overrides)) and changes the listed images as `--set` does, except that it cannot set `enabled`. An override of a component the list leaves out is rejected as for `--set`. |
 | `--set-file` | | string[] | | Override values with a JSON or YAML value read from a file (format: `component:path.to.field=<filepath>`). Otherwise the same as `--set-json`, which wins on the same path. |
 | `--data` | | string | | External data directory to overlay on embedded data. Overlay-provided component values, manifests and `images.yaml` files feed image discovery (see [External Data](#external-data-directory)). |
 | `--external-only` | | bool | false | Use only `--data`, without embedded catalog merging or fallback |
@@ -5291,6 +5303,8 @@ AICR respects standard environment variables:
 | `AICR_REQUESTS` | Default for `aicr snapshot --requests`. Comma-separated `name=quantity` pairs (e.g. `cpu=500m,memory=1Gi,ephemeral-storage=1Gi`). Unspecified resources keep the built-in privileged or restricted defaults. | unset |
 | `AICR_LIMITS` | Default for `aicr snapshot --limits`. Comma-separated `name=quantity` pairs (e.g. `cpu=1,memory=2Gi,ephemeral-storage=2Gi`). Unspecified resources keep the built-in defaults. With `--require-gpu` in privileged mode, the default `nvidia.com/gpu=1` is applied only when this list does not already contain that key. An explicit `nvidia.com/gpu=N` wins. | unset |
 | `AICR_CRITERIA_STRICT` | When set to `1` / `true` / `yes` / `on`, equivalent to `--criteria-strict` on every `aicr recipe` invocation: rejects criteria values not in the embedded OSS catalog regardless of `--data` contributions. Intended for OSS CI gates; `make qualify` exports it automatically for the unit-test step. | unset |
+| `AICR_HELM_REPOSITORY_HOST` | The one chart repository host, with its port if the URL has one, that `aicr bundle --vendor-charts` may send the two variables below to. See [Vendoring Charts for Air-Gap](#vendoring-charts-for-air-gap). | unset |
+| `HELM_REPOSITORY_USERNAME`, `HELM_REPOSITORY_PASSWORD` | Credential for a private HTTPS chart repository, for `aicr bundle --vendor-charts` | unset |
 | `AICR_REQUIRE_EVIDENCE` | When set to `1` / `true` / `yes` / `on`, equivalent to `--require-evidence` on `aicr recipe` and `aicr query`: reject a resolved recipe with no committed evidence pointer. Resolving with `--data` or `--with` fails the check, and `aicr query --recipe` is rejected. A false spelling (`0`, `false`, `no`, `off`) does not turn the check off when the flag or config already enables it, and an unrecognized value does not enable it. Does not affect `aicr bundle` or `aicr mirror`. The `aicrd` process honors the same variable on `/v1/recipe` and `/v1/query`. | unset |
 | `NO_COLOR` | Suppress ANSI color codes in CLI logger output (de-facto standard, see [no-color.org](https://no-color.org/)) | unset |
 

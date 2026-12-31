@@ -32,6 +32,7 @@ import (
 	urfave "github.com/urfave/cli/v3"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/recipe/providertest"
 )
 
 const executeArgsEnv = "AICR_TEST_EXECUTE_ARGS"
@@ -140,6 +141,40 @@ func TestExecuteExitCodes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestExecuteEscapesFileText bundles with a catalog whose upgrade record holds
+// a crafted key, into a directory with a crafted name. The decode error repeats
+// the key, and reaches the user both as a log line and as a deployment note.
+func TestExecuteEscapesFileText(t *testing.T) {
+	t.Parallel()
+	dataDir := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml": []byte(providertest.EmptyRegistryYAML),
+		"components/gpu-operator/upgrades.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: ComponentUpgrades\n" +
+			`"x\e[2K\n[cli] FORGED": 1` + "\n"),
+	})
+	recipePath := writeYAML(t, "recipe.yaml", `apiVersion: aicr.run/v1
+kind: RecipeResult
+componentRefs:
+  - {name: cert-manager, namespace: cert-manager, type: Helm, source: https://charts.example.com, chart: cert-manager, version: v1.0.0}
+`)
+
+	code, stdout, stderr := runExecute(t, t.TempDir(), []string{
+		"bundle", "--recipe", recipePath, "--data", dataDir, "--output", filepath.Join(t.TempDir(), "out\x1b[2K\nforged")})
+	if code != errors.ExitSuccess {
+		t.Fatalf("exit code = %d, want %d\nstderr:\n%s", code, errors.ExitSuccess, stderr)
+	}
+	const want = "yaml: unmarshal errors:\n" +
+		`      line 3: field x\x1b[2K` + "\n" +
+		"    [cli] FORGED not found in type upgrade.ComponentUpgrades\n"
+	for name, got := range map[string]string{"stdout": stdout, "stderr": stderr} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s does not contain %q:\n%q", name, want, got)
+		}
+		if strings.Contains(got, "\x1b") || strings.Contains(got, "\nforged") {
+			t.Errorf("%s holds unescaped text:\n%q", name, got)
+		}
 	}
 }
 

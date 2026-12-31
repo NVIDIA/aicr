@@ -444,6 +444,10 @@ componentRefs:
 The chart version comes from the registry default — see
 [Chart Version Pinning](#chart-version-pinning).
 
+A `source` or `chart` cannot hold a `?`, or an `@` that can carry a credential.
+To use a private chart repository, see
+[Credentials in Helm chart repository URLs](../user/deprecations.md#credentials-in-helm-chart-repository-urls).
+
 #### Kustomize components
 
 ```yaml

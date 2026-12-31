@@ -23,6 +23,7 @@ import (
 	"github.com/Masterminds/semver/v3"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/internal/termtext"
 )
 
 // GuideFile is the bundle-root file WriteGuide renders into.
@@ -262,11 +263,11 @@ func checkRenderCall(w io.Writer, deployer string) error {
 }
 
 // mdInline returns s as one Markdown line, with each run of whitespace
-// collapsed to a space and control characters escaped.
+// collapsed to a space, and control and invisible format characters escaped.
 func mdInline(s string) string {
 	// Record prose is folded YAML, so its line breaks carry no meaning, and
 	// one left in would end a list item or table row early.
-	return escapeControlChars(strings.Join(strings.Fields(s), " "))
+	return termtext.Escape(strings.Join(strings.Fields(s), " "))
 }
 
 // mdCell is mdInline for a Markdown table cell, where a bare pipe starts a new

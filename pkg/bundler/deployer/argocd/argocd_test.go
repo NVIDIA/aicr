@@ -19,6 +19,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1648,9 +1649,9 @@ func TestGenerate_PreserveSlinkyAuthKeys(t *testing.T) {
 }
 
 // TestGenerate_InlineUpstreamValues verifies that an OCI-bound bundle
-// inlines per-component values under helm.valuesObject and drops the
-// multi-source $values ref. Closes #960: Argo CD's $values multi-source
-// pattern is Git-only — over OCI, the repo-server attempts a git ListRefs
+// inlines per-component values, nulls included, as a string under helm.values
+// and drops the multi-source $values ref. Argo CD's $values multi-source
+// pattern is Git-only. Over OCI, the repo-server attempts a git ListRefs
 // against the OCI URL and fails with `unsupported scheme "oci"`.
 func TestGenerate_InlineUpstreamValues(t *testing.T) {
 	ctx := context.Background()
@@ -1671,13 +1672,17 @@ func TestGenerate_InlineUpstreamValues(t *testing.T) {
 	recipeResult.DeploymentOrder = []string{"cert-manager"}
 
 	values := map[string]any{
+		"config":      "first: 1\n\n  second: 2\u2029third: 3\n",
 		"installCRDs": true,
+		"message":     "one\u2028two",
 		"resources": map[string]any{
 			"requests": map[string]any{
 				"cpu":    "100m",
 				"memory": "128Mi",
 			},
+			"limits": nil,
 		},
+		"trailer": "last\n\n",
 	}
 
 	g := &Generator{
@@ -1734,17 +1739,23 @@ func TestGenerate_InlineUpstreamValues(t *testing.T) {
 	if !ok {
 		t.Fatal("source.helm is not a map")
 	}
-	valuesObj, ok := helm["valuesObject"].(map[string]any)
-	if !ok {
-		t.Fatalf("helm.valuesObject is not a map: %T", helm["valuesObject"])
+	if _, found := helm["valuesObject"]; found {
+		t.Error("helm.valuesObject is set, so Argo CD would ignore helm.values")
 	}
-	if valuesObj["installCRDs"] != true {
-		t.Errorf("valuesObject.installCRDs = %v, want true", valuesObj["installCRDs"])
+	inlined, ok := helm["values"].(string)
+	if !ok {
+		t.Fatalf("helm.values is not a string: %T", helm["values"])
+	}
+	var got map[string]any
+	if err := yaml.Unmarshal([]byte(inlined), &got); err != nil {
+		t.Fatalf("failed to parse helm.values: %v", err)
+	}
+	if !reflect.DeepEqual(got, values) {
+		t.Errorf("helm.values = %v, want %v", got, values)
 	}
 
-	// $values literals must not appear anywhere — that token is the symptom
-	// of the bug being fixed; if it leaks back in, the regression goes
-	// silent until a live Argo CD parse.
+	// $values literals must not appear anywhere. Argo CD resolves that ref only
+	// from Git, so one here would stay silent until a live Argo CD parse.
 	if strings.Contains(string(content), "$values") {
 		t.Errorf("application.yaml still references $values:\n%s", string(content))
 	}
@@ -1754,9 +1765,8 @@ func TestGenerate_InlineUpstreamValues(t *testing.T) {
 }
 
 // TestRenderInlineValuesYAML covers the edge cases for the inline-values
-// helper: empty map produces a well-formed `{}` (Argo CD's schema rejects a
-// bare key with no value), and non-empty maps are 8-space indented to drop
-// cleanly under `helm.valuesObject:` at column 6.
+// helper. An empty map produces `{}`, and non-empty maps are 8-space indented
+// to drop cleanly under `helm.values: |+` at column 6.
 func TestRenderInlineValuesYAML(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -1764,14 +1774,14 @@ func TestRenderInlineValuesYAML(t *testing.T) {
 		want   string
 	}{
 		{
-			name:   "empty map → explicit {} (Argo CD rejects bare valuesObject:)",
+			name:   "empty map renders an explicit {}",
 			values: nil,
-			want:   "        {}\n",
+			want:   "        {}",
 		},
 		{
 			name:   "scalar value at top level",
 			values: map[string]any{"replicaCount": 3},
-			want:   "        replicaCount: 3\n",
+			want:   "        replicaCount: 3",
 		},
 		{
 			name: "nested map preserves indentation under 8-space base",
@@ -1782,9 +1792,9 @@ func TestRenderInlineValuesYAML(t *testing.T) {
 					},
 				},
 			},
-			// yaml.v3 uses 2-space indent for nested keys; 8-space base
-			// stacks on top: col 8 = resources, col 10 = requests, col 12 = cpu.
-			want: "        resources:\n          requests:\n            cpu: 100m\n",
+			// yaml.v3 uses 2-space indent for nested keys. The 8-space base
+			// stacks on top, so col 8 = resources, col 10 = requests, col 12 = cpu.
+			want: "        resources:\n          requests:\n            cpu: 100m",
 		},
 	}
 	for _, tt := range tests {

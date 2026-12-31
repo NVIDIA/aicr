@@ -576,7 +576,7 @@ Generate deployment bundles from a recipe.
 | `size-memory` | bool | false | Lower the memory of controllers with a sizing table to the measured tier for the `nodes` count (with `deployer=argocd-helm`, the count becomes the default `deployer.sizing.nodeCount` instead, for upstream charts that are not vendored; vendored and local charts are sized at bundle time). Rejected without `nodes`. State the count the cluster will reach. See [Size controller memory to the cluster](bundling.md#size-controller-memory-to-the-cluster). |
 | `runtime-metrics-series` | string[] | | Metric name pattern the runtime Prometheus server keeps, on top of the series the recipe's components declare. RE2, matched against the whole name as scraped. Repeat for multiple. An invalid pattern, a recipe with no runtime Prometheus server, or a `bundlers` list that leaves that server out returns HTTP 400. |
 | `runtime-metrics-namespace` | string[] | | Namespace whose ServiceMonitors and PodMonitors the runtime Prometheus server loads, on top of its own namespace and the namespaces the recipe's own consumers read; a monitor in any other namespace, another component's included, needs it listed. Repeat for multiple. An invalid name, a recipe with no runtime Prometheus server, or a `bundlers` list that leaves that server out returns HTTP 400. |
-| `vendor-charts` | bool | false | Pull upstream Helm chart bytes into the bundle at bundle time so the artifact is fully self-contained and air-gap deployable. Each vendored chart is recorded in `provenance.yaml` with name, version, source URL, and SHA256. Trades the upstream CVE-yank fail-loud signal for offline deployability — see the CLI reference's "Vendoring Charts for Air-Gap" section for the full tradeoff. Requires the `helm` binary on the API server's `$PATH`. **The server-side vendor path is opt-in and off by default** — the operator must set `AICR_ALLOW_VENDOR_CHARTS=true`, otherwise `vendor-charts=true` returns `400 vendor-charts is not enabled on this server`. Even when enabled, repository hosts that resolve to loopback, link-local, private, or cloud-metadata IPs are rejected with `400 INVALID_REQUEST`, and vendored artifacts are capped at 64 MiB. **Private HTTP(S) repository credentials:** the aicrd pre-check sends `HELM_REPOSITORY_USERNAME`/`HELM_REPOSITORY_PASSWORD` (as HTTP Basic auth) ONLY when `AICR_HELM_REPOSITORY_HOST` is set to that repository's exact host, the request scheme is `https`, and the request host matches (case-insensitive). All three conditions must hold — an operator setting only the username/password env vars will get no credentials attached, preventing a caller-supplied `Repository` URL from harvesting the operator's helm credentials. (Note: the upstream `helm pull --repo` subprocess does not itself read these env vars — private HTTP repos require a prior `helm repo add --username --password` in the aicrd image or an SDK-based puller.) OCI credentials flow through the standard docker config (`~/.docker/config.json` or `$DOCKER_CONFIG`), exactly like `helm pull oci://...`. If prerequisites are missing the request fails with a structured error code (`SERVICE_UNAVAILABLE` / HTTP 503 for missing helm). The index pre-check surfaces upstream HTTP status by class: `404` → `NOT_FOUND` / HTTP 404, `401`/`403` → `UNAUTHORIZED` / HTTP 401, `408`/`429` → `SERVICE_UNAVAILABLE` / HTTP 503 (retryable), other `4xx` → `INVALID_REQUEST` / HTTP 400, `5xx` → `SERVICE_UNAVAILABLE` / HTTP 503. A pulled archive that differs from its pinned digest, the registry entry's `helm.defaultDigest` for a chart that keeps the entry's pin or else the recipe's `componentRefs[].archiveDigest`, fails with `CONFLICT` / HTTP 409 (see the CLI reference's "Vendoring Charts for Air-Gap" section). |
+| `vendor-charts` | bool | false | Pull each Helm chart into the bundle, so that the bundle deploys without reaching a chart repository. Rejected unless the server sets `AICR_ALLOW_VENDOR_CHARTS=true`. See [Vendored Charts](#vendored-charts) for private repositories, limits and errors. |
 | `serial` | bool | false | Sequence components strictly one at a time in deployment order, disabling the parallel rollout of independent components. Affects `deployer=argocd`, `argocd-helm`, `flux`, `helmfile`, and `terraform` (`helm` is already serial): argocd falls back to a linear sync-wave per folder, flux chains each `HelmRelease` `dependsOn` to the previous component, helmfile chains every release via `needs:`, and terraform chains every module call via `depends_on`, into one linear apply order. An escape hatch for reproducing the pre-parallelism ordering or bisecting a rollout. |
 | `split` | bool | false | Return a bundle set partitioned by registry class ([ADR-018](https://github.com/NVIDIA/aicr/blob/main/docs/design/018-class-partitioned-bundles.md)): one directory per class with enabled components (`core`, then `ops`) under a set root holding the full `recipe.yaml`, `split.yaml`, `bundle-info.yaml`, `checksums.txt` and, with `attest`, the attestation. The complete recipe is validated once before the partition is rendered. Install the classes in order and tear them down in reverse. `deployer=helm` only; rejected with `bundlers`, with a non-Helm deployer, or when the recipe is OCP, has a component without a registry entry, has a dependency from an earlier class to a later one, or disables every component of a declared class. See [Split a bundle by class](bundling.md#split-a-bundle-by-class). |
 | `deployer` | string | helm | Deployment method: `helm`, `argocd`, `argocd-helm`, `flux`, `helmfile`, `terraform`, or `fleet`. With `argocd` and `argocd-helm`, components wait for the health of the ones before them, `serial` included, only under [two conditions](cli-reference.md#sync-waves-and-child-health) |
@@ -680,6 +680,43 @@ value as the node tuning accelerator
 header. Use `vera-rubin-nvl72`. See
 [Earlier Vera Rubin accelerator value](deprecations.md#earlier-vera-rubin-accelerator-value).
 
+#### Vendored Charts
+
+With `vendor-charts=true` the server pulls each chart while it makes the bundle,
+and lists the charts it pulled in the bundle's `provenance.yaml`. A vendored
+bundle keeps installing a chart version after its publisher withdraws it. See
+[Vendoring Charts for Air-Gap](cli-reference.md#vendoring-charts-for-air-gap)
+for that tradeoff and for how a chart is checked against its pinned digest.
+
+The server's operator controls what it can pull:
+
+- **HTTPS repositories.** The server logs in only to the one host that
+  `AICR_HELM_REPOSITORY_HOST` names, with `HELM_REPOSITORY_USERNAME` and
+  `HELM_REPOSITORY_PASSWORD`. A request cannot supply a credential.
+- **OCI registries.** The server uses its own docker config
+  (`~/.docker/config.json` or `$DOCKER_CONFIG`).
+- **Limits.** A repository host that resolves to a loopback, link-local, private
+  or cloud metadata address is refused, and so is a chart archive over 64 MiB.
+
+See [Environment Variables](../integrator/kubernetes-deployment.md#environment-variables)
+for how to set these up, and
+[Network Egress from the Vendor-Charts Path](../integrator/kubernetes-deployment.md#network-egress-from-the-vendor-charts-path)
+for the risks that remain.
+
+A chart that cannot be vendored fails the whole request. [Error Codes](#error-codes)
+gives the HTTP status of each code.
+
+| Cause | Code |
+|-------|------|
+| The server does not allow `vendor-charts`, or a limit above refuses the chart | `INVALID_REQUEST` |
+| The repository, chart or version does not exist | `NOT_FOUND` |
+| The repository needs a login, or refuses the one the server sent | `UNAUTHORIZED` |
+| The archive differs from its pinned digest | `CONFLICT` |
+| The repository refuses the index request for any other reason | `INVALID_REQUEST` |
+| The repository is failing, limiting requests or unreachable, or the server has no `helm` binary | `SERVICE_UNAVAILABLE` |
+| The pull runs out of time | `TIMEOUT` |
+| `helm` fails for any other reason | `INTERNAL` |
+
 #### Components
 
 These are the recipe **components** in [`recipes/registry.yaml`](https://github.com/NVIDIA/aicr/blob/main/recipes/registry.yaml) — the names the `bundlers` query parameter accepts (a request may only name components the recipe declares). The registry is the authoritative source — see the [component catalog](component-catalog.md) for detailed descriptions, pinned versions, and per-component caveats.
@@ -779,18 +816,19 @@ These are the recipe **components** in [`recipes/registry.yaml`](https://github.
 > component is rejected with HTTP 400; required components are not
 > automatically added to the selection.
 >
-> Enabled Helm refs must reference a deployable primary: an external chart
-> (a `source` repository plus an effective `version` — empty, whitespace-only,
-> or a bare `v` is rejected; the chart name falls back to the component name
-> when `chart` is unset, but a `chart` without a `source` is rejected) or
-> local primary `manifestFiles`. `chart`, `source`, and `version` values
-> carrying surrounding whitespace are rejected — deployers consume them
-> verbatim.
+> Enabled Helm refs must reference a deployable primary, which is an external
+> chart or local primary `manifestFiles`. An external chart needs a `source`
+> repository and an effective `version`. An empty or whitespace-only version, or
+> a bare `v`, is rejected. The chart name falls back to the component name when
+> `chart` is unset, but a `chart` without a `source` is rejected. `chart`,
+> `source`, and `version` values carrying surrounding whitespace are rejected,
+> since deployers consume them verbatim. On an enabled or disabled ref, a `source` or `chart` that holds a
+> `?`, or an `@` that can carry a credential, is rejected and not quoted.
 > Incoherent refs are rejected with HTTP 400 naming the component. An
 > enabled ref whose `archiveDigest` differs from its registry entry's
 > `helm.defaultDigest` for the same chart pin is rejected with HTTP 409.
 > Component ref names must also be unique within a recipe (enabled or
-> disabled refs) when non-empty; a duplicate non-empty name is rejected
+> disabled refs) when non-empty. A duplicate non-empty name is rejected
 > with HTTP 400 naming the conflicting positions. Refs with an empty
 > name are exempt from the uniqueness check.
 

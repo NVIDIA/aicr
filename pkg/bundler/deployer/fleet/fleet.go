@@ -404,9 +404,9 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 // the notes that depend on the bundle's mode and content.
 func (g *Generator) finalizeOutput(output *deployer.Output, crdOwnerNames []string) {
 	if g.mode() == ModeHelmOp {
-		// A HelmOp bundle names no Git source; only the app name appears.
+		// A HelmOp bundle names no Git source. Only the app name appears.
 		output.Source = deployer.Source{AppName: g.appName()}
-		output.DeploymentSteps = []string{"kubectl apply -f " + fileHelmOps}
+		output.DeploymentSteps = []string{"kubectl apply --server-side -f " + fileHelmOps}
 	} else {
 		output.Source = deployer.Source{
 			RepoURL:        g.repoURL(),

@@ -2742,9 +2742,10 @@ CRDs underneath it.
      produces (`<app-name>-k8s-aibom`), and the agent uninstalls its release on
      every targeted cluster.
    - `--fleet-mode helmop`: `kubectl apply` never deletes, so apply the
-     regenerated `helmops.yaml` first (it re-points the next component's
-     `dependsOn`), then delete only the removed HelmOp on the management
-     cluster:
+     regenerated `helmops.yaml` first with
+     `kubectl apply --server-side -f helmops.yaml` (it re-points the next
+     component's `dependsOn`), then delete only the removed HelmOp on the
+     management cluster:
 
      ```bash
      # FLEET_NAMESPACE and APP_NAME are the bundle's --fleet-namespace and --app-name.
