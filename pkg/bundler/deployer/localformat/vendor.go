@@ -230,7 +230,7 @@ func (p *CLIChartPuller) Pull(ctx context.Context, c Component) ([]byte, VendorR
 	//     when the target is another port, a subdomain or plain http of the
 	//     allowed host
 	//   - OCI registry redirects and blob-GETs (protocol not intercepted)
-	//   - Resolver divergence: selectChartURLs re-implements helm's semver
+	//   - Resolver divergence. selectChartURLs re-implements helm's semver
 	//     constraint resolution. helm re-fetches the index and re-resolves
 	//     independently at pull time, so the URL egress-validated here may
 	//     differ from the one helm actually pulls if the index changes
@@ -238,8 +238,8 @@ func (p *CLIChartPuller) Pull(ctx context.Context, c Component) ([]byte, VendorR
 	//     ambiguous inputs (defense-in-depth that can bit-rot). Note that
 	//     safeChartVersionRE currently rejects `^`/`~`/`>=`/`<`/`*`/space
 	//     before Version reaches Pull(), so only partial-pin forms like
-	//     `1.2` or `1.2.x` actually take the constraint slow path today —
-	//     the full-constraint divergence surface is regex-gated out of
+	//     `1.2` or `1.2.x` actually take the constraint slow path today.
+	//     The full-constraint divergence surface is regex-gated out of
 	//     the production request path and only becomes reachable if the
 	//     regex is loosened. In an authenticated pull only the resolvers can
 	//     differ, since helm reads the index that was checked here.

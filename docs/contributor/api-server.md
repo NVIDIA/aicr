@@ -196,7 +196,7 @@ Environment variables read at startup:
 | `AICR_DATA_DIR` | unset → embedded catalog | `catalogSelectionFromEnv` in `catalog.go` (the CLI's `--data`) |
 | `AICR_EXTERNAL_ONLY` | `false` | same (`strconv.ParseBool`; unparseable, or true without `AICR_DATA_DIR`, refuses to start) |
 | `AICR_ALLOW_VENDOR_CHARTS` | `false` | `allowVendorChartsFromEnv` (`strconv.ParseBool`; unparseable → off with a warning) |
-| `AICR_HELM_REPOSITORY_HOST` | unset → no credentials attached | `helmRepositoryCredentials` in `pkg/bundler/deployer/localformat/vendor.go` (read per vendor-charts request) |
+| `AICR_HELM_REPOSITORY_HOST` | unset, so no credentials are attached | `helmRepositoryCredentials` in `pkg/bundler/deployer/localformat/vendor.go` (read per vendor-charts request) |
 | `HELM_REPOSITORY_USERNAME` / `HELM_REPOSITORY_PASSWORD` | unset | same; sent only over HTTPS to the host named by `AICR_HELM_REPOSITORY_HOST` |
 | `AICR_ALLOWED_ACCELERATORS` | unset → unrestricted | `aicr.WithAllowListsFromEnv` in `newCatalogClient` (parsed against the selected catalog) |
 | `AICR_ALLOWED_SERVICES` | unset → unrestricted | same |

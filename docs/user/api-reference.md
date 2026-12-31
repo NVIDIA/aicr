@@ -816,19 +816,19 @@ These are the recipe **components** in [`recipes/registry.yaml`](https://github.
 > component is rejected with HTTP 400; required components are not
 > automatically added to the selection.
 >
-> Enabled Helm refs must reference a deployable primary: an external chart
-> (a `source` repository plus an effective `version` — empty, whitespace-only,
-> or a bare `v` is rejected; the chart name falls back to the component name
-> when `chart` is unset, but a `chart` without a `source` is rejected) or
-> local primary `manifestFiles`. `chart`, `source`, and `version` values
-> carrying surrounding whitespace are rejected — deployers consume them
-> verbatim. On an enabled or disabled ref, a `source` or `chart` that holds a
+> Enabled Helm refs must reference a deployable primary, which is an external
+> chart or local primary `manifestFiles`. An external chart needs a `source`
+> repository and an effective `version`. An empty or whitespace-only version, or
+> a bare `v`, is rejected. The chart name falls back to the component name when
+> `chart` is unset, but a `chart` without a `source` is rejected. `chart`,
+> `source`, and `version` values carrying surrounding whitespace are rejected,
+> since deployers consume them verbatim. On an enabled or disabled ref, a `source` or `chart` that holds a
 > `?`, or an `@` that can carry a credential, is rejected and not quoted.
 > Incoherent refs are rejected with HTTP 400 naming the component. An
 > enabled ref whose `archiveDigest` differs from its registry entry's
 > `helm.defaultDigest` for the same chart pin is rejected with HTTP 409.
 > Component ref names must also be unique within a recipe (enabled or
-> disabled refs) when non-empty; a duplicate non-empty name is rejected
+> disabled refs) when non-empty. A duplicate non-empty name is rejected
 > with HTTP 400 naming the conflicting positions. Refs with an empty
 > name are exempt from the uniqueness check.
 

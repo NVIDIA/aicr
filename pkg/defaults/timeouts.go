@@ -1540,7 +1540,7 @@ const (
 	// Unset (default) suppresses credentials even when the username env
 	// is set, so a caller-supplied Repository URL cannot steer operator
 	// credentials at an attacker-controlled host. Credentials are also
-	// only attached over HTTPS; a scheme mismatch or host mismatch
+	// only attached over HTTPS. A scheme mismatch or host mismatch
 	// suppresses them silently. A redirect of the index.yaml pre-check is
 	// held to the same rule. helm applies its own rule to a redirect of the
 	// chart pull.

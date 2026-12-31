@@ -2064,7 +2064,7 @@ components:
                 description: >-
                   Chart repository URL (Helm) or Git repository URL
                   (Kustomize). For Helm refs, values with surrounding
-                  whitespace are rejected with 400 — deployers consume the
+                  whitespace are rejected with 400, since deployers consume the
                   field verbatim. A Kustomize source must be an https, http,
                   ssh or file URL, `user@host:path`, or `github.com/org/repo`,
                   naming the repository after the host. One that begins with
@@ -2077,9 +2077,9 @@ components:
               chart:
                 type: string
                 description: >-
-                  Helm chart name; falls back to the component name when unset
-                  on a source-backed ref. Values with surrounding whitespace
-                  are rejected with 400. So is a value that holds a `?`, or an
+                  Helm chart name. It falls back to the component name when
+                  unset on a source-backed ref. Values with surrounding
+                  whitespace are rejected with 400. So is a value that holds a `?`, or an
                   `@` that can carry a credential. A chart without a source is
                   rejected (nothing to pull from).
               valuesFile:

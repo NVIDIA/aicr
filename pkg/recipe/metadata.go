@@ -1115,24 +1115,23 @@ func canonicalizeComponentTypes(refs []ComponentRef) {
 // backfillComponentTypes sets ref.Type from the registry component's type for
 // each ENABLED ref that has no explicit type, using this result's bound
 // DataProvider's registry. It mirrors what ApplyRegistryDefaults does on the
-// resolve path, so a hand-authored or hydrated recipe that omits `type` —
-// valid before #1584, since the deployers derive the type from the ref's
-// fields — is not rejected by ValidateCoherence. It is the first step of
-// PrepareAndValidate (the load and adopt boundaries do not run
-// ApplyRegistryDefaults). Disabled refs are ignored (they are excluded from the
-// bundle, and ValidateCoherence checks them only for a source or chart that
-// carries a credential, so a disabled type-less stub must not trigger a
-// registry load), and the registry is not consulted at all when no enabled ref
-// needs a type. Non-registry components are left untouched
-// (their empty type still fails closed).
+// resolve path, so a hand-authored or hydrated recipe that omits `type` is not
+// rejected by ValidateCoherence. The deployers derive the type from the ref's
+// fields, so such a recipe is valid. PrepareAndValidate calls it, since the
+// load and adopt boundaries do not run ApplyRegistryDefaults. Disabled refs are
+// ignored (they are excluded from the bundle, and ValidateCoherence checks them
+// only for a source or chart that carries a credential, so a disabled type-less
+// stub must not trigger a registry load), and the registry is not consulted at
+// all when no enabled ref needs a type. Non-registry components are left
+// untouched (their empty type still fails closed).
 func (r *RecipeResult) backfillComponentTypes() error {
 	if r == nil {
 		return nil
 	}
 	// Only touch the registry if an ENABLED ref actually needs a type. This
 	// avoids a spurious registry load (and its potential error) for the common
-	// case where every ref already declares a type — and, critically, for a
-	// disabled legacy stub with an empty type: ValidateCoherence checks a
+	// case where every ref already declares a type. It matters most for a
+	// disabled legacy stub with an empty type. ValidateCoherence checks a
 	// disabled ref only for a source or chart that carries a credential, so
 	// back-filling one must not be able to fail the whole recipe on a registry
 	// error when no enabled ref needs it.
@@ -1207,20 +1206,28 @@ func (r *RecipeResult) NormalizeKind() error {
 }
 
 // PrepareAndValidate normalizes a RecipeResult's component refs and rejects
-// incoherent ones, in the required order: validate the profile contract;
-// reject refs named with the reserved deployer override key (all refs, enabled
-// or disabled); reject duplicate non-empty ref names; back-fill missing types
-// on enabled refs from the registry; canonicalize the type casing; validate
-// coherence (which checks disabled refs only for a source or chart that
-// carries a credential); then reject an enabled ref's archiveDigest that
-// contradicts its registry entry's. Boundaries
-// that produce a RecipeResult WITHOUT running ApplyRegistryDefaults — file load
-// (LoadFromFileWithProvider) and external adoption (client adoptRecipe) — call
-// this single method so these gates cannot drift or be partially applied
-// (e.g. validating before canonicalizing would reject legitimate lowercase
-// types; skipping the back-fill would reject type-less registry refs). The
-// resolve path (finalizeRecipeResult) instead back-fills via ApplyRegistryDefaults
-// and canonicalizes before defaulting, so it calls ValidateCoherence directly.
+// incoherent ones, in this order:
+//
+//  1. Validate the profile contract.
+//  2. Normalize and validate the scale checks.
+//  3. Reject refs named with the reserved deployer override key, enabled or
+//     disabled.
+//  4. Reject duplicate non-empty ref names.
+//  5. Back-fill missing types on enabled refs from the registry.
+//  6. Canonicalize the type casing.
+//  7. Validate coherence, which checks disabled refs only for a source or chart
+//     that carries a credential.
+//  8. Reject an enabled ref's archiveDigest that contradicts its registry
+//     entry's.
+//
+// Boundaries that take a RecipeResult without running ApplyRegistryDefaults,
+// such as file load (LoadFromFileWithProvider) and external adoption (client
+// adoptRecipe), call this single method so these gates cannot drift or be
+// partially applied. For example, validating before canonicalizing would reject
+// legitimate lowercase types, and skipping the back-fill would reject type-less
+// registry refs. The resolve path (finalizeRecipeResult) instead back-fills via
+// ApplyRegistryDefaults and canonicalizes before defaulting, so it calls
+// ValidateCoherence directly.
 func (r *RecipeResult) PrepareAndValidate() error {
 	if r == nil {
 		return nil
