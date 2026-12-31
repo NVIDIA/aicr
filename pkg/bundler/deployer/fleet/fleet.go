@@ -625,7 +625,7 @@ func (g *Generator) filterEmptyManifests(ctx context.Context, refs []recipe.Comp
 		return nil, nil, err
 	}
 	return localformat.FilterEmptyManifests(ctx, lfComponents,
-		g.ComponentPreManifests, g.ComponentPostManifests)
+		g.ComponentPreManifests, g.ComponentPostManifests, false)
 }
 
 func (g *Generator) checkBundleNameLens(appName string, releases []string) error {

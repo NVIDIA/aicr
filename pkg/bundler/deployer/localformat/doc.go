@@ -74,7 +74,11 @@
 // KindUpstreamHelm, immediately followed by (NNN+1)-<name>-post/ as
 // KindLocalHelm wrapping the raw manifests, when at least one of those
 // manifests renders an object; when they all render empty, no -post folder is
-// emitted and the primary stands alone. Subsequent components shift by one
+// emitted and the primary stands alone by default. The `argocd` and
+// `argocd-helm` deployers keep the empty -post chart so its Application can
+// carry allowEmpty: true and prune resources from an earlier bundle (#4789);
+// the writer still skips templates that render no YAML objects, leaving that
+// chart marked RendersNothing. Subsequent components shift by one
 // only when a -post folder precedes them. The "mixed" concept does not appear
 // in the recipe types, deployment order, or bundle result — it exists only in
 // the bundle layout. A manifest-only component never emits a -post folder at

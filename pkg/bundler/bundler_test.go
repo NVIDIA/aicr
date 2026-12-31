@@ -5771,9 +5771,10 @@ func TestMake_DynamoA4xStorageClassGate(t *testing.T) {
 }
 
 // TestMake_DynamoA4xStorageClassNoPostRelease pins that an a4x manifest
-// rendering empty leaves no -post release under any deployer, for both --set
-// and --set-json string false. With create=false the Flux bundle matches the
-// output from before the manifest was gated: no dynamo-platform-post release.
+// rendering empty leaves no -post release under non-Argo deployers, for both
+// --set and --set-json string false. The two Argo CD deployers keep an empty
+// dynamo-platform-post Application with allowEmpty: true so Argo CD can prune
+// resources installed by an earlier bundle.
 func TestMake_DynamoA4xStorageClassNoPostRelease(t *testing.T) {
 	const (
 		component    = "dynamo-platform"
@@ -5813,17 +5814,39 @@ func TestMake_DynamoA4xStorageClassNoPostRelease(t *testing.T) {
 				if _, makeErr := b.Make(context.Background(), newRecipeResult(), outDir); makeErr != nil {
 					t.Fatalf("Make() error = %v", makeErr)
 				}
+				var postDir string
 				err = filepath.WalkDir(outDir, func(p string, d fs.DirEntry, walkErr error) error {
 					if walkErr != nil {
 						return walkErr
 					}
 					if d.IsDir() && strings.HasSuffix(d.Name(), component+"-post") {
-						t.Errorf("unexpected empty post folder %q", p)
+						postDir = p
 					}
 					return nil
 				})
 				if err != nil {
 					t.Fatalf("walk output: %v", err)
+				}
+				isArgo := tt.deployer == config.DeployerArgoCD || tt.deployer == config.DeployerArgoCDHelm
+				if !isArgo {
+					if postDir != "" {
+						t.Errorf("unexpected empty post folder %q", postDir)
+					}
+					return
+				}
+				if postDir == "" {
+					t.Fatal("dynamo-platform-post folder not found")
+				}
+				appPath := filepath.Join(postDir, "application.yaml")
+				if tt.deployer == config.DeployerArgoCDHelm {
+					appPath = filepath.Join(outDir, "templates", component+"-post.yaml")
+				}
+				app, readErr := os.ReadFile(appPath)
+				if readErr != nil {
+					t.Fatalf("read Application %q: %v", appPath, readErr)
+				}
+				if !strings.Contains(string(app), "allowEmpty: true") {
+					t.Errorf("Application %q does not set allowEmpty: true", appPath)
 				}
 			})
 		}

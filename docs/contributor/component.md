@@ -108,10 +108,12 @@ in `recipes/components/my-operator/images.yaml` so the BOM and
   root) bundled with the component whenever a recipe references it and the
   componentRef declares none; shipped in the injected `-post` local chart
   after the main release. The injected `-post` chart is omitted for a
-  chart-backed component whose manifests all render empty at bundle time; a
-  manifest-only component keeps them in its primary chart, and under `flux` a
-  component with `--dynamic` value paths or a manifest that cannot be rendered
-  at bundle time keeps `-post`. Ref-declared lists take precedence.
+  chart-backed component whose manifests all render empty at bundle time,
+  except under `argocd` and `argocd-helm`, which keep it with
+  `allowEmpty: true` so Argo CD can prune resources from an earlier bundle
+  (#4789); a manifest-only component keeps them in its primary chart, and under
+  `flux` a component with `--dynamic` value paths or a manifest that cannot be
+  rendered at bundle time keeps `-post`. Ref-declared lists take precedence.
 - `storageClassPaths:` — where `--storage-class` is injected
 - `sharedStorageClassPaths:` — where `--shared-storage-class` is injected
 - `podScheduling.workload.workloadSelectorPaths` — for workload-pod placement
@@ -444,9 +446,11 @@ Classification (single source of truth in `localformat.classify`):
 
 For a mixed component the `-post` local chart is emitted only when at least
 one `manifestFiles` entry renders an object at bundle time; when they all
-render empty, `-post` is omitted and the primary stands alone. A manifest-only
-component never emits a `-post` folder — its manifests stay in the primary
-chart even when they all render empty.
+render empty, `-post` is omitted and the primary stands alone by default. Under
+`argocd` and `argocd-helm`, an all-empty `-post` chart is kept with
+`allowEmpty: true` so Argo CD can prune resources from an earlier bundle
+(#4789). A manifest-only component never emits a `-post` folder — its manifests
+stay in the primary chart even when they all render empty.
 
 If both `helm` and `kustomize` fields are populated, `Validate`
 rejects the registry entry — there is no precedence rule because the

@@ -1066,8 +1066,9 @@ func TestWrite_RendersNothing(t *testing.T) {
 					"manifests-on":  gated("true"),
 					"manifests-off": gated("false"),
 				},
-				VendorCharts: vendor,
-				Puller:       &fakePuller{},
+				VendorCharts:           vendor,
+				Puller:                 &fakePuller{},
+				KeepEmptyPostManifests: true,
 			})
 			if err != nil {
 				t.Fatalf("Write: %v", err)
@@ -1356,7 +1357,7 @@ func TestFilterEmptyManifests(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			pre, post, err := localformat.FilterEmptyManifests(t.Context(),
-				[]localformat.Component{comp}, tt.input, tt.input)
+				[]localformat.Component{comp}, tt.input, tt.input, false)
 			if err != nil {
 				t.Fatalf("FilterEmptyManifests() error = %v", err)
 			}
@@ -1371,7 +1372,7 @@ func TestFilterEmptyManifests(t *testing.T) {
 	t.Run("manifest-only component keeps post templates", func(t *testing.T) {
 		t.Parallel()
 		_, post, err := localformat.FilterEmptyManifests(t.Context(),
-			[]localformat.Component{manifestOnly}, nil, map[string]map[string][]byte{"bar": {"empty.yaml": []byte("# nothing rendered\n")}})
+			[]localformat.Component{manifestOnly}, nil, map[string]map[string][]byte{"bar": {"empty.yaml": []byte("# nothing rendered\n")}}, false)
 		if err != nil {
 			t.Fatalf("FilterEmptyManifests() error = %v", err)
 		}
@@ -1380,11 +1381,26 @@ func TestFilterEmptyManifests(t *testing.T) {
 		}
 	})
 
+	t.Run("keep empty post manifests", func(t *testing.T) {
+		t.Parallel()
+		pre, post, err := localformat.FilterEmptyManifests(t.Context(),
+			[]localformat.Component{comp}, empty, empty, true)
+		if err != nil {
+			t.Fatalf("FilterEmptyManifests() error = %v", err)
+		}
+		if _, ok := pre["foo"]; ok {
+			t.Errorf("pre manifest kept with KeepEmptyPostManifests: %v", pre)
+		}
+		if got, ok := post["foo"]["empty.yaml"]; !ok || string(got) != string(empty["foo"]["empty.yaml"]) {
+			t.Errorf("post manifest not kept: %v", post)
+		}
+	})
+
 	t.Run("canceled context is reported", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, _, err := localformat.FilterEmptyManifests(ctx, []localformat.Component{comp}, withObject, withObject); err == nil {
+		if _, _, err := localformat.FilterEmptyManifests(ctx, []localformat.Component{comp}, withObject, withObject, false); err == nil {
 			t.Fatal("FilterEmptyManifests() = nil error with a canceled context")
 		}
 	})

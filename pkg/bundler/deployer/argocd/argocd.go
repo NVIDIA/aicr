@@ -585,6 +585,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		ComponentPreManifests:  g.ComponentPreManifests,
 		ComponentPostManifests: g.ComponentPostManifests,
 		ComponentReadiness:     g.ComponentReadiness,
+		KeepEmptyPostManifests: true,
 	})
 	if planErr != nil {
 		return nil, planErr
@@ -632,6 +633,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		ComponentReadiness:     g.ComponentReadiness,
 		VendorCharts:           g.VendorCharts,
 		Puller:                 g.Puller,
+		KeepEmptyPostManifests: true,
 	})
 	if lfErr != nil {
 		// localformat.Write returns StructuredErrors; propagate as-is.

@@ -61,11 +61,17 @@ func TestArgoCDAllowEmpty(t *testing.T) {
 	eksH100 := ubuntu(recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorH100)
 	genericGB300 := ubuntu(recipe.CriteriaServiceGeneric, recipe.CriteriaAcceleratorGB300)
 	eksRTX := ubuntu(recipe.CriteriaServiceEKS, recipe.CriteriaAcceleratorRTXPro6000)
+	dynamoGB200 := resolve(recipe.Criteria{
+		Service: recipe.CriteriaServiceGKE, Accelerator: recipe.CriteriaAcceleratorGB200,
+		Intent: recipe.CriteriaIntentInference, OS: recipe.CriteriaOSCOS,
+		Platform: recipe.CriteriaPlatformDynamo,
+	}, "")
 
 	off := func(component, path string) config.Option {
 		return config.WithValueOverrides(map[string]map[string]string{component: {path: "false"}})
 	}
 	tuningOff := off(tuning, "tuningEnabled")
+	dynamoA4xOff := off("dynamo-platform", "a4xStorageClass.create")
 
 	tests := []struct {
 		name   string
@@ -89,6 +95,8 @@ func TestArgoCDAllowEmpty(t *testing.T) {
 			[]config.Option{off(nktpComponentName, nodewrightMonitorKey+".enabled")}, []string{monitor}, []string{tuning}},
 		{"nodewright disabled", eksH100,
 			[]config.Option{off(nodewrightOperatorComponentName, config.ComponentEnabledKey)}, []string{monitor}, nil},
+		{"dynamo-platform a4x storage class off", dynamoGB200,
+			[]config.Option{dynamoA4xOff}, []string{"dynamo-platform-post", installer}, nil},
 	}
 	for _, deployer := range []config.DeployerType{config.DeployerArgoCD, config.DeployerArgoCDHelm} {
 		for _, tt := range tests {

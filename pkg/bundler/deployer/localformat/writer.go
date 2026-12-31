@@ -119,6 +119,12 @@ type Options struct {
 	// -post injection for mixed components and the template contents for
 	// manifest-only wrapped charts.
 	ComponentPostManifests map[string]map[string][]byte
+	// KeepEmptyPostManifests keeps chart-backed post manifests even when they
+	// all render empty. The writer still skips templates that render no YAML
+	// objects, so the resulting -post folder is marked RendersNothing. Argo CD
+	// deployers enable this so an empty Application can prune resources from an
+	// earlier bundle; other deployers omit the folder.
+	KeepEmptyPostManifests bool
 
 	// ComponentReadiness maps component name → manifest path → rendered bytes
 	// for the readiness gate chart emitted AFTER each component's primary
@@ -176,11 +182,15 @@ func renderInputFor(c Component) manifest.RenderInput {
 // whose post manifests all render empty gets no <name>-post release. A
 // manifest-only component (Repository == "") keeps its post manifests, which
 // its primary chart carries, so it never had a separate release to omit.
+// When keepEmptyPostManifests is true, chart-backed components also keep their
+// post manifests; the writer still omits templates that render no YAML objects,
+// leaving the -post folder marked RendersNothing.
 func FilterEmptyManifests(
 	ctx context.Context,
 	components []Component,
 	preManifests map[string]map[string][]byte,
 	postManifests map[string]map[string][]byte,
+	keepEmptyPostManifests bool,
 ) (map[string]map[string][]byte, map[string]map[string][]byte, error) {
 
 	pre, err := filterEmptyManifests(ctx, components, preManifests)
@@ -192,7 +202,7 @@ func FilterEmptyManifests(
 		return nil, nil, err
 	}
 	for _, component := range components {
-		if component.Repository == "" {
+		if component.Repository == "" || keepEmptyPostManifests {
 			post[component.Name] = postManifests[component.Name]
 		}
 	}
@@ -209,7 +219,7 @@ func ReleaseNames(ctx context.Context, opts Options) ([]string, error) {
 		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "release name planning canceled")
 	}
 	pre, post, err := FilterEmptyManifests(ctx, opts.Components,
-		opts.ComponentPreManifests, opts.ComponentPostManifests)
+		opts.ComponentPreManifests, opts.ComponentPostManifests, opts.KeepEmptyPostManifests)
 	if err != nil {
 		return nil, err
 	}
@@ -391,7 +401,7 @@ func Write(ctx context.Context, opts Options) (WriteResult, error) {
 		return WriteResult{}, errors.Wrap(errors.ErrCodeTimeout, "context cancelled", err)
 	}
 	filteredPreManifests, filteredPostManifests, err := FilterEmptyManifests(ctx, opts.Components,
-		opts.ComponentPreManifests, opts.ComponentPostManifests)
+		opts.ComponentPreManifests, opts.ComponentPostManifests, opts.KeepEmptyPostManifests)
 	if err != nil {
 		return WriteResult{}, err
 	}

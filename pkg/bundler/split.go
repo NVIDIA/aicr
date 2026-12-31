@@ -251,7 +251,7 @@ func (b *DefaultBundler) validateSplitHelmIdentities(ctx context.Context, enable
 	if err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to collect component post-manifests")
 	}
-	pre, post, err := localformat.FilterEmptyManifests(ctx, lfComponents, rawPre, post)
+	pre, post, err := localformat.FilterEmptyManifests(ctx, lfComponents, rawPre, post, false)
 	if err != nil {
 		return err
 	}
