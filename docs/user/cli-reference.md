@@ -2357,7 +2357,7 @@ aicr bundle [flags]
 | `--config` | | string | Path or HTTP/HTTPS URL to an AICRConfig file (YAML/JSON). CLI flags override values from this file. See [Bundle Config File Mode](#bundle-config-file-mode). |
 | `--output` | `-o` | string | Local output directory, `oci://` registry URI, or `oci-layout:<dir>[:tag]` OCI image layout (default: current directory). See [Output directory](bundling.md#output-directory) and [OCI Layout Output](#oci-layout-output). |
 | `--deployer` | `-d` | string | Deployment method: `helm` (default), `argocd`, `argocd-helm`, `flux`, `helmfile`, `terraform`, or `fleet` |
-| `--repo` | | string | Git/OCI repository URL baked into GitOps sources: Argo CD Application sources with `--deployer argocd`, the Flux `GitRepository` source for local-chart components with `--deployer flux`, and `spec.repo` of the Fleet `GitRepo` with `--deployer fleet` (a placeholder URL is written when omitted). With any deployer, it cannot hold a `?`, or an `@` except to end a plain ssh login such as `ssh://git@host/org/repo`, since either can carry a credential. Give the repository credential to Argo CD, Flux or Fleet instead. Ignored with `--deployer argocd-helm` (that bundle is URL-portable — the URL is supplied at `helm install` time via `--set repoURL=...`); a warning is logged if passed. Exception: with `--deployer argocd-helm` and `--output oci-layout:`, an `oci://<registry>/<namespace>` value becomes the default `repoURL`, as `oci://` output sets it (see [OCI Layout Output](#oci-layout-output)). |
+| `--repo` | | string | Git/OCI repository URL baked into GitOps sources: Argo CD Application sources with `--deployer argocd`, the Flux `GitRepository` source for local-chart components with `--deployer flux`, and `spec.repo` of the Fleet `GitRepo` with `--deployer fleet` (a placeholder URL is written when omitted). With any deployer, it cannot hold a `?`, or an `@` except to end a plain ssh login such as `ssh://git@host/org/repo`, since either can carry a credential. Give the repository credential to Argo CD, Flux or Fleet instead. Ignored with `--deployer argocd-helm` (that bundle is URL-portable — the URL is supplied at install time through Helm's `--set repoURL=...`); a warning is logged if passed. Exception: with `--deployer argocd-helm` and `--output oci-layout:`, an `oci://<registry>/<namespace>` value becomes the default `repoURL`, as `oci://` output sets it (see [OCI Layout Output](#oci-layout-output)). |
 | `--chart-name` | | string | Helm chart name for `--deployer argocd-helm` with `--output oci-layout:` (default: `aicr-bundle`). Rejected with any other deployer or output: with `oci://` output the chart name is the repository's last path segment. |
 | `--set` | | string[] | Override **scalar** values in bundle files (repeatable, format: `component:path=value`). Use `enabled` key to include/exclude components (e.g., `--set awsebscsidriver:enabled=false`). Scalar-only — for list/object values use `--set-json` / `--set-file`. An override whose component is absent from the generated bundle is rejected rather than silently discarded; the scalar `enabled=false` spelling is exempt on a declared component (it is the removal mechanism). See [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected). |
 | `--set-json` | | string[] | Override values with a JSON-encoded **list or object** (repeatable, format: `component:path=<json>`, e.g. `--set-json agentgateway:allowedSourceRanges='["216.228.127.128/30"]'`). Object values deep-merge into existing maps; lists and scalars replace. Takes precedence over `--set` on the same path. An override whose component is absent from the generated bundle is rejected — no `enabled` exemption on the typed path (`enabled` is honored only via scalar `--set`); see [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected). See [List and Object Value Overrides](#list-and-object-value-overrides). |
@@ -2389,7 +2389,7 @@ aicr bundle [flags]
 | `--flux-namespace` | | string | Kubernetes namespace where Flux CRs (HelmRelease, sources, ArtifactGenerator) are deployed (default: `flux-system`). Must match the namespace of the Flux installation in the target cluster. |
 | `--fleet-namespace` | | string | Fleet workspace the generated GitRepo or HelmOps are applied to (default: `fleet-default`, which targets downstream clusters registered with Rancher). `fleet-local` targets the Rancher local cluster. Used with `--deployer fleet`. |
 | `--fleet-mode` | | string | Fleet output shape for `--deployer fleet`: `gitrepo` (default) writes a `fleet.yaml` per component plus `gitrepo.yaml`; `helmop` writes `helmops.yaml` with one HelmOp per component and needs Fleet v0.13 or later. In `gitrepo` mode Fleet embeds each chart in a Bundle object (gzip-compressed above 1MB, capped by etcd at about 1.5MiB); kube-prometheus-stack compresses to about 1.4MB, which deploys from a GitRepo but is rejected when `fleet apply` posts it through Rancher's 1Mi `public-api-body-limit`. HelmOps reference charts instead of embedding them, so Bundle size does not apply, but local charts (raw manifests, `--vendor-charts`) are rejected. |
-| `--app-name` | | string | Parent Argo Application name (default: `aicr-stack` for `--deployer argocd-helm`, `nvidia-stack` for `--deployer argocd`), or the Fleet GitRepo name and bundle-name prefix for `--deployer fleet` (default: `aicr`). Must be a DNS-1123 subdomain. With `--deployer fleet` it must be a DNS-1123 label, and every `<app-name>-<release>` bundle name must be at most 63 characters (Fleet copies it into a label value). Required when deploying multiple non-overlapping AICR bundles to the same Argo CD namespace so the parent Applications do not collide. For `--deployer argocd-helm`, the value is the chart default and can still be overridden at install time via `helm install --set appName=...`. Rejected on other deployers (`helm`, `flux`, `helmfile`, `terraform`). |
+| `--app-name` | | string | Parent Argo Application name (default: `aicr-stack` for `--deployer argocd-helm`, `nvidia-stack` for `--deployer argocd`), or the Fleet GitRepo name and bundle-name prefix for `--deployer fleet` (default: `aicr`). Must be a DNS-1123 subdomain. With `--deployer fleet` it must be a DNS-1123 label, and every `<app-name>-<release>` bundle name must be at most 63 characters (Fleet copies it into a label value). Required when deploying multiple non-overlapping AICR bundles to the same Argo CD namespace so the parent Applications do not collide. For `--deployer argocd-helm`, the value is the chart default and can still be overridden at install time through Helm's `--set appName=...`. Rejected on other deployers (`helm`, `flux`, `helmfile`, `terraform`). |
 | `--argocd-name-prefix` | | string | Prefix prepended to every child Application name (`--deployer argocd` or `argocd-helm` only). See [Argo CD Deployer Options](#argo-cd-deployer-options). |
 | `--argocd-destination-server` | | string | Cluster API URL child Applications deploy to (default: `https://kubernetes.default.svc`; `--deployer argocd` or `argocd-helm` only). |
 | `--argocd-project` | | string | Argo CD project for child Applications (default: `default`; `--deployer argocd` or `argocd-helm` only). |
@@ -2889,9 +2889,9 @@ A flag overrides the same field in `--config`, field by field. An unset flag is 
 
 **Component default retry:** a component's registry entry can declare a default retry for its own primary Application (`argocd.syncRetry`). `dynamo-platform` declares one when the recipe also includes `grove`, because its chart's Grove preflight hook fails until `grove-operator` has rolled out: limit `5`, backoff `30s`, factor `2`, max `3m`. A sync retry set for the bundle, with `--argocd-sync-retry-limit` or the config file's `syncRetry`, replaces every component default. `--argocd-sync-retry-limit 0` replaces them too, and does more: it writes `retry: {limit: 0}` to every child Application, `-pre`, `-post` and readiness-gate Applications included, which also turns off the Argo CD auto-sync retries described above.
 
-**Install-time overrides with argocd-helm:** for `--deployer argocd-helm`, the name prefix, destination server and project ship as defaults in the bundle chart's root `values.yaml` and can also be overridden at install time via `helm install --set deployer.<key>=...` (`deployer.namePrefix`, `deployer.destinationServer`, `deployer.project`). The bundle ships a `values.schema.json` that Helm applies on install/upgrade/template/lint: unknown `deployer.*` keys (e.g. a `destinationSever` typo) and malformed values are rejected at install time instead of silently falling back to defaults. Cascade delete and sync retry are bundle-time only. Cascade delete adds the [`resources-finalizer.argocd.argoproj.io` finalizer](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/) (a list field, not overridable via `--set`) so deleting an Application also deletes its deployed resources.
+**Install-time overrides with argocd-helm:** for `--deployer argocd-helm`, the name prefix, destination server and project ship as defaults in the bundle chart's root `values.yaml` and can also be overridden at install time through Helm's `--set deployer.<key>=...` (`deployer.namePrefix`, `deployer.destinationServer`, `deployer.project`). The bundle ships a `values.schema.json` that Helm applies on install/upgrade/template/lint: unknown `deployer.*` keys (e.g. a `destinationSever` typo) and malformed values are rejected at install time instead of silently falling back to defaults. Cascade delete and sync retry are bundle-time only. Cascade delete adds the [`resources-finalizer.argocd.argoproj.io` finalizer](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/) (a list field, not overridable via `--set`) so deleting an Application also deletes its deployed resources.
 
-**Children-only rendering (`deployer.includeRootApp`, install-time only):** argocd-helm bundles render the parent app-of-apps Application as a chart template, so an *externally managed* root Application pointed at the published chart — for example one created by a controller such as a Cluster API addon provider — would otherwise render a second parent (`aicr-stack`) that owns the same child Applications and fights the external root through its automated prune/selfHeal sync policy. Set `deployer.includeRootApp: false` in that root Application's `spec.source.helm.valuesObject` (or `helm install --set deployer.includeRootApp=false`) to render children-only. The default (`true`) keeps the standalone `helm install` flow unchanged; the same published bundle serves both consumption modes. This is a **boolean** key — pass it with plain `--set` (not `--set-string`), and note it has no bundle-time `--argocd-*` flag.
+**Children-only rendering (`deployer.includeRootApp`, install-time only):** argocd-helm bundles render the parent app-of-apps Application as a chart template, so an *externally managed* root Application pointed at the published chart — for example one created by a controller such as a Cluster API addon provider — would otherwise render a second parent (`aicr-stack`) that owns the same child Applications and fights the external root through its automated prune/selfHeal sync policy. Set `deployer.includeRootApp: false` in that root Application's `spec.source.helm.valuesObject` (or pass Helm's `--set deployer.includeRootApp=false` at install time) to render children-only. The default (`true`) keeps the standalone `helm install` flow unchanged; the same published bundle serves both consumption modes. This is a **boolean** key — pass it with plain `--set` (not `--set-string`), and note it has no bundle-time `--argocd-*` flag.
 
 **Use `--set-string` for values Helm would type-infer:** apart from the boolean `deployer.includeRootApp` and the integer `deployer.sizing.nodeCount`, the schema is intentionally string-typed, and Helm's plain `--set` parses booleans and bare numbers into their inferred types — `helm install ... --set deployer.project=true` delivers a boolean, which the schema rejects. Pass such values with `--set-string` so they stay strings: `helm install ... --set-string deployer.project=true`. Pass `deployer.sizing.nodeCount` with plain `--set`: `--set-string deployer.sizing.nodeCount=200` delivers a string, which the schema rejects.
 
@@ -3146,6 +3146,55 @@ HELM_REPOSITORY_PASSWORD=secret \
   aicr bundle --recipe recipe.yaml --vendor-charts -o ./bundle
 ```
 
+##### Installing a vendored argocd-helm bundle
+
+A bundle built with `--deployer argocd-helm --vendor-charts` is applied with `kubectl`, not installed with `helm install`. Helm stores every file of a chart in its release record, which is one Kubernetes Secret, and a Secret holds at most 1 MiB. The vendored chart archives usually exceed that, and `helm install` then fails with `Request entity too large` or `Too long: may not be more than 1048576 bytes`.
+
+Publish the bundle, then render its parent Application and apply it. Argo CD creates the other Applications from it and reads the vendored charts from the published artifact. An existing Application with the same name as one of the bundle's can be overwritten, so first run `kubectl get applications -n argocd` and check that none of the names is in use.
+
+```shell
+CHART_REPO="ghcr.io/my-org/charts"  # replace with your OCI registry and path
+CHART_VERSION="1.0.0"               # replace with the version in ./bundle/Chart.yaml
+
+helm package ./bundle -d /tmp/
+helm push "/tmp/aicr-bundle-${CHART_VERSION}.tgz" "oci://${CHART_REPO}"
+
+helm template "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VERSION}" \
+  -n argocd \
+  --show-only templates/aicr-stack.yaml \
+  --set "repoURL=oci://${CHART_REPO}" \
+  --set "targetRevision=${CHART_VERSION}" | kubectl apply --server-side -f -
+```
+
+Helm checks the chart's values schema and install-time guards when it renders, so both still apply. If a check fails, Helm prints the error and renders nothing.
+
+Before you upgrade from a vendored bundle built with v1.5 or earlier, review every `<key>.<path>` value you set, such as `gpuoperator.driver.version`. In those bundles such a value never reached the vendored chart. In a bundle from v1.6.0 or later it does, so a value you carry over can change the cluster, for example its GPU driver. Drop any value you do not want applied. A path declared with `--dynamic` lost AICR's default in the same way, and the new bundle applies that too.
+
+To upgrade, build and publish the new version. Keep the `aicr bundle` settings of the old one, such as `--app-name` and `--argocd-name-prefix`, because they become the new chart's defaults. Then replace the parent Application, and Argo CD updates the others from it. The command below sets `repoURL` and the new `targetRevision`. Pass again every other value the running bundle was given, because the new render keeps nothing from the old one.
+
+```shell
+CHART_REPO="ghcr.io/my-org/charts"  # replace with your OCI registry and path
+CHART_VERSION="1.1.0"               # replace with the version you just pushed
+
+helm template "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VERSION}" \
+  -n argocd \
+  --show-only templates/aicr-stack.yaml \
+  --set "repoURL=oci://${CHART_REPO}" \
+  --set "targetRevision=${CHART_VERSION}" | kubectl replace -f -
+```
+
+In a script, run `set -o pipefail` first, because `kubectl replace` exits 0 when it receives nothing.
+
+Do not upgrade with `kubectl apply`, which can conflict with Argo CD or keep a value that you no longer pass. When the new version drops a component, the parent deletes that component's Application. The component itself can keep running.
+
+No Helm release is created, so `helm list`, `helm upgrade`, `helm rollback` and `helm uninstall` do not cover the bundle:
+
+- **Status:** `kubectl get applications -n argocd`.
+- **Uninstall:** see [Bundle Uninstall](#bundle-uninstall).
+- **Moving from `helm install`:** if the bundle is already installed as a Helm release, save its values with `helm get values aicr-bundle -n argocd -o yaml > release-values.yaml`, which includes those kept by `helm upgrade --reuse-values`. Run the upgrade command above with `-f release-values.yaml` added to `helm template`. Then delete the release record with `kubectl delete secret -n argocd -l owner=helm,name=aicr-bundle`. Replace `argocd` and `aicr-bundle` with the release's namespace and name, as `helm list -A` shows them. Do not run `helm uninstall`, which deletes the Applications.
+
+If your own root Application deploys the published chart with `deployer.includeRootApp=false`, publish the bundle and skip these commands. To upgrade, publish the new version, then set the `targetRevision` of that Application's source to it. If the Application also passes the chart's `targetRevision` value, change that too. Before an upgrade from v1.5 or earlier, first review the values it sets, as described above.
+
 #### Readiness Gates
 
 The `--readiness-hooks` flag makes a deploy block on **component-specific readiness signals** rather than just the chart's own resources reporting Ready. A component opts in by shipping a `recipes/components/<name>/readiness.yaml` Chainsaw test that asserts the signal that actually means "ready" — for example, `gpu-operator` waits for its `ClusterPolicy` to reach `status.state: ready`, which Helm and Argo CD cannot assess natively.
@@ -3345,7 +3394,7 @@ component's `cluster-values.yaml` is ignored at apply. Edit the listed ones befo
 
 **Argo CD Helm chart structure with `--dynamic`:**
 
-The `--deployer argocd-helm` bundle is itself a Helm chart whose `templates/` create per-component Argo Applications. Each application's `helm.values` block merges static values (loaded via `.Files.Get` for upstream-helm components, or read from the wrapped chart's own `values.yaml` for local-chart components) with dynamic overrides from the parent chart's `.Values`.
+The `--deployer argocd-helm` bundle is itself a Helm chart whose `templates/` create per-component Argo Applications. Each application's `helm.values` block merges static values (loaded via `.Files.Get` for upstream-helm components, or read from the wrapped chart's own `values.yaml` for local-chart components) with dynamic overrides from the parent chart's `.Values`. In a bundle built with `--vendor-charts`, the block passes the overrides to the vendored chart, so the same `--set <key>.<path>` flags work.
 
 The same uniform `NNN-<component>/` folder layout used by `--deployer argocd` is included at the bundle root so that path-based Argo Applications (manifest-only, kustomize-wrapped, mixed `-post`) can resolve their `path:` references against the OCI-published bundle.
 
@@ -3383,7 +3432,7 @@ Manifest-only components and mixed-component raw manifests are supported by `--d
 
 `static/` holds per-component values for upstream-helm Applications only. A recipe whose components are all local charts contributes no such files, and the directory is omitted from the bundle entirely rather than emitted empty. Most OpenShift (OCP) overlay components are local charts (OLM installer + CR pairs), but a few — components with no certified OCP operator, such as `prometheus-adapter-ocp` and `nvidia-dra-driver-gpu-ocp` — reuse their upstream Helm chart and do contribute a `static/` values file.
 
-**The bundle's `repoURL` defaults to the registry it was pushed to.** No `--repo` flag is needed. With `--deployer argocd-helm` it is ignored if passed, but one that can carry a credential is still refused. When pushed to an OCI registry, the parent namespace is baked into `values.yaml` as the default `repoURL` — a plain `helm install` works with no `--set repoURL` needed. Override with `--set repoURL=oci://mirror` when deploying from a different registry.
+**The bundle's `repoURL` defaults to the registry it was pushed to.** No `--repo` flag is needed. With `--deployer argocd-helm` it is ignored if passed, but one that can carry a credential is still refused. When pushed to an OCI registry, the parent namespace is baked into `values.yaml` as the default `repoURL` — a plain `helm install` works with no `--set repoURL` needed, unless the bundle was built with [`--vendor-charts`](#installing-a-vendored-argocd-helm-bundle). Override with `--set repoURL=oci://mirror` when deploying from a different registry.
 **Recommended deploy flow:**
 
 ```shell
@@ -4145,10 +4194,16 @@ CRD / PVC cleanup follows the **helm** walkthrough above.
 ### aicr mirror list
 
 Discover container images and Helm charts referenced by a recipe for air-gapped
-mirroring. Renders each component's Helm chart with recipe-resolved values and
-scans referenced manifests to produce a deduplicated image and chart list. When
-the recipe was resolved with `--data <dir>`, both values and manifests are read
-through the overlay so overlay-shadowed paths take precedence over embedded.
+mirroring. Renders each component's Helm chart with recipe-resolved values, and
+scans referenced manifests as those values render them, to produce a
+deduplicated image and chart list. An image written in a manifest that the
+values leave out stays listed, so the list can name one that a given bundle does
+not deploy. A manifest that does not render fails the command, and so do a
+component's values that do not load or a value override that does not apply to
+them. A saved recipe does not record a `--data` directory, so pass
+`--data <dir>` to `aicr mirror list` again when the recipe was resolved with one.
+Values and manifests are then read through that overlay, and its files take
+precedence over the embedded ones.
 An image a container passes to its process as a whole `args`, `command` or
 `env` value, or as the part after the first `=` in an `args` or `command`
 element that starts with `-` such as `--flag=value`, is listed too. It needs a
@@ -4158,8 +4213,12 @@ tag or digest and a registry host that contains a `.` or is `localhost`
 hand).
 Recognized mapping-valued image descriptors with null, empty, or non-scalar
 members are rejected so the command cannot succeed with a known-incomplete
-image set, as is a YAML alias inside the node it refers to in a manifest file
-or in YAML embedded in a string value. In a chart template, such an alias fails
+image set. One that only a value makes invalid in a manifest, and a manifest image
+that is not a valid reference, are warnings on the component and fail the command
+from v2.0.0 (see
+[Deprecations](deprecations.md#invalid-images-in-a-manifest-aicr-mirror-list-reads)).
+A YAML alias inside the node it refers to in a manifest file or in YAML embedded in a
+string value is rejected too. In a chart template, such an alias fails
 `helm template`, which is a warning on the component. A chart render or
 manifest whose aliases lead to more than 100,000 nodes is read in full with a
 warning, and fails the command from v2.0.0 (see
@@ -4191,7 +4250,7 @@ limit, there is no warning when it comes from another repository path and anothe
 declared operator still runs. An entry applies only when its `operatorImage` is written
 exactly as the container's image, tag and digest included (see
 [Air-Gapped Mirroring](air-gap-mirror.md)). For such a component, manifests that cannot
-be read, do not render or run a container image that is not a valid reference fail the
+be read or run a container image that is not a valid reference fail the
 command. So do `manifests` entries on a component that deploys a chart or Kustomize
 source, a `template` on an image of a `manifests` entry, a malformed `images.yaml`, and
 one with an `enabledBy` that has a value, which `mirror list` does not read yet (see

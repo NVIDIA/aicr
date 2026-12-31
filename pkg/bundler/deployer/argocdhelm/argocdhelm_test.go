@@ -29,6 +29,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -242,6 +243,56 @@ func TestGenerate(t *testing.T) {
 				}
 				if !found {
 					t.Error("deployment steps should reference 'helm install'")
+				}
+			},
+		},
+		{
+			name: "vendored bundle is rendered and applied",
+			input: &Generator{
+				RecipeResult: newRecipeResult("1.0.0", []recipe.ComponentRef{
+					{Name: "gpu-operator", Namespace: "gpu-operator", Type: recipe.ComponentTypeHelm, Source: "https://charts.example.com", Chart: "gpu-operator", Version: "v1.0.0"},
+				}),
+				ComponentValues: map[string]map[string]any{"gpu-operator": {}},
+				Version:         "test",
+				DynamicValues:   map[string][]string{"gpu-operator": {"driver.version"}},
+				VendorCharts:    true,
+				Puller:          localformattest.StubPuller{},
+			},
+			assert: func(t *testing.T, outputDir string, output *deployer.Output) {
+				t.Helper()
+				wantSteps := []string{
+					"cd " + outputDir,
+					"helm package . --destination /tmp/",
+					"helm push /tmp/aicr-bundle-1.0.0.tgz oci://<your-registry>/<path>",
+					"helm template . --namespace argocd --show-only templates/aicr-stack.yaml --set repoURL=oci://<your-registry>/<path> | kubectl apply --server-side -f -",
+				}
+				if !slices.Equal(output.DeploymentSteps, wantSteps) {
+					t.Errorf("DeploymentSteps = %q, want %q", output.DeploymentSteps, wantSteps)
+				}
+
+				readme := string(readBundleFile(t, outputDir, "README.md"))
+				wantCommand := `helm template oci://<your-registry>/<path>/aicr-bundle \
+  --version <chart-version> -n argocd \
+  --show-only templates/aicr-stack.yaml \
+  --set repoURL=oci://<your-registry>/<path> \
+  --set targetRevision=<chart-version> \
+  --set gpuoperator.driver.version=VALUE \
+  | kubectl apply --server-side -f -
+`
+				if !strings.Contains(readme, wantCommand) {
+					t.Errorf("README lacks the render and apply command:\n%s", readme)
+				}
+				for _, want := range []string{
+					"`kubectl replace -f -`",
+					"`set -o pipefail`",
+					"Bundle Uninstall",
+				} {
+					if !strings.Contains(readme, want) {
+						t.Errorf("README lacks %q:\n%s", want, readme)
+					}
+				}
+				if strings.Contains(readme, "helm install aicr-bundle") {
+					t.Errorf("README tells the user to install a vendored bundle with Helm:\n%s", readme)
 				}
 			},
 		},
@@ -649,6 +700,17 @@ func TestGenerate_ProfileLockTemplateBytes(t *testing.T) {
 	}
 }
 
+// renderBundle renders the bundle in dir with helm template and the extra args,
+// and returns the combined output.
+func renderBundle(t *testing.T, dir string, args ...string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), helmTemplateTimeout)
+	defer cancel()
+	args = append([]string{"template", "test", dir, "--set", "repoURL=oci://example.test/aicr"}, args...)
+	out, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput() //nolint:gosec // controlled test arguments
+	return string(out), err
+}
+
 // TestHelmTemplate_ProfileLockDynamicSiblings covers a profile-owned path whose
 // ancestors the root defaults populate, because a --dynamic sibling lives under
 // them. Helm coalescing erases an install-time null against those defaults
@@ -694,14 +756,6 @@ func TestHelmTemplate_ProfileLockDynamicSiblings(t *testing.T) {
 		t.Fatal("profile-owned path leaked into root defaults")
 	}
 
-	render := func(t *testing.T, args ...string) (string, error) {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), helmTemplateTimeout)
-		defer cancel()
-		args = append([]string{"template", "test", outputDir, "--set", "repoURL=oci://example.test/aicr"}, args...)
-		out, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput() //nolint:gosec // controlled test arguments
-		return string(out), err
-	}
 	for _, tt := range []struct {
 		name string
 		args []string
@@ -714,16 +768,71 @@ func TestHelmTemplate_ProfileLockDynamicSiblings(t *testing.T) {
 		{name: "null dynamic sibling", args: []string{"--set-json", "gpuoperator.operator.priorityClassName=null"}},
 	} {
 		t.Run("allowed/"+tt.name, func(t *testing.T) {
-			if out, err := render(t, tt.args...); err != nil {
+			if out, err := renderBundle(t, outputDir, tt.args...); err != nil {
 				t.Fatalf("helm template error = %v\n%s", err, out)
 			}
 		})
 	}
 	for _, ancestor := range []string{"gpuoperator", "gpuoperator.operator"} {
 		t.Run("null/"+ancestor, func(t *testing.T) {
-			out, err := render(t, "--set-json", ancestor+"=null")
+			out, err := renderBundle(t, outputDir, "--set-json", ancestor+"=null")
 			if err == nil || !strings.Contains(out, "install-time value intersects profile-owned path gpu-operator.operator.runtimeClass") {
 				t.Fatalf("null ancestor not rejected by the profile lock: err=%v\n%s", err, out)
+			}
+		})
+	}
+}
+
+// TestProfileLockVendored checks that, with --vendor-charts, a profile-owned
+// path is also rejected under the wrapper chart's dependency name, at install
+// time and as a --dynamic path.
+func TestProfileLockVendored(t *testing.T) {
+	const dependency = "vendored-chart"
+	newGenerator := func(dynamicPath string) *Generator {
+		g := driverOwnershipGenerator("gpu-operator")
+		g.RecipeResult.ComponentRefs[0].Chart = dependency
+		g.RecipeResult.APIVersion = recipe.RecipeProfileAPIVersion
+		g.RecipeResult.Metadata.SelectedProfile = &recipe.SelectedProfile{
+			Name:       "gpuStack",
+			Value:      "driver-installed",
+			OwnedPaths: map[string][]string{"gpu-operator": {"operator.runtimeClass"}},
+		}
+		if dynamicPath != "" {
+			g.DynamicValues = map[string][]string{"gpu-operator": {dynamicPath}}
+		}
+		g.VendorCharts = true
+		g.Puller = localformattest.StubPuller{}
+		return g
+	}
+	outputDir := t.TempDir()
+	if _, err := newGenerator("").Generate(t.Context(), outputDir); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	for _, tt := range []struct {
+		name    string
+		path    string
+		wantErr bool
+	}{
+		{name: "owned path", path: dependency + ".operator.runtimeClass", wantErr: true},
+		{name: "ancestor of an owned path", path: dependency + ".operator", wantErr: true},
+		{name: "sibling of an owned path", path: dependency + ".operator.priorityClassName"},
+	} {
+		t.Run("dynamic "+tt.name, func(t *testing.T) {
+			_, err := newGenerator(tt.path).Generate(t.Context(), t.TempDir())
+			if tt.wantErr {
+				errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest,
+					"intersects profile-owned path gpu-operator."+dependency+".operator.runtimeClass")
+			} else if err != nil {
+				t.Fatalf("Generate() error = %v", err)
+			}
+		})
+		t.Run("install-time "+tt.name, func(t *testing.T) {
+			helmtest.RequireBinary(t)
+			out, err := renderBundle(t, outputDir, "--set", "gpuoperator."+tt.path+"=other")
+			rejected := err != nil && strings.Contains(out, "install-time value intersects profile-owned path gpu-operator.operator.runtimeClass")
+			if rejected != tt.wantErr || (err != nil) != tt.wantErr {
+				t.Fatalf("rejected by the profile lock = %v, want %v: err=%v\n%s", rejected, tt.wantErr, err, out)
 			}
 		})
 	}
@@ -1238,20 +1347,8 @@ func TestHelmTemplate_DriverOwnershipLock(t *testing.T) {
 				t.Fatalf("static ownership values leaked into root values: %v", rootValues)
 			}
 
-			render := func(t *testing.T, extraArgs ...string) (string, error) {
-				t.Helper()
-				cmdCtx, cancel := context.WithTimeout(t.Context(), helmTemplateTimeout)
-				defer cancel()
-				args := append([]string{
-					"template", "test-release", outputDir,
-					"--set", "repoURL=oci://example.test/aicr",
-				}, extraArgs...)
-				out, err := exec.CommandContext(cmdCtx, "helm", args...).CombinedOutput() //nolint:gosec // controlled test arguments
-				return string(out), err
-			}
-
 			t.Run("no overrides renders", func(t *testing.T) {
-				if out, err := render(t); err != nil {
+				if out, err := renderBundle(t, outputDir); err != nil {
 					t.Fatalf("helm template error = %v\noutput:\n%s", err, out)
 				}
 			})
@@ -1289,25 +1386,25 @@ func TestHelmTemplate_DriverOwnershipLock(t *testing.T) {
 				}
 			})
 			t.Run("full chart rejects scalar component", func(t *testing.T) {
-				if out, err := render(t, "--set-string", tc.overrideKey+"=blocked"); err == nil {
+				if out, err := renderBundle(t, outputDir, "--set-string", tc.overrideKey+"=blocked"); err == nil {
 					t.Fatalf("helm template accepted a scalar component\noutput:\n%s", out)
 				}
 			})
 			t.Run("generated values.yaml renders", func(t *testing.T) {
-				if out, err := render(t, "-f", filepath.Join(outputDir, "values.yaml")); err != nil {
+				if out, err := renderBundle(t, outputDir, "-f", filepath.Join(outputDir, "values.yaml")); err != nil {
 					t.Fatalf("helm template error = %v\noutput:\n%s", err, out)
 				}
 			})
 			for _, override := range tc.passing {
 				t.Run("sibling "+override[1], func(t *testing.T) {
-					if out, err := render(t, override[0], override[1]); err != nil {
+					if out, err := renderBundle(t, outputDir, override[0], override[1]); err != nil {
 						t.Fatalf("helm template error = %v\noutput:\n%s", err, out)
 					}
 				})
 			}
 			for _, override := range tc.failing {
 				t.Run("rejects "+override[0]+" "+override[1], func(t *testing.T) {
-					out, err := render(t, override[0], override[1])
+					out, err := renderBundle(t, outputDir, override[0], override[1])
 					if err == nil {
 						t.Fatalf("helm template accepted %s %s\noutput:\n%s", override[0], override[1], out)
 					}
@@ -1349,14 +1446,6 @@ func TestHelmTemplate_DriverOwnershipLockDynamicSiblings(t *testing.T) {
 					t.Fatalf("guarded path %s leaked into root defaults", path)
 				}
 			}
-			render := func(t *testing.T, args ...string) (string, error) {
-				t.Helper()
-				ctx, cancel := context.WithTimeout(t.Context(), helmTemplateTimeout)
-				defer cancel()
-				args = append([]string{"template", "test", outputDir, "--set", "repoURL=oci://example.test/aicr"}, args...)
-				out, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput() //nolint:gosec // controlled test arguments
-				return string(out), err
-			}
 			passing := append([][2]string{{}, {"-f", filepath.Join(outputDir, "values.yaml")}}, tc.passing...)
 			for index, args := range passing {
 				t.Run(fmt.Sprintf("allowed/%d", index), func(t *testing.T) {
@@ -1364,7 +1453,7 @@ func TestHelmTemplate_DriverOwnershipLockDynamicSiblings(t *testing.T) {
 					if args[0] != "" {
 						extra = args[:]
 					}
-					if out, err := render(t, extra...); err != nil {
+					if out, err := renderBundle(t, outputDir, extra...); err != nil {
 						t.Fatalf("helm template error = %v\n%s", err, out)
 					}
 				})
@@ -1377,7 +1466,7 @@ func TestHelmTemplate_DriverOwnershipLockDynamicSiblings(t *testing.T) {
 			}
 			for _, ancestor := range ancestors {
 				t.Run("null/"+ancestor, func(t *testing.T) {
-					out, err := render(t, "--set-json", ancestor+"=null")
+					out, err := renderBundle(t, outputDir, "--set-json", ancestor+"=null")
 					if err == nil || !strings.Contains(out, "install-time value intersects driver-ownership path "+tc.component+".") ||
 						!strings.Contains(out, "set driver ownership at bundle time") {
 
@@ -1431,14 +1520,6 @@ func TestHelmTemplate_DriverOwnershipLockVendored(t *testing.T) {
 					t.Fatalf("wrapper does not declare dependency %q:\n%s", dependency, wrapper)
 				}
 
-				render := func(t *testing.T, args ...string) (string, error) {
-					t.Helper()
-					ctx, cancel := context.WithTimeout(t.Context(), helmTemplateTimeout)
-					defer cancel()
-					args = append([]string{"template", "test", outputDir, "--set", "repoURL=oci://example.test/aicr"}, args...)
-					out, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput() //nolint:gosec // controlled test arguments
-					return string(out), err
-				}
 				passing := make([][2]string, 0, 1+len(tc.passing))
 				passing = append(passing, [2]string{"-f", filepath.Join(outputDir, "values.yaml")})
 				for _, override := range tc.passing {
@@ -1446,19 +1527,21 @@ func TestHelmTemplate_DriverOwnershipLockVendored(t *testing.T) {
 				}
 				for _, override := range passing {
 					t.Run("accepts "+override[1], func(t *testing.T) {
-						if out, err := render(t, override[0], override[1]); err != nil {
+						if out, err := renderBundle(t, outputDir, override[0], override[1]); err != nil {
 							t.Fatalf("helm template error = %v\n%s", err, out)
 						}
 					})
 				}
-				failing := make([][2]string, 0, 1+len(tc.failing))
-				failing = append(failing, [2]string{"--set-string", tc.overrideKey + "." + dependency + "=blocked"})
-				for _, override := range tc.failing {
-					failing = append(failing, nest(override))
-				}
-				for _, override := range failing {
+				// The child Application's template can report the type error first.
+				t.Run("rejects a scalar for the dependency", func(t *testing.T) {
+					if out, err := renderBundle(t, outputDir, "--set-string", tc.overrideKey+"."+dependency+"=blocked"); err == nil {
+						t.Fatalf("scalar rendered:\n%s", out)
+					}
+				})
+				for _, flat := range tc.failing {
+					override := nest(flat)
 					t.Run("rejects "+override[0]+" "+override[1], func(t *testing.T) {
-						out, err := render(t, override[0], override[1])
+						out, err := renderBundle(t, outputDir, override[0], override[1])
 						if err == nil || !strings.Contains(out, "install-time value intersects driver-ownership path "+tc.component+".") ||
 							!strings.Contains(out, "set driver ownership at bundle time") {
 
@@ -1469,6 +1552,88 @@ func TestHelmTemplate_DriverOwnershipLockVendored(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestHelmTemplate_VendoredInstallTimeValues proves an install-time value
+// reaches a vendored chart. Helm forwards only the values under the wrapper's
+// dependency name, which differs from the component name here.
+func TestHelmTemplate_VendoredInstallTimeValues(t *testing.T) {
+	helmtest.RequireBinary(t)
+
+	const dependency = "vendored-chart"
+	g := driverOwnershipGenerator("gpu-operator")
+	g.RecipeResult.ComponentRefs[0].Chart = dependency
+	g.ComponentValues = map[string]map[string]any{
+		"gpu-operator": {"driver": map[string]any{"version": "580", "rdma": true, "args": []any{"a"}}},
+	}
+	g.ComponentPostManifests = map[string]map[string][]byte{
+		"gpu-operator": {"extra.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: extra\n")},
+	}
+	g.DynamicValues = map[string][]string{"gpu-operator": {"driver.version", "driver.rdma", "driver.args"}}
+	g.VendorCharts = true
+	g.Puller = localformattest.StubPuller{}
+	outputDir := t.TempDir()
+	if _, err := g.Generate(t.Context(), outputDir); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	helmSource := func(t *testing.T, application string, args ...string) map[string]any {
+		t.Helper()
+		out, err := renderBundle(t, outputDir, args...)
+		if err != nil {
+			t.Fatalf("helm template error = %v\n%s", err, out)
+		}
+		return mapAt(t, renderedApplication(t, []byte(out), application), "spec", "source", "helm")
+	}
+	helmValues := func(t *testing.T, application string, args ...string) map[string]any {
+		t.Helper()
+		text, _ := helmSource(t, application, args...)["values"].(string)
+		var values map[string]any
+		if err := yaml.Unmarshal([]byte(text), &values); err != nil {
+			t.Fatalf("parse helm.values: %v\n%s", err, text)
+		}
+		return values
+	}
+	// driver returns the bundle's defaults with one of them replaced.
+	driver := func(key string, value any) map[string]any {
+		values := map[string]any{"version": "580", "rdma": true, "args": []any{"a"}}
+		values[key] = value
+		return map[string]any{"driver": values}
+	}
+	for _, tt := range []struct {
+		name string
+		args []string
+		want map[string]any
+	}{
+		{name: "bundle defaults", want: driver("version", "580")},
+		{name: "flag the README prints", args: []string{"--set-string", "gpuoperator.driver.version=590"}, want: driver("version", "590")},
+		{name: "path under the dependency name", args: []string{"--set-string", "gpuoperator.vendored-chart.driver.version=600"}, want: driver("version", "600")},
+		{name: "false under the dependency name", args: []string{"--set", "gpuoperator.vendored-chart.driver.rdma=false"}, want: driver("rdma", false)},
+		{name: "null under the dependency name", args: []string{"--set-json", "gpuoperator.vendored-chart.driver.rdma=null"}, want: driver("rdma", nil)},
+		{name: "empty list under the dependency name", args: []string{"--set-json", "gpuoperator.vendored-chart.driver.args=[]"}, want: driver("args", []any{})},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, want := helmValues(t, "gpu-operator", tt.args...), map[string]any{dependency: tt.want}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("helm.values = %v, want %v", got, want)
+			}
+		})
+	}
+
+	t.Run("post folder is not a wrapper", func(t *testing.T) {
+		if got, want := helmValues(t, "gpu-operator-post"), driver("version", "580"); !reflect.DeepEqual(got, want) {
+			t.Errorf("helm.values = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("parent forwards the values unchanged", func(t *testing.T) {
+		source := helmSource(t, "aicr-stack", "--set-string", "gpuoperator.vendored-chart.driver.version=600")
+		want := driver("version", "580")
+		want[dependency] = map[string]any{"driver": map[string]any{"version": "600"}}
+		if got := mapAt(t, source, "valuesObject", "gpuoperator"); !reflect.DeepEqual(got, want) {
+			t.Errorf("forwarded values = %v, want %v", got, want)
+		}
+	})
 }
 
 // TestGenerate_DriverOwnershipLockBytesNonVendored pins the guard of a bundle
@@ -1549,7 +1714,7 @@ func TestWriteProfileLockTemplateRejectsUnownedExistingFile(t *testing.T) {
 			},
 		},
 	}}
-	_, _, err := g.writeProfileLockTemplate(templatesDir, nil)
+	_, _, err := g.writeProfileLockTemplate(templatesDir, nil, nil)
 	if err == nil {
 		t.Fatal("writeProfileLockTemplate() accepted a user-owned template collision")
 	}
@@ -2555,7 +2720,7 @@ func TestInjectValuesIntoSingleSource(t *testing.T) {
 		},
 	}
 
-	if err := injectValuesIntoSingleSource(app, "nodewrightcustomizations"); err != nil {
+	if err := injectValuesIntoSingleSource(app, "nodewrightcustomizations", ""); err != nil {
 		t.Fatalf("injectValuesIntoSingleSource error: %v", err)
 	}
 
@@ -2660,7 +2825,7 @@ func TestInjectValuesIntoSingleSource_MissingFields(t *testing.T) {
 			app := map[string]any{
 				"spec": map[string]any{"source": tt.source},
 			}
-			err := injectValuesIntoSingleSource(app, "anything")
+			err := injectValuesIntoSingleSource(app, "anything", "")
 			if err == nil {
 				t.Fatal("expected error, got nil")
 			}
@@ -4081,7 +4246,7 @@ func TestInjectValuesIntoSingleSource_AppendsChartName(t *testing.T) {
 		},
 	}
 
-	if err := injectValuesIntoSingleSource(app, "nodewrightcustomizations"); err != nil {
+	if err := injectValuesIntoSingleSource(app, "nodewrightcustomizations", ""); err != nil {
 		t.Fatalf("injectValuesIntoSingleSource error: %v", err)
 	}
 
