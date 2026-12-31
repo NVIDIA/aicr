@@ -218,14 +218,28 @@ func (s pathSelection) observe(path string) {
 	}
 }
 
-// markDuplicates marks the requested paths under each measurement type or
-// subtype name that repeats in measurements. It reads the raw snapshot because
-// indexMeasurements and indexSubtypes discard all but the last copy.
+// markDuplicates marks each requested path that a repeated measurement type or
+// subtype in measurements reports. It walks every copy in the raw snapshot,
+// because indexMeasurements and indexSubtypes discard all but the last one.
+// Names can contain dots, so a path's prefix doesn't identify its subtype.
 func (s pathSelection) markDuplicates(ctx context.Context, measurements []*measurement.Measurement) error {
 	if len(s) == 0 {
 		return nil
 	}
-	types := make(map[measurement.Type]struct{}, len(measurements))
+	types := make(map[measurement.Type]int, len(measurements))
+	for _, m := range measurements {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if m != nil {
+			types[m.Type]++
+		}
+	}
+
+	repeated := make(pathSelection, len(s))
+	for path := range s {
+		repeated[path] = pathAbsent
+	}
 	for _, m := range measurements {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -233,35 +247,33 @@ func (s pathSelection) markDuplicates(ctx context.Context, measurements []*measu
 		if m == nil {
 			continue
 		}
-		if _, ok := types[m.Type]; ok {
-			s.markUnder(string(m.Type))
-		}
-		types[m.Type] = struct{}{}
-
-		names := make(map[string]struct{}, len(m.Subtypes))
-		for i := range m.Subtypes {
-			if err := ctx.Err(); err != nil {
+		if types[m.Type] > 1 {
+			if _, err := addedMeasurement(ctx, repeated, m); err != nil {
 				return err
 			}
-			name := m.Subtypes[i].Name
-			if _, ok := names[name]; ok {
-				s.markUnder(string(m.Type) + "." + name)
+			continue
+		}
+		names := make(map[string]int, len(m.Subtypes))
+		for i := range m.Subtypes {
+			names[m.Subtypes[i].Name]++
+		}
+		for i := range m.Subtypes {
+			st := &m.Subtypes[i]
+			if names[st.Name] < 2 {
+				continue
 			}
-			names[name] = struct{}{}
+			if _, err := addedSubtype(ctx, repeated, string(m.Type)+"."+st.Name, st); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
-}
 
-// markUnder marks the requested paths below prefix as duplicated. dataPath
-// joins a key to its prefix with either "." or "[".
-func (s pathSelection) markUnder(prefix string) {
-	for path := range s {
-		rest, ok := strings.CutPrefix(path, prefix)
-		if ok && (strings.HasPrefix(rest, ".") || strings.HasPrefix(rest, "[")) {
+	for path, state := range repeated {
+		if state != pathAbsent {
 			s[path] = pathDuplicated
 		}
 	}
+	return nil
 }
 
 func snapshots(ctx context.Context, selection pathSelection, baseline, target *snapshotter.Snapshot) (*Result, error) {

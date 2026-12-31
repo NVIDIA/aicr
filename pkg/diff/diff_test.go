@@ -1474,11 +1474,17 @@ func TestSnapshotsMatchingPathsAmbiguous(t *testing.T) {
 
 func TestSnapshotsMatchingPathsDuplicateNames(t *testing.T) {
 	svc := func(value string) measurement.Subtype {
-		return makeSubtype("svc", map[string]measurement.Reading{
-			"ActiveState":  measurement.Str(value),
-			"context.node": measurement.Str(value),
-		})
+		return measurement.Subtype{
+			Name: "svc",
+			Data: map[string]measurement.Reading{
+				"ActiveState":  measurement.Str(value),
+				"context.node": measurement.Str(value),
+			},
+			Context: map[string]string{"unit": value},
+			Items:   []measurement.ItemEntry{{Data: map[string]measurement.Reading{"pid": measurement.Str(value)}}},
+		}
 	}
+	dotted := makeSubtype("svc.service", map[string]measurement.Reading{"ActiveState": measurement.Str("active")})
 	other := makeSubtype("svc2", map[string]measurement.Reading{"ActiveState": measurement.Str("active")})
 	systemd := func(subtypes ...measurement.Subtype) *measurement.Measurement {
 		return makeMeasurement(measurement.TypeSystemD, subtypes...)
@@ -1486,11 +1492,11 @@ func TestSnapshotsMatchingPathsDuplicateNames(t *testing.T) {
 	k8s := makeMeasurement(measurement.TypeK8s,
 		makeSubtype("server", map[string]measurement.Reading{"version": measurement.Str("1.33")}))
 
-	single := makeSnapshot(k8s, systemd(svc("active"), other))
+	single := makeSnapshot(k8s, systemd(svc("active"), dotted, other))
 	// The last copy matches single, so the comparison reports no change even
 	// though the first copy differs.
-	repeatedSubtype := makeSnapshot(k8s, systemd(svc("failed"), svc("active"), other))
-	repeatedType := makeSnapshot(k8s, systemd(svc("failed"), other), systemd(svc("active"), other))
+	repeatedSubtype := makeSnapshot(k8s, systemd(svc("failed"), svc("active"), dotted, other))
+	repeatedType := makeSnapshot(k8s, systemd(svc("failed"), dotted, other), systemd(svc("active"), dotted, other))
 	noSystemD := makeSnapshot(k8s)
 
 	tests := []struct {
@@ -1503,10 +1509,14 @@ func TestSnapshotsMatchingPathsDuplicateNames(t *testing.T) {
 		{name: "subtype repeats in baseline", base: repeatedSubtype, target: single, path: "SystemD.svc.ActiveState", invalid: true},
 		{name: "subtype repeats in both", base: repeatedSubtype, target: repeatedSubtype, path: "SystemD.svc.ActiveState", invalid: true},
 		{name: "quoted key under repeated subtype", base: single, target: repeatedSubtype, path: `SystemD.svc["context.node"]`, invalid: true},
+		{name: "context under repeated subtype", base: single, target: repeatedSubtype, path: "SystemD.svc.context.unit", invalid: true},
+		{name: "item under repeated subtype", base: single, target: repeatedSubtype, path: "SystemD.svc.items[0].data.pid", invalid: true},
+		{name: "item count under repeated subtype", base: single, target: repeatedSubtype, path: "SystemD.svc.items.length", invalid: true},
 		{name: "subtype repeats in added measurement", base: noSystemD, target: repeatedSubtype, path: "SystemD.svc.ActiveState", invalid: true},
 		{name: "type repeats in target", base: single, target: repeatedType, path: "SystemD.svc.ActiveState", invalid: true},
 		{name: "type repeats in baseline", base: repeatedType, target: single, path: "SystemD.svc2.ActiveState", invalid: true},
 		{name: "sibling of repeated subtype", base: single, target: repeatedSubtype, path: "SystemD.svc2.ActiveState"},
+		{name: "dotted name that extends repeated subtype", base: single, target: repeatedSubtype, path: "SystemD.svc.service.ActiveState"},
 		{name: "other type than repeated", base: single, target: repeatedType, path: "K8s.server.version"},
 	}
 	for _, tt := range tests {
