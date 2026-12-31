@@ -2535,11 +2535,11 @@ func (b *DefaultBundler) RejectIneffectiveOverrides(rec *recipe.RecipeResult, ou
 // rejectOverridesForAbsentComponents rejects a value override
 // (--set / --set-json / --set-file, and the equivalent REST `set`
 // parameters) whose component key names something that will not appear
-// in what is generated. Such an override is silently discarded
-// otherwise: the operator asked for a configuration change and got an
+// in what is generated. Without this check such an override is silently
+// discarded. The operator asked for a configuration change and got an
 // output that does not contain it, exit 0, no warning. The likeliest
 // causes are a typo in the component name or alias, and a
-// misunderstanding of what `--set <c>:enabled=false` removed —
+// misunderstanding of what `--set <c>:enabled=false` removed. For example,
 // `--set nv-sentinel:enabled=false --set nv-sentinel:labeler.x=true` is
 // two contradictory requests, one of which used to vanish.
 //
@@ -2554,7 +2554,7 @@ func (b *DefaultBundler) RejectIneffectiveOverrides(rec *recipe.RecipeResult, ou
 //     than component values, so it is never a component name.
 //   - A component present in the output accepts every path.
 //   - On an ABSENT but recipe-declared component, the `enabled` path
-//     itself is still accepted: `--set <c>:enabled=false` is the
+//     itself is still accepted. `--set <c>:enabled=false` is the
 //     supported way to remove a component, and it is also accepted (as a
 //     no-op that agrees with reality) on one the recipe already
 //     disabled. Only the OTHER paths on such a component are rejected.
@@ -2614,15 +2614,15 @@ func (b *DefaultBundler) rejectOverridesForAbsentComponents(
 		}
 		canonical, isDeclared := declared[overrideKey]
 		if isDeclared {
-			// Only enabled=FALSE is exempt on an absent component: it is
-			// the supported removal mechanism (and a truthful no-op on
-			// one the recipe already disables). enabled=TRUE on an
-			// absent component is a discarded request — reachable when
-			// the bundlers filter removed the component, since
-			// enabledComponents treats enabled=true as a no-op and
-			// the positive filter then drops the component AFTER it
-			// (recipe-disabled re-enables never get here; they are
-			// rejected in enabledComponents first).
+			// Only enabled=FALSE is exempt on an absent component. It is
+			// the supported removal mechanism, and a truthful no-op on
+			// one the recipe already disables. enabled=TRUE on an absent
+			// component is a discarded request. It gets here when the
+			// bundlers filter removed the component, since
+			// enabledComponents treats enabled=true as a no-op and the
+			// positive filter then drops the component AFTER it.
+			// Recipe-disabled re-enables never get here, because
+			// enabledComponents rejects them first.
 			if valuePath == config.ComponentEnabledKey && expressesDisable {
 				return nil
 			}
@@ -2640,16 +2640,16 @@ func (b *DefaultBundler) rejectOverridesForAbsentComponents(
 			flag, overrideKey, valuePath, overrideKey, strings.Join(declaredNames, ", ")))
 	}
 
-	// expressesDisable resolver — scalar --set ONLY: strconv.ParseBool,
-	// matching EnabledOverride. An unparseable value on a declared
-	// component never reaches here (enabledComponents rejects it
+	// expressesDisable is resolved for scalar --set ONLY, with
+	// strconv.ParseBool as in EnabledOverride. An unparseable value on a
+	// declared component never reaches here (enabledComponents rejects it
 	// first), and on an undeclared name every path is rejected anyway.
-	// The typed sources get no exemption: "enabled" is valid only on
-	// scalar --set (config.ComponentEnabledKey's contract — the typed
+	// The typed sources get no exemption, because "enabled" is valid only
+	// on scalar --set, as config.ComponentEnabledKey documents. The typed
 	// path would write a stray literal `enabled:` into chart values, and
-	// extractComponentValues rejects it on every PRESENT component), so
-	// a typed enabled on an ABSENT component is rejected here too rather
-	// than exempted into silence.
+	// extractComponentValues rejects it on every PRESENT component. A
+	// typed enabled on an ABSENT component is therefore rejected here too
+	// rather than exempted into silence.
 	// Config.ValueOverrides() deep-copies the whole map on every call, so
 	// snapshot it once instead of once per checked path.
 	scalarOverrides := b.Config.ValueOverrides()
