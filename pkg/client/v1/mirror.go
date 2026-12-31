@@ -148,7 +148,8 @@ type mirrorInventoryOptions struct {
 // For a component with no chart or Kustomize source, an override that changes
 // the operator image its manifests run also changes which entry's images are
 // listed. Otherwise an image a component declares in its images.yaml follows
-// overrides only through a template that resolves in the chart render.
+// overrides only through a template that resolves in the chart render, or an
+// enabledBy, which leaves the image out when its value is false.
 //
 // MirrorInventory returns an ErrCodeInvalidRequest error when an override with
 // a Value names a component the recipe does not declare, disables, or loses to
@@ -194,15 +195,16 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 // image that replaces a declared one is listed without the images declared for
 // the one it replaces, and with a warning because the images it launches are
 // unknown. There is no warning when it comes from another repository path and
-// another declared operator still runs. An image with a template is listed at
-// the reference the template resolves to in the chart render, and one with no
-// template, or whose template does not resolve, at the reference the file
-// names, the latter with a warning. It fails on a component's values that do not
-// load, on a value override that does not apply to them, on a manifest that does
-// not render, on a malformed images.yaml, on manifests entries that have an
-// image with a template or whose component deploys a chart or Kustomize source,
-// and on manifests of a component with manifests entries that cannot be read or
-// run a container image that is not a valid reference.
+// another declared operator still runs. An image whose enabledBy the
+// component's values set to false is left out. An image with a template is
+// listed at the reference the template resolves to in the chart render, and
+// one with no template, or whose template does not resolve, at the reference
+// the file names, the latter with a warning. It fails on a component's values
+// that do not load, on a value override that does not apply to them, on a
+// manifest that does not render, on a malformed images.yaml, on manifests
+// entries that have an image with a template or whose component deploys a chart
+// or Kustomize source, and on manifests of a component with manifests entries
+// that cannot be read or run a container image that is not a valid reference.
 //
 // This performs real work: it renders every component's chart. Callers should
 // pass a context with a deadline appropriate to the recipe's size.
