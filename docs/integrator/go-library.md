@@ -1744,6 +1744,11 @@ caller-supplied regardless of `Config`, which is why the REST `/v1/bundle`
 handler can set `Config` and `OutputDir`/`Timeout` in the same struct
 literal and have all three take effect.
 
+The credential for vendoring from a private HTTPS chart repository is not an
+option either. `MakeBundle` reads it from the environment of the calling
+process, as the CLI does. See
+[Vendoring Charts for Air-Gap](../user/cli-reference.md#vendoring-charts-for-air-gap).
+
 `MakeBundle` renders into a private `.aicr-stage-*` directory, inside
 `OutputDir` when it exists and beside it when it does not, and moves the
 bundle into `OutputDir` only once it is complete. A call that fails while
