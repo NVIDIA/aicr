@@ -3231,8 +3231,8 @@ kubectl label application "${APP}" -n argocd "${KEY:-app.kubernetes.io/instance}
    APP="aicr-stack"  # replace with the parent Application, if --app-name or appName set another name
 
    kubectl patch application "${APP}" -n argocd --type=merge \
-     -p '{"metadata":{"finalizers":null},"spec":{"syncPolicy":{"automated":null}}}'
-   kubectl delete application "${APP}" -n argocd
+     -p '{"metadata":{"finalizers":null},"spec":{"syncPolicy":{"automated":null}}}' &&
+     kubectl delete application "${APP}" -n argocd
    ```
 
 3. When the parent is gone, publish the new bundle, rendered with `--set deployer.includeRootApp=false`. Render it that way from then on.
@@ -4168,10 +4168,11 @@ applies here too, and CRD / PVC cleanup follows the **helm** notes above.
 
 If the parent was first installed from a bundle built with v1.5 or earlier,
 the parent can wait for itself, and the delete then never finishes. While the
-delete is still running, remove the parent's tracking mark as
-[Upgrading an argocd-helm bundle](#upgrading-an-argocd-helm-bundle) shows. The
-delete goes on at Argo CD's next refresh of the parent, which takes a few
-minutes at most by default.
+delete is still running, remove the parent's tracking mark with the commands in
+[Upgrading an argocd-helm bundle](#upgrading-an-argocd-helm-bundle). Skip the
+check for `Synced` there, which is only for an upgrade. The delete goes on at
+Argo CD's next refresh of the parent, which takes a few minutes at most by
+default.
 
 See the [Argo CD Helm user guide](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/)
 and the [Argo CD FAQ entry on `helm ls`](https://argo-cd.readthedocs.io/en/stable/faq/#after-deploying-my-helm-application-with-argo-cd-i-cannot-see-it-with-helm-ls-and-other-helm-commands)
