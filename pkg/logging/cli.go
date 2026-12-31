@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/internal/termtext"
 )
 
 // ANSI color codes
@@ -91,7 +92,7 @@ func (h *CLIHandler) Enabled(_ context.Context, level slog.Level) bool {
 
 // Handle formats and writes the log record with attributes.
 func (h *CLIHandler) Handle(_ context.Context, r slog.Record) error {
-	msg := "[" + getLogPrefix() + "] " + r.Message
+	msg := r.Message
 
 	// Collect attributes: handler-bound attrs first, then record attrs.
 	var attrs []string
@@ -106,6 +107,7 @@ func (h *CLIHandler) Handle(_ context.Context, r slog.Record) error {
 	if len(attrs) > 0 {
 		msg = msg + ": " + strings.Join(attrs, " ")
 	}
+	msg = "[" + getLogPrefix() + "] " + termtext.EscapeLines(msg)
 
 	// Add color when supported. Error-level records are red; otherwise the
 	// record is red when it carries a failure status attr (so a

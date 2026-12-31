@@ -192,11 +192,12 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 // A component's manifest files contribute the images in their render with the
 // component's values, as the local-format deployers render them. An image the
 // file holds as written is listed too, unless the render shows another in its
-// place. A manifest that does not render is a fatal error that names the
-// component and the file. So is a structured image descriptor that is invalid
-// in the file as written. One that only the values make invalid is a warning,
-// and the file then contributes only the images it holds as written. An image
-// that is not a valid reference is left out with a warning.
+// place or the file, or the YAML embedded in it that holds the image, does not
+// parse as written. A manifest that does not render is a fatal error that names
+// the component and the file. So is a structured image descriptor that is
+// invalid in the file as written. One that only the values make invalid is a
+// warning, and the file then contributes only the images it holds as written.
+// An image that is not a valid reference is left out with a warning.
 //
 // A component that deploys neither a chart nor a Kustomize source, and whose
 // images.yaml has manifests entries, contributes the container images its

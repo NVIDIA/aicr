@@ -99,6 +99,10 @@ validators:
     env: []
 ```
 
+The file holds one YAML document. AICR reads only the first document and
+drops the rest, and a file with more than one is
+[deprecated](../user/deprecations.md#validator-catalogs-with-more-than-one-yaml-document).
+
 ### Co-locating with a dependency (dependencyAffinity)
 
 A validator catalog entry can declare `dependencyAffinity` to control where its

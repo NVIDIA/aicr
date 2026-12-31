@@ -746,7 +746,7 @@ splitting the rest within tolerance of the declared weights.
 | Resource | Behavior |
 |---|---|
 | `registry.yaml` | **Merged**: embedded + external component lists. On name collision, external wins. |
-| `validators/catalog.yaml` | **Merged**: embedded + external validator lists, by validator name. A same-named external validator replaces the embedded one; new validators are appended. |
+| `validators/catalog.yaml` | **Merged**. The embedded and external validator lists are combined by validator name. A same-named external validator replaces the embedded one. New validators are appended. Only the [first YAML document](../user/deprecations.md#validator-catalogs-with-more-than-one-yaml-document) of the file is read. |
 | Files in `components/`, `mixins/`, `overlays/` | **Replaced**: any external file at the same relative path completely replaces the embedded equivalent. No partial-content merge. |
 | Profile-only file in `overlays/` | **Extended**. An external overlay that carries only a `spec.profile` adds its values to the embedded overlay at the same path and replaces nothing else (see below). |
 

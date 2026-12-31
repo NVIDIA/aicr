@@ -155,7 +155,7 @@ spec:
     chart: gpu-operator
     targetRevision: v25.10.0
     helm:
-      valuesObject:
+      values: |
         driver:
           enabled: true
   destination:
