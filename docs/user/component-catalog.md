@@ -3722,16 +3722,19 @@ redirect the registry to the mirror. See
 **Uninstalling the Training Operator.** The five CRDs carry
 `helm.sh/resource-policy: keep` and
 `argocd.argoproj.io/sync-options: Delete=false,Prune=false`. Uninstalling the
-`kubeflow-training-operator` release or pruning its Argo CD Application
+`kubeflow-training-operator` release, or deleting its Argo CD Application with
+cascade as step 2 of the
+[k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) shows,
 therefore removes the operator and leaves the CRDs, and with them every
 `kubeflow.org/v1` job in the cluster. Nothing reconciles those jobs until an
 operator runs again; a reinstall takes the kept CRDs back into the release.
-Dropping the component from the recipe and redeploying removes nothing: AICR
-does not uninstall a component that leaves the bundle, so the operator and its
-five webhooks keep running until
-`helm uninstall kubeflow-training-operator -n kubeflow`. To remove the API for
-good, delete the CRDs yourself after the uninstall, which deletes every job of
-those kinds:
+Dropping the component from the recipe and redeploying removes nothing under
+`helm` and `helmfile`. The operator and its five webhooks keep running until
+`helm uninstall kubeflow-training-operator -n kubeflow`. Under `argocd` and
+`argocd-helm` they keep running too, unless the installed bundle was built with
+`--argocd-cascade-delete`, so delete the Application as above before you drop the
+component. To remove the API for good, delete the CRDs yourself after the
+uninstall, which deletes every job of those kinds:
 `kubectl delete crd jaxjobs.kubeflow.org paddlejobs.kubeflow.org pytorchjobs.kubeflow.org tfjobs.kubeflow.org xgboostjobs.kubeflow.org`.
 
 **A cluster that already runs Training Operator v1.** An operator installed
@@ -4033,11 +4036,15 @@ helm uninstall gpu-operator-post --namespace gpu-operator
 
 **Helmfile** — the new bundle no longer references `gpu-operator-post`, so `helmfile apply` will not prune it on its own. Run the `helm uninstall` above first, then `helmfile apply`.
 
-**Argo CD** — delete the stale Application (it will not self-prune unless an `ApplicationSet` was managing it), then sync the updated `gpu-operator` application:
+**Argo CD.** Turn off the parent Application's auto-sync, because the parent recreates a deleted child Application that its source still declares. Then delete the stale Application with cascade:
 
 ```bash
+APP="nvidia-stack"  # replace with the parent Application. Its name is --app-name, by default nvidia-stack (argocd) or aicr-stack (argocd-helm)
+argocd app set "${APP}" --sync-policy none
 argocd app delete gpu-operator-post --cascade
 ```
+
+Then publish the new bundle and turn auto-sync back on, as step 2 of the [k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) shows.
 
 **Flux** — delete the stale `HelmRelease` so Flux uninstalls the release and removes the ConfigMap, then reconcile the updated `gpu-operator` HelmRelease. The example below assumes the Flux control plane runs in `flux-system`; substitute the namespace where your Flux installation lives:
 
