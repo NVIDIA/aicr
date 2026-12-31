@@ -99,11 +99,11 @@ func readDeclaredImages(ctx context.Context, dp recipe.DataProvider, name string
 //   - a file with charts entries on a component that deploys no external
 //     Helm chart
 //
-// It returns an ErrCodeInvalidRequest error for a file with values entries,
-// which it does not read yet, for a launched image of a manifests entry with a
-// template, for manifests entries on a component that deploys a chart or a
-// Kustomize source, and, for a file with manifests entries, for a reference in
-// manifestImages that does not parse.
+// It returns an ErrCodeInvalidRequest error for a file with values entries or
+// operator blocks, which it does not read yet, for a launched image of a
+// manifests entry with a template, for manifests entries on a component that
+// deploys a chart or a Kustomize source, and, for a file with manifests
+// entries, for a reference in manifestImages that does not parse.
 func declaredImages(ref recipe.ComponentRef, d *bom.DeclaredImages, readErr error, manifestImages []string,
 	values map[string]any, renders [][]byte, ci *ComponentImages) ([]string, error) {
 
@@ -118,6 +118,11 @@ func declaredImages(ref recipe.ComponentRef, d *bom.DeclaredImages, readErr erro
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"component %q has values entries in %s, which mirror list does not read yet, so it cannot list the "+
 				"images they declare", ref.Name, bom.DeclaredImagesFile))
+	}
+	if d.HasChartOperators() {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"component %q has operator blocks in %s, which mirror list does not read yet, so it cannot list the "+
+				"images they launch", ref.Name, bom.DeclaredImagesFile))
 	}
 	if image, operatorImage, ok := d.TemplatedManifestImage(); ok {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
