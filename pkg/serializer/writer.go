@@ -27,6 +27,7 @@ import (
 	"text/tabwriter"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/internal/termtext"
 	"aicr.run/pkg/k8s/pod"
 )
 
@@ -222,7 +223,7 @@ func (w *Writer) serializeTable(config any) error {
 	fmt.Fprintln(tw, "FIELD\tVALUE")
 	fmt.Fprintln(tw, "-----\t-----")
 	for _, key := range keys {
-		fmt.Fprintf(tw, "%s\t%v\n", key, flat[key])
+		fmt.Fprintf(tw, "%s\t%s\n", key, termtext.Escape(fmt.Sprint(flat[key])))
 	}
 	return tw.Flush()
 }
@@ -371,7 +372,7 @@ func serializeTable(data any) ([]byte, error) {
 	fmt.Fprintln(tw, "FIELD\tVALUE")
 	fmt.Fprintln(tw, "-----\t-----")
 	for _, key := range keys {
-		fmt.Fprintf(tw, "%s\t%v\n", key, flat[key])
+		fmt.Fprintf(tw, "%s\t%s\n", key, termtext.Escape(fmt.Sprint(flat[key])))
 	}
 	if err := tw.Flush(); err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to flush table", err)

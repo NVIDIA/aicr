@@ -19,6 +19,8 @@ import (
 	"io"
 	"slices"
 	"text/tabwriter"
+
+	"aicr.run/pkg/internal/termtext"
 )
 
 // Reasons a run leaves CRDOwnersReport unchecked: one that refused the
@@ -158,7 +160,7 @@ func writeCRDOwners(w io.Writer, ew *errWriter, c *CRDOwnersReport) error {
 		if f.LiveRelease != "" || f.LiveNamespace != "" {
 			owner = releaseCell(f.LiveNamespace, f.LiveRelease)
 		}
-		rows.printf("  %s\t%s\t%s\t%s\n", tableCell(f.Component), escapeControlChars(f.Name),
+		rows.printf("  %s\t%s\t%s\t%s\n", tableCell(f.Component), termtext.Escape(f.Name),
 			owner, releaseCell(f.Namespace, f.Release))
 	}
 	if rows.err != nil {

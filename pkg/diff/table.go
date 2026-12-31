@@ -22,6 +22,7 @@ import (
 	"text/tabwriter"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/internal/termtext"
 )
 
 // errWriter wraps an io.Writer and retains the first write error encountered.
@@ -113,12 +114,13 @@ func renderCell(p *string) string {
 
 // escapeCell quotes s when it holds a character that tabwriter reads as a cell
 // or row break (tab, vertical tab, newline, form feed, carriage return) or an
-// ESC that a terminal would start an escape sequence with.
+// ESC that a terminal would start an escape sequence with. It escapes other
+// control and invisible format characters without quotes.
 func escapeCell(s string) string {
 	if strings.ContainsAny(s, "\t\v\n\f\r\x1b") {
 		return strconv.Quote(s)
 	}
-	return s
+	return termtext.Escape(s)
 }
 
 func wrapTableErr(err error) error {

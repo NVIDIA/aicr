@@ -927,7 +927,7 @@ entries:
 				}
 				return []byte(tt.indexBody), nil
 			})
-			err := resolveAndValidateHTTPIndex(context.Background(), tt.component)
+			_, err := resolveAndValidateHTTPIndex(context.Background(), tt.component)
 			if tt.component.IsOCI && fetcherCalled {
 				t.Fatal("OCI component: fetcher should not have been consulted")
 			}
@@ -1152,6 +1152,11 @@ func TestAttachHelmBasicAuth(t *testing.T) {
 			host: "allowed.example",
 		},
 		{
+			name: "no password",
+			user: "u", host: "allowed.example",
+			url: "https://allowed.example/index.yaml",
+		},
+		{
 			name: "username set but no host allowlist — no auth",
 			user: "u", pass: "p",
 			url: "https://allowed.example/index.yaml",
@@ -1167,6 +1172,12 @@ func TestAttachHelmBasicAuth(t *testing.T) {
 			user: "u", pass: "p",
 			host: "allowed.example",
 			url:  "https://attacker.example/index.yaml",
+		},
+		{
+			name: "subdomain of the allowed host",
+			user: "u", pass: "p",
+			host: "allowed.example",
+			url:  "https://sub.allowed.example/index.yaml",
 		},
 		{
 			name: "https + exact host match — auth attached",
@@ -1226,6 +1237,65 @@ func TestAttachHelmBasicAuth(t *testing.T) {
 					t.Errorf("BasicAuth = (%q,%q), want (%q,%q)",
 						gotUser, gotPass, tt.user, tt.pass)
 				}
+			}
+		})
+	}
+}
+
+// TestCheckIndexRedirect_Credential checks that a redirect from the allowed
+// host to another port or scheme of the same host name does not carry the
+// operator's credential, and that one within the allowed host does.
+func TestCheckIndexRedirect_Credential(t *testing.T) {
+	origCheck := checkFetchTargetURL
+	checkFetchTargetURL = func(_ context.Context, _ string) error { return nil }
+	t.Cleanup(func() { checkFetchTargetURL = origCheck })
+	auth := make(chan bool, 1)
+	target := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/again" {
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
+		_, _, ok := r.BasicAuth()
+		auth <- ok
+	})
+	mux := http.NewServeMux()
+	mux.Handle("/target", target)
+	allowed := httptest.NewTLSServer(mux)
+	defer allowed.Close()
+	otherPort := httptest.NewTLSServer(target)
+	defer otherPort.Close()
+	plain := httptest.NewServer(target)
+	defer plain.Close()
+	t.Setenv(defaults.EnvHelmRepositoryUsername, "zuser")
+	t.Setenv(defaults.EnvHelmRepositoryPassword, "ZFAKESECRET")
+	t.Setenv(defaults.EnvHelmRepositoryHost, strings.TrimPrefix(allowed.URL, "https://"))
+
+	for name, tt := range map[string]struct {
+		to   string
+		want bool
+	}{
+		"same host":  {allowed.URL + "/target", true},
+		"other port": {otherPort.URL, false},
+		"plain http": {plain.URL, false},
+		"second hop": {otherPort.URL + "/again", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := "/" + strings.ReplaceAll(name, " ", "-")
+			mux.Handle(path, http.RedirectHandler(tt.to, http.StatusFound))
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, allowed.URL+path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			attachHelmBasicAuth(req)
+			client := allowed.Client()
+			client.CheckRedirect = checkIndexRedirect
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if got := <-auth; got != tt.want {
+				t.Errorf("redirect target got a credential = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -1398,7 +1468,7 @@ entries:
 		captured = append(captured, u)
 		return nil
 	})
-	err := resolveAndValidateHTTPIndex(context.Background(), Component{
+	_, err := resolveAndValidateHTTPIndex(context.Background(), Component{
 		Name:       "victim-chart",
 		ChartName:  "victim-chart",
 		Version:    "1.2.3",
@@ -1437,7 +1507,7 @@ entries:
 		captured = append(captured, u)
 		return nil
 	})
-	err := resolveAndValidateHTTPIndex(context.Background(), Component{
+	_, err := resolveAndValidateHTTPIndex(context.Background(), Component{
 		Name:       "victim-chart",
 		ChartName:  "victim-chart",
 		Version:    "1.2.3",
@@ -1534,7 +1604,7 @@ func TestResolveAndValidateHTTPIndex_FetchError(t *testing.T) {
 	withMockIndexFetcher(t, func(_ context.Context, _ string) ([]byte, error) {
 		return nil, errors.New(errors.ErrCodeUnavailable, "connection refused")
 	})
-	err := resolveAndValidateHTTPIndex(context.Background(), Component{
+	_, err := resolveAndValidateHTTPIndex(context.Background(), Component{
 		Name: "x", ChartName: "x", Version: "1", Repository: "https://93.184.216.34",
 	})
 	if err == nil {
@@ -1634,10 +1704,11 @@ func TestVendorErrorPathsRedactCredentials(t *testing.T) {
 				withMockIndexFetcher(subT, func(_ context.Context, _ string) ([]byte, error) {
 					return []byte("apiVersion: v1\nentries: {}\n"), nil
 				})
-				return resolveAndValidateHTTPIndex(context.Background(), Component{
+				_, err := resolveAndValidateHTTPIndex(context.Background(), Component{
 					Name: "x", ChartName: "foo", Version: "1.2.3",
 					Repository: repoWithCreds,
 				})
+				return err
 			},
 		},
 		{
@@ -1646,10 +1717,11 @@ func TestVendorErrorPathsRedactCredentials(t *testing.T) {
 				withMockIndexFetcher(subT, func(_ context.Context, _ string) ([]byte, error) {
 					return []byte("this is not: valid: yaml: at all\n  - nope\n"), nil
 				})
-				return resolveAndValidateHTTPIndex(context.Background(), Component{
+				_, err := resolveAndValidateHTTPIndex(context.Background(), Component{
 					Name: "x", ChartName: "foo", Version: "1.2.3",
 					Repository: repoWithCreds,
 				})
+				return err
 			},
 		},
 		{
@@ -2032,13 +2104,90 @@ func TestChartPullArgsOCIBuildMetadata(t *testing.T) {
 	for _, version := range []string{"1.2.3_build.1", "v1.2.3_build.1", "v1.2.3"} {
 		t.Run(version, func(t *testing.T) {
 			c := Component{Name: "example", Repository: "oci://registry.example/charts", Version: version, IsOCI: true}
-			got := strings.Join(chartPullArgs(c, "/tmp/charts"), " ")
+			got := strings.Join(chartPullArgs(c, "/tmp/charts", false), " ")
 			want := "pull oci://registry.example/charts/example --version " + strings.ReplaceAll(version, "_", "+") + " --destination /tmp/charts"
 			if got != want {
 				t.Fatalf("got %s, want %s", got, want)
 			}
 			if c.Version != version {
 				t.Fatal("mutated identity")
+			}
+		})
+	}
+}
+
+// TestCLIChartPuller_RepositoryCredential checks that Pull hands helm the
+// operator's credential in a private file, never in its arguments, only for a
+// repository that may receive it, and removes the file.
+func TestCLIChartPuller_RepositoryCredential(t *testing.T) {
+	const index = "apiVersion: v1\nentries:\n  demo:\n    - version: 1.0.0\n      urls: [demo-1.0.0.tgz]\n"
+	tests := []struct {
+		name, repository, wantArgs string
+		authenticated              bool
+	}{
+		{name: "allowed host", repository: "https://93.184.216.34/charts",
+			wantArgs: "pull aicr/demo --repository-config DIR/repositories.yaml --repository-cache DIR " +
+				"--version 1.0.0 --destination DIR\n", authenticated: true},
+		{name: "other host", repository: "https://93.184.216.35/charts",
+			wantArgs: "pull demo --repo https://93.184.216.35/charts --version 1.0.0 --destination DIR\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(defaults.EnvHelmRepositoryUsername, "zuser")
+			t.Setenv(defaults.EnvHelmRepositoryPassword, "ZFAKESECRET")
+			t.Setenv(defaults.EnvHelmRepositoryHost, "93.184.216.34")
+			withMockIndexFetcher(t, func(_ context.Context, _ string) ([]byte, error) { return []byte(index), nil })
+
+			// The stub records its arguments, its destination directory and the files there.
+			seen := t.TempDir()
+			stub := filepath.Join(t.TempDir(), "helm")
+			script := "#!/bin/sh\n[ \"$1\" = pull ] || exit 0\necho \"$*\" > '" + seen + "/args'\n" +
+				"while [ \"$1\" != --destination ]; do shift; done\n" +
+				"printf %s \"$2\" > '" + seen + "/dir'\n" +
+				"for f in \"$2\"/*; do [ -f \"$f\" ] && cp -p \"$f\" '" + seen + "'; done\n" +
+				"echo chart > \"$2/demo-1.0.0.tgz\"\n"
+			if err := os.WriteFile(stub, []byte(script), 0o700); err != nil { //nolint:gosec // the stub must be executable
+				t.Fatal(err)
+			}
+			_, _, _, err := (&CLIChartPuller{HelmBin: stub}).Pull(t.Context(), //nolint:dogsled // Pull's 4-value return is fixed by the ChartPuller interface.
+				Component{Name: "demo", Version: "1.0.0", Repository: tt.repository})
+			if err != nil {
+				t.Fatalf("Pull() = %v", err)
+			}
+
+			args, err := os.ReadFile(filepath.Join(seen, "args"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir, err := os.ReadFile(filepath.Join(seen, "dir"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.ReplaceAll(string(args), string(dir), "DIR"); got != tt.wantArgs {
+				t.Errorf("helm arguments = %q, want %q", got, tt.wantArgs)
+			}
+			if _, statErr := os.Stat(string(dir)); !os.IsNotExist(statErr) {
+				t.Errorf("Stat(%s) after Pull = %v, want not exist", dir, statErr)
+			}
+			if !tt.authenticated {
+				if files, _ := os.ReadDir(seen); len(files) != 2 {
+					t.Errorf("helm was given %v beside its arguments, want nothing", files)
+				}
+				return
+			}
+			for name, want := range map[string]string{
+				"repositories.yaml": "repositories:\n- name: aicr\n  password: ZFAKESECRET\n" +
+					"  url: https://93.184.216.34/charts\n  username: zuser\n",
+				"aicr-index.yaml": index,
+			} {
+				file := filepath.Join(seen, name)
+				got, readErr := os.ReadFile(file)
+				if readErr != nil || string(got) != want {
+					t.Errorf("%s = %q, %v, want %q", name, got, readErr, want)
+				}
+				if info, statErr := os.Stat(file); statErr == nil && info.Mode().Perm() != 0o600 {
+					t.Errorf("%s has mode %v, want 0600", name, info.Mode().Perm())
+				}
 			}
 		})
 	}

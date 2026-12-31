@@ -250,3 +250,20 @@ func TestRecipeValidateReportsUnreadReferenceWithoutFailing(t *testing.T) {
 		t.Errorf("output %q lacks %q naming %s", output.String(), want, absent)
 	}
 }
+
+func TestRecipeValidateEscapesFileText(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml": []byte(providertest.EmptyRegistryYAML),
+		"overlays/example.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: example\n" +
+			"spec:\n  base: base\n  " + `"x\e[2K\nerror: forged": 1` + "\n"),
+	})
+	var output bytes.Buffer
+	cmd := &cli.Command{Name: "aicr", Commands: []*cli.Command{recipeValidateCmd()}, Writer: &output}
+	if err := cmd.Run(t.Context(), []string{"aicr", "validate", "--data", dir}); err == nil {
+		t.Fatal("expected validation failure")
+	}
+	const want = `field x\x1b[2K` + "\n    error: forged not found in type "
+	if !strings.Contains(output.String(), want) {
+		t.Errorf("report does not contain %q:\n%q", want, output.String())
+	}
+}

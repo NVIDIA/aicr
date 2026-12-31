@@ -19,6 +19,8 @@
 // the document even without a cycle. The guard reports which of these it
 // found, and the caller writes the error.
 //
+// Text reads the scalar a node is, or aliases.
+//
 // The package imports no other package of this module, so that every package
 // can import it without a cycle.
 package yamlalias

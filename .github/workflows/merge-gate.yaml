@@ -240,6 +240,7 @@ jobs:
               - 'pkg/fileformat/*.go'
               - 'pkg/header/*.go'
               - 'pkg/helm/**'
+              - 'pkg/internal/termtext/*.go'
               - 'pkg/inventory/*.go'
               - 'pkg/k8s/client/*.go'
               - 'pkg/k8s/labels/*.go'

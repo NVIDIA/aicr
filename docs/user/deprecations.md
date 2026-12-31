@@ -947,6 +947,82 @@ notice window.
   `ssh://git@host/org/repo`. If you drop a user name from the URL, drop it from
   the URL in the Argo CD repository Secret too, or the Secret no longer matches.
 
+### Credentials in Helm chart repository URLs
+
+**Surface:** CLI, REST, Go SDK, bundle and artifact schemas ·
+**Deprecated in:** none (refuses a credential bound for a generated file) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+From v1.6.0, AICR rejects a Helm component whose `source` or `chart` holds a
+`?`, or an `@` that can carry a credential, with `INVALID_REQUEST` (HTTP 400).
+The deployers write both into the bundle, as they do the
+[Kustomize source](#credentials-in-kustomize-source-and-gitops-repository-urls).
+
+The check runs when the recipe is resolved or loaded, on every component in it,
+enabled or not. It covers a `source` from an overlay, and a registry
+`defaultRepository` in a `--data` or `AICR_DATA_DIR` catalog. A
+`defaultRepository` that no component in the recipe uses is not checked. The
+error names the component and does not quote the value.
+
+Any `@` in an `https://` or `oci://` URL is rejected, including one in a path
+that holds no credential. The check looks only for `@` and `?`, so it does not
+find a token in the path of a URL. Two forms that worked with some deployers have no
+replacement. One is a signed URL, with a token in its query. The other is a URL
+for a Helm plugin that uses `@` or `?`, such as
+`git+https://github.com/org/repo@charts?ref=v1`. Publish such a chart to a chart
+repository or an OCI registry.
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+refusing input that would write a credential into a generated file has no
+notice window.
+
+**What to do.**
+
+- If a chart repository URL held a credential in a bundle made before v1.6.0,
+  revoke and reissue the credential first. Changing the URL does not remove it
+  from the history of a Git repository or from a bundle already pushed to a
+  registry.
+- Remove the user name, password and query from the URL, in the recipe and in
+  the `--data` or `AICR_DATA_DIR` catalog itself. The catalog's files are copied
+  into the bundle's `data/` folder without this check.
+- Do the same in an older recipe that you pass to `--inherit-from` or
+  `aicr upgrade-check`. For an older bundle directory, edit `recipe.yaml` in a
+  copy, as described for a
+  [Kustomize source](#credentials-in-kustomize-source-and-gitops-repository-urls).
+- To make a bundle that needs no chart repository, use `--vendor-charts` and set
+  `HELM_REPOSITORY_USERNAME`, `HELM_REPOSITORY_PASSWORD` and
+  `AICR_HELM_REPOSITORY_HOST`. This needs an `https` repository that is not on a
+  private address. See
+  [Vendoring Charts for Air-Gap](cli-reference.md#vendoring-charts-for-air-gap).
+- Without `--vendor-charts`, give the credential to what installs the charts:
+  - `argocd` and `argocd-helm`: a repository Secret in the Argo CD namespace
+    whose URL matches the `repoURL` of the `Application` source that sets
+    `chart`. For an OCI chart, that URL ends in the chart name.
+  - `flux`: a Secret in the same namespace, named in `spec.secretRef` of the
+    generated `HelmRepository`.
+  - `fleet`: a Secret in the same namespace, named in `spec.helmSecretName` of
+    the generated `GitRepo` beside a `spec.helmRepoURLRegex` that matches the
+    repository, or in `spec.helmSecretName` of the generated `HelmOp`.
+  - `helmfile`: `<NAME>_USERNAME` and `<NAME>_PASSWORD` in the environment.
+    `<NAME>` is the repository's `name` in the generated `helmfile.yaml` or
+    `level-N.yaml`, in upper case with `_` for each `-`. No file changes.
+  - `terraform`: `repository_username` and `repository_password` on
+    `helm_release.this` in `modules/component/main.tf`. Every component shares
+    that module, so read them from module variables that default to `null`, and
+    set those only on the `module` block of the component that uses the private
+    repository. Pass them from root variables marked `sensitive`, set with
+    `TF_VAR_` environment variables, and never write the value in a file.
+    Terraform keeps the password in its state.
+  - `helm`: serve the chart from an OCI registry and run `helm registry login`
+    before `deploy.sh`. The generated scripts pass no credential for an `https`
+    repository.
+- A generated file that you edit no longer matches the bundle's
+  `checksums.txt`, and the next `aicr bundle` run writes it again without the
+  edit.
+- `aicr mirror list` and `aicr assess` have no way to log in to a private
+  `https` chart repository. They warn and miss the images that only the chart
+  names, unless the chart is in an OCI registry that you are logged in to.
+
 ### `aicr validate` passing runs that strict results would fail
 
 **Surface:** `aicr validate` exit code ·
@@ -1147,6 +1223,37 @@ window. A bundle that is already built does not change.
 **What to do.** Drop the value from the install, and from any Application
 that sets it. To change what the profile decides, regenerate the recipe with
 another `aicr recipe --profile` value.
+
+### `aicr mirror list` overrides of a component the list leaves out
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+`aicr mirror list` ignored a `--set` that cannot take effect. It exited 0 with
+the same list as without that override, so a typo in a component name left the
+image the override chose out of the mirror. From v1.6.0 the command fails with
+`INVALID_REQUEST` (exit code 2) in these cases:
+
+- The recipe does not declare the component.
+- The recipe declares the component but disables it, or
+  `--set <component>:enabled=false` removes it. The check accepts that
+  `enabled=false` override itself on any component the recipe declares.
+
+`--set-json` and `--set-file` fail in the same cases. `Client.MirrorInventory`
+returns the same error for an override passed with `WithMirrorValueOverrides` or
+`WithMirrorTypedValueOverrides`.
+
+`aicr bundle` already rejects each of these overrides for the same recipe, so
+under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+this aligns the permissive path with the strict one and has no notice window.
+No ADR governs this check, so this entry records the rationale.
+
+**What to do.** Correct the component name, or remove the override. A script
+that passes one list of overrides for several recipes has to leave out those
+whose component a recipe does not deploy, as it already does for
+`aicr bundle`. See
+[Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
 
 ## Removed
 

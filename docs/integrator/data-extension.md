@@ -490,15 +490,16 @@ components:
 Component values are **not** auto-discovered by filename. For a Helm
 component, a values file under `components/<name>/` is consumed only when
 an overlay's `componentRef` names it via a
-`valuesFile:` path relative to the data directory (a `componentRef` — and thus
-`valuesFile` — lives on an overlay, not on the `registry.yaml` entry); the merge order is base
-values → `valuesFile` → inline `overrides`. For a Kustomize component, the
-deployable source is built from the registry entry's `defaultSource` /
-`defaultPath` / `defaultTag` (overridable per `componentRef`) — there is no
-implicit `kustomization.yaml` pickup. The source a component resolves to is
-rejected if it holds a `?` or an `@`, since either can carry a credential. One
-`@` that ends a plain ssh login, such as `git@host:org/repo`, is accepted. A
-`defaultSource` that no component in the recipe uses is not checked. Remove a
+`valuesFile:` path relative to the data directory. A `componentRef`, and thus
+`valuesFile`, lives on an overlay, not on the `registry.yaml` entry. Base values
+are merged first, then `valuesFile`, then inline `overrides`. For a Kustomize
+component, the deployable source is built from the registry entry's
+`defaultSource` / `defaultPath` / `defaultTag` (overridable per
+`componentRef`). There is no implicit `kustomization.yaml` pickup. The source or chart a component, Helm
+or Kustomize, resolves to is rejected if it holds a `?` or an `@`, since either
+can carry a credential. One `@` that ends a plain ssh login, such as
+`git@host:org/repo`, is accepted. A `defaultSource` or `defaultRepository` that
+no component in the recipe uses is not checked. Remove a
 credential from the catalog itself, since `aicr bundle --data` copies the
 catalog's files into the bundle's `data/` folder without this check.
 

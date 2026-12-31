@@ -101,6 +101,37 @@ func TestWriteRecipeSummaryTextGolden(t *testing.T) {
 	}
 }
 
+// TestWriteRecipeSummaryEscapesCells wants a recipe whose text holds a line
+// break and a terminal sequence to print as one that spells them out.
+func TestWriteRecipeSummaryEscapesCells(t *testing.T) {
+	render := func(text string) string {
+		var buf bytes.Buffer
+		if err := writeRecipeSummary(t.Context(), &buf, &recipe.Summary{
+			Version:   text,
+			GPUDriver: text,
+			Criteria: recipe.Criteria{
+				Service:     recipe.CriteriaServiceType(text),
+				Accelerator: recipe.CriteriaAcceleratorType(text),
+				Intent:      recipe.CriteriaIntentType(text),
+				OS:          recipe.CriteriaOSType(text),
+				Platform:    recipe.CriteriaPlatformType(text),
+			},
+			AppliedOverlays: []string{text},
+			Constraints:     []recipe.SummaryConstraint{{Name: text, Value: text}},
+			Components: []recipe.SummaryComponent{
+				{Name: text, Type: text, Version: text, Namespace: text, DependsOn: []string{text}},
+			},
+			Validation: []recipe.SummaryPhase{{Name: recipe.SummaryPhaseDeployment, Checks: []string{text}}},
+		}, serializer.FormatTable); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	if got, want := render("x\x1b[2K\nforged\trow"), render(`x\x1b[2K\nforged\trow`); got != want {
+		t.Errorf("summary = %q, want %q", got, want)
+	}
+}
+
 func TestWriteRecipeSummaryAlignsLongNames(t *testing.T) {
 	var buf bytes.Buffer
 	if err := writeRecipeSummary(t.Context(), &buf, syntheticSummary(), serializer.FormatTable); err != nil {
