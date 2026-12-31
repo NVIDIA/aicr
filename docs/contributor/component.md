@@ -911,10 +911,10 @@ charts:
   `charts` entry, not on an item of a `manifests` entry. Its value names
   that chart value as a dot-separated path of map keys into the chart's
   values, with the same rules as a pin path. That chart value must be a
-  bool. It is on at `true` and off at `false` or when the values do not
-  set it, so the component's values must set it unless the chart
-  defaults it to `false`. The item's `image`,
-  `template` and `pins` then describe the chart rendered at the
+  bool. It is on at `true` and off at `false`. Set it in the component's
+  `values.yaml`, also when the chart defaults it to `false`, since
+  `aicr mirror list` lists the image when the recipe leaves it unset. The
+  item's `image`, `template` and `pins` describe the chart rendered at the
   component's values with that value on. An item without the key, or with
   `enabledBy:` and no value, describes the chart rendered at the
   component's values. The path cannot equal, contain or lie under a path
@@ -959,12 +959,17 @@ charts:
   the workload of a subchart that `values.yaml` turns off, is not added to
   the BOM.
   `make bom-docs` still fails on a `rendered` item whose `enabledBy` has a
-  value, since its rendered pin check does not read the key yet, and
-  `aicr mirror list` fails on any item whose `enabledBy` has a value, so
+  value, since its rendered pin check does not read the key yet, so
   `TestDeclaredImagesAnchored` reports a file that has one. Reading the
-  key in `aicr mirror list` follows in
-  [#3659](https://github.com/NVIDIA/aicr/issues/3659), and in the rendered
-  pin check in [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+  key in the rendered pin check follows in
+  [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+
+  `aicr mirror list` reads the key of a `launched` item from the values it
+  renders the chart with, overrides included. It leaves the image out only
+  when they set the value to `false`. When they do not set it, the chart's
+  own default may be on, so the image is listed, with a warning when its
+  `template` does not resolve. A value that is not a bool, or one on its
+  path that is not a map, lists the image with a warning.
 - A component that deploys vendored manifests and neither a Helm chart nor
   a Kustomize source keys its entries on its operator image instead, in a
   top-level `manifests` list. Each entry names `operatorImage`, the
@@ -1239,8 +1244,8 @@ post-render or decode that way, when a rendered manifest does not read as
 or names no kind, which Helm rejects, or a line that starts with `---` and
 goes on with anything but blanks or a comment, which kubectl's decoder
 rejects though Helm splits there,
-when the file is invalid, when an item has an `enabledBy` with a value,
-which `aicr mirror list` does not read yet, when a manifest component deploys a
+when the file is invalid, when a `rendered` item has an `enabledBy` with a
+value, which `make bom-docs` does not read yet, when a manifest component deploys a
 manifest that is not a `.yaml` or `.yml` file in its own `manifests`
 directory, when a deployment of one
 names no namespace, or when a component in `launchingComponents` has no
@@ -1294,8 +1299,9 @@ pin bump that touches only `recipes/` runs it.
 
 **`aicr mirror list`.** For each component a recipe deploys, `mirror list`
 adds the `launched` images of the entry for the chart repository, chart
-and version the recipe deploys, matched the same way as for the BOM. It
-reads the file through the recipe's data, so `components/<name>/images.yaml`
+and version the recipe deploys, matched the same way as for the BOM, less
+those whose `enabledBy` value is `false`, as described above. It reads the
+file through the recipe's data, so `components/<name>/images.yaml`
 in a `--data` directory replaces the embedded one. An image with a
 `template` is listed at the reference the template resolves to in the chart
 render, which uses the recipe's values and any value override, so it
