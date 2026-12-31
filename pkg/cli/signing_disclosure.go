@@ -65,10 +65,10 @@ func keylessOIDCPathIsInteractive(opts bundleattest.ResolveOptions) bool {
 }
 
 // buildKeylessSigningBanner renders the privacy disclosure shown before an
-// interactive keyless-signing login. It is endpoint-aware: it names the
-// Fulcio and Rekor URLs actually in effect (the configured private instance
-// or the public-good defaults) and calls out the irreversible, world-readable
-// consequence only when the public-good Rekor is the destination.
+// interactive keyless-signing login. It names the Fulcio and Rekor URLs
+// actually in effect (the configured private instance or the public-good
+// defaults) and calls out the irreversible, world-readable consequence only
+// when the public-good Rekor is the destination.
 func buildKeylessSigningBanner(opts bundleattest.ResolveOptions) string {
 	fulcioURL := termtext.Escape(opts.FulcioURL)
 	if fulcioURL == "" {

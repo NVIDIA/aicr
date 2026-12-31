@@ -389,7 +389,7 @@ var pipeRun = regexp.MustCompile(`\\*\|`)
 // escapeMD renders s as inert single-line Markdown text. A pipe preceded by n
 // backslashes gets 2n+1, so that each stays literal and the pipe cannot end a
 // table cell. It must not be used inside a code span, where its escapes would
-// show; see codeSpan.
+// show. Use codeSpan there.
 func escapeMD(s string) string {
 	s = markdownEscaper.Replace(oneLine(s))
 	return pipeRun.ReplaceAllStringFunc(s, func(run string) string {
@@ -496,7 +496,7 @@ func (r runEnds) after(from, n int) int {
 	return q[0]
 }
 
-// codeSpan renders s as a single-line code span that s cannot close: the
+// codeSpan renders s as a single-line code span that s cannot close. The
 // delimiter is one backtick longer than the longest run in s.
 func codeSpan(s string) string {
 	s = oneLine(s)

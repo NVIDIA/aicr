@@ -337,7 +337,7 @@ func writeAtRiskRows(w io.Writer, findings []AtRiskFinding) error {
 	ew.println("  ---------\t----\t---------\t----")
 	for _, f := range findings {
 		// Every cell is cluster- or artifact-derived, and escaped for the same
-		// reason: a crafted object name is as able to forge a row as a crafted
+		// reason. A crafted object name is as able to forge a row as a crafted
 		// component name.
 		ew.printf("  %s\t%s\t%s\t%s\n", tableCell(strings.Join(f.Components, ", ")),
 			termtext.Escape(atRiskKindName(f.Group, f.Kind)), tableCell(f.Namespace), termtext.Escape(f.Name))
@@ -438,7 +438,7 @@ func writeDetail(ew *errWriter, c *ReportComponent, deployer string) error {
 	return wrapTableErr(ew.err)
 }
 
-// heading names what the row is about, which differs by change kind: a
+// heading names what the row is about, which differs by change kind. A
 // replacement joins two components rather than two versions of one.
 func heading(c *ReportComponent) string {
 	if c.Change == ChangeReplaced {

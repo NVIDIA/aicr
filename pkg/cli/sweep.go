@@ -388,7 +388,7 @@ func renderSweepPlan(buf *bytes.Buffer, plan *aicr.SweepReport) {
 
 // writeSweepTable renders one table of sweep objects into buf. Writes to a
 // bytes.Buffer cannot fail, so only the tabwriter flush could return an
-// error — and it cannot either.
+// error, and it cannot either.
 func writeSweepTable(buf *bytes.Buffer, objects []aicr.SweepObject) {
 	tw := tabwriter.NewWriter(buf, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "KIND\tNAMESPACE\tNAME\tAGE\tACTION\tREASON")
