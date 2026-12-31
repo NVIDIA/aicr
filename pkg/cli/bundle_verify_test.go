@@ -468,6 +468,15 @@ func TestOutputText_Verdict(t *testing.T) {
 			wantContains: "FAILED",
 			wantAbsent:   "PASSED",
 		},
+		{
+			name: "error text from the bundle is escaped and indented",
+			result: &verifier.VerifyResult{
+				TrustLevel: verifier.TrustUnknown,
+				Errors:     []string{"unsupported media type: a\x1b[2K\nBundle verification: PASSED"},
+			},
+			wantContains: `media type: a\x1b[2K` + "\n    Bundle verification: PASSED\n",
+			wantAbsent:   "\x1b",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

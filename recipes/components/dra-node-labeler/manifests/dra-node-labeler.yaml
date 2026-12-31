@@ -131,12 +131,12 @@ spec:
           emptyDir: {}
       containers:
         - name: labeler
-          # Literal, not templated from values: tools/bom inventories embedded
-          # manifests without rendering values, and the mirror flow rewrites literal
+          # Literal, not templated from values. tools/bom inventories embedded
+          # manifests without rendering values, so here the BOM would omit templated
           # references. Pinned independently of nodewright-operator's
           # webhook.removalImage, which comes from the upstream chart's defaults
           # and is not pinned in this repo's values.yaml, so nothing holds the two
-          # together — the catalog carries a kubectl image for each, listed
+          # together. The catalog carries a kubectl image for each, listed
           # separately in docs/user/container-images.md.
           image: docker.io/alpine/kubectl:1.38.0@sha256:3aadfa9152cc8d7aa76b75aa6104f4ee182b07013209d04a1b292aac83b65a5b
           command:

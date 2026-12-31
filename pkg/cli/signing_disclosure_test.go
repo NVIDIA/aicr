@@ -110,6 +110,21 @@ func TestBuildKeylessSigningBanner(t *testing.T) {
 			t.Errorf("private banner should not name the public-good Rekor\nbanner:\n%s", banner)
 		}
 	})
+
+	t.Run("invisible characters in an endpoint are escaped", func(t *testing.T) {
+		banner := buildKeylessSigningBanner(bundleattest.ResolveOptions{
+			FulcioURL: "https://fulcio\u202e.example.com",
+			RekorURL:  "https://rekor\u202e.example.com",
+		})
+		for _, want := range []string{`https://fulcio\u202e.example.com`, `https://rekor\u202e.example.com`} {
+			if !strings.Contains(banner, want) {
+				t.Errorf("banner missing %q\nbanner:\n%q", want, banner)
+			}
+		}
+		if strings.Contains(banner, "\u202e") {
+			t.Errorf("banner holds a raw bidi override:\n%q", banner)
+		}
+	})
 }
 
 func TestConfirmKeylessSigningDisclosure_TTYConfirmation(t *testing.T) {
