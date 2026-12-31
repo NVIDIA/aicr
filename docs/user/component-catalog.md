@@ -3212,10 +3212,14 @@ disabled. If the original used `--config`, remove them from the config too. If i
 replaces that list. Write the bundle to a local directory for now, because an `oci://`
 output publishes it.
 
+Turn the parent's auto-sync off and leave it off until you have published the
+replacement bundle. If the bundle has `nktp-post`, delete that Application with cascade
+before `nktp`.
+
 Run the block after `argocd app delete` for `nktp`, or on an Application that is already
 stuck. It ends when the Application is gone. Where the Jobs can schedule, it normally
-changes nothing. Run it while every node is Ready, because the toleration also lets a
-pod land on a node that is not.
+changes nothing. The toleration also lets a pod land on a node that is cordoned or not
+Ready, so check for such nodes first.
 
 ```shell
 # Prepend the deployer namePrefix, if the bundle set one.
