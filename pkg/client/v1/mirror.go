@@ -87,9 +87,9 @@ type MirrorComponent struct {
 	// Warnings records non-fatal problems found while discovering this
 	// component, such as a chart that rendered with warnings, an
 	// images.yaml with no entry for the deployed chart version or operator
-	// image, or a declared image template that does not resolve. Discovery
-	// succeeded; these are reported rather than raised so one noisy chart
-	// does not fail an otherwise usable inventory.
+	// image, a declared image template that does not resolve, or an image in a
+	// manifest that is not valid. Discovery succeeded; these are reported rather
+	// than raised so one noisy chart does not fail an otherwise usable inventory.
 	Warnings []string
 }
 
@@ -181,7 +181,7 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 }
 
 // MirrorInventory discovers every container image and Helm chart a recipe
-// references, by rendering its charts and scanning the resulting manifests.
+// references, by rendering its charts and manifests and scanning the result.
 // It adds the images each component declares in its images.yaml for the
 // chart version it deploys, or, for a component with no chart or Kustomize
 // source, for the container images its rendered manifests run, which it lists
@@ -192,11 +192,12 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 // another declared operator still runs. An image with a template is listed at
 // the reference the template resolves to in the chart render, and one with no
 // template, or whose template does not resolve, at the reference the file
-// names, the latter with a warning. It fails on a malformed images.yaml, on
-// manifests entries that have an image with a template or whose component
-// deploys a chart or Kustomize source, and on manifests of a component with
-// manifests entries that cannot be read, do not render or run a container image
-// that is not a valid reference.
+// names, the latter with a warning. It fails on a component's values that do not
+// load, on a value override that does not apply to them, on a manifest that does
+// not render, on a malformed images.yaml, on manifests entries that have an
+// image with a template or whose component deploys a chart or Kustomize source,
+// and on manifests of a component with manifests entries that cannot be read or
+// run a container image that is not a valid reference.
 //
 // This performs real work: it renders every component's chart. Callers should
 // pass a context with a deadline appropriate to the recipe's size.

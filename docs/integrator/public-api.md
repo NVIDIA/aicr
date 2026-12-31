@@ -46,7 +46,7 @@ in the [Go library integration guide](./go-library.md).
 | `pkg/snapshotter` | Public (evolving) | Snapshot orchestration. The facade exposes its own `Snapshot` and `AgentConfig` types; `pkg/snapshotter` is the underlying implementation. |
 | `pkg/serializer` | Internal | YAML/JSON serialization helpers. |
 | `pkg/manifest` | Internal | Helm-compatible manifest rendering, the reader of rendered manifests into objects (`ContainerImages` lists the images their containers run), and a parse-tree reader of a template's structure (`TemplateShape`). |
-| `pkg/componentfiles` | Internal | The container images a component's manifests run, the key a `manifests` entry of its `images.yaml` is chosen by. |
+| `pkg/componentfiles` | Internal | The render of a component's manifests as the local-format deployers make it, and the container images they run, the key a `manifests` entry of its `images.yaml` is chosen by. |
 | `pkg/evidence` | Internal | Conformance evidence capture. The CNCF requirement status aggregation reaches the facade as the transparent alias `aicr.CNCFRequirementAggregate` (`pkg/evidence/cncf.Aggregate`); use `Client.RenderCNCFEvidenceWithResult`. |
 | `pkg/trust` | Internal | Sigstore / provenance integration. |
 | `pkg/k8s` | Internal | Kubernetes client utilities. |

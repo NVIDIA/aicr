@@ -1,0 +1,61 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Values paths that pin the images this component's chart renders. See
+# "Declared Images" in docs/contributor/component.md.
+component: kai-scheduler
+charts:
+  - repository: oci://ghcr.io/kai-scheduler/kai-scheduler
+    chart: kai-scheduler
+    sourceVersion: v0.18.11
+    rendered:
+      - image: ghcr.io/kai-scheduler/kai-scheduler/operator:v0.18.11
+        pins:
+          # Also sets MS_TAG, the operator's fallback for a service image with no tag, and the chart's Config tags every one.
+          - tag: operator.image.tag
+      - image: ghcr.io/kai-scheduler/kai-scheduler/helm-hooks:v0.18.11
+        pins:
+          - tag: crdupgrader.image.tag
+          - tag: topologyMigration.image.tag
+          - tag: kaiConfigDeployer.image.tag
+      - image: ghcr.io/kai-scheduler/kai-scheduler/binder:v0.18.11
+        pins:
+          - tag: binder.image.tag
+      - image: ghcr.io/kai-scheduler/kai-scheduler/resourcereservation:v0.18.11
+        pins:
+          - tag: binder.resourceReservationImage.tag
+      - image: ghcr.io/kai-scheduler/kai-scheduler/podgrouper:v0.18.11
+        pins:
+          - tag: podgrouper.image.tag
+      - image: ghcr.io/kai-scheduler/kai-scheduler/podgroupcontroller:v0.18.11
+        pins:
+          - tag: podgroupcontroller.image.tag
+      - image: ghcr.io/kai-scheduler/kai-scheduler/queuecontroller:v0.18.11
+        pins:
+          - tag: queuecontroller.image.tag
+      - image: ghcr.io/kai-scheduler/kai-scheduler/admission:v0.18.11
+        pins:
+          - tag: admission.image.tag
+      - image: ghcr.io/kai-scheduler/kai-scheduler/nodescaleadjuster:v0.18.11
+        pins:
+          - tag: nodescaleadjuster.image.tag
+      - image: ghcr.io/kai-scheduler/kai-scheduler/scalingpod:v0.18.11
+        pins:
+          - tag: nodescaleadjuster.scalingPodImage.tag
+      - image: ghcr.io/kai-scheduler/kai-scheduler/scheduler:v0.18.11
+        pins:
+          - tag: scheduler.image.tag
+      - image: ghcr.io/kai-scheduler/kai-scheduler/numa-placement-exporter:v0.18.11
+        pins:
+          - tag: numaPlacementExporter.image.tag

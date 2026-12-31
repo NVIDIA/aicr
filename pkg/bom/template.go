@@ -27,9 +27,10 @@ import (
 )
 
 // RenderedContainers indexes the containers of rendered Kubernetes objects,
-// for resolving the Template of a DeclaredImage. A Template may call these
-// functions. Each fails when the render gives more than one distinct value,
-// and each but envOr fails when it gives none:
+// for looking up their images and for resolving the Template of a
+// DeclaredImage. A Template may call these functions. Each fails when the
+// render gives more than one distinct value, and each but envOr fails when it
+// gives none:
 //   - env NAME is the value of env var NAME on any container.
 //   - envOr NAME FALLBACK is env NAME, except that it is FALLBACK when no
 //     container sets NAME. With no container setting NAME, it fails when a
@@ -73,6 +74,18 @@ func IndexRenderedContainers(docs ...[]byte) (*RenderedContainers, error) {
 		}
 	}
 	return rc, nil
+}
+
+// Images returns the distinct images, sorted and as written, of the containers
+// named container. It leaves out a container that has no image.
+func (rc *RenderedContainers) Images(container string) []string {
+	images := sets.New[string]()
+	for _, c := range rc.containers {
+		if c.name == container && c.image != "" {
+			images.Insert(c.image)
+		}
+	}
+	return sets.List(images)
 }
 
 // walk indexes the containers under n. It reads yaml.Node scalars, not

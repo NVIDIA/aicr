@@ -15,6 +15,7 @@
 package mirror
 
 import (
+	"bytes"
 	"context"
 	stderrors "errors"
 	"fmt"
@@ -34,6 +35,7 @@ import (
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/helm"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/validator/derive"
 )
@@ -184,6 +186,15 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 // entries, which are not read yet, or a read that is canceled or times out, is
 // a fatal error.
 //
+// A component's manifest files contribute the images in their render with the
+// component's values, as the local-format deployers render them. An image the
+// file holds as written is listed too, unless the render shows another in its
+// place. A manifest that does not render is a fatal error that names the
+// component and the file. So is a structured image descriptor that is invalid
+// in the file as written. One that only the values make invalid is a warning,
+// and the file then contributes only the images it holds as written. An image
+// that is not a valid reference is left out with a warning.
+//
 // A component that deploys neither a chart nor a Kustomize source, and whose
 // images.yaml has manifests entries, contributes the container images its
 // manifests run, rendered with its values as componentfiles.ContainerImages
@@ -309,11 +320,11 @@ type ComponentDiscovery struct {
 // chart render it read them from, as Discover lists them for that component.
 // It reads compRef's manifest files and images.yaml through rec's
 // DataProvider. componentValues returns the values to render compRef's chart
-// or manifests with, and is called only when compRef is a Helm component with
-// an external chart, or deploys neither a chart nor a Kustomize source and has
-// an images.yaml with manifests entries. The Lister's value resolver does not
-// apply here, so those values must already carry any override. driverTarget
-// and driverNotes are the ones DriverTargetForRecipe returns for rec.
+// and manifests with, and is called only when compRef is a Helm component with
+// an external chart or names a manifest or pre-manifest file. The Lister's
+// value resolver does not apply here, so those values must already carry any
+// override. driverTarget and driverNotes are the ones DriverTargetForRecipe
+// returns for rec.
 //
 // rec must have passed PrepareAndValidateWithContext, compRef must be an
 // enabled component of rec, and the values componentValues returns must have
@@ -322,10 +333,10 @@ type ComponentDiscovery struct {
 //
 // When gctx has ended, DiscoverComponent returns gctx's error unwrapped. It
 // returns an error from componentValues as componentValues returns it, and an
-// ErrCodeInvalidRequest error when the chart render or a manifest file holds
-// an invalid structured image descriptor or a YAML alias inside the node it
-// refers to. Its other warnings and errors are the ones Discover describes
-// for a component.
+// ErrCodeInvalidRequest error when the chart render or a manifest file as
+// written holds an invalid structured image descriptor, or either of them or a
+// rendered manifest a YAML alias inside the node it refers to. Its other
+// warnings and errors are the ones Discover describes for a component.
 func (l *Lister) DiscoverComponent(
 	gctx context.Context,
 	rec *recipe.RecipeResult,
@@ -348,19 +359,23 @@ func (l *Lister) DiscoverComponent(
 	var (
 		allImages []string
 		renders   [][]byte
+		values    map[string]any
 	)
+
+	hasChart := compRef.Type == recipe.ComponentTypeHelm && compRef.HasExternalChart()
+	if hasChart || len(compRef.ManifestFiles)+len(compRef.PreManifestFiles) > 0 {
+		var valErr error
+		if values, valErr = componentValues(gctx); valErr != nil {
+			return nil, valErr
+		}
+	}
 
 	// Helm components with an external chart: render it and extract
 	// images. Manifest-only refs (neither chart nor source) have no
 	// chart to render — their images come from the manifest scan
 	// below, so invoking Helm with a fabricated chart name would only
 	// produce a spurious warning.
-	if compRef.Type == recipe.ComponentTypeHelm && compRef.HasExternalChart() {
-		values, valErr := componentValues(gctx)
-		if valErr != nil {
-			return nil, valErr
-		}
-
+	if hasChart {
 		// Source-only refs omit the chart name; EffectiveChart
 		// applies the same component-name fallback the deployers
 		// use, so the mirror inventory matches what deploys.
@@ -434,11 +449,8 @@ func (l *Lister) DiscoverComponent(
 	// read, and each is kept with its role for that render.
 	keyed := declaredFile != nil && len(declaredFile.Manifests) > 0 && deployedType(compRef) == bom.TypeManifest
 	files, roles := map[string][]byte{}, []sets.Set[string]{sets.New[string](), sets.New[string]()}
-	manifestSets := [][]string{
-		compRef.ManifestFiles,
-		compRef.PreManifestFiles,
-	}
-	for i, paths := range manifestSets {
+	renderInput := derive.ComponentRenderInput(compRef, values)
+	for i, paths := range [][]string{compRef.ManifestFiles, compRef.PreManifestFiles} {
 		for _, mPath := range paths {
 			if err := gctx.Err(); err != nil {
 				return nil, err
@@ -470,7 +482,7 @@ func (l *Lister) DiscoverComponent(
 			}
 			var manifestErr error
 			allImages, manifestErr = extractManifestImages(
-				gctx, content, allImages, &ci, compRef.Name, mPath, driverTarget, driverNotes,
+				gctx, content, renderInput, allImages, &ci, mPath, driverTarget, driverNotes,
 			)
 			if manifestErr != nil {
 				return nil, manifestErr
@@ -480,20 +492,16 @@ func (l *Lister) DiscoverComponent(
 
 	var manifestImages []string
 	if keyed {
-		values, valErr := componentValues(gctx)
-		if valErr != nil {
-			return nil, valErr
-		}
 		var imagesErr error
 		manifestImages, imagesErr = componentfiles.ContainerImages(compRef.Name,
-			derive.ComponentRenderInput(compRef, values), files, roles[0], roles[1])
+			renderInput, files, roles[0], roles[1])
 		if imagesErr != nil {
 			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 				"component %q has manifests entries in %s, and the container images its manifests run do not read",
 				compRef.Name, bom.DeclaredImagesFile), imagesErr)
 		}
-		// An image the scan of the files as written found keeps only the uses
-		// it recorded, which name its document and pull policy.
+		// An image extractManifestImages found keeps only the uses it recorded,
+		// which name its document and pull policy.
 		ci.addUses(SourceManifest, slices.DeleteFunc(slices.Clone(manifestImages),
 			func(i string) bool { return len(ci.Uses[i]) > 0 }), nil)
 		allImages = append(allImages, manifestImages...)
@@ -513,7 +521,7 @@ func (l *Lister) DiscoverComponent(
 	// (matching the deployers); a ref with neither chart nor source
 	// is manifest-only and has no chart to mirror.
 	var chartRef *ChartRef
-	if compRef.Type == recipe.ComponentTypeHelm && compRef.HasExternalChart() {
+	if hasChart {
 		chartRef = &ChartRef{
 			Name:       compRef.Name,
 			Repository: compRef.Source,
@@ -530,53 +538,129 @@ func (l *Lister) DiscoverComponent(
 	}, nil
 }
 
-// extractManifestImages appends the images extracted from content, the
-// manifest file at mPath, to the accumulator. General parse failures are
-// recorded as warnings, as are driver images whose tag cannot be resolved for
-// the recipe's node OS. An invalid structured image descriptor or a YAML alias
-// inside the node it refers to is returned as an error so discovery cannot
-// succeed with a known-incomplete image set.
+// extractManifestImages appends to the accumulator the images extracted from
+// content, the manifest file at mPath of ci's component, rendered with input,
+// and those leftOutImages returns. It warns about a render that does not parse
+// or that alone holds an invalid structured image descriptor, and then appends
+// only the images of content as written. It warns too about an image that is not
+// a valid reference and a driver image whose tag cannot be resolved for the
+// recipe's node OS, neither of which it appends.
+//
+// It returns an ErrCodeInvalidRequest error naming the component and the file
+// when the manifest does not render, and the errors scanManifest returns for
+// content as written and, other than for such a descriptor, for its render.
 func extractManifestImages(
 	ctx context.Context,
 	content []byte,
+	input manifest.RenderInput,
 	acc []string,
 	ci *ComponentImages,
-	compName, mPath string,
+	mPath string,
 	driverTarget bom.DriverTarget,
 	driverNotes []string,
 ) ([]string, error) {
 
-	set, extractErr := bom.ExtractImageSetFromYAML(content,
-		warnPastAliasLimit(ctx, logKeyComponent, compName, "path", mPath))
-	if extractErr != nil {
-		if ctx.Err() != nil {
-			return acc, ctx.Err()
+	set, parseErr, err := scanManifest(ctx, content, ci.Component, mPath)
+	if err != nil {
+		return nil, err
+	}
+	rendered, err := componentfiles.RenderManifest(mPath, content, input)
+	if err != nil {
+		return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("the manifests of component %q do not render with its values", ci.Component), err,
+			map[string]any{logKeyComponent: ci.Component, "manifest": mPath})
+	}
+	found, scanned := []bom.ImageSet{set}, mPath
+	if !bytes.Equal(rendered, content) {
+		// An error gives a position in the render, not in the file.
+		scanned += " (rendered)"
+		set, parseErr, err = scanManifest(ctx, rendered, ci.Component, scanned)
+		switch {
+		case bom.IsInvalidStructuredImageDescriptor(err):
+			warn(ci, ci.Component, "manifest images listed without the component's values", err)
+			warnDeprecated(invalidImageNotice)
+		case err != nil:
+			return nil, err
 		}
-		if refusal := extractionRefusal(extractErr); refusal != "" {
-			return acc, errors.WrapWithContext(
-				errors.ErrCodeInvalidRequest,
-				fmt.Sprintf(
-					"%s in component %q manifest %q",
-					refusal,
-					compName,
-					mPath,
-				),
-				extractErr,
-				map[string]any{"component": compName, "manifest": mPath},
-			)
-		}
+		found = []bom.ImageSet{set, leftOutImages(found[0], set, content, rendered)}
+	}
+	if parseErr != nil {
 		// The warning's record carries ctx, discovery's context.
 		slog.WarnContext(ctx, "manifest image extraction failed",
-			"component", compName, "path", mPath, "error", extractErr)
+			"component", ci.Component, "path", scanned, "error", parseErr)
 		ci.Warnings = append(ci.Warnings,
-			fmt.Sprintf("manifest image extraction failed %s: %v", mPath, extractErr))
-		return acc, nil
+			fmt.Sprintf("manifest image extraction failed %s: %v", scanned, parseErr))
 	}
-	acc = append(acc, set.Images...)
-	ci.addUses(SourceManifest, set.Images, set.Usage)
-	drivers := qualifyDrivers(set.Drivers, driverTarget, driverNotes, compName, ci)
-	ci.addUses(SourceDriver, drivers, nil)
-	return append(acc, drivers...), nil
+	for _, set := range found {
+		images := slices.DeleteFunc(set.Images, func(ref string) bool {
+			_, refErr := parseImage("manifest "+mPath+" names image", ref)
+			if refErr != nil {
+				warn(ci, ci.Component, "image omitted", refErr)
+				warnDeprecated(invalidImageNotice)
+			}
+			return refErr != nil
+		})
+		drivers := qualifyDrivers(set.Drivers, driverTarget, driverNotes, ci.Component, ci)
+		ci.addUses(SourceManifest, images, set.Usage)
+		ci.addUses(SourceDriver, drivers, nil)
+		acc = append(append(acc, images...), drivers...)
+	}
+	return acc, nil
+}
+
+// leftOutImages returns the images and drivers of written, those of a manifest
+// as written in content, that its render neither holds nor replaces. It reuses
+// written's slices. shown is those of the render.
+//
+// An image is replaced when the render shows another at every site that holds
+// it, each the image field of an object or list element that has a name. Any
+// other site can hold a different element in the render, as a repeated flag
+// does. A driver is never replaced, since its site does not name the object
+// that holds it.
+func leftOutImages(written, shown bom.ImageSet, content, rendered []byte) bom.ImageSet {
+	// An error leaves no sites, and so no replaced image.
+	before, _ := bom.ExtractImageSitesFromYAML(content)
+	after, _ := bom.ExtractImageSitesFromYAML(rendered)
+	replaced := func(img string) (found bool) {
+		for site, s := range before {
+			if !slices.Contains(s.Images, img) {
+				continue
+			}
+			if _, ok := after[site]; !ok || len(s.Lists) > 0 || !strings.HasSuffix(site, ".image") {
+				return false
+			}
+			found = true
+		}
+		return found
+	}
+	written.Images = slices.DeleteFunc(written.Images, func(img string) bool {
+		return slices.Contains(shown.Images, img) || replaced(img)
+	})
+	written.Drivers = slices.DeleteFunc(written.Drivers, func(d bom.DriverImage) bool {
+		return slices.ContainsFunc(shown.Drivers, func(s bom.DriverImage) bool { return s.Ref == d.Ref && !s.Disabled })
+	})
+	return written
+}
+
+// scanManifest returns the images in data, the manifest at mPath of the named
+// component. parseErr is the error of data that does not parse. err is ctx's
+// error unwrapped when ctx has ended, or an ErrCodeInvalidRequest error naming
+// the component and mPath for content that extractionRefusal names.
+func scanManifest(ctx context.Context, data []byte, compName, mPath string) (set bom.ImageSet, parseErr, err error) {
+	set, parseErr = bom.ExtractImageSetFromYAML(data,
+		warnPastAliasLimit(ctx, logKeyComponent, compName, "path", mPath))
+	if parseErr == nil {
+		return set, nil, nil
+	}
+	if ctx.Err() != nil {
+		return set, nil, ctx.Err()
+	}
+	if refusal := extractionRefusal(parseErr); refusal != "" {
+		return set, nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("%s in component %q manifest %q", refusal, compName, mPath), parseErr,
+			map[string]any{"component": compName, "manifest": mPath})
+	}
+	return set, parseErr, nil
 }
 
 // extractionRefusal names the refusal in err, an error from
@@ -606,6 +690,16 @@ var aliasLimitNotice = deprecation.Notice{
 	Replacement: "the content a repeated alias stands for, or a manifest split into separate manifest files",
 	RemovedIn:   "v2.0.0",
 	Anchor:      "yaml-aliases-that-lead-to-more-than-100000-nodes-in-a-chart-render-or-manifest",
+}
+
+// invalidImageNotice announces that discovery stops accepting a manifest image
+// that is not valid, unless it is a structured descriptor that is invalid in the
+// file as written, which discovery refuses already.
+var invalidImageNotice = deprecation.Notice{
+	Subject:     "a manifest image that is not a valid image reference",
+	Replacement: "a valid image reference",
+	RemovedIn:   "v2.0.0",
+	Anchor:      "invalid-images-in-a-manifest-aicr-mirror-list-reads",
 }
 
 // warnPastAliasLimit returns the option with which discovery reads a chart
