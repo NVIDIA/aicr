@@ -540,6 +540,18 @@ generate the deployment-specific manifest for a specific deployment.
 > repository path and tag. Otherwise PyTorch workers wait in
 > `Init:ImagePullBackOff`. See
 > [Explicit vs. implicit images](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md#explicit-vs-implicit-images).
+> On the inference and the training recipes, Run:ai creates a Prometheus that
+> names no image, so the Prometheus operator starts it from its own default
+> image. `mirror list` lists that image as
+> `recipes/components/kube-prometheus-stack/images.yaml` names it. The stack's
+> `global.imageRegistry` alone does not relocate it. Redirect its registry on
+> the nodes in the same way, or bundle with both
+> `--set kubeprometheusstack:prometheusOperator.prometheusDefaultBaseImageRegistry=<registry>`
+> and
+> `--set kubeprometheusstack:prometheusOperator.prometheusDefaultBaseImage=<repository path>`.
+> Give the path without a tag, since the operator adds its own. If
+> `global.imageRegistry` is set too, the chart uses that registry in place of
+> `prometheusDefaultBaseImageRegistry`, so mirror the image there.
 
 > **Runtime validation image:** `slinky-slurm-health` launches
 > `docker.io/library/alpine:3.23.3` dynamically through `srun` on GPU-backed

@@ -1082,13 +1082,13 @@ charts:
   `enabledBy` of the same entry, and an `enabledBy` with a value on an
   image of a `manifests` entry.
 - `launchingComponents` in `pkg/bom/declared.go` names the components
-  whose operators launch images. Every entry of such a component must list
-  `launched` images, so an entry of one that lists only `rendered` images
-  makes the file invalid. The parser enforces this, so every reader fails
-  on it: `make bom-docs`, `make lint` (through `bom-pinning-check`),
-  `TestDeclaredImagesAnchored`, `aicr mirror list`, and `aicr bundle` under
-  `flux` with a `--dynamic` path on a manifest-only component. Add a component
-  there only if every entry must list launched images.
+  whose every entry must list `launched` images. An entry of one that lists
+  only `rendered` images makes the file invalid. The parser enforces this,
+  so every reader fails on it: `make bom-docs`, `make lint` (through
+  `bom-pinning-check`), `TestDeclaredImagesAnchored`, `aicr mirror list`,
+  and `aicr bundle` under `flux` with a `--dynamic` path on a manifest-only
+  component. Add a component there only if every entry must list launched
+  images.
 
 **Lookup.** The BOM lists each entry's `launched` images under the chart
 version it surveys, both the registry pin and every overlay or mixin
