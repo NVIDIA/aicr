@@ -15,6 +15,7 @@
 package recipe
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -100,7 +101,15 @@ func rejectScaleExtraFields(data []byte, format serializer.Format, overlay bool,
 	var extra []string
 	var parseErr error
 	if format == serializer.FormatJSON {
-		extra, parseErr = extraScaleKeys[string, json.RawMessage](data, json.Unmarshal, overlay)
+		unmarshal := json.Unmarshal
+		if !overlay {
+			// json.Unmarshal fails on content after the first value, which a
+			// legacy recipe may hold through v1.x.
+			unmarshal = func(data []byte, v any) error {
+				return json.NewDecoder(bytes.NewReader(data)).Decode(v)
+			}
+		}
+		extra, parseErr = extraScaleKeys[string, json.RawMessage](data, unmarshal, overlay)
 	} else {
 		extra, parseErr = extraScaleKeys[any, yaml.Node](data, yaml.Unmarshal, overlay)
 	}

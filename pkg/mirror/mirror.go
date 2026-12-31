@@ -115,7 +115,9 @@ const (
 )
 
 // ImageUse is one place discovery found an image. For a chart or manifest
-// source, the embedded bom.ImageUse names the document that references it.
+// source, the embedded bom.ImageUse names the document that references it. That
+// bom.ImageUse is empty for a manifest container's image that image extraction
+// does not find, such as one with no tag, digest or registry host.
 type ImageUse struct {
 	Source string
 	bom.ImageUse
