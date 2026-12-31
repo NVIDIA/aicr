@@ -57,6 +57,20 @@ helm install aicr-bundle . -n argocd \
   --set certmanager.replicaCount=VALUE
 ```
 
+## Upgrade
+
+If you deployed the bundle with `helm install`, publish the new version,
+then run the install command from step 2 with `helm upgrade` in place of
+`helm install`. Set `--version` and `targetRevision` to the new version,
+and pass again every other value the release uses.
+
+With Helm 4, add `--server-side=false` to the first upgrade. Argo CD
+applies the child Applications too, and without the flag the upgrade
+fails with a conflict with `argocd-controller`. If that happened, the
+new version can already be rolling out. Run the upgrade again with the
+flag. Helm remembers the setting for later upgrades. Helm 3 does not
+need the flag and rejects it.
+
 ## Deployer Options
 
 Child Application deployer options are install-time overridable:

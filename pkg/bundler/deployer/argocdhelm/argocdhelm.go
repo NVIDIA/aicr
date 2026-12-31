@@ -2588,8 +2588,8 @@ func (g *Generator) writeReadme(outputDir string) (string, int64, error) {
 }
 
 // writeInstallReadme writes the Deploy steps that follow publishing a bundle
-// whose charts Argo CD fetches from their own repositories. It closes the
-// code block that the publish step opens.
+// whose charts Argo CD fetches from their own repositories, and the Upgrade
+// section. It closes the code block that the publish step opens.
 func writeInstallReadme(buf *strings.Builder, chartName string, dynamicSetFlags []string) {
 	buf.WriteString("# 2. Install from the published chart — supply repoURL (the\n")
 	buf.WriteString("#    parent namespace, NOT including the chart name) and\n")
@@ -2610,7 +2610,19 @@ func writeInstallReadme(buf *strings.Builder, chartName string, dynamicSetFlags 
 	if len(dynamicSetFlags) > 0 {
 		buf.WriteString(" \\\n  " + strings.Join(dynamicSetFlags, " \\\n  "))
 	}
-	buf.WriteString("\n```\n")
+	buf.WriteString("\n```\n\n")
+
+	buf.WriteString("## Upgrade\n\n" +
+		"If you deployed the bundle with `helm install`, publish the new version,\n" +
+		"then run the install command from step 2 with `helm upgrade` in place of\n" +
+		"`helm install`. Set `--version` and `targetRevision` to the new version,\n" +
+		"and pass again every other value the release uses.\n\n" +
+		"With Helm 4, add `--server-side=false` to the first upgrade. Argo CD\n" +
+		"applies the child Applications too, and without the flag the upgrade\n" +
+		"fails with a conflict with `argocd-controller`. If that happened, the\n" +
+		"new version can already be rolling out. Run the upgrade again with the\n" +
+		"flag. Helm remembers the setting for later upgrades. Helm 3 does not\n" +
+		"need the flag and rejects it.\n")
 }
 
 // writeVendoredInstallReadme writes the Deploy steps that follow publishing a

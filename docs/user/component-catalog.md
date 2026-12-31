@@ -2708,7 +2708,10 @@ CRDs underneath it.
    `targetRevision` set to that version, and check that `Sync Status` names
    it. Then turn auto-sync back on with `argocd app set`. `helm upgrade` may
    not restore it, because Helm 3 patches a custom resource from its old
-   manifest to its new one, and both declare `syncPolicy.automated`. For a
+   manifest to its new one, and both declare `syncPolicy.automated`. With
+   Helm 4, the command can need `--server-side=false`, as
+   [Upgrading an argocd-helm bundle](cli-reference.md#upgrading-an-argocd-helm-bundle)
+   explains. For a
    bundle built with `--vendor-charts`, replace the parent Application as
    [Installing a vendored argocd-helm bundle](cli-reference.md#installing-a-vendored-argocd-helm-bundle)
    shows, in place of the `helm upgrade` below.

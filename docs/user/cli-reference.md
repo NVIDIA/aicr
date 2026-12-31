@@ -3306,6 +3306,26 @@ If your own root Application deploys the published chart with `deployer.includeR
 
 The parent Application does not manage itself. When the parent renders the chart, its own entry carries `argocd.argoproj.io/hook: Skip`, so Argo CD does not apply it. A change to the parent arrives only through `helm upgrade` or, for a [vendored bundle](#installing-a-vendored-argocd-helm-bundle), `kubectl replace`. Argo CD does not revert a hand edit to the parent. It still syncs the child Applications from the parent and reverts hand edits to them.
 
+**With Helm 4**, pass `--server-side=false` to the first `helm upgrade`. Helm and Argo CD both apply the child Applications, and without the flag the upgrade fails with a conflict with `argocd-controller`.
+
+```shell
+CHART_REPO="ghcr.io/my-org/charts"  # replace with your OCI registry and path
+CHART_VERSION="1.1.0"               # replace with the version you just pushed
+
+# Repeat every other value the release uses, such as appName and deployer.*.
+# "helm get values aicr-bundle -n argocd" lists them.
+helm upgrade aicr-bundle "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VERSION}" \
+  -n argocd --server-side=false \
+  --set "repoURL=oci://${CHART_REPO}" \
+  --set "targetRevision=${CHART_VERSION}"
+```
+
+- **Later upgrades:** Helm records the setting in the release, so they need no flag. A rollback to a revision from before the flag needs it again.
+- **New installs:** Pass the flag to `helm install` instead, and no upgrade needs it.
+- **Helm 3:** It does not have this conflict and rejects the flag. A release that Helm 3 installed needs no flag when Helm 4 upgrades it.
+- **After a failed upgrade:** Run it again with the flag. The new version can already be rolling out, because Helm may have updated the parent before it reported the conflict.
+- **Hand edits to the parent:** From the first upgrade with the flag, Helm changes only the fields that differ between the old and the new release. An edit to any other field stays.
+
 **From a bundle built with v1.5 or earlier:** in those bundles the parent tracks itself, and a [cascade delete](#bundle-uninstall) of it never finishes. `kubectl replace` removes the tracking mark from the parent, but `helm upgrade` keeps it. After a `helm upgrade`, remove the mark once.
 
 The mark depends on how Argo CD tracks resources, which `application.resourceTrackingMethod` in the `argocd-cm` ConfigMap sets. Argo CD v3.0 and later use the annotation `argocd.argoproj.io/tracking-id` by default, and earlier versions use a label. The label is `app.kubernetes.io/instance` unless `application.instanceLabelKey` names another, which the Argo CD Helm chart does.
