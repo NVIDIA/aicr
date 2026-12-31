@@ -129,7 +129,7 @@ spec:
       {{- end }}
       containers:
         - name: controller
-          # Literal, not templated from values: tools/bom and aicr mirror read
+          # Literal, not templated from values: tools/bom reads
           # embedded manifests without rendering them. Moves with nvsentinel's
           # defaultVersion (TestSlinkyDrainerImagePinnedEverywhere).
           image: ghcr.io/nvidia/nvsentinel/slinky-drainer:v1.36.0@sha256:031693746b62a558a6bf9ef9695ca333ffde74ed7d1e08bb02dfb2b1421e10b9
