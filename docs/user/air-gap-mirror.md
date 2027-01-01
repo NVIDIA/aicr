@@ -26,10 +26,10 @@ image reference. In `args` and `command`, the part after the first `=` in an
 element that starts with `-` is also checked, such as kube-prometheus-stack's
 `--prometheus-config-reloader=<image>`. An `env` value is checked only as a
 whole, and one that a later entry of the same name always replaces is
-skipped. The reference must carry a tag or digest, and its registry host must
-contain a `.` or be `localhost`, optionally with a port. A chart passes an
-operator an image it launches at run time as such an argument or environment
-value.
+skipped. In these three fields the reference must carry a tag or digest, and its
+registry host must contain a `.` or be `localhost`, optionally with a port. A
+container's `image` needs none of these. A chart passes an operator an image it
+launches at run time as such an argument or environment value.
 
 By default, the `aws-ebs-csi-driver` chart deploys its snapshotter sidecar only
 on a cluster that serves a `snapshot.storage.k8s.io` API. The list names the
@@ -60,8 +60,12 @@ list with no warning, so check that every value a manifest's images use is set:
 
 - One that starts with `/`, such as `/app:v1` with its registry unset, is not
   listed.
-- One with no tag, digest or registry host, such as `nvidia/app`, is not listed,
-  even when the manifest is written that way.
+- One with no tag, digest or registry host, such as `nvidia/app`, is listed as
+  written when it is the `image` of a container or init container. A mirror tool
+  resolves such a name as containerd does, to `docker.io/nvidia/app:latest`.
+  CRI-O can resolve it to another registry or refuse it, so write the image in
+  full for a cluster that runs CRI-O. In any other `image` field, such as one in
+  a `ClusterPolicy`, a name like this is not listed.
 - One that lost its tag but has a registry host, such as
   `nvcr.io/nvidia/cloud-native/dcgm`, is listed with no tag, which means
   `latest`. This happens when the tag is a field of its own, such as `version`

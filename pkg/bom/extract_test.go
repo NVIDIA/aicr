@@ -152,6 +152,52 @@ spec:
 			want: []string{"registry.k8s.io/pause:3.10"},
 		},
 		{
+			name: "container images with no tag, digest or registry host",
+			in: `apiVersion: v1
+kind: Pod
+spec:
+  initContainers:
+    - image: busybox
+  containers:
+    - image: nvidia/app
+---
+apiVersion: trainer.kubeflow.org/v1alpha1
+kind: ClusterTrainingRuntime
+spec:
+  containers:
+    - image: pytorch/pytorch
+    - <<: {image: nvidia/merged}
+---
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - image: "nvidia/{{ .Values.name }}"
+    - image: /app
+    - image: "true"
+`,
+			want: []string{"busybox", "nvidia/app", "nvidia/merged", "pytorch/pytorch"},
+		},
+		{
+			name: "placeholders outside a container list",
+			in: `apiVersion: nvidia.com/v1
+kind: ClusterPolicy
+spec:
+  driver:
+    enabled: false
+    image: driver
+  vgpuManager:
+    enabled: false
+    image: vgpu-manager
+  operator:
+    initContainer:
+      image: cuda
+  merged:
+    <<: {image: dcgm}
+`,
+			want: []string{},
+		},
+		{
 			name: "yaml mixed with helm template directives",
 			in: `apiVersion: apps/v1
 kind: DaemonSet
