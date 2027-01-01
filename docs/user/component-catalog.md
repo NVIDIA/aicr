@@ -2706,8 +2706,9 @@ CRDs underneath it.
      changes the child Applications itself, before any sync. To see the new
      ones first, run it with `--dry-run=server`. With Helm 4, add
      `--server-side=false` to both runs. Without it, the upgrade can turn
-     auto-sync on, and a sync starts before you can review it. The last
-     command must print nothing.
+     auto-sync on, and a sync starts before you can review it. Auto-sync is
+     still off if the last command prints nothing or a policy with
+     `"enabled":false`.
    - For a bundle built with `--vendor-charts`, remove `automated` from the
      rendered parent before `kubectl replace`.
    - When `Sync Status` names the new revision, check what a sync would change
