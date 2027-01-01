@@ -299,13 +299,31 @@ podgroup "${WORK}/podgroup-pg-ksvc.json" team-a 1 Revision
 
 # fake_kubectl <kubectl arguments...>
 fake_kubectl() {
-    local args="$*" kind
+    local args="$*" kind manifest
     echo "${args}" >> "${WORK}/kubectl.calls"
     case "$1" in
     create)
-        kind="$(yq -r '.kind' -)"
+        # Read stdin once: the stub needs both the kind and, for the
+        # FAKE_CREATE_LOST path below, the run-label value actually present
+        # in the submitted manifest (not an assumed one), so that removing
+        # the label from a renderer is a change this stub can detect too.
+        manifest="$(cat)"
+        kind="$(printf '%s' "${manifest}" | yq -r '.kind' -)"
         if [[ " ${FAKE_EXISTING:-} " == *" ${kind} "* ]]; then
             echo "Error from server (AlreadyExists): ${kind} already exists" >&2
+            return 1
+        fi
+        # FAKE_CREATE_LOST names a kind whose create response is lost: the
+        # object is stored (a later get-by-token finds it, below) but this
+        # call still reports failure, as a dropped connection or a timeout
+        # would. What gets stored for that later read is whatever label
+        # value the manifest actually carried, including none at all --
+        # so a renderer that stops setting the label makes the read-back
+        # come back empty, same as it would against a real API server.
+        if [[ " ${FAKE_CREATE_LOST:-} " == *" ${kind} "* ]]; then
+            printf '%s' "${manifest}" | yq -r ".metadata.labels.\"${RUNAI_SERVE_RUN_LABEL_KEY}\" // \"\"" - \
+                > "${WORK}/lost-create-token"
+            echo "error: timed out waiting for the response" >&2
             return 1
         fi
         echo "created ${kind}" >> "${WORK}/kubectl.calls"
@@ -341,6 +359,17 @@ fake_kubectl() {
             fi
             ;;
         "get pods "*"aicr.run/uat-phase=runai-serve -o json") cat "${WORK}/none.json" ;;
+        # The lost-create recovery read: whatever run-label value the
+        # submitted manifest actually carried (captured by the `create`
+        # case above), not an assumed match -- so a renderer that drops the
+        # label makes this come back empty, exactly as a real API server's
+        # object would, and the recovery check in runai_serve_create fails
+        # to match it against RUNAI_SERVE_RUN_ID.
+        *"-o go-template="*'uat-run'*)
+            if [[ -n "${FAKE_CREATE_LOST:-}" ]]; then
+                cat "${WORK}/lost-create-token" 2>/dev/null
+            fi
+            ;;
         esac
         ;;
     esac
@@ -364,6 +393,19 @@ run_serve() {
         for assignment in "$@"; do
             export "${assignment?}"
         done
+        # Simulates a write failure in the debug capture (a full disk, a
+        # read-only serve-logs/) without actually needing a read-only
+        # filesystem. `set -e` matters here: this script itself only runs
+        # under `-u`/`pipefail`, but phases.sh invokes this phase under
+        # `set -euo pipefail`, which is exactly the setting the `|| true`
+        # on runai_serve_debug's tee line guards against. Without turning
+        # it on here too, this case would pass whether or not that guard
+        # is there, since nothing else downstream of the bare tee statement
+        # looks at its exit status.
+        if [[ -n "${FAKE_SERVE_LOGS_READONLY:-}" ]]; then
+            tee() { return 1; }
+            set -e
+        fi
         export AICR_RUNAI_PROJECT_NAMESPACE=runai-team-a
         phase_runai_serve
     ) > "${WORK}/serve.out" 2>&1
@@ -639,6 +681,120 @@ check "a pod already being deleted does not fail the cleanup" "0" "$(cleanup_rc 
 check "a pod that is not being deleted fails the cleanup" "1" "$(cleanup_rc "${WORK}/gang.json")"
 : > "${WORK}/unreadable.json"
 check "an unreadable pod list fails the cleanup" "1" "$(cleanup_rc "${WORK}/unreadable.json")"
+
+# --- runai_serve_create: lost create response -------------------------------
+# kubectl create can report failure while the API server kept the object: the
+# response was lost, not the write. runai_serve_create must tell that case
+# apart from a name collision with someone else's object by reading back the
+# run's own token, and must still return failure either way (the caller does
+# not learn from this call alone whether the rest of the phase can proceed;
+# phase_runai_serve's own cleanup is what acts on the recording).
+
+create_rc_and_record() { # <kubectl stub body>
+    local stub="$1"
+    (
+        eval "kubectl() { $stub
+        }"
+        RUNAI_SERVE_CREATED=""
+        RUNAI_SERVE_RUN_ID=mytoken
+        runai_serve_create lws "LeaderWorkerSet x" leaderworkersets.leaderworkerset.x-k8s.io aicr-uat-lws ns \
+            < /dev/null >/dev/null 2>&1
+        echo "$? ${RUNAI_SERVE_CREATED}"
+    )
+}
+
+out="$(create_rc_and_record '
+    if [[ "$1" == "create" ]]; then return 1; fi
+    if [[ "$1" == "get" ]]; then echo mytoken; fi
+')"
+check "a lost create response, recognized by this run's token, is still recorded for cleanup" \
+    "1  lws" "${out}"
+
+out="$(create_rc_and_record '
+    if [[ "$1" == "create" ]]; then return 1; fi
+    if [[ "$1" == "get" ]]; then echo someone-elses-token; fi
+')"
+check "a pre-existing object under the same name, carrying no match for the token, is not recorded" \
+    "1 " "${out}"
+
+out="$(create_rc_and_record '
+    if [[ "$1" == "create" ]]; then return 1; fi
+    if [[ "$1" == "get" ]]; then return 1; fi
+')"
+check "a create failure with no object to read back is not recorded" \
+    "1 " "${out}"
+
+# End to end: a create whose kubectl call fails, but whose object exists under
+# this run's token, is deleted by the phase's cleanup.
+run_serve FAKE_CREATE_LOST=LeaderWorkerSet; rc=$?
+check "a lost create response still leaves the phase failing" "1" "${rc}"
+check "the object behind a lost create response is still deleted by cleanup" \
+    "leaderworkersets.leaderworkerset.x-k8s.io " "$(deleted)"
+
+# --- phase_runai_serve: SIGTERM leaves nothing behind ------------------------
+# An interrupted run (a cancelled workflow, a job timeout) must still clean up
+# whatever it had created, rather than exiting straight through the trap-free
+# gap that used to exist between a create and the cleanup at the end of the
+# phase. The LeaderWorkerSet's Available-condition read sleeps briefly (it
+# runs right after the create, before anything else is created), which gives
+# the test a window to deliver SIGTERM while exactly that one object exists.
+# Bounded throughout: a `sleep` inside the stub, not a fifo or other
+# construct that could block indefinitely if the timing assumption is wrong.
+(
+    cd "${WORK}" || exit 2
+    : > "${WORK}/kubectl.calls"
+    kubectl() {
+        if [[ "$*" == *'"Available"'* ]] && [[ ! -e "${WORK}/stalled-once" ]]; then
+            : > "${WORK}/stalled-once"
+            sleep 2
+        fi
+        fake_kubectl "$@"
+    }
+    RUNAI_SERVE_DEPENDENCY_TIMEOUT_SECONDS=1
+    RUNAI_SERVE_READY_TIMEOUT_SECONDS=1
+    RUNAI_SERVE_REQUEST_TIMEOUT_SECONDS=1
+    RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS=1
+    RUNAI_SERVE_POLL_SECONDS=1
+    export AICR_RUNAI_PROJECT_NAMESPACE=runai-team-a
+    phase_runai_serve
+) > "${WORK}/sigterm.out" 2>&1 &
+sigterm_pid=$!
+for _ in $(seq 1 50); do
+    [[ -f "${WORK}/stalled-once" ]] && break
+    sleep 0.1
+done
+kill -TERM "${sigterm_pid}" 2>/dev/null
+sigterm_rc=""
+for _ in $(seq 1 100); do
+    if ! kill -0 "${sigterm_pid}" 2>/dev/null; then
+        wait "${sigterm_pid}"
+        sigterm_rc=$?
+        break
+    fi
+    sleep 0.1
+done
+if [[ -z "${sigterm_rc}" ]]; then
+    kill -9 "${sigterm_pid}" 2>/dev/null
+    fail "the phase did not exit within bounded time after SIGTERM"
+else
+    # 143 = 128 + SIGTERM(15): the phase re-raises the signal once its
+    # cleanup is done, rather than exiting 1 as an ordinary failure would.
+    check "a SIGTERM during the run dies by the signal, after cleaning up" "143" "${sigterm_rc}"
+    # Only the LeaderWorkerSet had been created before the signal; the trap's
+    # cleanup must delete exactly that, and nothing it never created.
+    check "the objects created before SIGTERM are deleted, and only those" \
+        "leaderworkersets.leaderworkerset.x-k8s.io " \
+        "$(grep '^delete ' "${WORK}/kubectl.calls" | awk '{print $2}' | tr '\n' ' ')"
+fi
+rm -f "${WORK}/stalled-once"
+
+# --- runai_serve_debug: a failing capture must not skip cleanup -------------
+# Under `set -euo pipefail`, `... | tee file` previously propagated a tee
+# failure (e.g. a read-only serve-logs/) as the function's exit status, and
+# `set -e` would abort phase_runai_serve right there, before its cleanup.
+run_serve FAKE_SERVE_LOGS_READONLY=1; rc=$?
+check "a phase still cleans up when capturing its debug state fails" "0" "${rc}"
+check "all three objects are still deleted when the debug capture fails" "3" "$(deletes)"
 
 if (( fails > 0 )); then
     echo "${fails} check(s) failed" >&2

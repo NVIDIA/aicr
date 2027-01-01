@@ -62,11 +62,19 @@ RUNAI_SERVE_DELETE_TIMEOUT_SECONDS="${RUNAI_SERVE_DELETE_TIMEOUT_SECONDS:-180}"
 RUNAI_SERVE_LABEL_KEY="aicr.run/uat-phase"
 RUNAI_SERVE_LABEL_VALUE="runai-serve"
 
+# Every object also carries this label, set fresh by phase_runai_serve before
+# each run. It tells this run's objects apart from a pre-existing object of
+# the same name: that one never carries today's token. runai_serve_create
+# reads it back to recover from a lost create response (see there).
+RUNAI_SERVE_RUN_LABEL_KEY="aicr.run/uat-run"
+RUNAI_SERVE_RUN_ID=""
+
 # What this run created, one entry per object: "lws", "ksvc", "client". An
-# object is recorded only after its create succeeded, and the cleanup deletes
-# only what is recorded. The Project namespace is not the phase's own, so an
-# object that was already there under one of the three names is someone
-# else's and must survive the run.
+# object is recorded once its create is known to have succeeded, or found to
+# exist under this run's token after a create whose response was lost, and
+# the cleanup deletes only what is recorded. The Project namespace is not the
+# phase's own, so an object that was already there under one of the three
+# names is someone else's and must survive the run.
 RUNAI_SERVE_CREATED=""
 
 # runai_serve_kubectl <seconds> <kubectl arguments...>
@@ -92,7 +100,7 @@ runai_serve_nap() {
     return 0
 }
 
-# runai_serve_create <what> <kind for messages>
+# runai_serve_create <what> <kind for messages> <resource> <name> <namespace>
 #
 # Creates the manifest on stdin and records it for the cleanup. Call it with a
 # redirect, never at the end of a pipe: a pipe would run it in a subshell and
@@ -101,13 +109,31 @@ runai_serve_nap() {
 # something to adopt. That keeps a workload the run does not own untouched,
 # and it keeps a client pod left Succeeded by an interrupted run from passing
 # the request check for this one.
+#
+# `kubectl create` can report failure even though the API server stored the
+# object: a timeout or a dropped connection loses the response, not the
+# write. Recording nothing then would leave that object behind, unreachable
+# by name to any later run (create, not apply, refuses it) and invisible to
+# this run's cleanup. So on a reported failure, this does one bounded read of
+# the object by name and checks its run-token label: a match means the write
+# landed and the object is this run's, so it is recorded for cleanup even
+# though the call still reports failure to its caller; a pre-existing object
+# under the same name carries no token, or an older one, and is left alone.
 runai_serve_create() {
-    local what="$1" kind="$2"
-    if ! runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" create -f -; then
-        echo "::error::could not create the ${kind}; if one with that name already exists in the namespace, this run does not own it and will not delete it" >&2
-        return 1
+    local what="$1" kind="$2" resource="$3" name="$4" namespace="$5" token
+    if runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" create -f -; then
+        RUNAI_SERVE_CREATED="${RUNAI_SERVE_CREATED} ${what}"
+        return 0
     fi
-    RUNAI_SERVE_CREATED="${RUNAI_SERVE_CREATED} ${what}"
+    if token="$(runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get "${resource}" "${name}" -n "${namespace}" \
+        -o go-template="{{ index .metadata.labels \"${RUNAI_SERVE_RUN_LABEL_KEY}\" }}" 2>/dev/null)" \
+        && [[ -n "${RUNAI_SERVE_RUN_ID}" ]] && [[ "${token}" == "${RUNAI_SERVE_RUN_ID}" ]]; then
+        echo "::warning::create of the ${kind} reported failure, but it exists in the namespace carrying this run's token; recording it for cleanup" >&2
+        RUNAI_SERVE_CREATED="${RUNAI_SERVE_CREATED} ${what}"
+    else
+        echo "::error::could not create the ${kind}; if one with that name already exists in the namespace, this run does not own it and will not delete it" >&2
+    fi
+    return 1
 }
 
 # runai_serve_created <what>
@@ -230,6 +256,7 @@ metadata:
   namespace: ${namespace}
   labels:
     ${RUNAI_SERVE_LABEL_KEY}: ${RUNAI_SERVE_LABEL_VALUE}
+    ${RUNAI_SERVE_RUN_LABEL_KEY}: ${RUNAI_SERVE_RUN_ID}
 spec:
   replicas: 1
   leaderWorkerTemplate:
@@ -270,6 +297,7 @@ metadata:
   namespace: ${namespace}
   labels:
     ${RUNAI_SERVE_LABEL_KEY}: ${RUNAI_SERVE_LABEL_VALUE}
+    ${RUNAI_SERVE_RUN_LABEL_KEY}: ${RUNAI_SERVE_RUN_ID}
 spec:
   template:
     metadata:
@@ -308,6 +336,7 @@ metadata:
   namespace: ${namespace}
   labels:
     ${RUNAI_SERVE_LABEL_KEY}: ${RUNAI_SERVE_LABEL_VALUE}
+    ${RUNAI_SERVE_RUN_LABEL_KEY}: ${RUNAI_SERVE_RUN_ID}
 spec:
   restartPolicy: Never
   schedulerName: ${RUNAI_SERVE_SCHEDULER}
@@ -354,7 +383,11 @@ runai_serve_debug() {
         runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get podgroups.scheduling.run.ai -n "${namespace}" -o yaml 2>&1 || true
         echo "--- events ---"
         runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get events -n "${namespace}" --sort-by=.lastTimestamp 2>&1 || true
-    } | tee serve-logs/runai-serve.log
+    # Best-effort, including the write itself: under `set -o pipefail` a tee
+    # failure (a full disk, a read-only serve-logs/) would otherwise be this
+    # function's exit status, and `set -e` would abort phase_runai_serve here,
+    # before runai_serve_cleanup ever runs.
+    } | tee serve-logs/runai-serve.log || true
 }
 
 # runai_serve_cleanup <namespace>
@@ -501,7 +534,9 @@ runai_serve_run() {
     echo "::endgroup::"
 
     echo "::group::LeaderWorkerSet ${RUNAI_SERVE_LWS_NAME} (size ${RUNAI_SERVE_LWS_SIZE}) in ${namespace}"
-    if ! runai_serve_create lws "LeaderWorkerSet ${RUNAI_SERVE_LWS_NAME}" < <(runai_serve_render_lws "${namespace}"); then
+    if ! runai_serve_create lws "LeaderWorkerSet ${RUNAI_SERVE_LWS_NAME}" \
+        leaderworkersets.leaderworkerset.x-k8s.io "${RUNAI_SERVE_LWS_NAME}" "${namespace}" \
+        < <(runai_serve_render_lws "${namespace}"); then
         echo "::endgroup::"
         return 1
     fi
@@ -519,7 +554,9 @@ runai_serve_run() {
     echo "::endgroup::"
 
     echo "::group::Knative Service ${RUNAI_SERVE_KSVC_NAME} in ${namespace}"
-    if ! runai_serve_create ksvc "Knative Service ${RUNAI_SERVE_KSVC_NAME}" < <(runai_serve_render_ksvc "${namespace}"); then
+    if ! runai_serve_create ksvc "Knative Service ${RUNAI_SERVE_KSVC_NAME}" \
+        services.serving.knative.dev "${RUNAI_SERVE_KSVC_NAME}" "${namespace}" \
+        < <(runai_serve_render_ksvc "${namespace}"); then
         echo "::endgroup::"
         return 1
     fi
@@ -539,7 +576,9 @@ runai_serve_run() {
     echo "::endgroup::"
 
     echo "::group::Request ${url} from inside the cluster"
-    if ! runai_serve_create client "client pod ${RUNAI_SERVE_CLIENT_NAME}" < <(runai_serve_render_client "${namespace}" "${url}"); then
+    if ! runai_serve_create client "client pod ${RUNAI_SERVE_CLIENT_NAME}" \
+        pod "${RUNAI_SERVE_CLIENT_NAME}" "${namespace}" \
+        < <(runai_serve_render_client "${namespace}" "${url}"); then
         echo "::endgroup::"
         return 1
     fi
@@ -636,6 +675,38 @@ phase_runai_serve() {
     echo "Run:ai Project namespace ${namespace}, queue ${queue}"
 
     RUNAI_SERVE_CREATED=""
+    # A fresh token per run, so runai_serve_create can tell this run's object
+    # apart from a pre-existing one of the same name after a lost create
+    # response (see runai_serve_create). $RANDOM repeats only within the same
+    # second and pid, which $$ and SECONDS already rule out.
+    RUNAI_SERVE_RUN_ID="${SECONDS}-$$-${RANDOM}"
+
+    # The phase sets no trap by default: a SIGINT or SIGTERM (a cancelled
+    # workflow, a job timeout) would exit here before the cleanup below ever
+    # runs, leaving whatever was created in the namespace. This trap runs
+    # that same cleanup for whatever runai_serve_create has recorded so far,
+    # then re-raises the signal so the phase still dies by it. The flag
+    # guards against running the cleanup twice: once here, once more on the
+    # normal path below if the signal arrived after that path had already
+    # started.
+    local runai_serve_cleaned_up=0
+    runai_serve_on_signal() {
+        local sig="$1"
+        if (( runai_serve_cleaned_up )); then
+            return
+        fi
+        runai_serve_cleaned_up=1
+        trap - INT TERM
+        echo "::warning::phase_runai_serve received ${sig}; cleaning up ${namespace} before exiting" >&2
+        runai_serve_cleanup "${namespace}" || true
+        # $$ stays the enclosing script's PID inside a subshell (phase_runai_serve
+        # may be running inside one here); $BASHPID is this process, which is
+        # the one that must die by the signal once the trap is gone.
+        kill -s "${sig}" "${BASHPID}"
+    }
+    trap 'runai_serve_on_signal INT' INT
+    trap 'runai_serve_on_signal TERM' TERM
+
     runai_serve_run "${namespace}" "${queue}" || rc=$?
 
     if (( rc != 0 )); then
@@ -649,9 +720,13 @@ phase_runai_serve() {
     fi
 
     echo "::group::Clean up ${namespace}"
-    if ! runai_serve_cleanup "${namespace}"; then
-        echo "::error::could not delete every object the phase created in ${namespace}" >&2
-        rc=1
+    trap - INT TERM
+    if (( ! runai_serve_cleaned_up )); then
+        runai_serve_cleaned_up=1
+        if ! runai_serve_cleanup "${namespace}"; then
+            echo "::error::could not delete every object the phase created in ${namespace}" >&2
+            rc=1
+        fi
     fi
     echo "::endgroup::"
 
