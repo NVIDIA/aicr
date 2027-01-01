@@ -494,7 +494,8 @@ measurements:
 		{"literal comma", volatile, []string{"--fail-on-drift", "--drift-path", "K8s.policy.comma,key"}, "", ""},
 		{"typo with valid field", policy, []string{"--fail-on-drift", "--drift-path", "K8s.policy.driver.enabled", "--drift-path", "K8s.policy.typo"}, errors.ErrCodeInvalidRequest, "K8s.policy.typo"},
 		{"without gate", volatile, []string{"--drift-path", "K8s.policy.driver.enabled"}, errors.ErrCodeInvalidRequest, "requires --fail-on-drift"},
-		{"empty", volatile, []string{"--fail-on-drift", "--drift-path", ""}, errors.ErrCodeInvalidRequest, "drift path"},
+		{"empty", volatile, []string{"--fail-on-drift", "--drift-path", ""}, errors.ErrCodeInvalidRequest, "non-empty report path"},
+		{"mixed empty", volatile, []string{"--fail-on-drift", "--drift-path", "K8s.policy.driver.enabled", "--drift-path", ""}, errors.ErrCodeInvalidRequest, "non-empty report path"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -506,7 +507,7 @@ measurements:
 				}
 			} else {
 				errorstest.WantReportedCode(t, err, tt.code)
-				if tt.name != "empty" && !strings.Contains(err.Error(), tt.message) {
+				if !strings.Contains(err.Error(), tt.message) {
 					t.Fatalf("unexpected error: %v", err)
 				}
 			}
@@ -530,6 +531,32 @@ measurements:
 			}
 			if !bytes.Equal(got, want) {
 				t.Fatal("filter changed report bytes")
+			}
+		})
+	}
+}
+
+// Empty selectors are invalid input even when the snapshots cannot be loaded.
+func TestDiffCmd_DriftPathsEmptyBeforeLoad(t *testing.T) {
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{"empty", []string{"--drift-path", ""}},
+		{"mixed empty", []string{"--drift-path", "K8s.policy.driver.enabled", "--drift-path", ""}},
+		{"empty first", []string{"--drift-path", "", "--drift-path", "K8s.policy.driver.enabled"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "result.json")
+			app := &cli.Command{Name: "aicr", Commands: []*cli.Command{diffCmd()}}
+			err := app.Run(t.Context(), append([]string{"aicr", "diff",
+				"--baseline", filepath.Join(dir, "missing-base.yaml"),
+				"--target", filepath.Join(dir, "missing-target.yaml"),
+				"--output", output, "--fail-on-drift"}, tt.args...))
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "non-empty report path")
+			if _, statErr := os.Stat(output); !os.IsNotExist(statErr) {
+				t.Fatalf("invalid filter wrote a report: %v", statErr)
 			}
 		})
 	}

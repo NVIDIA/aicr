@@ -2726,8 +2726,8 @@ Per-operation caps:
   load whatever the source: a local file read, an HTTP(S) fetch, or a
   `cm://` ConfigMap read against the Kubernetes API. Distinct from
   `SnapshotOperationTimeout` below, which bounds deploying an agent Job.
-- `DiffSnapshots`: **no facade cap** — comparison is in memory and the caller's
-  context governs unchanged.
+- `DiffSnapshots` / `DiffSnapshotsMatchingPaths`: **no facade cap** — comparison
+  is in memory and the caller's context governs unchanged.
 - `CollectSnapshot`: caller-controlled via `AgentConfig.Timeout` (falling
   back to `defaults.SnapshotOperationTimeout` when unset), plus
   `defaults.SnapshotOperationGrace`. The grace exists because

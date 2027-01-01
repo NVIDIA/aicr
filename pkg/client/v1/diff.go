@@ -111,6 +111,10 @@ func (c *Client) DiffSnapshots(
 // request error (including fields excluded by the comparison itself), as does
 // a path that represents multiple compared fields or that is under a
 // measurement type or subtype name that repeats within one snapshot.
+//
+// Inputs and context follow [Client.DiffSnapshots]: both snapshots must carry
+// usable measurement payloads. No facade timeout is added, so a caller
+// using context.Background() has no deadline.
 func (c *Client) DiffSnapshotsMatchingPaths(
 	ctx context.Context,
 	baseline, target *Snapshot,

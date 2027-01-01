@@ -39,8 +39,10 @@
 //   - LoadSnapshot — read a previously captured *Snapshot from a file,
 //     URL, or cm:// ConfigMap, for the common case where the snapshot
 //     already exists and no cluster is needed.
-//   - DiffSnapshots — compare two loaded or collected snapshots in memory and
-//     return facade-owned field-level changes for drift detection.
+//   - DiffSnapshots / DiffSnapshotsMatchingPaths — compare two loaded or
+//     collected snapshots in memory and return facade-owned field-level
+//     changes for drift detection; the latter also counts changes matching
+//     exact report paths.
 //   - ValidateState — evaluate a resolved recipe against a snapshot,
 //     running deployment / conformance / performance phases.
 //   - PlanValidationSweep / ApplyValidationSweep — list, then delete, the

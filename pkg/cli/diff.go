@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -116,7 +117,7 @@ func runDiffCmd(ctx context.Context, cmd *cli.Command) error {
 	if cmd.IsSet(driftPathFlag) && !cmd.Bool("fail-on-drift") {
 		return errors.New(errors.ErrCodeInvalidRequest, "--drift-path requires --fail-on-drift")
 	}
-	if cmd.IsSet(driftPathFlag) && len(driftPaths) == 0 {
+	if cmd.IsSet(driftPathFlag) && (len(driftPaths) == 0 || slices.Contains(driftPaths, "")) {
 		return errors.New(errors.ErrCodeInvalidRequest, "--drift-path requires a non-empty report path")
 	}
 
