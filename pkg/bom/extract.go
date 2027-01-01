@@ -56,6 +56,7 @@ import (
 const (
 	helmTemplatePlaceholder = "_aicr_helm_template_"
 	imageKey                = "image"
+	imageNameKey            = "name"
 	imageRepositoryKey      = "repository"
 	imageTagKey             = "tag"
 	imageDigestKey          = "digest"
@@ -535,7 +536,7 @@ func EachYAMLDocument(data []byte, fn func(*yaml.Node) error) error {
 // is not a scalar in the document being walked, or nil, and imageKeys counts the
 // image and scalingPodImage keys met so far, whatever their value. No image is
 // found without such a key, and one can hold an image the walk does not see, such
-// as a mapping whose parts are merged into it.
+// as a scalingPodImage key written as an alias.
 type extraction struct {
 	seen       map[string]struct{}
 	uses       map[string][]ImageUse
@@ -790,7 +791,7 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 		fields := containerFieldsOf(n, x.containers)
 		pullPolicy := scalarValue(fields.pullPolicy)
 		for _, i := range imgMappings {
-			mapped, err := imageReferenceFromMapping(dealias(n.Content[i+1]))
+			mapped, err := imageReferenceFromMapping(dealias(n.Content[i+1]), x.containers)
 			if err != nil {
 				return err
 			}
@@ -1007,15 +1008,17 @@ func isStructuredImageKey(key string) bool {
 // as @<digest> so the extracted reference is fully pinned. A present registry
 // member is rejected because dropping it would resolve to the wrong registry.
 // Other members (pullPolicy, pullSecrets, ...) do not affect reference
-// identity and are ignored.
-func imageReferenceFromMapping(n *yaml.Node) (string, error) {
+// identity and are ignored. A member n does not set may come through a YAML
+// merge key, and the same rules apply to it.
+func imageReferenceFromMapping(n *yaml.Node, memo map[*yaml.Node]*containerFields) (string, error) {
 	var name, repository, tag, digest string
 	var namePresent bool
 	var digestNode *yaml.Node
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		key, value := n.Content[i], n.Content[i+1]
+	members := imageMembers(n, memo)
+	for i := 0; i+1 < len(members); i += 2 {
+		key, value := members[i], members[i+1]
 		switch key.Value {
-		case "name", imageRepositoryKey, imageTagKey, imageDigestKey:
+		case imageNameKey, imageRepositoryKey, imageTagKey, imageDigestKey:
 		case "registry":
 			return "", errors.Wrap(
 				errors.ErrCodeInvalidRequest,
@@ -1052,7 +1055,7 @@ func imageReferenceFromMapping(n *yaml.Node) (string, error) {
 			)
 		}
 		switch key.Value {
-		case "name":
+		case imageNameKey:
 			namePresent = true
 			name = scalar
 		case imageRepositoryKey:
@@ -1091,6 +1094,44 @@ func imageReferenceFromMapping(n *yaml.Node) (string, error) {
 		)
 	}
 	return ref + "@" + digest, nil
+}
+
+// imageMembers returns the keys and values of image mapping n. When n has a
+// merge key, the members containerFieldsOf finds follow them: those only a merge
+// key sets, and again those n sets, each with its last value. A member whose key
+// n writes as an alias is found only there, because the Value of an alias node is
+// the name of its anchor, not the key.
+func imageMembers(n *yaml.Node, memo map[*yaml.Node]*containerFields) []*yaml.Node {
+	var members []*yaml.Node
+	merges := false
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key, value := n.Content[i], n.Content[i+1]
+		merges = merges || dealias(key).ShortTag() == yamlMergeTag
+		if key.Kind != yaml.AliasNode {
+			members = append(members, key, value)
+		}
+	}
+	if !merges {
+		return n.Content
+	}
+	f := containerFieldsOf(n, memo)
+	if f.registryKey != nil {
+		members = append(members, f.registryKey, f.registryKey)
+	}
+	for _, m := range []struct {
+		key   string
+		value *yaml.Node
+	}{
+		{imageNameKey, f.name},
+		{imageRepositoryKey, f.repository},
+		{imageTagKey, f.tag},
+		{imageDigestKey, f.digest},
+	} {
+		if m.value != nil {
+			members = append(members, &yaml.Node{Kind: yaml.ScalarNode, Value: m.key}, m.value)
+		}
+	}
+	return members
 }
 
 const (
@@ -1424,15 +1465,17 @@ func envShadowed(env []envEntry, i int) bool {
 	return false
 }
 
-// containerFields holds the value nodes of the members containerValueImages
-// and walkForImages read, directly or through a merge key. Each is nil when
+// containerFields holds the value nodes of the members containerValueImages,
+// walkForImages and imageMembers read, directly or through a merge key, and the
+// key node of a registry member, whose position an error gives. Each is nil when
 // the mapping does not set it. repository, version and containerSHA mark a
 // CRD-style image descriptor rather than a container.
 type containerFields struct {
 	image, args, command, env, pullPolicy, repository, version, containerSHA *yaml.Node
+	name, tag, digest, registryKey                                           *yaml.Node
 }
 
-// containerFieldsOf returns the containerFields value nodes of mapping n after
+// containerFieldsOf returns the containerFields nodes of mapping n after
 // its merge keys apply. A key in n wins over a merged one, and
 // an earlier merge target wins over a later one. memo holds each mapping
 // already resolved, so a target merged many times is resolved once, and maps a
@@ -1481,6 +1524,14 @@ func containerFieldsOf(n *yaml.Node, memo map[*yaml.Node]*containerFields) conta
 			f.version = v
 		case containerSHAKey:
 			f.containerSHA = v
+		case imageNameKey:
+			f.name = v
+		case imageTagKey:
+			f.tag = v
+		case imageDigestKey:
+			f.digest = v
+		case "registry":
+			f.registryKey = k
 		}
 	}
 	for _, m := range merged {
@@ -1492,6 +1543,10 @@ func containerFieldsOf(n *yaml.Node, memo map[*yaml.Node]*containerFields) conta
 		f.repository = cmp.Or(f.repository, m.repository)
 		f.version = cmp.Or(f.version, m.version)
 		f.containerSHA = cmp.Or(f.containerSHA, m.containerSHA)
+		f.name = cmp.Or(f.name, m.name)
+		f.tag = cmp.Or(f.tag, m.tag)
+		f.digest = cmp.Or(f.digest, m.digest)
+		f.registryKey = cmp.Or(f.registryKey, m.registryKey)
 	}
 	memo[n] = &f
 	return f
