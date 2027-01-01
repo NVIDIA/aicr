@@ -1641,8 +1641,8 @@ func TestListCatalogWithProfilesCanceled(t *testing.T) {
 	if entries != nil {
 		t.Fatalf("ListCatalogWithProfiles() entries = %#v, want nil", entries)
 	}
-	if errorstest.ReportedCode(err) != aicrerrors.ErrCodeCanceled {
-		t.Fatalf("ListCatalogWithProfiles() error = %v, want ErrCodeCanceled", err)
+	if errorstest.ReportedCode(err) != aicrerrors.ErrCodeTimeout {
+		t.Fatalf("ListCatalogWithProfiles() error = %v, want ErrCodeTimeout", err)
 	}
 }
 

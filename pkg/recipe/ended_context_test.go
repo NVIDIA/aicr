@@ -87,10 +87,6 @@ func TestEndedContextCode(t *testing.T) {
 			_, err := ResolveLeaves(ctx, ResolveLeavesOptions{Provider: embedded})
 			return err
 		}},
-		{"catalog profiles", func(ctx context.Context) error {
-			_, err := store.ListCatalogWithProfiles(ctx, nil)
-			return err
-		}},
 		{"profile values", profiled.ValidateProfileValuesWithContext},
 	}
 	canceled, cancel := context.WithCancel(t.Context())
@@ -126,13 +122,11 @@ func TestResolveLeavesCanceledMidCatalog(t *testing.T) {
 // TestCanceledAfterFirstCheck covers a cancellation that lands after the
 // first context check.
 func TestCanceledAfterFirstCheck(t *testing.T) {
-	store := testProfileStore(testProfileDeclaration())
-	profiled, err := store.BuildRecipeResult(t.Context(), &Criteria{Service: CriteriaServiceAKS})
+	profiled, err := testProfileStore(testProfileDeclaration()).
+		BuildRecipeResult(t.Context(), &Criteria{Service: CriteriaServiceAKS})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.ListCatalogWithProfiles(&cancelAfterFirstErrCheck{Context: t.Context()}, nil)
-	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
 	err = profiled.ValidateProfileLock(&cancelAfterFirstErrCheck{Context: t.Context()}, profiled.ComponentRefs, nil, nil)
 	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
 }

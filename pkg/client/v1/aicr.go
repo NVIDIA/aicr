@@ -791,7 +791,7 @@ func (c *Client) LoadCatalog(ctx context.Context) error {
 // reachable from the filtered set declares an invalid profile — profile
 // declarations are validated during projection, so a malformed declaration
 // fails the whole call rather than yielding a partial catalog. Returns
-// ErrCodeCanceled or ErrCodeTimeout if ctx ends first, and propagates
+// ErrCodeTimeout if ctx is canceled during projection, and propagates
 // ErrCodeInternal if the underlying metadata store cannot be loaded.
 func (c *Client) ListCatalog(ctx context.Context, filter *Criteria) ([]CatalogEntry, error) {
 	if c == nil {

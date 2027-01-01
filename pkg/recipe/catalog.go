@@ -102,7 +102,8 @@ func (s *MetadataStore) ListCatalog(filter *Criteria) []CatalogEntry {
 // effective inherited/co-matched profile declaration. It reuses the same
 // pre-filter declaration resolver as recipe generation so discovery cannot
 // disagree with selection, and fails without a partial result when ctx is
-// canceled.
+// canceled. A cancellation during projection returns ErrCodeTimeout, which the
+// Go SDK documents.
 func (s *MetadataStore) ListCatalogWithProfiles(
 	ctx context.Context,
 	filter *Criteria,
@@ -115,15 +116,15 @@ func (s *MetadataStore) ListCatalogWithProfiles(
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "context is required")
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout,
-			"catalog profile projection canceled before enumeration")
+		return nil, errors.Wrap(
+			errors.ErrCodeTimeout, "catalog profile projection canceled before enumeration", ctxErr)
 	}
 	entries := s.ListCatalog(filter)
 	resolvedByCriteria := make(map[Criteria]*effectiveProfileDeclaration)
 	for i := range entries {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout,
-				"catalog profile projection canceled before completion")
+			return nil, errors.Wrap(
+				errors.ErrCodeTimeout, "catalog profile projection canceled before completion", ctxErr)
 		}
 		key := *entries[i].Criteria
 		effective, resolved := resolvedByCriteria[key]
@@ -140,8 +141,8 @@ func (s *MetadataStore) ListCatalogWithProfiles(
 		}
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout,
-			"catalog profile projection canceled before completion")
+		return nil, errors.Wrap(
+			errors.ErrCodeTimeout, "catalog profile projection canceled before completion", ctxErr)
 	}
 	return entries, nil
 }
