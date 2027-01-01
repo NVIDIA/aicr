@@ -20,18 +20,16 @@
 # SCOPE: training inside a single NVLink domain. The collective data path is
 # MNNVL, measured at 996 GB/s across two trays.
 #
-# The leaf does ship an east-west stack: eight ConnectX-9 RoCE rails, deployed
-# and attachable -- on the reference cluster the VFs were advertised, addressed
-# by nv-ipam and attached as net1..net8 on both workers. But the NIC east-west
-# path is NOT qualified, because no packet has crossed between nodes: the
-# BlueField DPU bridges only the port carrying the node address, and bridging
-# the spare ports is DPU-side work outside the tenant cluster. Every mlx5 port
-# reports link_layer Ethernet with RoCE v2 GIDs -- there is no InfiniBand link
-# layer -- and no RDMA transport number has been measured on it. The node image
-# installs DOCA OVS and the DOCA-repo ibverbs userspace, but the kernel driver
-# is the distro's inbox mlx5_core, not DOCA-OFED, so feature parity with
-# DOCA-OFED is not claimed. Multi-domain training over the NIC fabric needs
-# that path bridged and measured first.
+# The leaf also ships an east-west stack: eight ConnectX-9 RoCE rails. Their
+# PFs carry traffic between nodes: the -net check runs NCCL over them through
+# the RDMA shared device plugin (see the validation block below). The SR-IOV
+# VFs on the same ports were advertised, addressed by nv-ipam and attached as
+# net1..net8 on both workers of the reference cluster, but no packet has
+# crossed them: the rail fabric routes only each PF's own address. Every mlx5
+# port reports link_layer Ethernet with RoCE v2 GIDs -- there is no InfiniBand
+# link layer. The node image installs DOCA OVS and the DOCA-repo ibverbs
+# userspace, but the kernel driver is the distro's inbox mlx5_core, not
+# DOCA-OFED, so feature parity with DOCA-OFED is not claimed.
 #
 # It diverges from vera-rubin-nvl72-rke2 on the driver. That leaf sets driver.enabled
 # false because the VR NVL72 reference image pre-bakes a 615-branch driver;
@@ -184,8 +182,8 @@ spec:
     # ports report link_layer Ethernet with RoCE v2 GIDs and not one reports
     # InfiniBand, so linkType IB and SriovIBNetwork do not apply. The two NIC
     # families also differ in VF ceiling: the eight ConnectX-9 ports (dev
-    # 0x1025, 200 Gb/s) report sriov_totalvfs 1, while the four 400 Gb/s ports
-    # (dev 0xa2df) report 46. The rails take the eight ConnectX-9 ports -- one
+    # 0x1025) report sriov_totalvfs 1, while the four 400 Gb/s ports (dev
+    # 0xa2df) report 46. The rails take the eight ConnectX-9 ports -- one
     # 0xa2df port is enslaved to the DOCA OVS bridge carrying the node address
     # and the default route, so it cannot be carved.
     - name: network-operator
@@ -214,9 +212,10 @@ spec:
     # IPPool CRD is Established and every SriovNetworkNodeState syncs, neither
     # of which is link-type specific.
     #
-    # NOT VALIDATED: no packet has crossed these rails on the reference
-    # cluster, because the spare ConnectX-9 ports have no path between nodes
-    # until the DPU bridges them. The manifest header says so in full.
+    # NOT VALIDATED: no packet has crossed these VF attachments on the
+    # reference cluster, because the rail fabric routes only each PF's own
+    # address. The -net check measures east-west over the PFs instead; the
+    # manifest header says so in full.
     - name: sriov-ib-networks
       type: Helm
       manifestFiles:
@@ -279,8 +278,11 @@ spec:
         - name: nccl-all-reduce-bw-nvls
           value: ">= 600"
         # Two trays measured 561 GB/s busbw at 16 GiB with six of the eight
-        # rails carrying traffic. The floor leaves room for tray variance and
-        # stays far above an eth0 fallback (400 GbE, a 50 GB/s ceiling).
+        # rails carrying traffic. sysfs reports the ConnectX-9 rail ports at
+        # 200 Gb/s, but ib_write_bw measured about 760 Gb/s per rail with four
+        # or more QPs, which is the rate behind that result. The floor leaves
+        # room for tray variance and stays far above an eth0 fallback (400 GbE,
+        # a 50 GB/s ceiling).
         - name: nccl-all-reduce-bw-net
           value: ">= 400"
     deployment:

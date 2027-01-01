@@ -29,14 +29,15 @@
 #
 # Differences from the Vera Rubin NVL72 NET runtime, all forced by the hardware:
 #
-#   One GPU and one RDMA request per worker, no multus annotation. The rank
-#   precheck discovers the devices from sysfs instead of walking net1..netN,
-#   and keeps only ACTIVE Ethernet ports, which drops the uncabled port.
+#   One GPU and one RDMA request per worker, from rdma/hca_shared_devices_a
+#   rather than Vera Rubin NVL72's rdma/rdma_shared_rails. The rank precheck
+#   keeps only ACTIVE Ethernet ports, which drops the uncabled port.
 #
 #   The RoCE v2 GID must be the IPv4-mapped one, and the precheck pins its
 #   index rather than leave it to NCCL's auto-selection, so each rank proves
-#   the index NCCL uses holds one. A link-local IPv6 v2 GID can sit below it,
-#   so "lowest non-zero v2" (Vera Rubin NVL72) is not enough.
+#   the index NCCL uses holds one. A link-local IPv6 v2 GID can sit below it.
+#   Both functions must hold it at the same index, where Vera Rubin NVL72 pins
+#   the lowest index all of its rails share.
 #
 #   NCCL_CROSS_NIC=0. The two functions sit in different subnets with no route
 #   between them, so a QP from one function to the other function on the peer
