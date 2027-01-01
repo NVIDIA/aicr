@@ -19,6 +19,10 @@ The following components are included in deployment order:
 ## Prerequisites
 
 - Kubernetes cluster with Argo CD installed
+- AICR's health check for `Application` objects in the `argocd-cm` ConfigMap.
+  Without it, Argo CD does not wait for one sync wave to become healthy
+  before it starts the next. See
+  [Sync Waves and Child Health](https://github.com/NVIDIA/aicr/blob/main/docs/user/cli-reference.md#sync-waves-and-child-health).
 - Argo CD CLI (`argocd`) configured
 - Git repository for storing these manifests
 - kubectl configured with cluster access
@@ -107,7 +111,8 @@ omitted; Argo's repo-server never consumes them.
 
 ## Sync Waves
 
-Components are deployed in order using Argo CD sync-waves:
+A wave waits for the one before it only with the health check listed under
+Prerequisites. Components are deployed in order using Argo CD sync-waves:
 - **Wave 1**: cert-manager
 - **Wave 1**: nodewright-customizations
 

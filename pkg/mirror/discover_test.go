@@ -22,9 +22,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"aicr.run/pkg/bom"
@@ -1398,5 +1400,39 @@ func TestDiscover_SourceOnlyFallbackShape(t *testing.T) {
 	}
 	if got := list.Charts[0].Chart; got != "gpu-operator" {
 		t.Errorf("ChartRef.Chart = %q, want fallback %q", got, "gpu-operator")
+	}
+}
+
+// localChartRenderer renders a chart from the working directory with helm.
+type localChartRenderer struct{}
+
+func (localChartRenderer) Render(ctx context.Context, input helm.ChartInput) ([]byte, error) {
+	input.Repository = ""
+	return helm.Default().Render(ctx, input)
+}
+
+// TestDiscover_ListsImageGatedOnSnapshotAPI renders a chart whose only pod is
+// gated on the CSI volume snapshot API.
+func TestDiscover_ListsImageGatedOnSnapshotAPI(t *testing.T) {
+	helmtest.RequireBinary(t)
+	const image = "example.com/op/snapshotter:v1.0.0"
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, fstest.MapFS{
+		"op/Chart.yaml": {Data: []byte("apiVersion: v2\nname: op\nversion: 1.0.0\n")},
+		"op/templates/pod.yaml": {Data: []byte("{{ if .Capabilities.APIVersions.Has \"snapshot.storage.k8s.io/v1\" }}\n" +
+			podManifest("image: "+image) + "{{ end }}\n")},
+	}); err != nil {
+		t.Fatalf("write the fixture chart: %v", err)
+	}
+	t.Chdir(dir)
+	list, err := NewLister(WithHelmRenderer(localChartRenderer{})).Discover(t.Context(), &recipe.RecipeResult{
+		APIVersion:    recipe.RecipeResultAPIVersion,
+		ComponentRefs: []recipe.ComponentRef{declaredHelmRef("https://charts.example.com", "1.0.0")},
+	})
+	if err != nil {
+		t.Fatalf("Discover() error = %v", err)
+	}
+	if !slices.Equal(list.Images, []string{image}) {
+		t.Errorf("images = %v, want [%s], with component warnings %v", list.Images, image, list.Components[0].Warnings)
 	}
 }

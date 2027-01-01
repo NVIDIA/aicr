@@ -25,7 +25,7 @@ OCP recipes constrain `K8s.server.version` to `>= 1.33`, the catalog-wide floor,
 
 AICR's entire generation pipeline — recipe resolution, value overrides, bundle rendering, and deployer integration — is built on Helm as its universal packaging format. Rather than introducing a separate OLM-specific code path, the OpenShift support models OLM resources (Subscriptions, OperatorGroups) and operator Custom Resources as standard in-tree Helm chart templates. This means OCP components benefit from the same overlay system, `--set` value overrides, readiness hooks, and deployer support that every other AICR-managed component uses — without any OLM-specific adapter or deployment logic.
 
-Helm is the packaging and rendering layer, not a runtime requirement. OpenShift environments that do not use Helm in their deployment pipelines can run `helm template` on any emitted chart folder to produce plain Kubernetes YAML with all values fully resolved. The resulting manifests are suitable for direct application via `oc apply -f` or ingestion into any manifest-based pipeline. This applies equally to Argo CD deployer output — the generated `Application` CRs can be rendered into static manifests the same way, allowing teams to adopt AICR's validated configurations without changing their existing GitOps tooling.
+Helm is the packaging and rendering layer, not a runtime requirement. OpenShift environments that do not use Helm in their deployment pipelines can run `helm template` on any emitted chart folder to produce plain Kubernetes YAML with all values fully resolved. The resulting manifests are suitable for direct application via `oc apply -f` or ingestion into any manifest-based pipeline. This applies equally to Argo CD deployer output. The generated `Application` CRs can be rendered into static manifests the same way, allowing teams to adopt AICR's validated configurations without changing their existing GitOps tooling. When your own root Application applies the rendered output of an `argocd-helm` bundle, render it with `--set deployer.includeRootApp=false`, so the output holds only the child Applications. If your root already applied the bundled parent, first remove it as [Upgrading an argocd-helm bundle](../user/cli-reference.md#upgrading-an-argocd-helm-bundle) shows.
 
 ### Two-Phase Architecture
 
@@ -559,7 +559,7 @@ Both phases emit `KindLocalHelm` folders, which all existing deployers handle:
 aicr bundle -r recipe.yaml --deployer argocd --readiness-hooks -o ./ocp-bundle
 ```
 
-Argo CD bundles emit `Application` CRs with sync-wave annotations that enforce the OLM → readiness → CR ordering within Argo CD's sync mechanism.
+Argo CD bundles emit `Application` CRs with sync-wave annotations that put them in order, OLM first, then readiness, then the CR. Each step waits for the one before it only under the conditions in [Sync Waves and Child Health](../user/cli-reference.md#sync-waves-and-child-health).
 
 **Without readiness hooks:**
 
