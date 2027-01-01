@@ -2704,10 +2704,10 @@ CRDs underneath it.
      tag, remove `automated` from its `syncPolicy` before you apply it.
    - For `argocd-helm`, skip the `argocd app set` command. `helm upgrade`
      changes the child Applications itself, before any sync. To see the new
-     ones first, run it with `--dry-run=server`. With Helm 4 it can also turn
-     auto-sync on, because the chart declares it, and a sync can run before
-     you turn it off. If the last command prints a policy, run
-     `argocd app set "${APP}" --sync-policy none`.
+     ones first, run it with `--dry-run=server`. With Helm 4, add
+     `--server-side=false` to both runs. Without it, the upgrade can turn
+     auto-sync on, and a sync starts before you can review it. The last
+     command must print nothing.
    - For a bundle built with `--vendor-charts`, remove `automated` from the
      rendered parent before `kubectl replace`.
    - When `Sync Status` names the new revision, check what a sync would change
