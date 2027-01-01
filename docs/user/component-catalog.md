@@ -304,6 +304,10 @@ For the `argocd` and `argocd-helm` deployers:
 kubectl annotate nvidiadriver default argocd.argoproj.io/sync-options=Prune=false,Delete=false
 ```
 
+If the resource already has a `sync-options` annotation, `kubectl annotate`
+refuses to replace it. Add `Prune=false,Delete=false` to the existing value and
+write the combined list with `--overwrite`.
+
 Argo CD then reports the application as out of sync, because it skips the prune.
 This procedure does not cover the `fleet` and `terraform` deployers.
 
