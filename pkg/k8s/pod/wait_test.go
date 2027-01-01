@@ -299,3 +299,67 @@ func TestWaitForPodReady_WatchClosedReGet(t *testing.T) {
 		t.Fatalf("expected nil error after watch-close re-Get observes Ready, got %v", err)
 	}
 }
+
+// TestWaitForPodIdentity covers name reuse while a waiter is watching the
+// original Pod, including a replacement only visible to the watch-close Get.
+func TestWaitForPodIdentity(t *testing.T) {
+	t.Parallel()
+
+	original := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "default", UID: "original"},
+		Status:     corev1.PodStatus{Phase: corev1.PodPending},
+	}
+	for _, waiter := range []string{"ready", "succeeded"} {
+		wait := pod.WaitForPodSucceeded
+		updated := original.DeepCopy()
+		updated.Status.Phase = corev1.PodSucceeded
+		if waiter == "ready" {
+			wait = pod.WaitForPodReady
+			updated.Status.Phase = corev1.PodRunning
+			updated.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+		}
+		replacement := updated.DeepCopy()
+		replacement.UID = "replacement"
+
+		for _, tt := range []struct {
+			name    string
+			events  []watch.Event
+			recheck *corev1.Pod
+			wantErr bool
+		}{
+			{name: "deleted", events: []watch.Event{{Type: watch.Deleted, Object: original}}, wantErr: true},
+			{name: "replacement event", events: []watch.Event{{Type: watch.Added, Object: replacement}}, wantErr: true},
+			{name: "replacement on recheck", recheck: replacement, wantErr: true},
+			{name: "original on recheck", recheck: updated},
+			{
+				name:   "original after bookmark",
+				events: []watch.Event{{Type: watch.Bookmark, Object: &corev1.Pod{}}, {Type: watch.Modified, Object: updated}},
+			},
+		} {
+			t.Run(waiter+"/"+tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				client := fake.NewSimpleClientset(original.DeepCopy())
+				client.PrependWatchReactor("pods", func(action k8stesting.Action) (bool, watch.Interface, error) {
+					w := watch.NewRaceFreeFake()
+					for _, event := range tt.events {
+						w.Action(event.Type, event.Object)
+					}
+					if tt.recheck != nil {
+						w.Stop()
+						return true, w, client.Tracker().Update(action.GetResource(), tt.recheck, original.Namespace)
+					}
+					return true, w, nil
+				})
+				err := wait(t.Context(), client, original.Namespace, original.Name, time.Second)
+				if tt.wantErr {
+					if !stderrors.Is(err, aicrerrors.New(aicrerrors.ErrCodeInternal, "")) {
+						t.Fatalf("expected a Pod observation error, got %v", err)
+					}
+				} else if err != nil {
+					t.Fatalf("expected success for the original Pod, got %v", err)
+				}
+			})
+		}
+	}
+}
