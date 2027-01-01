@@ -2678,6 +2678,12 @@ CRDs underneath it.
    child with cascade. Argo CD deletes everything the child rendered except
    its CRDs, which a cascading delete never removes.
 
+   If you changed the parent's sync policy yourself, note it first with
+   `argocd app get <parent> -o yaml`. Where the steps below turn auto-sync back
+   on, use your policy in place of the default one. Edit `syncPolicy` in
+   `app-of-apps.yaml` before you apply it, or change the flags of
+   `argocd app set`.
+
    ```bash
    APP="nvidia-stack"  # the parent Application: --app-name, default nvidia-stack (argocd) or aicr-stack (argocd-helm)
    CHILD="k8s-aibom"   # prepend the deployer namePrefix, if the bundle set one
@@ -4043,7 +4049,7 @@ helm uninstall gpu-operator-post --namespace gpu-operator
 
 **Helmfile** — the new bundle no longer references `gpu-operator-post`, so `helmfile apply` will not prune it on its own. Run the `helm uninstall` above first, then `helmfile apply`.
 
-**Argo CD.** If the parent Application's auto-sync is on, turn it off, because the parent recreates a deleted child Application that its source still declares. A sync of the parent that still runs can do the same, so end it and wait until it has ended. Then delete the stale Application with cascade:
+**Argo CD.** If you changed the parent Application's sync policy yourself, note it first with `argocd app get <parent> -o yaml`, and use it in place of the default one when you turn auto-sync back on. If the parent's auto-sync is on, turn it off, because the parent recreates a deleted child Application that its source still declares. A sync of the parent that still runs can do the same, so end it and wait until it has ended. Then delete the stale Application with cascade:
 
 ```bash
 APP="nvidia-stack"  # replace with the parent Application. Its name is --app-name, by default nvidia-stack (argocd) or aicr-stack (argocd-helm)
