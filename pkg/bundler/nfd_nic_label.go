@@ -216,18 +216,26 @@ func (r *bundleRun) checkNFDNICLabelWithoutStandaloneNFD(aks, networkOperator bo
 	chartRuleKnown := chartRuleEvaluable && !dynamicChartRule
 	bundledKnown := bundledEvaluable && !dynamicBundledNFD
 
+	bundledInUse := bundledOn && bundledKnown
+
 	var bundledNFDValues map[string]any
-	if bundledOn && bundledKnown {
+	if bundledInUse {
 		bundledNFDValues, _ = netOpValues[networkOperatorBundledNFDValuePath].(map[string]any)
 	}
 	hasRule := nfdLabelsMellanoxNIC(bundledNFDValues)
 	pciStripped := nfdStripsFeature(bundledNFDValues, nfdPCIDeviceFeature)
-	labelInputsUnverified := nfdHasUnreplayedLabelInputs(bundledNFDValues) ||
-		dynamicPathCovers(dynamicValues[networkOperatorComponentName],
-			bundledNFDValuePath(nfdNoPublishFeaturesValuePath), bundledNFDValuePath(nfdCustomSourcesValuePath),
-			bundledNFDValuePath(nfdWorkerExtraArgsValuePath), bundledNFDValuePath(nfdPCISourceValuePath))
+	dynamicLabelInput := dynamicPathCovers(dynamicValues[networkOperatorComponentName],
+		bundledNFDValuePath(nfdNoPublishFeaturesValuePath), bundledNFDValuePath(nfdCustomSourcesValuePath),
+		bundledNFDValuePath(nfdWorkerExtraArgsValuePath), bundledNFDValuePath(nfdPCISourceValuePath))
+	labelInputsUnverified := nfdHasUnreplayedLabelInputs(bundledNFDValues) || dynamicLabelInput
 
-	aksRemedy := "Put the nfd-worker rule from components/nfd/values-nvidia-nics-aks.yaml in the cluster's own NFD; do not turn the chart rule on, because it also labels the Ethernet VFs"
+	aksRuleTarget := "the cluster's own NFD"
+	if bundledInUse {
+		aksRuleTarget = networkOperatorComponentName + " " + bundledNFDValuePath(nfdCustomSourcesValuePath)
+	}
+	aksRemedy := fmt.Sprintf("Put the nfd-worker rule from components/nfd/values-nvidia-nics-aks.yaml in %s, with "+
+		"%s %s: false, because the chart rule also labels the Ethernet VFs",
+		aksRuleTarget, networkOperatorComponentName, networkOperatorDeployNodeFeatureRulesValuePath)
 	genericRemedy := "Keep the standalone nfd component and select components/nfd/values-nvidia-nics.yaml, or set network-operator nfd.deployNodeFeatureRules: true so the chart rule can read pci.device"
 	remedy := genericRemedy
 	if aks {
@@ -235,7 +243,9 @@ func (r *bundleRun) checkNFDNICLabelWithoutStandaloneNFD(aks, networkOperator bo
 	}
 
 	switch {
-	case aks && chartRuleOn && chartRuleKnown && !pciStripped:
+	// With a worker rule present, a --dynamic chart rule still ships its static
+	// value, so that value is judged as it is for the standalone component.
+	case aks && chartRuleOn && chartRuleEvaluable && !pciStripped && (hasRule || !dynamicChartRule):
 		warning := fmt.Sprintf(
 			"%[1]s is in this bundle with %[2]s true, and the standalone %[3]s component is not in this bundle. "+
 				"On AKS the chart NodeFeatureRule also labels the Ethernet VFs. %[4]s.",
@@ -245,6 +255,19 @@ func (r *bundleRun) checkNFDNICLabelWithoutStandaloneNFD(aks, networkOperator bo
 			warning = aksRedundantChartRuleMessage("its bundled NFD", bundledNFDValuePath(nfdCustomSourcesValuePath))
 		}
 		slog.Warn(warning, "network_operator_in_bundle", true, "nic_label_rule", hasRule)
+		r.appendWarning(warnNFDNICLabelRuleUnverified, nfdComponentName, warning)
+		return nil
+	case !hasRule && bundledInUse && chartRuleOn && chartRuleKnown && !pciStripped && dynamicLabelInput:
+		warning := fmt.Sprintf(
+			"%[1]s is in this bundle and deploys its bundled NFD (%[2]s), and a --dynamic path covers a label "+
+				"input under %[3]s. %[1]s's chart NodeFeatureRule labels the NVIDIA NIC nodes only while that "+
+				"NFD publishes %[4]s, so an install-time value that strips it leaves %[5]s unset. Keep %[4]s "+
+				"published (%[6]s), or include the nfd-worker rule from components/nfd/values-nvidia-nics.yaml "+
+				"in %[7]s.",
+			networkOperatorComponentName, networkOperatorNFDEnabledValuePath, networkOperatorBundledNFDValuePath,
+			nfdPCIDeviceFeature, nfdMellanoxNICLabel, bundledNFDValuePath(nfdNoPublishFeaturesValuePath),
+			bundledNFDValuePath(nfdCustomSourcesValuePath))
+		slog.Warn(warning, "network_operator_in_bundle", true, "nic_label_rule", false)
 		r.appendWarning(warnNFDNICLabelRuleUnverified, nfdComponentName, warning)
 		return nil
 	case hasRule, chartRuleOn && chartRuleKnown && !pciStripped:

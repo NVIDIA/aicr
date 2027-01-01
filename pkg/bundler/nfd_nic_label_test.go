@@ -62,8 +62,9 @@ const (
 		"is off (nfd.deployNodeFeatureRules is false). After the bundled nfd-worker starts nothing labels the " +
 		"NVIDIA NIC nodes, and the pods that select on feature.node.kubernetes.io/pci-15b3.present " +
 		"(the NicClusterPolicy operands) leave them. Put the nfd-worker rule from " +
-		"components/nfd/values-nvidia-nics-aks.yaml in the cluster's own NFD; do not turn the chart rule on, " +
-		"because it also labels the Ethernet VFs."
+		"components/nfd/values-nvidia-nics-aks.yaml in network-operator " +
+		"node-feature-discovery.worker.config.sources.custom, with network-operator nfd.deployNodeFeatureRules: false, " +
+		"because the chart rule also labels the Ethernet VFs."
 	wantNFDNICWarningClusterNFD = "Warning: network-operator is in this bundle with nfd.deployNodeFeatureRules false " +
 		"and nfd.enabled false, and the standalone nfd component is not in this bundle. The cluster supplies " +
 		"its own NFD, which this check cannot inspect. That NFD must label " +
@@ -75,8 +76,8 @@ const (
 		"and nfd.enabled false, and the standalone nfd component is not in this bundle. The cluster supplies " +
 		"its own NFD, which this check cannot inspect. That NFD must label " +
 		"feature.node.kubernetes.io/pci-15b3.present. Put the nfd-worker rule from " +
-		"components/nfd/values-nvidia-nics-aks.yaml in the cluster's own NFD; do not turn the chart rule on, " +
-		"because it also labels the Ethernet VFs. This is a warning, not an error, because the cluster's NFD " +
+		"components/nfd/values-nvidia-nics-aks.yaml in the cluster's own NFD, with network-operator " +
+		"nfd.deployNodeFeatureRules: false, because the chart rule also labels the Ethernet VFs. This is a warning, not an error, because the cluster's NFD " +
 		"is outside this bundle."
 	wantNFDNICWarningAKSChartRule = "Warning: network-operator is in this bundle with nfd.deployNodeFeatureRules true, " +
 		"but this is an AKS recipe and nfd has no nfd-worker rule labelling " +
@@ -93,6 +94,21 @@ const (
 		"rule labelling feature.node.kubernetes.io/pci-15b3.present " +
 		"(node-feature-discovery.worker.config.sources.custom). The chart NodeFeatureRule also labels the " +
 		"Ethernet VFs. Set network-operator nfd.deployNodeFeatureRules: false."
+	aksChartRuleWithoutNFD = "Warning: network-operator is in this bundle with nfd.deployNodeFeatureRules true, " +
+		"and the standalone nfd component is not in this bundle. On AKS the chart NodeFeatureRule also labels the " +
+		"Ethernet VFs. Put the nfd-worker rule from components/nfd/values-nvidia-nics-aks.yaml in "
+	wantNFDNICWarningAKSBundledChartRule = aksChartRuleWithoutNFD + "network-operator " +
+		"node-feature-discovery.worker.config.sources.custom, with network-operator nfd.deployNodeFeatureRules: false, " +
+		"because the chart rule also labels the Ethernet VFs."
+	wantNFDNICWarningAKSClusterChartRule = aksChartRuleWithoutNFD + "the cluster's own NFD, with network-operator " +
+		"nfd.deployNodeFeatureRules: false, because the chart rule also labels the Ethernet VFs."
+	wantNFDNICWarningBundledDynamic = "Warning: network-operator is in this bundle and deploys its bundled NFD " +
+		"(nfd.enabled), and a --dynamic path covers a label input under node-feature-discovery. " +
+		"network-operator's chart NodeFeatureRule labels the NVIDIA NIC nodes only while that NFD publishes " +
+		"pci.device, so an install-time value that strips it leaves feature.node.kubernetes.io/pci-15b3.present " +
+		"unset. Keep pci.device published (node-feature-discovery.worker.config.core.noPublishFeatures), or include " +
+		"the nfd-worker rule from components/nfd/values-nvidia-nics.yaml in " +
+		"node-feature-discovery.worker.config.sources.custom."
 	bundledNFDStripsPCI = "network-operator is in this bundle and deploys its bundled NFD (nfd.enabled), which " +
 		"strips pci.device (node-feature-discovery.worker.config.core.noPublishFeatures), so network-operator's " +
 		"chart NodeFeatureRule cannot label the NVIDIA NIC nodes, and the standalone nfd component is not in this " +
@@ -545,6 +561,42 @@ func TestCheckNFDNICLabelMismatch(t *testing.T) {
 			mutate: []func(map[string]map[string]any){dropNFD, setNetOp("nfd.enabled", true),
 				setNetOp("nfd.deployNodeFeatureRules", true), setNetOp(bundledCustomPath, nicRule)},
 			want: wantNFDNICWarningAKSBundledBothRules,
+		},
+		{
+			name:     "nfd absent: AKS bundled NFD has the NIC rule and the chart rule is on and --dynamic",
+			criteria: nfdNICTestAKS,
+			mutate: []func(map[string]map[string]any){dropNFD, setNetOp("nfd.enabled", true),
+				setNetOp("nfd.deployNodeFeatureRules", true), setNetOp(bundledCustomPath, nicRule)},
+			netOpDynamic: []string{"nfd.deployNodeFeatureRules"},
+			want:         wantNFDNICWarningAKSBundledBothRules,
+		},
+		{
+			name:     "nfd absent: AKS bundled NFD with the chart rule on",
+			criteria: nfdNICTestAKS,
+			mutate: []func(map[string]map[string]any){dropNFD, setNetOp("nfd.enabled", true),
+				setNetOp("nfd.deployNodeFeatureRules", true)},
+			want: wantNFDNICWarningAKSBundledChartRule,
+		},
+		{
+			name:     "nfd absent: AKS cluster-supplied NFD with the chart rule on",
+			criteria: nfdNICTestAKS,
+			mutate: []func(map[string]map[string]any){dropNFD,
+				setNetOp("nfd.deployNodeFeatureRules", true)},
+			want: wantNFDNICWarningAKSClusterChartRule,
+		},
+		{
+			name:         "nfd absent: chart rule on, --dynamic bundled strip list",
+			criteria:     nfdNICTestMK8s,
+			mutate:       []func(map[string]map[string]any){dropNFD},
+			netOpDynamic: []string{bundledStripPath},
+			want:         wantNFDNICWarningBundledDynamic,
+		},
+		{
+			name:     "nfd absent: --dynamic strip list of a disabled bundled NFD does not count",
+			criteria: nfdNICTestMK8s,
+			mutate: []func(map[string]map[string]any){dropNFD,
+				setNetOp("nfd.enabled", false)},
+			netOpDynamic: []string{bundledStripPath},
 		},
 	}
 
