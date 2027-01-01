@@ -36,6 +36,7 @@ import (
 	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 )
 
@@ -703,8 +704,27 @@ func (g *Generator) emitReadinessRelease(ref recipe.ComponentRef, outputDir stri
 	}
 	dependsOn := []DependsOnRef{{Name: terminalReleaseNameFor(ref, g.ComponentManifests)}}
 	timeout := (defaults.ReadinessGateMaxWait + defaults.ReadinessGateHelmTimeoutBuffer).String()
-	wroteCM, extra, genErr := g.generateManifestHelmChart(ref.Name, readyName, ref.Namespace, readyDir, ref.Version,
-		manifests, gitSources, dependsOn, timeout, output)
+	// gatemanifest escapes install-time scheduling actions. localformat renders
+	// that escape away at bundle time; Flux has to do the same or helm-controller
+	// leaves the action as literal text and the gate ignores node placement.
+	rendered := make(map[string][]byte, len(manifests))
+	input := manifest.RenderInput{
+		ComponentName: ref.Name,
+		Namespace:     ref.Namespace,
+		ChartName:     readyName,
+		ChartVersion:  deployer.NormalizeChartVersion(ref.Version),
+		Values:        g.ComponentValues[ref.Name],
+	}
+	for name, content := range manifests {
+		out, renderErr := manifest.Render(content, input)
+		if renderErr != nil {
+			return nil, errors.PropagateOrWrap(renderErr, errors.ErrCodeInternal,
+				fmt.Sprintf("failed to render readiness gate %s for %s", name, ref.Name))
+		}
+		rendered[name] = out
+	}
+	wroteCM, extra, genErr := g.generateManifestHelmChartWithValues(ref.Name, readyName, ref.Namespace, readyDir, ref.Version,
+		rendered, gitSources, dependsOn, timeout, false, output)
 	if genErr != nil {
 		return nil, genErr
 	}

@@ -104,7 +104,10 @@ func TestRender_ClusterScopedNamesAreNamespaceQualified(t *testing.T) {
 // spec.template is immutable, so without before-hook-creation an upgrade is a
 // no-op patch and the gate asserts only once, when it is created.
 func TestRender_HelmHooks(t *testing.T) {
-	for _, deployer := range []config.DeployerType{config.DeployerHelm, config.DeployerTerraform} {
+	for _, deployer := range []config.DeployerType{
+		config.DeployerHelm, config.DeployerTerraform,
+		config.DeployerFlux, config.DeployerHelmfile, config.DeployerFleet,
+	} {
 		t.Run(string(deployer), func(t *testing.T) {
 			got, err := Render("gpu-operator", "img:tag", []byte(validReadinessTestYAML), deployer, Placement{}, nil)
 			if err != nil {

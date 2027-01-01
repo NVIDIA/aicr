@@ -1243,6 +1243,22 @@ func TestIncludedPartialNicClusterPolicyByDeployer(t *testing.T) {
 		gpuOperatorComponentName:     {"driver": map[string]any{"enabled": true, "rdma": map[string]any{"enabled": true}}},
 		networkOperatorComponentName: {},
 	}
+	t.Run("flux readiness gate follows a partial NCP", func(t *testing.T) {
+		b, err := New(WithConfig(config.NewConfig(
+			config.WithDeployer(config.DeployerFlux),
+			config.WithVersion("v-test"),
+		)))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		got, err := b.collectComponentReadiness(t.Context(), rr, values, nil)
+		if err != nil {
+			t.Fatalf("collectComponentReadiness: %v", err)
+		}
+		if _, present := got[networkOperatorComponentName]; !present {
+			t.Fatal("Flux must emit the required network-operator gate when a deployed partial includes the NicClusterPolicy")
+		}
+	})
 	for _, tt := range []struct {
 		deployer config.DeployerType
 		want     bool

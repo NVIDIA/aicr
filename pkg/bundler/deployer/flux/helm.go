@@ -349,6 +349,18 @@ func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.Comp
 func (g *Generator) generateManifestHelmChart(compName, dirName, namespace, compDir, payloadVersion string,
 	manifests map[string][]byte, gitSources map[string]*GitRepoSourceData,
 	dependsOn []DependsOnRef, timeout string, output *deployer.Output) (bool, []string, error) {
+	return g.generateManifestHelmChartWithValues(compName, dirName, namespace, compDir, payloadVersion,
+		manifests, gitSources, dependsOn, timeout, true, output)
+}
+
+// generateManifestHelmChartWithValues is generateManifestHelmChart with control
+// over value wrapping. Recipe manifests read index .Values "<component>".
+// Readiness gate templates read the component scheduling paths at the top
+// level, or under the chart name, so a readiness release must not wrap those
+// values under the component key.
+func (g *Generator) generateManifestHelmChartWithValues(compName, dirName, namespace, compDir, payloadVersion string,
+	manifests map[string][]byte, gitSources map[string]*GitRepoSourceData,
+	dependsOn []DependsOnRef, timeout string, wrapValues bool, output *deployer.Output) (bool, []string, error) {
 
 	// Create templates/ subdirectory for manifest files.
 	templatesDir, err := deployer.SafeJoin(compDir, "templates")
@@ -410,8 +422,13 @@ func (g *Generator) generateManifestHelmChart(compName, dirName, namespace, comp
 		values = static
 
 		// Wrap dynamic values under the component name key for manifest template compatibility.
-		wrappedDynamic := map[string]any{compName: dynamic}
-		cmName, cmErr := writeConfigMap(dirName, g.resolveNamespace(), wrappedDynamic, compDir, output)
+		var dynamicPayload map[string]any
+		if wrapValues {
+			dynamicPayload = map[string]any{compName: dynamic}
+		} else {
+			dynamicPayload = dynamic
+		}
+		cmName, cmErr := writeConfigMap(dirName, g.resolveNamespace(), dynamicPayload, compDir, output)
 		if cmErr != nil {
 			return false, nil, cmErr
 		}
@@ -423,7 +440,14 @@ func (g *Generator) generateManifestHelmChart(compName, dirName, namespace, comp
 	// other deployers render manifests with .Values.<component> always a map,
 	// and helm-controller renders these templates with spec.values alone, so
 	// a template that indexes the key would fail on a missing one.
-	yamlBytes, marshalErr := serializer.MarshalYAMLDeterministic(map[string]any{compName: values})
+	if values == nil {
+		values = map[string]any{}
+	}
+	valuesForRelease := any(values)
+	if wrapValues {
+		valuesForRelease = map[string]any{compName: values}
+	}
+	yamlBytes, marshalErr := serializer.MarshalYAMLDeterministic(valuesForRelease)
 	if marshalErr != nil {
 		return false, nil, errors.Wrap(errors.ErrCodeInternal,
 			fmt.Sprintf("failed to marshal values for %s", compName), marshalErr)

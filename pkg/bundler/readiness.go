@@ -184,6 +184,13 @@ func (b *DefaultBundler) collectComponentReadiness(
 	if !emitAll && len(required) == 0 {
 		return result, nil
 	}
+	if componentValues == nil && recipeResult != nil {
+		extracted, extractErr := b.extractComponentValues(ctx, recipeResult)
+		if extractErr != nil {
+			return nil, extractErr
+		}
+		componentValues = extracted
+	}
 
 	provider := recipeResult.DataProvider()
 	image := b.gateImage()
@@ -221,7 +228,7 @@ func (b *DefaultBundler) collectComponentReadiness(
 		// recipes that include network-operator without an NCP (#2337).
 		if ref.Name == networkOperatorComponentName {
 			if !fabricProbed {
-				present, err := recipeAttachesNicClusterPolicy(ctx, provider, recipeResult.ComponentRefs, nil)
+				present, err := recipeAttachesNicClusterPolicy(ctx, provider, recipeResult.ComponentRefs, b.ncpRenderForDeployer(componentValues, dynamicValues))
 				if err != nil {
 					return nil, err
 				}
@@ -358,21 +365,7 @@ func (b *DefaultBundler) requiredPeermemReadinessComponents(
 		componentValues = extracted
 	}
 
-	var render *ncpChartRender
-	if b.Config.Deployer() == config.DeployerFlux {
-		// The namespace and chart version Flux's generator renders with.
-		namespace := b.Config.FluxNamespace()
-		if namespace == "" {
-			namespace = config.DefaultFluxNamespace
-		}
-		render = &ncpChartRender{
-			values:       componentValues,
-			dynamic:      dynamicValues,
-			namespace:    namespace,
-			chartVersion: deployer.NormalizeChartVersion(b.Config.Version()),
-			oci:          b.Config.OCISourceName() != "",
-		}
-	}
+	render := b.ncpRenderForDeployer(componentValues, dynamicValues)
 	for _, pair := range peermemManagedOFEDPairs {
 		gpuValues, gpuPresent := componentValues[pair.gpuOperator]
 		_, networkPresent := componentValues[pair.networkOperator]
@@ -394,6 +387,26 @@ func (b *DefaultBundler) requiredPeermemReadinessComponents(
 		required[pair.networkOperator] = struct{}{}
 	}
 	return required, nil
+}
+
+// ncpRenderForDeployer returns the Flux chart render used to decide whether a
+// NicClusterPolicy is actually deployed. Other deployers skip Helm partials,
+// matching the manifests they install.
+func (b *DefaultBundler) ncpRenderForDeployer(componentValues map[string]map[string]any, dynamicValues map[string][]string) *ncpChartRender {
+	if b.Config == nil || b.Config.Deployer() != config.DeployerFlux {
+		return nil
+	}
+	namespace := b.Config.FluxNamespace()
+	if namespace == "" {
+		namespace = config.DefaultFluxNamespace
+	}
+	return &ncpChartRender{
+		values:       componentValues,
+		dynamic:      dynamicValues,
+		namespace:    namespace,
+		chartVersion: deployer.NormalizeChartVersion(b.Config.Version()),
+		oci:          b.Config.OCISourceName() != "",
+	}
 }
 
 // rejectUnsupportedRequiredReadiness fails closed when a peermem recipe needs
