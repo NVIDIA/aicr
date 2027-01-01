@@ -3345,7 +3345,19 @@ kubectl label application "${APP}" -n argocd "${KEY:-app.kubernetes.io/instance}
      kubectl delete application "${APP}" -n argocd
    ```
 
-3. When the parent is gone, publish the new bundle, rendered with `--set deployer.includeRootApp=false`. Render it that way from then on.
+3. When the parent is gone, sync your root once more, so that it takes over every child Application. Your root deletes only the Applications that carry its own tracking mark, and the old parent may have left its mark on some of them. Without this sync, a child that the new bundle drops or renames can stay, and its component keeps running with no error.
+
+   The command below needs the `argocd` CLI, signed in to your Argo CD. With AICR's health check for `Application` objects in place, the sync can wait on a child that is not healthy, as [Sync Waves and Child Health](#sync-waves-and-child-health) describes. Fix that child first, without the new bundle.
+
+   ```shell
+   ROOT="my-root"  # replace with your root Application
+
+   # This waits for the sync. If another sync is running, wait until it ends and run this again.
+   # If the sync fails, fix the cause and run this again.
+   argocd app sync "${ROOT}"
+   ```
+
+4. When that sync has succeeded, publish the new bundle, rendered with `--set deployer.includeRootApp=false`. Render it that way from then on.
 
 #### Readiness Gates
 
