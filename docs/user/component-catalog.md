@@ -145,13 +145,13 @@ nfd-worker publishes node labels, not raw hardware features. Every recipe that d
 
 nfd-master caches one `NodeFeature` per node. With raw features published, each object was about 334 KB on GB300 nodes, mostly the kernel config, and nfd-master ran out of memory on a 1720-node cluster. On a kind node the published spec drops from 64,709 bytes to 2,979 bytes; `kernel.config` and `kernel.enabledmodule` alone were 82% of it.
 
-The trade-off is that, among the features nfd-worker publishes, cluster-side `NodeFeatureRule` and `NodeFeatureGroup` objects can only match `kernel.loadedmodule`; features that other agents publish in their own `NodeFeature` objects (for example slinky-topograph with `engine.name: nfd`) are unaffected. AICR's own rules run in nfd-worker instead: recipes that ship network-operator add an nfd-worker rule (`components/nfd/values-nvidia-nics.yaml`, or `values-nvidia-nics-aks.yaml` on AKS) that labels NVIDIA networking nodes `feature.node.kubernetes.io/pci-15b3.present=true`. network-operator's own rule (on AKS, AICR's `nfd-network-rule` manifest instead) stays for one release so the label is not dropped during an upgrade. Once a node's worker stops publishing `pci.*`, those rules match nothing on that node, and a later release removes them. Upgrade through this release before taking that later one, or let the nfd-worker rollout finish before network-operator syncs; otherwise nodes whose nfd-worker has not restarted lose the label.
+The trade-off is that, among the features nfd-worker publishes, cluster-side `NodeFeatureRule` and `NodeFeatureGroup` objects can only match `kernel.loadedmodule`; features that other agents publish in their own `NodeFeature` objects (for example slinky-topograph with `engine.name: nfd`) are unaffected. AICR's own rules run in nfd-worker instead: recipes that ship network-operator add an nfd-worker rule (`components/nfd/values-nvidia-nics.yaml`, or `values-nvidia-nics-aks.yaml` on AKS) that labels NVIDIA networking nodes `feature.node.kubernetes.io/pci-15b3.present=true`. The cluster-side rules that used to produce that label are gone: network-operator's chart rule is off, and AKS no longer ships `nfd-network-rule`. A cluster must already run a release that carries the worker rule and finish that release's nfd-worker rollout, or finish the nfd-worker rollout of this release before network-operator syncs; otherwise nodes whose nfd-worker has not restarted lose the label. `deploy.sh` waits for that Helm rollout by default; `--no-wait` does not. Argo CD can start the next wave before nfd-worker is healthy; see [Sync Waves and Child Health](cli-reference.md#sync-waves-and-child-health).
 
 - **Your own NodeFeatureRules:** publish the features they read again, for example `--set-json 'nfd:worker.config.core.noPublishFeatures=["kernel.config","kernel.enabledmodule"]'` keeps everything except the two largest keys.
 - **Your own nfd-worker rules:** `worker.config.sources.custom` is a list, and a list override replaces it. Include the NIC rule from the values file above when you set it on a recipe that ships network-operator.
-- **Custom overlays that add network-operator:** select `components/nfd/values-nvidia-nics.yaml` (`values-nvidia-nics-aks.yaml` on AKS) as nfd's `valuesFile` in the same overlay, include its rule in a `worker.config.sources.custom` override, or publish `pci.*` again; with none of these, nothing labels the NIC nodes once nfd-worker restarts. `aicr bundle` rejects a bundle that ships network-operator while nfd strips `pci.device` and has no such rule. It only warns when nfd sets a nonempty `worker.extraArgs`, a nonempty `worker.config.sources.pci`, a `labelsTemplate` rule or a `--dynamic` path covering these label inputs, because the check does not evaluate them. The reverse case, the rule without network-operator, is a warning, for example after `--set networkoperator:enabled=false` without `--set-json 'nfd:worker.config.sources.custom=[]'`. See the [upgrade note](#nfd-and-network-operator-custom-overlays-must-select-the-nic-rule).
+- **Custom overlays that add network-operator:** select `components/nfd/values-nvidia-nics.yaml` (`values-nvidia-nics-aks.yaml` on AKS) as nfd's `valuesFile` in the same overlay, or include its rule in a `worker.config.sources.custom` override. Publishing `pci.*` again is not enough on its own: network-operator's chart rule is off (`nfd.deployNodeFeatureRules: false`), so that path also needs `nfd.deployNodeFeatureRules: true`. On AKS, use the worker rule instead, because the chart rule also labels the Ethernet VFs. With none of these, nothing labels the NIC nodes once nfd-worker restarts. `aicr bundle` rejects a bundle that ships network-operator with no worker rule when the chart rule cannot produce the label (`nfd.deployNodeFeatureRules` is false, or nfd strips `pci.device`). Chart-rule uncertainty, such as a non-boolean or `--dynamic` `nfd.deployNodeFeatureRules`, downgrades that error only when `pci.device` is published. It only warns when nfd sets a nonempty `worker.extraArgs`, a nonempty `worker.config.sources.pci`, a `labelsTemplate` rule or a `--dynamic` path covering these label inputs, because the check does not evaluate them. It also warns when the chart rule is statically true and a `--dynamic` path covers a label input, and on AKS when there is no worker rule, `pci.*` is published, and the chart rule is on, because that rule labels the Ethernet VFs. If the standalone `nfd` component is absent and the chart rule is off, `aicr bundle` rejects the bundle when network-operator's bundled NFD is enabled, and warns when the cluster supplies its own NFD. On AKS the remedy is the worker rule in that cluster NFD, not the chart rule. A `--bundlers` subset stays silent. The reverse case, the rule without network-operator, is a warning, for example after `--set networkoperator:enabled=false` without `--set-json 'nfd:worker.config.sources.custom=[]'`. See the [upgrade note](#nfd-and-network-operator-custom-overlays-must-select-the-nic-rule).
 - **k8s-nim-operator `nfd.nodeFeatureRules.deviceID`:** reads `pci.device`, so it labels nothing unless `pci.*` is published again.
-- **Upgrading a running cluster:** the label stays on every node during the upgrade, whatever order the deployer applies components in, because this release keeps the cluster-side rules. Until a node's nfd-worker restarts, the old rule labels the node; the worker's first write after the restart drops `pci.device` and adds the label in the same update. Earlier bundles shipped the AKS `nfd-network-rule` manifest as a Helm hook that Flux deleted and recreated on every `network-operator-post` upgrade; that is gone (see the `network-operator` upgrade note below), and a Flux cluster coming from such a bundle follows that note.
+- **Upgrading a running cluster:** take a release that already has the nfd-worker NIC rule, let that release's nfd-worker rollout finish, then take this one. If you skip that overlap release, let the nfd-worker rollout finish before network-operator syncs. `deploy.sh` waits for Helm chart readiness by default; `--no-wait` does not. Argo CD can start the next wave before nfd-worker is healthy; see [Sync Waves and Child Health](cli-reference.md#sync-waves-and-child-health). This release removes the cluster-side rules, so a node whose worker has not restarted and that never received the worker rule loses `pci-15b3.present`. A Flux cluster that skipped the overlap still has the hook-created AKS `NodeFeatureRule/nfd-network-rule`; after the nfd-worker rollout finishes it deletes that leftover as the `network-operator` upgrade note below describes. A cluster that went through v1.1.0 through v1.5.0 adopted that object as a release member, so Helm prunes it in this release. On AKS, `aicr recipe --inherit-from` with the default `--inherit=all` restores the deleted `nfd-network-rule.yaml` path from the prior recipe, and `aicr bundle` then fails with `INVALID_REQUEST` telling you to regenerate the recipe. Use `--inherit=namespace` so the new recipe takes this release's manifest set. A saved pre-upgrade AKS recipe passed straight to the new `aicr bundle` fails the same way, and so does a custom overlay that still lists the deleted manifest.
 
 ### NFD Permanent Removal
 
@@ -4225,6 +4225,22 @@ Re-point any dashboard, alert or recording rule that breaks out individual links
 
 A cluster that supplies its own GPU Operator values instead of a shipped recipe does not get the pin and remains exposed to the crashloop. The pin is removed once a gpu-operator release ships an exporter that degrades instead of exiting on a refused watch.
 
+### `nfd` and `network-operator`: cluster-side NIC rules are removed
+
+This release is the contract phase of [#3038](https://github.com/NVIDIA/aicr/issues/3038). It turns off network-operator's `nvidia-nics-rules` (`nfd.deployNodeFeatureRules: false`) and stops shipping AICR's AKS `nfd-network-rule` manifest. The nfd-worker rule from v1.1.0 is the remaining producer of `feature.node.kubernetes.io/pci-15b3.present`.
+
+**Who is affected:** any cluster that upgrades to this release without first running a release that already carries the worker rule (v1.1.0 and later). If network-operator syncs before nfd-worker has restarted with the new config, a node can lose the label, and the NicClusterPolicy operands (MOFED/DOCA, rdma-shared-dp) and the AKS nvidia-peermem reloader are deleted on that node.
+
+**What to do:** upgrade through a release that still ships the cluster-side rules, let that release's nfd-worker rollout finish, then take this one. Going through the overlap release protects a node only once its nfd-worker has restarted with the new config. If you skip that overlap release, finish the nfd-worker rollout before network-operator syncs. `deploy.sh` waits for Helm chart readiness by default; `--no-wait` does not. Argo CD can start the next wave before nfd-worker is healthy; see [Sync Waves and Child Health](cli-reference.md#sync-waves-and-child-health). Let the nfd-worker DaemonSet finish rolling before taking this release.
+
+On AKS, `aicr recipe --inherit-from` with the default `--inherit=all` restores the deleted `nfd-network-rule.yaml` path from the prior recipe. `aicr bundle` then fails with `INVALID_REQUEST` and tells you to regenerate the recipe. `--inherit-from ... --inherit=namespace` keeps the deployed namespaces and takes this release's manifest set. A saved pre-upgrade AKS recipe passed straight to the new `aicr bundle` fails the same way, and so does a custom overlay that still lists the deleted manifest.
+
+A bundle that ships network-operator without the standalone `nfd` component is checked as well. If network-operator's bundled NFD is enabled and `nfd.deployNodeFeatureRules` is false, `aicr bundle` rejects the bundle: nothing in it produces `pci-15b3.present`. If the cluster supplies its own NFD instead, the bundle warns, because this check cannot inspect that NFD. On AKS the remedy is the worker rule in the cluster's own NFD, not the chart rule, because the chart rule also labels the Ethernet VFs. A `--bundlers` subset stays silent.
+
+On Flux, a cluster that skipped the overlap still has the hook-created AKS `NodeFeatureRule/nfd-network-rule`. After the nfd-worker rollout finishes, delete it as [fabric CRs are no longer Helm hooks](#network-operator-network-operator-ocp-and-nfd-ocp-fabric-crs-are-no-longer-helm-hooks-flux-only) describes. A cluster that went through v1.1.0 through v1.5.0 adopted that object as a normal release member, so Helm prunes it in this release.
+
+The marketplace MK8s B300 leaf is separate: it uses network-operator's bundled NFD, which still publishes `pci.device`, so that chart rule stays on.
+
 ### `nfd` and `network-operator`: custom overlays must select the NIC rule
 
 Since v1.1.0, nfd-worker no longer publishes raw `pci.*` features, so network-operator's `NodeFeatureRule` can no longer set `feature.node.kubernetes.io/pci-15b3.present`. An nfd-worker rule sets the label instead. Every upstream overlay that ships network-operator selects it.
@@ -4235,14 +4251,14 @@ Since v1.1.0, nfd-worker no longer publishes raw `pci.*` features, so network-op
 
 - Select `components/nfd/values-nvidia-nics.yaml` (`values-nvidia-nics-aks.yaml` on AKS) as nfd's `valuesFile`.
 - Include its rule in your own `worker.config.sources.custom` override. A list override replaces the list, so the rule must be in it.
-- Publish `pci.*` again through `worker.config.core.noPublishFeatures`.
+- Publish `pci.*` again through `worker.config.core.noPublishFeatures`, and set network-operator `nfd.deployNodeFeatureRules: true` so the chart rule can read `pci.device`. On AKS, use the worker rule instead, because the chart rule also labels the Ethernet VFs.
 
-v1.1.0 through v1.1.2 only warn when none of these holds; later releases fail `aicr bundle`. If nfd sets a nonempty `worker.extraArgs`, a nonempty `worker.config.sources.pci`, a `labelsTemplate` rule or a `--dynamic` path covering these label inputs, the bundle only warns, because the check does not evaluate them; confirm by hand that the NIC nodes keep the label. See [NFD Feature Publishing](#nfd-feature-publishing) for the full background.
+v1.1.0 through v1.1.2 only warn when none of these holds; later releases fail `aicr bundle` when there is no worker rule and the chart rule cannot produce the label. Chart-rule uncertainty downgrades that error only when `pci.device` is published. If nfd sets a nonempty `worker.extraArgs`, a nonempty `worker.config.sources.pci`, a `labelsTemplate` rule or a `--dynamic` path covering these label inputs, the bundle only warns, because the check does not evaluate them; confirm by hand that the NIC nodes keep the label. The same warning applies when the chart rule is statically true and a `--dynamic` path covers a label input. On AKS, no worker rule, published `pci.*`, and the chart rule on also warn, because the chart rule labels the Ethernet VFs. If the standalone `nfd` component is absent and the chart rule is off, bundled NFD is an error and a cluster-supplied NFD is a warning; on AKS use the worker rule in that cluster NFD. See [NFD Feature Publishing](#nfd-feature-publishing) for the full background.
 
 ### `network-operator`, `network-operator-ocp` and `nfd-ocp`: fabric CRs are no longer Helm hooks (Flux only)
 
 Earlier bundles declared the AKS and OKE `NicClusterPolicy` manifests, the AKS
-`NodeFeatureRule`, and the OpenShift `NicClusterPolicy` and
+`NodeFeatureRule` (no longer shipped), and the OpenShift `NicClusterPolicy` and
 `NodeFeatureDiscovery` as `helm.sh/hook: post-install,post-upgrade` resources
 with `helm.sh/hook-delete-policy: before-hook-creation`. Newer bundles ship them
 as ordinary release members that Helm updates in place, because deleting a
@@ -4259,9 +4275,27 @@ the release manifest, and the first upgrade across this change has to adopt it:
 
 | `HelmRelease` | Live objects to adopt | Recipes |
 |---|---|---|
-| `network-operator-post` | `NicClusterPolicy/nic-cluster-policy`; on AKS also `NodeFeatureRule/nfd-network-rule` | AKS, OKE GB200, OKE L40S |
+| `network-operator-post` | `NicClusterPolicy/nic-cluster-policy` | AKS, OKE GB200, OKE L40S |
 | `network-operator-ocp` | `NicClusterPolicy/nic-cluster-policy` | OpenShift |
 | `nfd-ocp` | `NodeFeatureDiscovery/nfd-instance` in `openshift-nfd` | OpenShift |
+
+The AKS `NodeFeatureRule/nfd-network-rule` is not in that table for this
+release: this release no longer ships it. v1.1.0 already made that object a
+normal release member. A cluster that went through v1.1.0 through v1.5.0
+should have adopted it in those earlier releases; Helm then prunes it in
+this release, and there is nothing left to delete. Only a Flux cluster that
+skipped that overlap still has the hook-created object. Helm does not track
+the hook-created object, and `before-hook-creation` deletes the old hook
+only before a new hook runs. While nfd-worker strips `pci.device`, the
+leftover rule matches nothing. If `pci.*` is published again, it matches
+vendor `15b3` with device `101c` or `101e` and sets
+`feature.node.kubernetes.io/pci-15b3.present=true`. After the nfd-worker
+rollout of this release finishes, a cluster that skipped the overlap
+deletes the leftover object:
+
+```bash
+kubectl delete --ignore-not-found nodefeaturerule nfd-network-rule
+```
 
 The `HelmRelease` objects live in the namespace given by `--flux-namespace`
 (`flux-system` by default); substitute it in the commands below. This is not
@@ -4359,7 +4393,6 @@ ran client-side:
 | AKS | `NicClusterPolicy/nic-cluster-policy` | `.spec.ofedDriver.version` | `network-operator-post` chart, `nic-cluster-policy-aks.yaml` |
 | OKE GB200 | `NicClusterPolicy/nic-cluster-policy` | `.spec.rdmaSharedDevicePlugin.version` | `network-operator-post` chart, `nic-cluster-policy-oke-gb200.yaml` |
 | OKE L40S | `NicClusterPolicy/nic-cluster-policy` | `.spec.sriovDevicePlugin.version` | `network-operator-post` chart, `nic-cluster-policy-oke-l40s.yaml` |
-| AKS | `NodeFeatureRule/nfd-network-rule` | `.spec.rules[0].matchFeatures[0].matchExpressions.device.value` | `network-operator-post` chart, `nfd-network-rule.yaml` (no version pin; compare the device ID list) |
 | OpenShift | `NicClusterPolicy/nic-cluster-policy` | `.spec.ofedDriver.version` | `network-operator-ocp` `HelmRelease`, `spec.values.network-operator-ocp.ofedDriver.version` |
 | OpenShift | `NodeFeatureDiscovery/nfd-instance` (`openshift-nfd`) | `.spec.workerConfig.configData` | `nfd-ocp` `HelmRelease`, `spec.values.nfd-ocp.workerConfig.configData` |
 
