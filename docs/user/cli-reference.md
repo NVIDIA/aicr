@@ -3652,7 +3652,8 @@ bundles/
     ├── values.yaml
     ├── cluster-values.yaml
     └── templates/
-        └── nfd-network-rule.yaml
+        ├── nic-cluster-policy-aks.yaml
+        └── nvidia-peermem-reloader.yaml
 ```
 
 **Folder layout rules:**
@@ -5521,6 +5522,20 @@ aicr recipe --os ubuntu --gpu h100
 # Fix by adding one of the combinations the error lists:
 aicr recipe --os ubuntu --gpu h100 --service eks --intent training
 ```
+
+With `--snapshot`, the matching recipes can also be excluded because the cluster does not meet their constraints. The error then names the failed constraints, the values they require, and the values in the snapshot:
+
+```shell
+aicr recipe --snapshot snapshot.yaml --service eks --gpu h100 --intent training --os ubuntu
+# error: recipes providing service 'eks', intent 'training', os 'ubuntu' for criteria(...) are excluded
+#   by constraints the snapshot does not meet: OS.release.VERSION_ID (requires 24.04, snapshot has 22.04)
+```
+
+Unless the error also suggests criteria, adding some does not help. Correct the criteria you stated, or change the cluster to meet the constraint. If the error says `snapshot has no value`, take a new snapshot on a GPU node. If it says `GPU-node universe is empty`, no node carries the label that marks a GPU node, so add a GPU node pool first and then take a new snapshot. Three readings also need a dump from the cloud provider, passed to [`aicr snapshot`](#aicr-snapshot):
+
+- `K8s.aks-gpu-pools.*`: `--aks-gpu-pools`
+- `K8s.gke-gpu-pools.*`: `--gke-gpu-pools`
+- `K8s.oke-addons.*`: `--oke-addons`
 
 ### Bundle Generation Fails
 
