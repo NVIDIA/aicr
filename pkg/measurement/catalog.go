@@ -152,13 +152,13 @@ var catalog = map[Type]typeSpec{
 			// oke-gpu-plugin is the device-list strategy of the
 			// NvidiaGpuPlugin add-on's DaemonSet, which list-addons omits.
 			"oke-gpu-plugin": {scalar: closedKeys("device-list-strategy")},
-			// Keys are container image names (pkg/collector/k8s/image.go).
+			// Keys are image names of containers and image volumes (pkg/collector/k8s/image.go).
 			"image": {scalar: openKeys()},
 			// pkg/collector/k8s/workload_image.go
 			SubtypeK8sWorkloadImages: {
 				scalar: closedKeys("coverage"),
 				item: closedKeys(
-					"namespace", "pod", "pod-uid", "container-type", "container", "node",
+					"namespace", "pod", "pod-uid", "container-type", "container", "volume", "node",
 					"node-uid", "node-os", "node-architecture", "requested-image",
 					"runtime-image-id", "runtime-digest", "status",
 				),

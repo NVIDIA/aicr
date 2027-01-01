@@ -31,7 +31,7 @@ const (
 	// TopologyListPageSize to bound memory on large clusters.
 	K8sPodListPageSize = int64(500)
 
-	// K8sWorkloadImageMaxRows bounds the retained per-container observations.
+	// K8sWorkloadImageMaxRows bounds the retained container and image volume observations.
 	K8sWorkloadImageMaxRows = 256
 	// K8sWorkloadImageMaxBytes bounds the retained rows as compact JSON.
 	K8sWorkloadImageMaxBytes = 64 << 10

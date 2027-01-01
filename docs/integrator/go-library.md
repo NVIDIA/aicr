@@ -186,27 +186,34 @@ capture instead of re-reading afterward.
 
 Find the `workload-images` subtype on the `K8s` measurement in
 `Snapshot.Unwrap().Measurements`. Its `items` contain one observation per
-regular, init, or ephemeral container. A missing subtype means this
-measurement is unavailable, as it is for older snapshots. The existing
-`image` summary still reports its original name and tag values.
+regular, init, or ephemeral container and one per image volume
+(`spec.volumes[].image`), mounted or not. A missing subtype means this
+measurement is unavailable, as it is for older snapshots. Snapshots from
+v1.5.0 or earlier hold no image volumes.
+
+The `image` summary holds one tag per image name. When a container and an
+image volume share an image name, it keeps the container's tag.
 
 | Item field | Meaning |
 |---|---|
-| `context.namespace`, `pod`, `pod-uid`, `container` | Pod and container identity |
-| `context.container-type` | `regular`, `init`, or `ephemeral` |
+| `context.namespace`, `pod`, `pod-uid` | Pod identity |
+| `context.container` | Container name, absent for an image volume |
+| `context.volume` | Volume name, present only for an image volume |
+| `context.container-type` | `regular`, `init`, `ephemeral`, or `image-volume` |
 | `context.node` | Node name from the Pod, empty for an unscheduled Pod |
 | `context.node-uid`, `node-os`, `node-architecture` | Optional facts read by that node name during capture |
 | `data.requested-image` | Full requested image reference, including any requested digest |
 | `data.runtime-image-id` | Raw kubelet-reported `imageID`, when present and unambiguous |
 | `data.runtime-digest` | Digest parsed from a recognized runtime ID form, when it is a sha256 or sha512 digest |
-| `data.status` | `observed`, `status-missing`, `image-id-missing`, or `status-ambiguous` |
+| `data.status` | `observed`, `status-missing`, `image-id-missing`, or `status-ambiguous`. Always `status-missing` for an image volume, whose runtime digest is not read |
 
 Check `workload-images.data.coverage` before interpreting the list.
-`complete` means all requested container rows fit and no facts successfully
+`complete` means all container and image volume rows fit and no facts successfully
 read from Nodes were dropped for size. `limited` means the 256-row or 64 KiB
 compact JSON budget omitted rows or Node facts already read. `partial` means a
 later Pod page failed, and earlier observations may also have hit a budget.
-`unavailable` means no Pod page was read. Status entries without a matching
+`unavailable` means no Pod page was read. Image volume rows count toward the
+same budget, after the containers of their Pod. Status entries without a matching
 requested container do not produce rows.
 
 The byte budget often limits digest-pinned observations to around 100 rows,

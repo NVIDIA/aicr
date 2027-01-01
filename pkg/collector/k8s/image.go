@@ -17,6 +17,7 @@ package k8s
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"strings"
 
 	"aicr.run/pkg/defaults"
@@ -26,26 +27,25 @@ import (
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// SubtypeImage is the measurement.Subtype.Name used for the
-// K8s image measurement (one entry per unique <image-name>:<tag>
-// observed across pods). Exported so downstream consumers — notably
-// the evidence-emission path in pkg/cli/validate_evidence.go — can
-// match on the same string the collector writes without inlining a
-// fragile magic literal.
+// SubtypeImage names the K8s image summary subtype, which maps each image name
+// observed across Pods to one tag.
 const SubtypeImage = "image"
 
-// collectContainerImages returns the legacy image summary and per-container
-// workload observations from a paginated Pod scan. A non-transient failure
-// after an earlier page returns usable partial observations alongside an error
-// and no legacy summary. Callers must retain those observations.
+// collectContainerImages returns the legacy image summary and the bounded
+// workload observations of containers and image volumes from a paginated Pod
+// scan. In the summary, a container's tag wins over that of an image volume
+// with the same image name. A non-transient failure after an earlier page
+// returns usable partial observations alongside an error and no legacy
+// summary. Callers must retain those observations.
 //
 // Pagination bounds peak memory. The scan checks cancellation between pages
 // and while processing Pods.
 func (k *Collector) collectContainerImages(ctx context.Context) (map[string]measurement.Reading, workloadImageObservations, error) {
 	// Track unique images (map of image name to version)
+	containerVersions := make(map[string]string)
 	imageVersions := make(map[string]string)
 	observations := workloadImageObservations{bytes: 2} // JSON array delimiters.
-	recordImage := func(imageRef string) {
+	recordImage := func(versions map[string]string, imageRef string) {
 		if imageRef == "" {
 			return
 		}
@@ -55,7 +55,7 @@ func (k *Collector) collectContainerImages(ctx context.Context) (map[string]meas
 		// Split image name and tag
 		name, tag := splitImageNameTag(imageNameTag)
 		if name != "" {
-			imageVersions[name] = tag
+			versions[name] = tag
 		}
 	}
 
@@ -96,13 +96,18 @@ func (k *Collector) collectContainerImages(ctx context.Context) (map[string]meas
 			observations.recordPod(pod)
 
 			for _, container := range pod.Spec.Containers {
-				recordImage(container.Image)
+				recordImage(containerVersions, container.Image)
 			}
 			for _, container := range pod.Spec.InitContainers {
-				recordImage(container.Image)
+				recordImage(containerVersions, container.Image)
 			}
 			for _, container := range pod.Spec.EphemeralContainers {
-				recordImage(container.Image)
+				recordImage(containerVersions, container.Image)
+			}
+			for _, volume := range pod.Spec.Volumes {
+				if volume.Image != nil {
+					recordImage(imageVersions, volume.Image.Reference)
+				}
 			}
 		}
 
@@ -117,6 +122,7 @@ func (k *Collector) collectContainerImages(ctx context.Context) (map[string]meas
 	}
 
 	// Convert to final result format
+	maps.Copy(imageVersions, containerVersions)
 	images := make(map[string]measurement.Reading)
 	for name, tag := range imageVersions {
 		images[name] = measurement.Str(tag)
