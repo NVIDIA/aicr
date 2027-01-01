@@ -11,8 +11,12 @@ The same format is written by:
 - the recipe evidence push
 
 The `argocd-helm` deployer writes a Helm chart artifact instead. That is a
-different format and is not described here. Signatures and attestations are
-separate referrer manifests and are not part of it either.
+different format and is not described here.
+
+`aicr bundle --attest` adds `attestation/bundle-attestation.sigstore.json` and
+`attestation/aicr-attestation.sigstore.json` to the archive as ordinary files.
+The signatures made for recipe evidence and by the recipe catalog publisher are
+separate referrer manifests and are not part of this format.
 
 ## Manifest
 
@@ -57,6 +61,21 @@ whitespace and no trailing newline, members in the order `schemaVersion`,
 `mediaType`, `artifactType`, `config`, `layers`, `annotations`, descriptor
 members in the order `mediaType`, `digest`, `size`, then `annotations` or
 `data`, and annotation keys sorted.
+
+Strings are escaped as Go's `encoding/json` does by default:
+
+- `<`, `>` and `&` are written as `\u003c`, `\u003e` and `\u0026`.
+- U+2028 and U+2029 are written as `\u2028` and `\u2029`.
+- `"` and `\` are written as `\"` and `\\`.
+- Backspace, form feed, line feed, carriage return and tab are written as `\b`,
+  `\f`, `\n`, `\r` and `\t`, and every other character below U+0020 as `\u00`
+  and two lowercase hexadecimal digits.
+- Every other character, `/` and non-ASCII characters included, is written as it
+  is, in UTF-8.
+
+The catalog release workflow writes a range such as `>=1.6.0-0 <1.7.0-0` into
+`aicr.run/catalog-aicr-versions`, so the manifest of a released catalog has
+escaped characters in it.
 
 ## Layer
 
@@ -121,11 +140,36 @@ out from git can have other modes than the tree that was packaged.
 ### Encoding
 
 The archive is written with Go's `archive/tar` without forcing a format. Each
-entry uses USTAR when USTAR can hold it. A name that is not ASCII, or that does
-not fit USTAR's 155-byte prefix and 100-byte name, gets a PAX extended header.
+entry uses USTAR when USTAR can hold it, and a PAX extended header otherwise.
+A file of 8 GiB or more also needs a PAX header, for its size; that record is
+not described here.
 
-Numeric fields are octal, padded with leading zeros and ended by a NUL,
-`devmajor` and `devminor` included. Some writers, Python's `tarfile` among them,
+An ASCII name of up to 100 bytes goes in the name field, and the prefix field
+stays empty. A longer ASCII name is split at the **last** `/` that leaves at
+most 155 bytes before it: those bytes go in prefix and the bytes after the `/`
+go in name. The trailing `/` of a directory name is not a split point. Other
+splits make valid archives with other digests. Python's `tarfile`, for one,
+splits at the first `/` that leaves at most 100 bytes after it.
+
+A name gets a PAX extended header when it is not ASCII, or when it is longer
+than 100 bytes and the part after that `/` is longer than 100 bytes or there is
+no such `/`. The entry is then written as three parts:
+
+1. A header of type `x`. Its name is `<dir>/PaxHeaders.0/<file>`, where `<dir>`
+   and `<file>` are the entry name before and after its last `/`. A name with no
+   `/` gives `PaxHeaders.0/<file>`, and a directory entry, whose `<file>` is
+   empty, gives `<dir>/PaxHeaders.0`. Non-ASCII bytes are then dropped, the
+   result is cut to 100 bytes and any trailing `/` is removed. Mode, uid, gid
+   and mtime are `0`, and uname, gname, devmajor and devminor are left empty.
+2. The record `<length> path=<name>`, ended by a line feed and padded like file
+   content. `<name>` is the whole entry name in UTF-8, and `<length>` is the
+   byte length of the whole record, its own digits and the line feed included.
+3. The header of the entry. Its name field holds the entry name with non-ASCII
+   bytes dropped, cut to 100 bytes, and its prefix field is empty. If the name
+   had to be cut and the cut ends in `/`, every trailing `/` is removed.
+
+Numeric fields of an entry header are octal, padded with leading zeros and ended
+by a NUL, `devmajor` and `devminor` included. Some writers, Python's `tarfile` among them,
 leave those two empty for regular files and directories, which changes the tar
 digest. The checksum is six octal digits, a NUL and a space. File content is padded with
 zeros to a multiple of 512 bytes. The archive ends with two zero blocks and is
@@ -142,7 +186,8 @@ The compressed bytes also depend on the DEFLATE encoder. AICR uses Go's
 release, can produce a valid gzip stream of the same tar with different bytes.
 The tar digest in `io.deis.oras.content.digest` then still matches, but the layer
 and manifest digests do not. A tool that must reproduce AICR's digests should
-check itself against the [test vectors](#test-vectors).
+check itself against the [test vectors](#test-vectors), which record the Go
+release that produced them.
 
 ## Reading a bundle
 
@@ -174,8 +219,9 @@ The vectors are in
 | File | Content |
 |------|---------|
 | `tree/` | The source files |
-| `vector.json` | The mode of each source file, the expected archive entries, and the tar, layer and manifest digests and sizes |
-| `manifest.json` | The expected manifest. The trailing newline of the file is not part of it |
+| `vector.json` | The Go release that produced the digests, the mode of each source file, the expected archive entries, the tar, layer and manifest digests and sizes, and the inputs of the catalog manifest |
+| `manifest.json` | The expected manifest of a bundle. The trailing newline of the file is not part of it |
+| `catalog-manifest.json` | The expected manifest of the same tree published as a recipe catalog, with the same layer. The trailing newline of the file is not part of it |
 
 Set each file's mode from `vector.json` before packaging. Do not rely on the
 modes of a checkout.

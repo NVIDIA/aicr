@@ -25,6 +25,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -41,6 +42,7 @@ const formatVectorDir = "testdata/bundle-format"
 
 type formatVector struct {
 	Version        string        `json:"version"`
+	GoVersion      string        `json:"goVersion"`
 	Files          []formatFile  `json:"files"`
 	Entries        []formatEntry `json:"entries"`
 	TarDigest      digest.Digest `json:"tarDigest"`
@@ -48,6 +50,18 @@ type formatVector struct {
 	LayerSize      int64         `json:"layerSize"`
 	ManifestDigest digest.Digest `json:"manifestDigest"`
 	ManifestSize   int64         `json:"manifestSize"`
+	Catalog        formatCatalog `json:"catalog"`
+}
+
+// formatCatalog is the second manifest vector: the same tree packaged the way
+// the recipe catalog publisher packages it.
+type formatCatalog struct {
+	Registry       string            `json:"registry"`
+	Repository     string            `json:"repository"`
+	Tag            string            `json:"tag"`
+	Annotations    map[string]string `json:"annotations"`
+	ManifestDigest digest.Digest     `json:"manifestDigest"`
+	ManifestSize   int64             `json:"manifestSize"`
 }
 
 type formatFile struct {
@@ -61,10 +75,13 @@ type formatEntry struct {
 }
 
 func TestBundleFormatVector(t *testing.T) {
-	var want formatVector
-	if err := json.Unmarshal(readVectorFile(t, "vector.json"), &want); err != nil {
-		t.Fatalf("decode vector.json: %v", err)
+	want := readVector(t)
+	// The layer digest depends on the compressor, so name both releases when a
+	// digest differs.
+	if want.GoVersion == "" {
+		t.Error("vector.json has no goVersion")
 	}
+	releases := fmt.Sprintf("vectors made with %s, test built with %s", want.GoVersion, runtime.Version())
 
 	layoutDir := filepath.Join(t.TempDir(), "layout")
 	ref, err := oci.ParseOutputTarget(oci.LayoutScheme + layoutDir + ":vector")
@@ -104,7 +121,7 @@ func TestBundleFormatVector(t *testing.T) {
 		t.Errorf("tar digest = %q, want %q", got, want.TarDigest)
 	}
 	if got := manifest.Layers[0].Digest; got != want.LayerDigest {
-		t.Errorf("layer digest = %q, want %q", got, want.LayerDigest)
+		t.Errorf("layer digest = %q, want %q (%s)", got, want.LayerDigest, releases)
 	}
 	if got := int64(len(layer)); got != want.LayerSize {
 		t.Errorf("layer size = %d, want %d", got, want.LayerSize)
@@ -119,6 +136,44 @@ func TestBundleFormatVector(t *testing.T) {
 	if result.Size != want.ManifestSize {
 		t.Errorf("manifest size = %d, want %d", result.Size, want.ManifestSize)
 	}
+}
+
+// TestBundleFormatCatalogVector pins the manifest of a recipe catalog, whose
+// version range holds characters that the manifest JSON escapes.
+func TestBundleFormatCatalogVector(t *testing.T) {
+	want := readVector(t)
+	result, err := oci.Package(t.Context(), oci.PackageOptions{
+		SourceDir:   writeVectorTree(t, want.Files),
+		OutputDir:   t.TempDir(),
+		Registry:    want.Catalog.Registry,
+		Repository:  want.Catalog.Repository,
+		Tag:         want.Catalog.Tag,
+		Annotations: want.Catalog.Annotations,
+	})
+	if err != nil {
+		t.Fatalf("Package() error = %v", err)
+	}
+
+	manifestBytes := readBlob(t, result.StorePath, digest.Digest(result.Digest))
+	wantManifest := bytes.TrimSuffix(readVectorFile(t, "catalog-manifest.json"), []byte("\n"))
+	if !bytes.Equal(manifestBytes, wantManifest) {
+		t.Errorf("manifest = %s\nwant %s", manifestBytes, wantManifest)
+	}
+	if got := digest.Digest(result.Digest); got != want.Catalog.ManifestDigest {
+		t.Errorf("manifest digest = %q, want %q", got, want.Catalog.ManifestDigest)
+	}
+	if result.Size != want.Catalog.ManifestSize {
+		t.Errorf("manifest size = %d, want %d", result.Size, want.Catalog.ManifestSize)
+	}
+}
+
+func readVector(t *testing.T) formatVector {
+	t.Helper()
+	var vector formatVector
+	if err := json.Unmarshal(readVectorFile(t, "vector.json"), &vector); err != nil {
+		t.Fatalf("decode vector.json: %v", err)
+	}
+	return vector
 }
 
 func readVectorFile(t *testing.T, name string) []byte {
