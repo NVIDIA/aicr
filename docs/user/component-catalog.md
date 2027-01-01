@@ -2700,6 +2700,11 @@ CRDs underneath it.
    reads the new revision syncs the cached one, which still declares the
    child and reinstalls it.
 
+   If auto-sync was off before, leave it off. Point the parent at the new
+   bundle without `syncPolicy.automated`, and check what a sync would change
+   with `argocd app diff <parent> --refresh`. Then sync it with
+   `argocd app sync <parent>`.
+
    For `argocd`, when the parent's `targetRevision` is a branch, hard-refresh
    the parent and check that `Sync Status` names the revision you just
    published. Only then turn the parent's auto-sync back on by re-applying it
@@ -2744,7 +2749,9 @@ CRDs underneath it.
    `targetRevision`, publishing the regenerated bundle is enough. With a fixed
    tag, push it under a new tag and apply its `app-of-apps.yaml`. For
    `argocd-helm`, publish it and run the `helm upgrade` above, or replace the
-   parent Application if the bundle was built with `--vendor-charts`.
+   parent Application if the bundle was built with `--vendor-charts`. If the
+   parent's auto-sync is off, sync it after that with
+   `argocd app sync <parent> --prune`. Without `--prune`, the child stays.
 
    For Fleet, do not `helm uninstall` the release. Fleet still declares it and
    reinstalls it on the next reconcile. Remove it from Fleet instead, and leave
