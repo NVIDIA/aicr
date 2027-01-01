@@ -26,10 +26,10 @@ image reference. In `args` and `command`, the part after the first `=` in an
 element that starts with `-` is also checked, such as kube-prometheus-stack's
 `--prometheus-config-reloader=<image>`. An `env` value is checked only as a
 whole, and one that a later entry of the same name always replaces is
-skipped. The reference must carry a tag or digest, and its registry host must
-contain a `.` or be `localhost`, optionally with a port. A chart passes an
-operator an image it launches at run time as such an argument or environment
-value.
+skipped. In these three fields the reference must carry a tag or digest, and its
+registry host must contain a `.` or be `localhost`, optionally with a port. A
+container's `image` needs none of these. A chart passes an operator an image it
+launches at run time as such an argument or environment value.
 
 An image in a manifest is listed as the recipe's values and any value override
 render it. An image written in a manifest that those values replace is not
