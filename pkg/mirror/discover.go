@@ -197,7 +197,10 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 // the component and the file. So is a structured image descriptor that is
 // invalid in the file as written. One that only the values make invalid is a
 // warning, and the file then contributes only the images it holds as written.
-// An image that is not a valid reference is left out with a warning.
+// An image field that is not a valid reference is left out with a warning,
+// except that an operator's driver is listed unchecked and an empty field or a
+// path is left out with none. An args, command or env value that is not a valid
+// reference is left out with no warning.
 //
 // A component that deploys neither a chart nor a Kustomize source, and whose
 // images.yaml has manifests entries, contributes the container images its

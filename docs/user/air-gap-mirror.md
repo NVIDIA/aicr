@@ -50,28 +50,33 @@ cause, so keep each on one line. A manifest that does not render fails the
 command. So does a manifest file that itself holds an invalid mapping-valued
 `image` or `scalingPodImage` descriptor. When only a value makes such a
 descriptor invalid, the component gets a warning, and the list holds the images
-that file holds as written, without the ones its values supply. An image that is
-not a valid reference is left out with a warning, except one that starts with
-`/`. From v2.0.0 both fail the command (see
+that file holds as written, without the ones its values supply. A manifest's
+`image` or `scalingPodImage` that is not a valid reference is left out with a
+warning. From v2.0.0 both cases fail the command (see
 [Deprecations](deprecations.md#invalid-images-in-a-manifest-aicr-mirror-list-reads)).
+Some forms described below get no warning, and an operator's driver is listed
+without this check.
 
 An `image` that lost a part to an unset value can be missing or wrong in the
 list with no warning, so check that every value a manifest's images use is set:
 
-- One that starts with `/`, such as `/app:v1` with its registry unset, is not
-  listed.
+- One that is empty, or that starts with `/` or `./`, such as `/app:v1` with its
+  registry unset, is not listed.
 - One with no tag, digest or registry host, such as `nvidia/app`, is listed as
   written when it is the `image` of a container or init container. A mirror tool
   resolves such a name as containerd does, to `docker.io/nvidia/app:latest`.
   CRI-O can resolve it to another registry or refuse it, so write the image in
   full for a cluster that runs CRI-O. In any other `image` field, such as one in
-  a `ClusterPolicy`, a name like this is not listed.
+  a `ClusterPolicy`, a name like this is not listed. A container's placeholder
+  that an admission webhook replaces is also listed as written, such as `auto` in
+  Istio's gateway chart, which AICR does not ship. Remove it from the list before
+  mirroring, and mirror the image the webhook puts in its place yourself.
 - One that lost its tag but has a registry host, such as
   `nvcr.io/nvidia/cloud-native/dcgm`, is listed with no tag, which means
   `latest`. This happens when the tag is a field of its own, such as `version`
-  or `tag`. An `image` that holds its tag in the same string is left out with a
-  warning when the tag's value is unset, and so is an operator's driver with no
-  version.
+  or `tag`, or when the template leaves out the `:` along with the tag. An
+  `image` that keeps the `:` with no tag after it is left out with a warning,
+  and so is an operator's driver with no version.
 - When `repository` is a field beside `image`, as in a `ClusterPolicy`, and is
   unset, `image` is listed alone. `dcgm` with a `version` of `v1` is listed as
   `dcgm:v1`, which is an image on Docker Hub.
@@ -91,16 +96,17 @@ render.
 
 An `args`, `command` or `env` value with neither a tag nor a digest is not
 listed, nor is one such as `registry:5000/team/app:v1` or
-`nvidia/cuda:12.8.0`, or a reference inside a shell command. A value tagged
-`NoSchedule`, `PreferNoSchedule` or `NoExecute`, with or without the trailing
-`-` kubectl uses to remove a taint, is not listed either, because a
-Kubernetes taint such as `nvidia.com/gpu:NoSchedule` has the same shape as an
-image reference. Mirror any real image these rules miss yourself, along with
-any image an operator builds from parts or has compiled in, unless its
-component declares it in `images.yaml` (see below). A value shaped like an
-image that is not one, such as the extended resource and quantity
-`example.com/foo:1`, cannot be told apart and is listed. Pulling it fails, so
-remove such an entry from the list before mirroring.
+`nvidia/cuda:12.8.0`, or a reference inside a shell command. Nor is one that is
+not a valid reference, such as the one in `--sidecar=example.com/app:` with its
+tag unset. A value tagged `NoSchedule`, `PreferNoSchedule` or `NoExecute`, with
+or without the trailing `-` kubectl uses to remove a taint, is not listed
+either, because a Kubernetes taint such as `nvidia.com/gpu:NoSchedule` has the
+same shape as an image reference. None of these gets a warning. Mirror any real
+image these rules miss yourself, along with any image an operator builds from
+parts or has compiled in, unless its component declares it in `images.yaml` (see
+below). A value shaped like an image that is not one, such as the extended
+resource and quantity `example.com/foo:1`, cannot be told apart and is listed.
+Pulling it fails, so remove such an entry from the list before mirroring.
 
 > **Trust boundary:** Discovery shells out to `helm template`, which executes
 > the full Go template engine (`tpl`, `include`, `lookup`). AICR recipes
@@ -421,8 +427,8 @@ the OS has no known tag pattern, the accelerator is `any` (DOCA driver only),
 or the driver is precompiled (its tags also name the node kernel). That driver is named in the
 component's `warnings` instead, so mirror the tag for your nodes yourself. When
 the recipe does not pin one OS, the warning names the constraints to set. Where
-a service has Ubuntu recipes, `aicr recipe --os ubuntu` sets them. The
-OpenShift recipes pin none, and [Mirroring the DOCA Driver Image](../integrator/openshift.md#mirroring-the-doca-driver-image)
+an Ubuntu recipe matches your other criteria, `aicr recipe --os ubuntu` sets
+both constraints. The OpenShift recipes pin none, and [Mirroring the DOCA Driver Image](../integrator/openshift.md#mirroring-the-doca-driver-image)
 shows how to set them. The
 Hauler and Zarf formats carry no warnings, so there the driver is simply absent
 while the command still exits 0 (the warning is also logged to stderr). Run the
