@@ -3349,6 +3349,8 @@ kubectl label application "${APP}" -n argocd "${KEY:-app.kubernetes.io/instance}
 
    The command below needs the `argocd` CLI, signed in to your Argo CD. With AICR's health check for `Application` objects in place, the sync can wait on a child that is not healthy, as [Sync Waves and Child Health](#sync-waves-and-child-health) describes. Fix that child first, without the new bundle.
 
+   If your root sets the sync option `ApplyOutOfSyncOnly=true`, remove it from your root before this sync and put it back afterwards. With that option, some Argo CD versions can skip a child that still carries the old mark, and `argocd app sync` has no flag that turns it off.
+
    ```shell
    ROOT="my-root"  # replace with your root Application
 
