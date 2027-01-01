@@ -126,8 +126,12 @@ so:
 - **Argo CD deployer:** each folder becomes an Application with an
   `argocd.argoproj.io/sync-wave` annotation. Waves are assigned by
   dependency depth (`level*4 + phase`), and the `-pre` phase sorts
-  before the primary within the component's band, so Argo applies the
-  namespace first. No operator action needed.
+  before the primary within the component's band, so Argo CD creates
+  the namespace Application first. By default it does not wait for that
+  Application to become healthy before it creates the primary one. With
+  `argocd-helm`, `helm install` creates both at once. See
+  [Sync Waves and Child Health](../user/cli-reference.md#sync-waves-and-child-health)
+  for what makes it wait.
 
 ## What the mixin does NOT cover
 

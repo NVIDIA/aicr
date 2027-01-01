@@ -1525,9 +1525,9 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			Project:                argoOpts.Project,
 			CascadeDelete:          argoOpts.CascadeDelete,
 			SyncRetry:              argoOpts.SyncRetry,
-			// Inline values when the bundle repo is OCI: Argo CD's $values
-			// multi-source ref is Git-only (see #960), so an OCI repoURL
-			// must use single-source with helm.valuesObject embedded.
+			// Inline values when the bundle repo is OCI. Argo CD's $values
+			// multi-source ref is Git-only, so an OCI repoURL must use
+			// single-source with a helm.values string embedded.
 			InlineUpstreamValues: strings.HasPrefix(b.Config.RepoURL(), "oci://"),
 		}, nil
 
@@ -1658,11 +1658,13 @@ func (b *DefaultBundler) validateDeployerConfig() error {
 	// Readiness gate emission is wired for the deployers whose ordering
 	// primitive can block on the gate Job:
 	//   - helm: deploy.sh runs the folder's install.sh with
-	//     `helm upgrade --install --wait`; the gate Job is a helm hook, and
+	//     `helm upgrade --install --wait`. The gate Job is a helm hook, and
 	//     helm blocks on hook completion as part of the release.
-	//   - argocd / argocd-helm: the gate folder inherits the next sync-wave,
-	//     and Argo CD's built-in batch/Job health blocks that wave until the
-	//     Job completes.
+	//   - argocd / argocd-helm: the gate folder inherits the next sync-wave.
+	//     Later waves wait for the gate Job only when argocd-cm holds a
+	//     health check for Application objects, which Argo CD does not ship,
+	//     and the parent Application creates the children, which helm install
+	//     of an argocd-helm bundle does itself.
 	//   - terraform: the gate is the last helm_release in the component's
 	//     module call, and the provider blocks on the hook as helm does.
 	// Flux, helmfile and fleet wrap each folder in HelmRelease / needs /

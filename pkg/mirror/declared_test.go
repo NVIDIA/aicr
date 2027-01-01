@@ -20,11 +20,13 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"aicr.run/pkg/bom"
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
@@ -97,6 +99,10 @@ charts:
       - image: example.com/op/agent:1.0.0
         enabledBy: agent.enabled
         source: AGENT_IMAGE env of the operator
+    rendered:
+      - image: example.com/op/cache:1.0.0
+        enabledBy: cache.enabled
+        pins: [{tag: cache.image.tag}]
 `
 	defaultPod = `apiVersion: v1
 kind: Pod
@@ -263,12 +269,16 @@ func TestDeclaredImages(t *testing.T) {
 		return nil, errors.New(errors.ErrCodeUnavailable, "mount stalled")
 	}
 
+	gatedTemplated := strings.Replace(gatedFixture, "enabledBy: agent.enabled\n",
+		"enabledBy: agent.enabled\n        template: '{{env \"AGENT_REGISTRY\"}}/op/agent:1.0.0'\n", 1)
+
 	tests := []struct {
 		name     string
 		ctx      func() context.Context // context.Background when nil
 		ref      recipe.ComponentRef
 		file     string // images.yaml content, absent when empty
 		read     func(context.Context, string) ([]byte, error)
+		values   map[string]any
 		renders  []string
 		want     []string
 		wantCode errors.ErrorCode // empty when no error is expected
@@ -469,25 +479,60 @@ values:
 			wantMsg:  `component "op" has values entries in images.yaml, which mirror list does not read yet`,
 		},
 		{
-			name:     "enabledBy on a Helm ref",
-			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
-			file:     gatedFixture,
-			wantCode: errors.ErrCodeInvalidRequest,
-			wantMsg: `component "op" gates image example.com/op/agent:1.0.0 with enabledBy in images.yaml, ` +
-				`which mirror list does not read yet`,
+			name:    "enabledBy the values turn on resolves the template",
+			ref:     declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:    gatedTemplated,
+			values:  map[string]any{"agent": map[string]any{"enabled": true}},
+			renders: []string{operatorPod("AGENT_REGISTRY=registry.internal")},
+			want:    []string{"example.com/op/initc:1.0.0", "registry.internal/op/agent:1.0.0"},
+		},
+		{
+			name:    "enabledBy the values turn off leaves the image out and does not resolve its template",
+			ref:     declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:    gatedTemplated,
+			values:  map[string]any{"agent": map[string]any{"enabled": false}},
+			renders: []string{defaultPod},
+			want:    []string{"example.com/op/initc:1.0.0"},
+		},
+		{
+			name:   "enabledBy the values do not set lists the image",
+			ref:    declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:   gatedFixture,
+			values: map[string]any{"agent": map[string]any{"replicas": 1}},
+			want:   []string{"example.com/op/initc:1.0.0", "example.com/op/agent:1.0.0"},
+		},
+		{
+			name:    "enabledBy the values do not set is named when the template does not resolve",
+			ref:     declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:    gatedTemplated,
+			renders: []string{defaultPod},
+			want:    []string{"example.com/op/initc:1.0.0", "example.com/op/agent:1.0.0"},
+			wantWarns: [][]string{{"declared image example.com/op/agent:1.0.0, which agent.enabled turns on, " +
+				"listed at its default reference: ", "the render sets no env AGENT_REGISTRY"}},
+		},
+		{
+			name:   "enabledBy the values set to a string lists the image with a warning",
+			ref:    declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:   gatedFixture,
+			values: map[string]any{"agent": map[string]any{"enabled": "false"}},
+			want:   []string{"example.com/op/initc:1.0.0", "example.com/op/agent:1.0.0"},
+			wantWarns: [][]string{{"declared image example.com/op/agent:1.0.0 listed, since its enabledBy does not turn it off: ",
+				`enabledBy "agent.enabled" is a string in the values`}},
+		},
+		{
+			name:   "enabledBy under a value that is not a map lists the image with a warning",
+			ref:    declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:   gatedFixture,
+			values: map[string]any{"agent": nil},
+			want:   []string{"example.com/op/initc:1.0.0", "example.com/op/agent:1.0.0"},
+			wantWarns: [][]string{{"declared image example.com/op/agent:1.0.0 listed, since its enabledBy does not turn it off: ",
+				`enabledBy "agent.enabled" cannot be read from the values`}},
 		},
 		{
 			name: "bare enabledBy lists the image as ungated",
 			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
 			file: strings.Replace(gatedFixture, "enabledBy: agent.enabled", "enabledBy:", 1),
 			want: []string{"example.com/op/initc:1.0.0", "example.com/op/agent:1.0.0"},
-		},
-		{
-			name: "enabledBy on a kustomize ref",
-			ref: recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeKustomize,
-				Source: "https://github.com/example/op", Path: "deploy", Tag: "v1.0.0"},
-			file:     gatedFixture,
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "with enabledBy",
 		},
 		{
 			name:      "read failure warns and declares nothing",
@@ -536,7 +581,7 @@ values:
 			d, readErr, err := readDeclaredImages(ctx, dp, tt.ref.Name)
 			var got []string
 			if err == nil {
-				got, err = declaredImages(tt.ref, d, readErr, nil, renders, ci)
+				got, err = declaredImages(tt.ref, d, readErr, nil, tt.values, renders, ci)
 			}
 			if tt.wantCode != "" {
 				errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
@@ -559,6 +604,18 @@ values:
 				}
 			}
 		})
+	}
+}
+
+// TestWithoutGatedOffJudgesEachItem covers one image that two items name.
+func TestWithoutGatedOffJudgesEachItem(t *testing.T) {
+	off := bom.DeclaredImage{Image: "example.com/op/agent:1.0.0", EnabledBy: new("a.enabled")}
+	on := bom.DeclaredImage{Image: "example.com/op/agent:1.0.0", EnabledBy: new("b.enabled")}
+	values := map[string]any{"a": map[string]any{"enabled": false}, "b": map[string]any{"enabled": true}}
+
+	got := withoutGatedOff(&ComponentImages{}, "op", []bom.DeclaredImage{off, on}, values)
+	if want := []bom.DeclaredImage{on}; !reflect.DeepEqual(got, want) {
+		t.Errorf("withoutGatedOff() = %+v, want %+v", got, want)
 	}
 }
 
@@ -701,10 +758,11 @@ func TestDiscover_DeclaredImages(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "manifests entries do not apply to a component that deploys chart",
 		},
 		{
-			name:     "enabledBy on a Helm component fails discovery",
+			name:     "value override that turns enabledBy off leaves the image out",
 			version:  "1.0.0",
 			file:     gatedFixture,
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "with enabledBy",
+			override: "op:agent.enabled=false",
+			want:     []string{"example.com/op/initc:1.0.0", "example.com/op/rendered:1.0.0"},
 		},
 	}
 	for _, tt := range tests {

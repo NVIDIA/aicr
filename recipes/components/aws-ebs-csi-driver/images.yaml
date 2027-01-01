@@ -29,6 +29,9 @@ charts:
       - image: public.ecr.aws/csi-components/csi-attacher:v4.13.1-eksbuild.1
         pins:
           - tag: sidecars.attacher.image.tag
+      - image: public.ecr.aws/csi-components/csi-snapshotter:v8.7.1-eksbuild.1
+        pins:
+          - tag: sidecars.snapshotter.image.tag
       - image: public.ecr.aws/csi-components/csi-resizer:v2.3.1-eksbuild.1
         pins:
           - tag: sidecars.resizer.image.tag

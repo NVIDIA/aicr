@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,14 +45,22 @@ func (p splitCRDPuller) Pull(_ context.Context, c localformat.Component) ([]byte
 
 func splitCRDChart(t *testing.T, name, crd string) []byte {
 	t.Helper()
+	return chartArchive(t, name, map[string]string{
+		"crds/crd.yaml": "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: " + crd + "\n",
+	})
+}
+
+// chartArchive returns version 1.0.0 of a chart holding files, whose names are
+// relative to the chart's root.
+func chartArchive(t *testing.T, name string, files map[string]string) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	for file, data := range map[string]string{
-		name + "/Chart.yaml":    "apiVersion: v2\nname: " + name + "\nversion: 1.0.0\n",
-		name + "/crds/crd.yaml": "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: " + crd + "\n",
-	} {
-		if err := tw.WriteHeader(&tar.Header{Name: file, Mode: 0600, Size: int64(len(data))}); err != nil {
+	all := map[string]string{"Chart.yaml": "apiVersion: v2\nname: " + name + "\nversion: 1.0.0\n"}
+	maps.Copy(all, files)
+	for file, data := range all {
+		if err := tw.WriteHeader(&tar.Header{Name: name + "/" + file, Mode: 0600, Size: int64(len(data))}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := tw.Write([]byte(data)); err != nil {

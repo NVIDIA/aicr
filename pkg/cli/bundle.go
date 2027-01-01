@@ -88,7 +88,7 @@ type bundleCmdOptions struct {
 	// component that ships a readiness.yaml. Off by default. See #904.
 	readinessHooks bool
 
-	// serial forces deployers to install components strictly one at a time in
+	// serial forces deployers to put components in one linear chain, in
 	// deployment order, disabling the parallel rollout of independent
 	// components. Off by default (parallel). An escape hatch for operators.
 	serial bool
@@ -1250,10 +1250,11 @@ Write the same artifact as an OCI image layout without pushing, then publish it:
 	component that ships a recipes/components/<name>/readiness.yaml chainsaw
 	Test. The chart runs the gate CLI as a post-component Job so deployers
 	block on component-specific readiness signals (e.g. ClusterPolicy state)
-	that Helm/Argo CD cannot assess natively: under helm and terraform the
+	that Helm/Argo CD cannot assess natively. Under helm and terraform the
 	gate Job is a post-install/post-upgrade hook the release blocks on, under
-	Argo CD it is held by the gate's sync-wave and built-in Job health.
-	Supported with --deployer helm, argocd, argocd-helm, and terraform; off
+	Argo CD the gate has its own sync-wave, which later waves wait for only
+	as "Sync Waves and Child Health" in the CLI reference describes.
+	Supported with --deployer helm, argocd, argocd-helm, and terraform. Off
 	by default. See #904.`,
 				Category: catDeployment,
 			},
@@ -1262,12 +1263,13 @@ Write the same artifact as an OCI image layout without pushing, then publish it:
 				Usage: `Sequence components strictly one at a time in deployment order,
 	disabling the parallel rollout of independent components. Affects the
 	argocd, argocd-helm, flux, helmfile, and terraform deployers (helm is
-	already serial): argocd falls back to a linear sync-wave per folder, flux
+	already serial). argocd falls back to a linear sync-wave per folder, flux
 	chains each HelmRelease dependsOn to the previous component, helmfile
 	chains every release via needs:, and terraform chains every module call
-	via depends_on, into one linear apply order. An escape hatch for
-	reproducing the pre-parallelism ordering or bisecting a misbehaving
-	rollout; off by default.`,
+	via depends_on, into one linear apply order. Argo CD waits for each
+	component only as "Sync Waves and Child Health" in the CLI reference
+	describes. An escape hatch for reproducing the pre-parallelism ordering
+	or bisecting a misbehaving rollout. Off by default.`,
 				Category: catDeployment,
 			},
 			&cli.BoolFlag{

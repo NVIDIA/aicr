@@ -20,13 +20,18 @@ spec:
     repoURL: '{{ .RepoURL }}'
     targetRevision: {{ .TargetRevision }}
     path: {{ .BundleDir }}
+{{- if .Vendored }}
+    helm:
+      valueFiles:
+        - values.yaml
+{{- end }}
 {{- else if .InlineValues }}
   source:
     repoURL: {{ .Repository }}
     chart: {{ .Chart }}
     targetRevision: {{ .Version }}
     helm:
-      valuesObject:
+      values: |+
 {{ .ValuesYAML -}}
 {{- else }}
   sources:
