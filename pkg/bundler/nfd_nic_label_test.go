@@ -50,6 +50,41 @@ const (
 		"driver.rdma.useHostMofed=false. Unless network-operator is " +
 		"installed outside this bundle, drop the rule with --set-json " +
 		"'nfd:worker.config.sources.custom=[]', which removes every nfd-worker custom rule."
+	wantNFDNICErrorBundledNFD = "network-operator is in this bundle and deploys its bundled NFD (nfd.enabled), " +
+		"but the standalone nfd component is not in this bundle and network-operator's chart NodeFeatureRule " +
+		"is off (nfd.deployNodeFeatureRules is false). After the bundled nfd-worker starts nothing labels the " +
+		"NVIDIA NIC nodes, and the pods that select on feature.node.kubernetes.io/pci-15b3.present " +
+		"(the NicClusterPolicy operands) leave them. Keep the standalone nfd component and select " +
+		"components/nfd/values-nvidia-nics.yaml, or set network-operator nfd.deployNodeFeatureRules: true " +
+		"so the chart rule can read pci.device."
+	wantNFDNICErrorBundledNFDAKS = "network-operator is in this bundle and deploys its bundled NFD (nfd.enabled), " +
+		"but the standalone nfd component is not in this bundle and network-operator's chart NodeFeatureRule " +
+		"is off (nfd.deployNodeFeatureRules is false). After the bundled nfd-worker starts nothing labels the " +
+		"NVIDIA NIC nodes, and the pods that select on feature.node.kubernetes.io/pci-15b3.present " +
+		"(the NicClusterPolicy operands) leave them. Put the nfd-worker rule from " +
+		"components/nfd/values-nvidia-nics-aks.yaml in the cluster's own NFD; do not turn the chart rule on, " +
+		"because it also labels the Ethernet VFs."
+	wantNFDNICWarningClusterNFD = "Warning: network-operator is in this bundle with nfd.deployNodeFeatureRules false " +
+		"and nfd.enabled false, and the standalone nfd component is not in this bundle. The cluster supplies " +
+		"its own NFD, which this check cannot inspect. That NFD must label " +
+		"feature.node.kubernetes.io/pci-15b3.present. Keep the standalone nfd component and select " +
+		"components/nfd/values-nvidia-nics.yaml, or set network-operator nfd.deployNodeFeatureRules: true " +
+		"so the chart rule can read pci.device. This is a warning, not an error, because the cluster's NFD " +
+		"is outside this bundle."
+	wantNFDNICWarningClusterNFDAKS = "Warning: network-operator is in this bundle with nfd.deployNodeFeatureRules false " +
+		"and nfd.enabled false, and the standalone nfd component is not in this bundle. The cluster supplies " +
+		"its own NFD, which this check cannot inspect. That NFD must label " +
+		"feature.node.kubernetes.io/pci-15b3.present. Put the nfd-worker rule from " +
+		"components/nfd/values-nvidia-nics-aks.yaml in the cluster's own NFD; do not turn the chart rule on, " +
+		"because it also labels the Ethernet VFs. This is a warning, not an error, because the cluster's NFD " +
+		"is outside this bundle."
+	wantNFDNICWarningAKSChartRule = "Warning: network-operator is in this bundle with nfd.deployNodeFeatureRules true, " +
+		"but this is an AKS recipe and nfd has no nfd-worker rule labelling " +
+		"feature.node.kubernetes.io/pci-15b3.present (worker.config.sources.custom). The chart NodeFeatureRule " +
+		"also labels the Ethernet VFs. Select components/nfd/values-nvidia-nics-aks.yaml as the nfd valuesFile, " +
+		"or include its rule in a worker.config.sources.custom override. This is a warning, not an error, because " +
+		"nfd sets worker.extraArgs, worker.config.sources.pci, a labelsTemplate rule or a --dynamic label " +
+		"input, or network-operator nfd.deployNodeFeatureRules cannot be evaluated, which this check does not evaluate."
 )
 
 var (
@@ -65,18 +100,26 @@ var (
 		Service: recipe.CriteriaServiceGeneric, Accelerator: recipe.CriteriaAcceleratorGB300,
 		OS: recipe.CriteriaOSUbuntu, Intent: recipe.CriteriaIntentTraining,
 	}
+	nfdNICTestMK8s = recipe.Criteria{
+		Service: recipe.CriteriaServiceMK8s, Accelerator: recipe.CriteriaAcceleratorB300,
+		OS: recipe.CriteriaOSUbuntu, Intent: recipe.CriteriaIntentInference,
+		Platform: recipe.CriteriaPlatformDynamo,
+	}
 )
 
 func TestCheckNFDNICLabelMismatch(t *testing.T) {
 	addNetOp := func(values map[string]map[string]any) {
 		values[networkOperatorComponentName] = map[string]any{
-			"nfd": map[string]any{"deployNodeFeatureRules": false},
+			"nfd": map[string]any{"enabled": false, "deployNodeFeatureRules": false},
 		}
 	}
 	addNetOpWithoutChartRuleKey := func(values map[string]map[string]any) {
 		values[networkOperatorComponentName] = map[string]any{
-			"nfd": map[string]any{},
+			"nfd": map[string]any{"enabled": false},
 		}
+	}
+	dropNFD := func(values map[string]map[string]any) {
+		delete(values, nfdComponentName)
 	}
 	setNFD := func(path string, value any) func(map[string]map[string]any) {
 		return func(values map[string]map[string]any) {
@@ -251,18 +294,53 @@ func TestCheckNFDNICLabelMismatch(t *testing.T) {
 				setNFD("worker.config.core.noPublishFeatures", []any{"kernel.config", "kernel.enabledmodule"})},
 		},
 		{
-			name:     "A warns: non-boolean chart-rule value",
+			name:     "A errors: non-boolean chart-rule value while pci.device is stripped",
 			criteria: nfdNICTestEKS,
 			mutate: []func(map[string]map[string]any){addNetOp,
+				setNetOp("nfd.deployNodeFeatureRules", "true")},
+			wantErr: wantNFDNICErrorA,
+		},
+		{
+			name:         "A errors: --dynamic chart rule while pci.device is stripped",
+			criteria:     nfdNICTestEKS,
+			mutate:       []func(map[string]map[string]any){addNetOp},
+			netOpDynamic: []string{"nfd.deployNodeFeatureRules"},
+			wantErr:      wantNFDNICErrorA,
+		},
+		{
+			name:     "A warns: non-boolean chart-rule value while pci.device is published",
+			criteria: nfdNICTestEKS,
+			mutate: []func(map[string]map[string]any){addNetOp,
+				setNFD("worker.config.core.noPublishFeatures", []any{"kernel.config", "kernel.enabledmodule"}),
 				setNetOp("nfd.deployNodeFeatureRules", "true")},
 			want: wantNFDNICWarningA,
 		},
 		{
-			name:         "A warns: --dynamic chart rule",
-			criteria:     nfdNICTestEKS,
-			mutate:       []func(map[string]map[string]any){addNetOp},
+			name:     "A warns: --dynamic chart rule while pci.device is published",
+			criteria: nfdNICTestEKS,
+			mutate: []func(map[string]map[string]any){addNetOp,
+				setNFD("worker.config.core.noPublishFeatures", []any{"kernel.config", "kernel.enabledmodule"})},
 			netOpDynamic: []string{"nfd.deployNodeFeatureRules"},
 			want:         wantNFDNICWarningA,
+		},
+		{
+			name:     "A warns: chart rule on and --dynamic sources.custom",
+			criteria: nfdNICTestEKS,
+			mutate: []func(map[string]map[string]any){addNetOp,
+				setNFD("worker.config.core.noPublishFeatures", []any{"kernel.config", "kernel.enabledmodule"}),
+				setNetOp("nfd.deployNodeFeatureRules", true)},
+			dynamic: []string{"worker.config.sources.custom"},
+			want:    wantNFDNICWarningA,
+		},
+		{
+			name:     "A warns: AKS chart rule on with pci published and no worker rule",
+			criteria: nfdNICTestAKS,
+			mutate: []func(map[string]map[string]any){
+				setNFD("worker.config.sources.custom", []any{}),
+				setNFD("worker.config.core.noPublishFeatures", []any{"kernel.config", "kernel.enabledmodule"}),
+				setNetOp("nfd.deployNodeFeatureRules", true),
+			},
+			want: wantNFDNICWarningAKSChartRule,
 		},
 		{
 			name:     "A errors: pattern without a star is exact, chart rule off",
@@ -308,11 +386,41 @@ func TestCheckNFDNICLabelMismatch(t *testing.T) {
 				setNFD("worker.config.sources.custom", []any{})},
 		},
 		{
-			name:     "nfd absent",
+			name:     "nfd absent: AKS cluster-supplied NFD warns",
 			criteria: nfdNICTestAKS,
-			mutate: []func(map[string]map[string]any){func(values map[string]map[string]any) {
-				delete(values, "nfd")
-			}},
+			mutate:   []func(map[string]map[string]any){dropNFD},
+			want:     wantNFDNICWarningClusterNFDAKS,
+		},
+		{
+			name:     "nfd absent: EKS cluster-supplied NFD warns",
+			criteria: nfdNICTestEKS,
+			mutate:   []func(map[string]map[string]any){addNetOp, dropNFD},
+			want:     wantNFDNICWarningClusterNFD,
+		},
+		{
+			name:     "nfd absent: AKS bundled NFD with chart rule off errors",
+			criteria: nfdNICTestAKS,
+			mutate: []func(map[string]map[string]any){dropNFD,
+				setNetOp("nfd.enabled", true)},
+			wantErr: wantNFDNICErrorBundledNFDAKS,
+		},
+		{
+			name:     "nfd absent: EKS bundled NFD with chart rule off errors",
+			criteria: nfdNICTestEKS,
+			mutate: []func(map[string]map[string]any){addNetOp, dropNFD,
+				setNetOp("nfd.enabled", true)},
+			wantErr: wantNFDNICErrorBundledNFD,
+		},
+		{
+			name:     "nfd absent: subset bundle stays silent",
+			criteria: nfdNICTestAKS,
+			mutate:   []func(map[string]map[string]any){dropNFD},
+			bundlers: []string{"network-operator"},
+		},
+		{
+			name:     "nfd absent: MK8s B300 chart rule on stays silent",
+			criteria: nfdNICTestMK8s,
+			mutate:   []func(map[string]map[string]any){dropNFD},
 		},
 	}
 
@@ -343,7 +451,7 @@ func TestCheckNFDNICLabelMismatch(t *testing.T) {
 			}
 
 			r := &bundleRun{DefaultBundler: b}
-			err = r.checkNFDNICLabelMismatch(values, map[string][]string{
+			err = r.checkNFDNICLabelMismatch(result, values, map[string][]string{
 				"nfd":              tt.dynamic,
 				"network-operator": tt.netOpDynamic,
 			})
@@ -366,12 +474,10 @@ func TestCheckNFDNICLabelMismatch(t *testing.T) {
 			switch tt.want {
 			case "":
 				wantRecordedWarnings(t, r)
-			case wantNFDNICWarningA:
-				wantRecordedWarnings(t, r, recordWant{code: warnNFDNICLabelRuleUnverified, component: nfdComponentName})
 			case wantNFDNICWarningB:
 				wantRecordedWarnings(t, r, recordWant{code: warnNFDNICLabelWithoutNetworkOperator, component: nfdComponentName})
 			default:
-				t.Fatalf("no recorded-warning expectation for %q", tt.want)
+				wantRecordedWarnings(t, r, recordWant{code: warnNFDNICLabelRuleUnverified, component: nfdComponentName})
 			}
 		})
 	}
