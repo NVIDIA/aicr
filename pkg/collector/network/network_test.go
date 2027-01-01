@@ -20,6 +20,7 @@ import (
 	"fmt"
 	stdos "os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,17 +28,22 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/measurement"
+	nicop "github.com/Mellanox/nic-configuration-operator/api/v1alpha1"
 	l8kconfig "github.com/nvidia/k8s-launch-kit/pkg/config"
 	l8kdisc "github.com/nvidia/k8s-launch-kit/pkg/networkoperatorplugin/discovery"
+	"github.com/nvidia/k8s-launch-kit/pkg/nicconfigdaemon"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 // stubDiscovery replaces both live-discovery seams for one test: the
 // client constructor succeeds without a cluster and discoverReadOnly returns
 // the given result. It also records how many options the collector passed,
-// so a test can pin that no WithReadOnlyRESTConfig (exec fallback) is ever
-// supplied.
+// so a test can pin their number.
 func stubDiscovery(t *testing.T, cfg *l8kconfig.LaunchKitConfig, err error) *int {
 	t.Helper()
 	optCount := -1
@@ -219,8 +225,8 @@ func TestCollect_FilePathWinsOverDiscover(t *testing.T) {
 
 // TestCollect_Discover_Success runs the live-discovery branch against a
 // stubbed DiscoverReadOnly and asserts the result is translated like file
-// mode, and that no ReadOnlyOption — in particular no REST config enabling
-// the pods/exec fallback — is ever passed.
+// mode, and that the missing-selector option is the only ReadOnlyOption
+// passed.
 func TestCollect_Discover_Success(t *testing.T) {
 	optCount := stubDiscovery(t, fixtureSingleGroup(), nil)
 
@@ -234,15 +240,109 @@ func TestCollect_Discover_Success(t *testing.T) {
 	if m.GetSubtype(subtypeIdentity) == nil {
 		t.Error("identity subtype missing")
 	}
-	if *optCount != 0 {
-		t.Errorf("DiscoverReadOnly called with %d options, want 0 (no exec fallback)", *optCount)
+	if *optCount != 1 {
+		t.Errorf("DiscoverReadOnly called with %d options, want 1 (allow a missing node selector)", *optCount)
 	}
 }
 
-// TestCollect_Discover_NotInstalled pins the skip contract: without a
+// TestCollect_Discover_RealLaunchKit runs l8k's own DiscoverReadOnly against a
+// fake cluster, because the options the collector passes are opaque to a stub.
+func TestCollect_Discover_RealLaunchKit(t *testing.T) {
+	groupLabels := map[string]string{
+		"nvidia.com/gpu.present":                             "true",
+		"network.nvidia.com/operator.nic-configuration.wait": "false",
+	}
+	node := func(name string, labels map[string]string) client.Object {
+		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}
+	}
+	daemonPod := func(nodeName string) client.Object {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:            "daemon-" + nodeName,
+				Namespace:       nicconfigdaemon.Namespace,
+				OwnerReferences: []metav1.OwnerReference{{Kind: "DaemonSet", Name: nicconfigdaemon.DaemonSetName}},
+			},
+			Spec: corev1.PodSpec{NodeName: nodeName},
+			Status: corev1.PodStatus{Conditions: []corev1.PodCondition{
+				{Type: corev1.PodReady, Status: corev1.ConditionTrue},
+			}},
+		}
+	}
+	device := func(nodeName string) client.Object {
+		return &nicop.NicDevice{
+			ObjectMeta: metav1.ObjectMeta{Name: nodeName + "-nic", Namespace: nicconfigdaemon.Namespace},
+			Status: nicop.NicDeviceStatus{
+				Node: nodeName, Type: "1021", Ports: []nicop.NicDevicePortSpec{{PCI: "0000:18:00.0"}},
+			},
+		}
+	}
+	group := []client.Object{
+		node("gpu-a", groupLabels), daemonPod("gpu-a"), device("gpu-a"),
+		node("gpu-b", groupLabels), daemonPod("gpu-b"), device("gpu-b"),
+	}
+
+	tests := []struct {
+		name         string
+		extra        []client.Object
+		wantSelector string
+		wantErr      string
+	}{
+		{
+			name:         "selector matches only the group",
+			extra:        []client.Object{node("control-plane", nil)},
+			wantSelector: "network.nvidia.com/operator.nic-configuration.wait=false,nvidia.com/gpu.present=true",
+		},
+		{
+			name:  "skipped node with the group's labels leaves the selector out",
+			extra: []client.Object{node("gpu-cordoned", groupLabels)},
+		},
+		{
+			name:    "daemon node without a NicDevice is not probed or excluded",
+			extra:   []client.Object{node("gpu-c", groupLabels), daemonPod("gpu-c")},
+			wantErr: "without a REST config",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			if err := stderrors.Join(corev1.AddToScheme(scheme), nicop.AddToScheme(scheme)); err != nil {
+				t.Fatal(err)
+			}
+			kc := fake.NewClientBuilder().WithScheme(scheme).
+				WithObjects(slices.Concat(group, tt.extra)...).Build()
+			origClient := newL8kClient
+			newL8kClient = func(string) (client.Client, *rest.Config, error) { return kc, &rest.Config{}, nil }
+			t.Cleanup(func() { newL8kClient = origClient })
+
+			m, err := (&Collector{DiscoverNetwork: true}).Collect(context.Background())
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want one containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			identity := m.GetSubtype(subtypeIdentity)
+			if identity == nil {
+				t.Fatal("identity subtype missing")
+			}
+			if pfs := m.GetSubtype(subtypePFs); pfs == nil || len(pfs.Items) != 1 {
+				t.Errorf("pfs = %+v, want one item", pfs)
+			}
+			got, ok := identity.Context[identityCtxNodeSelector]
+			if got != tt.wantSelector || ok != (tt.wantSelector != "") {
+				t.Errorf("nodeSelector = %q (present %v), want %q", got, ok, tt.wantSelector)
+			}
+		})
+	}
+}
+
+// TestCollect_Discover_NotInstalled pins the not-installed contract: without a
 // running nic-configuration-daemon the collector returns ErrCodeNotFound
-// with l8k's sentinel preserved in the chain, and the snapshotter's
-// collectSafe treats it as a skipped measurement.
+// with l8k's sentinel preserved in the chain, and the message names the
+// remedy.
 func TestCollect_Discover_NotInstalled(t *testing.T) {
 	stubDiscovery(t, nil, fmt.Errorf("wrapped: %w", l8kdisc.ErrNotInstalled))
 
@@ -253,8 +353,8 @@ func TestCollect_Discover_NotInstalled(t *testing.T) {
 	if !stderrors.Is(err, l8kdisc.ErrNotInstalled) {
 		t.Errorf("ErrNotInstalled not preserved in chain: %v", err)
 	}
-	if !strings.Contains(err.Error(), "NetworkTopology skipped") {
-		t.Errorf("message does not say the measurement is skipped: %v", err)
+	if !strings.Contains(err.Error(), "--bootstrap-nic-daemon") {
+		t.Errorf("message does not name --bootstrap-nic-daemon: %v", err)
 	}
 }
 
@@ -367,5 +467,24 @@ func TestCollect_FileMode_OversizeRejected(t *testing.T) {
 	se := (*errors.StructuredError)(nil)
 	if !stderrors.As(err, &se) || se.Code != errors.ErrCodeInvalidRequest {
 		t.Fatalf("expected ErrCodeInvalidRequest, got %v", err)
+	}
+}
+
+func TestCollector_Active(t *testing.T) {
+	tests := []struct {
+		name      string
+		collector Collector
+		want      bool
+	}{
+		{"no source", Collector{KubeconfigPath: "/kubeconfig"}, false},
+		{"cluster-config file", Collector{ClusterConfigPath: "cluster-config.yaml"}, true},
+		{"live discovery", Collector{DiscoverNetwork: true}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.collector.Active(); got != tt.want {
+				t.Errorf("Active() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

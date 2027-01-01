@@ -35,6 +35,9 @@ type TemplateWriter struct {
 	templatePath string
 	output       io.Writer
 	closer       io.Closer
+	// truncate empties a file destination before its first write; see
+	// openOutputFile.
+	truncate func() error
 }
 
 // NewTemplateWriter creates a writer that outputs to the given io.Writer.
@@ -56,15 +59,16 @@ func NewTemplateFileWriter(templatePath, outputPath string) (*TemplateWriter, er
 		return NewTemplateWriter(templatePath, os.Stdout), nil
 	}
 
-	file, err := os.Create(outputPath)
+	file, truncate, err := openOutputFile(outputPath)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to create output file %q", outputPath), err)
+		return nil, err
 	}
 
 	return &TemplateWriter{
 		templatePath: templatePath,
 		output:       file,
 		closer:       file,
+		truncate:     truncate,
 	}, nil
 }
 
@@ -89,6 +93,14 @@ func (t *TemplateWriter) Serialize(ctx context.Context, data any) error {
 	tmpl, err := template.New("snapshot").Funcs(sprig.FuncMap()).Parse(string(templateContent))
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse template", err)
+	}
+
+	if t.truncate != nil {
+		truncate := t.truncate
+		t.truncate = nil
+		if err := truncate(); err != nil {
+			return err
+		}
 	}
 
 	// Execute template

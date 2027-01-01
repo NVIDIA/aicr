@@ -100,7 +100,7 @@ func (d *Deployer) buildPodSpec(args []string) corev1.PodSpec {
 		ImagePullSecrets:   toLocalObjectReferences(d.config.ImagePullSecrets),
 		Containers: []corev1.Container{
 			{
-				Name:    "aicr",
+				Name:    agentContainerName,
 				Image:   d.config.Image,
 				Command: []string{"aicr"},
 				Args:    args,
@@ -321,6 +321,13 @@ func (d *Deployer) buildEnvVars() []corev1.EnvVar {
 		envVars = append(envVars, corev1.EnvVar{
 			Name:  "AICR_DISCOVER_NETWORK",
 			Value: "true",
+		})
+	}
+
+	if d.config.RequireNetworkTopology {
+		envVars = append(envVars, corev1.EnvVar{
+			Name:  "AICR_REQUIRE_NETWORK_TOPOLOGY",
+			Value: strconv.FormatBool(true),
 		})
 	}
 

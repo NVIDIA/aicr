@@ -94,8 +94,8 @@ const (
 func toMeasurement(cfg *l8kconfig.LaunchKitConfig) (*measurement.Measurement, error) {
 	// nil cfg or empty ClusterConfig means the source carried no group
 	// data — the caller (collector) translates that to "no NetworkTopology
-	// Measurement to emit", which the snapshotter handles as a no-op via
-	// its nil-Measurement guard. Matches the inactive-collector contract.
+	// Measurement to emit", which the snapshotter appends nothing for and,
+	// because the collector is Active, warns about.
 	//nolint:nilnil // intentional: nil/nil is the no-data contract
 	if cfg == nil || len(cfg.ClusterConfig) == 0 {
 		return nil, nil

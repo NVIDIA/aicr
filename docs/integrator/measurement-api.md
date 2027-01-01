@@ -859,7 +859,7 @@ subtypes:
       machineType:  <e.g. GB300-NVL>
       gpuType:      <e.g. NVIDIA-GB300>
       linkType:     <Ethernet | InfiniBand | "">    # empty if unknown
-      nodeSelector: <label=value selector that targets the group's nodes>
+      nodeSelector: <label=value selector that targets the group's nodes>    # omitted if none is safe
     data:
       pf-count:   <int>
       rail-count: <int>
@@ -902,7 +902,9 @@ subtypes:
   `identifier` (l8k's read-only discovery never assigns one), the collector
   derives the same value l8k's mutating path would have — from machineType
   and gpuType — so the key is stable across both paths; it is omitted only
-  when either input is also empty.
+  when either input is also empty. `nodeSelector` is omitted when no set of
+  labels matches the group's nodes and no other node; do not read its absence
+  as "all nodes".
 - **`capabilities`** — boolean cluster capabilities (sriov, rdma, ib) as
   scalar `Reading` values in `data`.
 - **`pfs`** — per-PF records as `items`. Per-PF descriptive identifiers

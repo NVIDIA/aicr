@@ -139,9 +139,10 @@ type AgentConfig struct {
 	//   - A ServiceAccount of exactly this name already exists in
 	//     Namespace: it is used verbatim, and the run creates NO
 	//     ServiceAccount, Role, RoleBinding, ClusterRole or
-	//     ClusterRoleBinding — and deletes none at cleanup. The Namespace
-	//     is not created, read or relabeled either, so the caller needs no
-	//     permission on it. This is how a
+	//     ClusterRoleBinding for the agent — and deletes none at cleanup
+	//     (BootstrapNICDaemon still creates and deletes the daemon's own).
+	//     The Namespace is not created, read or relabeled either, so the
+	//     caller needs no permission on it. This is how a
 	//     ServiceAccount carrying IRSA (eks.amazonaws.com/role-arn) or
 	//     GKE Workload Identity (iam.gke.io/gcp-service-account)
 	//     annotations stays usable: both providers pin trust to the
@@ -200,6 +201,22 @@ type AgentConfig struct {
 	// publishes; it creates, patches, and deletes nothing. The agent's
 	// ClusterRole gains only configuration.net.nvidia.com nicdevices get/list.
 	DiscoverNetwork bool
+
+	// BootstrapNICDaemon installs k8s-launch-kit's discovery
+	// nic-configuration-daemon with the caller's credentials before the
+	// agent is deployed, when no daemon is already installed, and removes
+	// it afterwards when Cleanup is set. The daemon runs on the nodes
+	// NodeSelector matches, or the nvidia.com/gpu.present=true nodes when
+	// it is unset; with neither, CollectSnapshot returns
+	// ErrCodeInvalidRequest, as it does without DiscoverNetwork. A cluster
+	// that already has NicDevice objects, or objects of another
+	// configuration.net.nvidia.com kind the daemon uses, is refused with
+	// ErrCodeConflict.
+	// Unlike the agent's own access this is a cluster write: a namespace
+	// labeled for privileged pods, a ResourceQuota for critical-priority
+	// pods, a privileged DaemonSet, a ClusterRole and binding, and the
+	// daemon's CRDs. With it set, a discovery that fails fails the snapshot.
+	BootstrapNICDaemon bool
 
 	// AKSGPUPoolsPath points at an operator-supplied
 	// `az aks nodepool list -o json` dump on the machine running this

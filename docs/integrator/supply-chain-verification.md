@@ -1614,10 +1614,15 @@ pointed at your mirror yet:
   namespace for each run. The validator
   Jobs themselves follow `AICR_VALIDATOR_IMAGE_REGISTRY` and need your
   signature like any other image.
+* `aicr snapshot --bootstrap-nic-daemon` runs
+  `nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon` in the
+  `nvidia-k8s-launch-kit` namespace. Without its Pods the daemon never becomes
+  Ready, so the snapshot fails and the bootstrap is rolled back.
 
 Pods with the gate image, `busybox:1.37` and the CUDA 13 image were denied
-under the mirror policies. Readiness hooks and `aicr validate` themselves were
-not run under them. The failure is loud: the gate Job or the check fails. No
+under the mirror policies. Readiness hooks, `aicr validate` and
+`--bootstrap-nic-daemon` themselves were not run under them. The failure is
+loud: the gate Job, the check or the snapshot fails. No
 single namespace exemption allows these Pods: the gate Jobs share their
 component's namespace, some checks get a new namespace on each run, and
 exempting the validator's namespace would exempt the validator Jobs as well.

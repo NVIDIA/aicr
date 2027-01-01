@@ -217,6 +217,40 @@ Two cases are not reported through v1.x:
 staged `bundle` directory, so also run the command from a working directory
 outside the `--data` directory.
 
+### Snapshots written without NetworkTopology when network discovery fails
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** the release that follows v1.5.0 · **Removed in:** v2.0.0
+
+`aicr snapshot --discover-network` skips the `NetworkTopology` measurement
+when discovery fails, for example when no `nic-configuration-daemon` is
+running, access is denied, or discovery times out, and when discovery finds
+no east-west NIC group on the selected nodes. `--cluster-config` does the
+same for a file that cannot be read or parsed, or that holds no group. The
+snapshot is written without the measurement and the command exits 0. The same
+applies to the Go SDK's `Client.CollectSnapshot` with `DiscoverNetwork` set.
+
+Through v1.x that result is kept, and the run warns: the agent logs the
+warning, and the process that deployed it logs it again when the returned
+snapshot has no `NetworkTopology`, so a Go SDK caller sees it in its own
+`slog` output. From v2.0.0 the snapshot fails instead and nothing is written,
+because the flag is an explicit request for the fabric data.
+
+A run with `--bootstrap-nic-daemon` (`BootstrapNICDaemon` in the Go SDK)
+already fails when discovery fails or finds no group, whatever the agent
+image: the process that deployed the agent returns an error when the snapshot
+has no `NetworkTopology`. The flag is new, so no earlier result changes.
+
+**What to do.** Treat the warning as a failed run. For `--discover-network`,
+check that the Network Operator's `nic-configuration-daemon` is Ready on the
+GPU nodes, or add `--bootstrap-nic-daemon` on a cluster without the Network
+Operator. If the selected nodes should have an east-west NIC group, check that
+`--node-selector` matches the nodes that carry it. If they have none, drop
+`--discover-network`: the snapshot is then written without `NetworkTopology`
+and without the warning. For `--cluster-config`, correct the path or the file
+so that it is a readable k8s-launch-kit `cluster-config.yaml` that holds a
+group, or drop the flag when the nodes have none.
+
 ### Recipes loaded against a different catalog
 
 **Surface:** CLI, REST, Go SDK ·
