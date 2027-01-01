@@ -29,6 +29,7 @@ import (
 
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/internal/termtext"
 )
 
 const (
@@ -41,6 +42,9 @@ const (
 
 	bundlePathArg = "<bundle-path>"
 )
+
+// verifyCatalogCall is a variable so tests can choose the verified identity.
+var verifyCatalogCall = (*aicr.Client).VerifyCatalog
 
 func recipeVerifyCatalogCmd() *cli.Command {
 	return &cli.Command{
@@ -220,7 +224,7 @@ func verifyEmbeddedCatalog(ctx context.Context, cmd *cli.Command) error {
 	}
 	defer func() { _ = client.Close() }()
 
-	result, err := client.VerifyCatalog(ctx, bundlePath, aicr.CatalogVerifyOptions{
+	result, err := verifyCatalogCall(client, ctx, bundlePath, aicr.CatalogVerifyOptions{
 		CertificateIdentityRegexp: cmd.String(flagIdentityPattern),
 	})
 	if err != nil {
@@ -228,7 +232,7 @@ func verifyEmbeddedCatalog(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	fmt.Fprintf(cmd.Root().Writer, "catalog verified\n  digest:   sha256:%s\n  identity: %s\n",
-		result.Digest, result.Identity)
+		result.Digest, termtext.Escape(result.Identity))
 	return nil
 }
 
@@ -251,7 +255,7 @@ func printCatalogArtifactVerification(w io.Writer, record *aicr.CatalogArtifactV
 		}
 	}
 	line("rule", record.Rule)
-	line("signer", record.SignerIdentity)
+	line("signer", termtext.Escape(record.SignerIdentity))
 	line("class", record.Class)
 	line("manifest digest", record.ManifestDigest)
 	line("content digest", cmp.Or(record.ContentDigest, "not recorded"))

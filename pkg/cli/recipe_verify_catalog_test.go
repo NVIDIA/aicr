@@ -16,6 +16,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"os"
@@ -223,6 +224,24 @@ func TestRecipeVerifyCatalogEmbedded(t *testing.T) {
 	}
 }
 
+// TestRecipeVerifyEmbeddedCatalogEscapesIdentity swaps verifyCatalogCall, so it
+// must not run in parallel.
+func TestRecipeVerifyEmbeddedCatalogEscapesIdentity(t *testing.T) {
+	prev := verifyCatalogCall
+	t.Cleanup(func() { verifyCatalogCall = prev })
+	verifyCatalogCall = func(*aicr.Client, context.Context, string, aicr.CatalogVerifyOptions) (*aicr.CatalogVerification, error) {
+		return &aicr.CatalogVerification{Digest: "d", Identity: "https://example.com/release\x1b[2K\nforged"}, nil
+	}
+	out, err := runVerifyCatalog(t, "recipe-catalog.sigstore.json")
+	if err != nil {
+		t.Fatalf("verify-catalog error = %v", err)
+	}
+	want := "catalog verified\n  digest:   sha256:d\n" + `  identity: https://example.com/release\x1b[2K\nforged` + "\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
 func TestPrintCatalogArtifactVerification(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -251,6 +270,11 @@ func TestPrintCatalogArtifactVerification(t *testing.T) {
 			Rule: "team-overlay (dir sha256:c)", ContentDigest: "sha256:c",
 		}, want: "catalog verified\n" +
 			"  rule:            team-overlay (dir sha256:c)\n" +
+			"  content digest:  sha256:c\n"},
+		{name: "a crafted signer", record: aicr.CatalogArtifactVerification{
+			SignerIdentity: "a@example.com\x1b[2K\nforged", ContentDigest: "sha256:c",
+		}, want: "catalog verified\n" +
+			`  signer:          a@example.com\x1b[2K\nforged` + "\n" +
 			"  content digest:  sha256:c\n"},
 	}
 	for _, tt := range tests {
