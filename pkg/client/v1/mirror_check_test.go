@@ -30,7 +30,8 @@ func TestMirrorCheck(t *testing.T) {
 	const digest = "sha256:45aa299d92c21a1abc0e9731694f01be637ab5c6c9681a687aedf142b0468d45"
 	dir := providertest.WriteDir(t, map[string][]byte{
 		"mirror.yaml": []byte("images: [example.com/op/a:1, example.com/op/b:1@" + digest + "]\n" +
-			"components:\n  - {component: op, type: helm, images: [example.com/op/a:1], warnings: [boom]}\n"),
+			"components:\n  - {component: op, type: helm, images: [example.com/op/a:1], warnings: [boom]}\n" +
+			"  - {component: quiet, type: helm, images: []}\n"),
 		"pods.json": []byte(`{"items": [{"kind": "Pod", "spec": {"containers": [` +
 			`{"image": "example.com/op/a:1"}, {"image": "example.com/op/b:1"}, {"image": "example.com/op/c:1"}]}}]}`),
 		"empty.json": []byte(`{"items": []}`),

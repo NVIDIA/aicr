@@ -78,9 +78,10 @@ func (r *MirrorCheckReport) FailsRun(failOnMismatch bool) bool {
 }
 
 // MirrorCheck compares the image of every regular, init and ephemeral
-// container in the pods files with the images the mirror list names. It reads
-// only the named files and contacts no cluster or registry. Each file read is
-// bounded by defaults.MaxClusterExportBytes and defaults.FileReadTimeout.
+// container and of every image volume in the pods files with the images the
+// mirror list names. It reads only the named files and contacts no cluster or
+// registry. Each file read is bounded by defaults.MaxClusterExportBytes and
+// defaults.FileReadTimeout.
 //
 // It returns an ErrCodeInvalidRequest error when the Client is nil or closed,
 // ctx is nil, a path is missing or empty, a file cannot be read or parsed, the

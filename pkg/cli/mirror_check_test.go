@@ -102,14 +102,23 @@ func TestMirrorCheckCmd(t *testing.T) {
 			name: "a comma in a path is kept", args: check("a,b.json"),
 			wantStdout: missingLine, wantCode: errors.ErrCodeConflict, wantMsg: "mirror check failed",
 		},
-		{name: "no flags", wantCode: errors.ErrCodeInvalidRequest, wantMsg: "are required"},
+		{name: "no flags", wantCode: errors.ErrCodeInvalidRequest, wantMsg: "--mirror-list is required"},
+		{
+			name:     "empty --mirror-list from an unset shell variable",
+			args:     []string{"--mirror-list", "", "--pods", file("covered.json")},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "--mirror-list is required",
+		},
+		{
+			name: "no --pods", args: []string{"--mirror-list", file("mirror.yaml")},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "--pods is required",
+		},
 		{
 			name: "unreadable input", args: check("missing.json", "--pods", file("absent.json")),
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "absent.json",
 		},
 		{
 			name: "empty --pods from an unset shell variable", args: check("covered.json", "--pods", ""),
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "no path may be empty",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "--pods is required, and no value may be empty",
 		},
 		{
 			name: "glob expanded after one --pods", args: check("missing.json", file("covered.json")),

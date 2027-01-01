@@ -94,6 +94,12 @@ func TestCompareFiles(t *testing.T) {
 	initAndEphemeral.Spec.InitContainers = []corev1.Container{{Name: "init", Image: missingRef}}
 	initAndEphemeral.Spec.EphemeralContainers = []corev1.EphemeralContainer{
 		{EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: "debug", Image: "example.com/op/debug:1"}}}
+	imageVolume := pod("iv", lockedPinned)
+	imageVolume.Spec.Volumes = []corev1.Volume{
+		{Name: "scratch", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		{Name: "listed", VolumeSource: corev1.VolumeSource{Image: &corev1.ImageVolumeSource{Reference: natsRef}}},
+		{Name: "unlisted", VolumeSource: corev1.VolumeSource{Image: &corev1.ImageVolumeSource{Reference: missingRef}}},
+	}
 
 	tests := []struct {
 		name      string
@@ -119,6 +125,15 @@ func TestCompareFiles(t *testing.T) {
 			mirror: mirrorYAML, pods: []string{podList(initAndEphemeral)},
 			want: []ImageCoverage{
 				{Image: "example.com/op/debug:1", Coverage: CoverageMissing},
+				{Image: lockedPinned, Coverage: CoverageCovered},
+				{Image: missingRef, Coverage: CoverageMissing},
+			},
+		},
+		{
+			name:   "image volumes are compared",
+			mirror: mirrorYAML, pods: []string{podList(imageVolume)},
+			want: []ImageCoverage{
+				{Image: natsRef, Coverage: CoverageCovered},
 				{Image: lockedPinned, Coverage: CoverageCovered},
 				{Image: missingRef, Coverage: CoverageMissing},
 			},
@@ -276,8 +291,9 @@ func TestCompareFilesInputErrors(t *testing.T) {
 		wantCode errors.ErrorCode
 		wantMsg  string
 	}{
-		{"no inputs", t.Context(), "", nil, errors.ErrCodeInvalidRequest, "are required"},
+		{"no mirror list", t.Context(), "", []string{pods}, errors.ErrCodeInvalidRequest, "are required"},
 		{"no pods", t.Context(), mirrorList, nil, errors.ErrCodeInvalidRequest, "are required"},
+		{"empty pods path", t.Context(), mirrorList, []string{pods, ""}, errors.ErrCodeInvalidRequest, "no path may be empty"},
 		{"missing mirror list", t.Context(), filepath.Join(dir, "absent.yaml"), []string{pods},
 			errors.ErrCodeInvalidRequest, "read " + filepath.Join(dir, "absent.yaml")},
 		{"missing pods file", t.Context(), mirrorList, []string{filepath.Join(dir, "absent.json")},
