@@ -57,6 +57,15 @@ reads a missing key as Helm does, so a field read through one fails the
 render and the manifest is logged as not checked; a fail reached past such a
 read still refuses the bundle.
 
+For a component that ships both an upstream chart and post manifests, a
+bundle-time render of those post templates also decides whether a
+<name>-post HelmRelease is emitted: when none of them renders an object, the
+release is omitted and a successor's dependsOn references the primary release
+instead. That probe keeps a post template it cannot render, and the -post
+release with it. A manifest-only component keeps its manifests in the primary
+chart rather than in a -post release, and a component with dynamic paths
+keeps its -post release without being probed.
+
 # Source Deduplication
 
 Multiple components sharing the same upstream repository (e.g., two charts from

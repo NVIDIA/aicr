@@ -80,6 +80,23 @@ func TestReleaseNames_MatchesWrite(t *testing.T) {
 			},
 			want: []string{"bar"},
 		},
+		{
+			name: "post-manifest rendering no object injects no post release",
+			opts: localformat.Options{
+				Components:             []localformat.Component{upstream("foo")},
+				ComponentPostManifests: map[string]map[string][]byte{"foo": {"post.yaml": emptyRender}},
+			},
+			want: []string{"foo"},
+		},
+		{
+			name: "empty post manifest is dropped but non-empty sibling keeps post release",
+			opts: localformat.Options{
+				Components: []localformat.Component{upstream("foo")},
+				ComponentPostManifests: map[string]map[string][]byte{"foo": {
+					"empty.yaml": emptyRender, "post.yaml": configMap}},
+			},
+			want: []string{"foo", "foo-post"},
+		},
 	}
 
 	for _, tt := range tests {

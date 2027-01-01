@@ -117,7 +117,7 @@ metadata:
 
 // TestStripHelmHooks_EmptyInput verifies pass-through for input with no
 // YAML documents (whitespace-only or empty). The wrapping pipeline checks
-// hasYAMLObjects after strip, so empty pass-through is sufficient.
+// HasYAMLObjects after strip, so empty pass-through is sufficient.
 func TestStripHelmHooks_EmptyInput(t *testing.T) {
 	for _, in := range []string{"", "   \n", "# only a comment\n"} {
 		out, err := stripHelmHooks([]byte(in))
@@ -132,7 +132,7 @@ func TestStripHelmHooks_EmptyInput(t *testing.T) {
 
 // TestStripHelmHooks_SeparatorOnly verifies that separator-only multi-doc
 // streams (no resource content, just `---` and comments) do not re-emit as
-// `null` documents, which would defeat the hasYAMLObjects skip in
+// `null` documents, which would defeat the HasYAMLObjects skip in
 // local_helm.go and cause empty/null templates to land on disk.
 func TestStripHelmHooks_SeparatorOnly(t *testing.T) {
 	in := "---\n# comment only\n---\n"
