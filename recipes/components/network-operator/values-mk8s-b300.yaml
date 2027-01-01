@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Bundled NFD still publishes pci.device, so the chart NIC rule stays on.
+# This leaf does not use the standalone nfd component or its worker rule.
 nfd:
   enabled: true
   deployNodeFeatureRules: true
