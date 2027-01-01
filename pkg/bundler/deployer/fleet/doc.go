@@ -58,6 +58,8 @@ fleet-local workspace they target the Rancher local cluster instead.
 
 Fleet cannot run the apply-crds.sh pre-upgrade step, so components that own
 their CRDs follow Helm's crds/ semantics (installed once, not upgraded), the
-same as the helmfile deployer. Readiness hooks are not supported.
+same as the helmfile deployer. --readiness-hooks is not supported. A peermem
+recipe still emits the required NicClusterPolicy readiness gate in GitRepo
+mode; HelmOp mode rejects that configuration because the gate is a local chart.
 */
 package fleet

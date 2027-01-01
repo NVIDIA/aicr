@@ -1267,7 +1267,7 @@ func TestDeclaredDependsOn(t *testing.T) {
 		"cert-manager": {"crds.yaml": []byte("---")},
 	}
 
-	deps := declaredDependsOn(refs, postManifests)
+	deps := declaredDependsOn(refs, postManifests, nil)
 
 	tests := []struct {
 		name string
@@ -1318,7 +1318,7 @@ func TestSerialDependsOn(t *testing.T) {
 		"cert-manager": {"crds.yaml": []byte("---")},
 	}
 
-	deps := serialDependsOn(refs, postManifests)
+	deps := serialDependsOn(refs, postManifests, nil)
 
 	tests := []struct {
 		name string

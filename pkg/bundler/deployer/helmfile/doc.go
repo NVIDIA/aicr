@@ -34,6 +34,9 @@
 // # Mapping from AICR concepts to helmfile primitives
 //
 //   - DeploymentOrder        → release.needs (immediate predecessor)
+//   - readiness gate         → <name>-readiness release after the component
+//     (and after -post). A peermem recipe emits the NicClusterPolicy gate
+//     even when --readiness-hooks is off.
 //   - Helm-typed component   → release pointing at upstream <alias>/<chart> +
 //     a repositories: entry for the chart's source URL
 //   - KindLocalHelm folder   → release with chart: ./<NNN-name>

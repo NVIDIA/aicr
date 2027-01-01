@@ -33,6 +33,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/bundler/deployer/localformat"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	helmutil "aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
@@ -101,6 +102,9 @@ type HelmOptions struct {
 	Version           string   `yaml:"version,omitempty"`
 	ValuesFiles       []string `yaml:"valuesFiles,omitempty"`
 	DisablePreProcess bool     `yaml:"disablePreProcess,omitempty"`
+	// Timeout is the Helm wait budget. Set on readiness gate releases so
+	// Fleet does not preempt the gate's own max-wait.
+	Timeout string `yaml:"timeout,omitempty"`
 }
 
 // DependsOn references another Fleet bundle by name.
@@ -208,6 +212,10 @@ type Generator struct {
 	// localformat, which emits them as injected -pre / -post folders.
 	ComponentPreManifests  map[string]map[string][]byte
 	ComponentPostManifests map[string]map[string][]byte
+	// ComponentReadiness is forwarded to localformat, which emits each
+	// gate as an injected -readiness folder. A peermem recipe emits the
+	// NicClusterPolicy gate here even when --readiness-hooks is off.
+	ComponentReadiness map[string]map[string][]byte
 
 	// DataFiles lists additional file paths (relative to output dir) to
 	// include in checksum generation.
@@ -302,7 +310,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	}
 
 	// Like the HelmOp checks above, reject before writing anything.
-	for _, release := range plannedReleases(g.RecipeResult.ComponentRefs, g.ComponentPreManifests, g.ComponentPostManifests) {
+	for _, release := range plannedReleases(g.RecipeResult.ComponentRefs, g.ComponentPreManifests, g.ComponentPostManifests, g.ComponentReadiness) {
 		if err := checkBundleNameLen(bundleName(g.appName(), release)); err != nil {
 			return nil, err
 		}
@@ -343,6 +351,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		AICRVersion:            g.Version,
 		ComponentPreManifests:  g.ComponentPreManifests,
 		ComponentPostManifests: g.ComponentPostManifests,
+		ComponentReadiness:     g.ComponentReadiness,
 		VendorCharts:           g.VendorCharts,
 		Puller:                 g.Puller,
 	})
@@ -480,6 +489,9 @@ func buildFleetYAMLs(folders []localformat.Folder, appName string) ([]FleetYAML,
 				DisablePreProcess: true,
 			},
 		}
+		if f.IsReadiness() {
+			doc.Helm.Timeout = (defaults.ReadinessGateMaxWait + defaults.ReadinessGateHelmTimeoutBuffer).String()
+		}
 		switch f.Kind {
 		case localformat.KindUpstreamHelm:
 			if f.Upstream == nil {
@@ -594,7 +606,7 @@ func checkBundleNameLen(name string) error {
 // plannedReleases lists the release (folder) names localformat writes for
 // refs: each component, plus <name>-pre when it has pre-phase manifests and
 // <name>-post when a chart-backed component has post-phase manifests.
-func plannedReleases(refs []recipe.ComponentRef, pre, post map[string]map[string][]byte) []string {
+func plannedReleases(refs []recipe.ComponentRef, pre, post, readiness map[string]map[string][]byte) []string {
 	out := make([]string, 0, len(refs))
 	for _, ref := range refs {
 		out = append(out, ref.Name)
@@ -603,6 +615,9 @@ func plannedReleases(refs []recipe.ComponentRef, pre, post map[string]map[string
 		}
 		if len(post[ref.Name]) > 0 && ref.Source != "" {
 			out = append(out, ref.Name+"-post")
+		}
+		if len(readiness[ref.Name]) > 0 {
+			out = append(out, ref.Name+"-readiness")
 		}
 	}
 	return out

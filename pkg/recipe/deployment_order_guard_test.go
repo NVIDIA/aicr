@@ -491,8 +491,8 @@ func TestDeploymentOrderGuards(t *testing.T) {
 // TestPeermemRecipesDeclareNetworkOperatorDependency guards the ordering half
 // of the legacy nvidia-peermem mitigation. When GPU Operator manages the driver
 // with driver.rdma.enabled=true, its driver pod needs MOFED kernel symbols from
-// Network Operator. dependencyRefs orders those deployment units; an emitted
-// readiness gate is still required to wait for NicClusterPolicy reconciliation.
+// Network Operator. dependencyRefs orders those deployment units; the
+// recipe-required NicClusterPolicy readiness gate waits for reconciliation.
 func TestPeermemRecipesDeclareNetworkOperatorDependency(t *testing.T) {
 	tests := []struct {
 		name            string

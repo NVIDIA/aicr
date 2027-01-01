@@ -41,7 +41,7 @@ When a component declares pre-manifests (ComponentRef.PreManifestFiles, or
 synthesized bundler manifests like the GKE critical-priority ResourceQuota),
 the generator emits a <name>-pre HelmRelease ahead of the primary chart and
 rewires the primary's dependsOn to point at <name>-pre. The chain becomes:
-previous → <name>-pre → <name> → <name>-post → next.
+previous → <name>-pre → <name> → <name>-post → <name>-readiness → next.
 
 # Manifest Templates
 

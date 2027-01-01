@@ -47,7 +47,6 @@ const (
 	warnDRAEvictionLabelRequired                    warningCode = "DRA_EVICTION_LABEL_REQUIRED"
 	warnDRAEvictionNotConfigured                    warningCode = "DRA_EVICTION_NOT_CONFIGURED"
 	warnGPUAllocationPolicyOverrideDeprecated       warningCode = "GPU_ALLOCATION_POLICY_OVERRIDE_DEPRECATED"
-	warnPeermemReadinessGateDisabled                warningCode = "PEERMEM_READINESS_GATE_DISABLED"
 	warnNRIManagementNamespaceOrphaned              warningCode = "NRI_MANAGEMENT_NAMESPACE_ORPHANED"
 	warnNFDNICLabelRuleUnverified                   warningCode = "NFD_NIC_LABEL_RULE_UNVERIFIED"
 	warnNFDNICLabelWithoutNetworkOperator           warningCode = "NFD_NIC_LABEL_WITHOUT_NETWORK_OPERATOR"
@@ -84,7 +83,6 @@ var warningCatalog = map[warningCode]string{
 	warnDRAEvictionLabelRequired:                    "The DRA eviction node label must be present on every GPU node pool.",
 	warnDRAEvictionNotConfigured:                    "No DRA eviction node label is set, so the DRA kubelet plugin is not descheduled before a GPU driver container restart.",
 	warnGPUAllocationPolicyOverrideDeprecated:       "A bundle-time override of GPU allocation-policy keys will be reported as recipe and cluster drift; move it to a recipe overlay.",
-	warnPeermemReadinessGateDisabled:                "The GPU Operator installs the GPUDirect RDMA driver while readiness gating is disabled, so nothing waits for the network operator.",
 	warnNRIManagementNamespaceOrphaned:              "The GPU Operator's NRI management allowlist names a namespace no component in this bundle deploys to.",
 	warnNFDNICLabelRuleUnverified:                   "NFD has no rule labelling NVIDIA NIC nodes, and its label inputs cannot be checked at bundle time.",
 	warnNFDNICLabelWithoutNetworkOperator:           "NFD labels NVIDIA NIC nodes, but the network operator is not in this bundle.",

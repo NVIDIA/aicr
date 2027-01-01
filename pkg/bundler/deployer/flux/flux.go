@@ -34,6 +34,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/bundler/deployer/localformat"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
 )
@@ -167,6 +168,13 @@ type Generator struct {
 	// synthesized GKE critical-priority ResourceQuota (see issue #915).
 	// Components without pre-manifests do not appear in the map.
 	ComponentPreManifests map[string]map[string][]byte
+
+	// ComponentReadiness maps component name → manifest path → rendered bytes
+	// for the readiness gate chart emitted after the component's primary
+	// chart and any -post release. Dependents wait on this terminal release.
+	// A peermem recipe emits the NicClusterPolicy gate here even when
+	// --readiness-hooks is off.
+	ComponentReadiness map[string]map[string][]byte
 
 	// DynamicValues maps component names to their dynamic value paths.
 	// When non-empty, dynamic paths are split from inline values into a
@@ -411,9 +419,9 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	// argocd/helmfile deployers. Under --serial, fall back to a linear chain
 	// (each component depends on the previous) so releases reconcile strictly
 	// one at a time.
-	depsByComponent := declaredDependsOn(sortedRefs, g.ComponentManifests)
+	depsByComponent := declaredDependsOn(sortedRefs, g.ComponentManifests, g.ComponentReadiness)
 	if g.Serial {
-		depsByComponent = serialDependsOn(sortedRefs, g.ComponentManifests)
+		depsByComponent = serialDependsOn(sortedRefs, g.ComponentManifests, g.ComponentReadiness)
 	}
 
 	// Generate per-component resources.
@@ -454,7 +462,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		PushTag:        deployer.ShellWord(g.RepoTag),
 		Namespace:      ns,
 		BundlerVersion: deployer.NormalizeVersionWithDefault(g.Version),
-		Components:     buildComponentSummaries(sortedRefs, g.ComponentPreManifests, g.ComponentManifests, depsByComponent),
+		Components:     buildComponentSummaries(sortedRefs, g.ComponentPreManifests, g.ComponentManifests, g.ComponentReadiness, depsByComponent),
 		UpgradeNotice:  g.UpgradeNotice,
 	}
 	if err := writeTemplate(output, readmeTemplate, readmeData,
@@ -553,7 +561,7 @@ func (g *Generator) generateComponentResources(ctx context.Context, ref recipe.C
 		}
 		appendRelease(output, preName, ref.Name, ref.Namespace, preName)
 		preWroteCM, preExtra, preErr := g.generateManifestHelmChart(ref.Name, preName, ref.Namespace, preDir, ref.Version,
-			g.ComponentPreManifests[ref.Name], gitSources, primaryDependsOn, output)
+			g.ComponentPreManifests[ref.Name], gitSources, primaryDependsOn, "", output)
 		if preErr != nil {
 			return nil, preErr
 		}
@@ -572,7 +580,7 @@ func (g *Generator) generateComponentResources(ctx context.Context, ref recipe.C
 		// Package as a local Helm chart so Flux renders the templates natively.
 		if ref.Chart == "" && ref.Source == "" && hasManifests {
 			wroteCM, extra, genErr := g.generateManifestHelmChart(ref.Name, ManifestChartName(ref, false), ref.Namespace, compDir, ref.Version,
-				g.ComponentManifests[ref.Name], gitSources, primaryDependsOn, output)
+				g.ComponentManifests[ref.Name], gitSources, primaryDependsOn, "", output)
 			if genErr != nil {
 				return nil, genErr
 			}
@@ -582,7 +590,11 @@ func (g *Generator) generateComponentResources(ctx context.Context, ref recipe.C
 			}
 			resources = append(resources, extra...)
 			appendRelease(output, ref.Name, ref.Name, ref.Namespace, ref.Name)
-			return resources, nil
+			readyResources, readyErr := g.emitReadinessRelease(ref, outputDir, gitSources, output)
+			if readyErr != nil {
+				return nil, readyErr
+			}
+			return append(resources, readyResources...), nil
 		}
 
 		// Vendored Helm component: pull chart tarball, write wrapper,
@@ -622,29 +634,18 @@ func (g *Generator) generateComponentResources(ctx context.Context, ref recipe.C
 		// referencing the primary HelmRelease — same for both vendored and
 		// non-vendored paths.
 		if hasManifests {
-			postName := ManifestChartName(ref, false)
-			postDir, postErr := deployer.SafeJoin(outputDir, postName)
+			postResources, postErr := g.emitPostRelease(ref, outputDir, gitSources, output)
 			if postErr != nil {
 				return nil, postErr
 			}
-			if postErr := os.MkdirAll(postDir, 0750); postErr != nil {
-				return nil, errors.Wrap(errors.ErrCodeInternal,
-					fmt.Sprintf("failed to create post directory %s", postName), postErr)
-			}
-			appendRelease(output, postName, ref.Name, ref.Namespace, postName)
-
-			postDependsOn := []DependsOnRef{{Name: ref.Name}}
-			postWroteCM, postExtra, postGenErr := g.generateManifestHelmChart(ref.Name, postName, ref.Namespace, postDir, ref.Version,
-				g.ComponentManifests[ref.Name], gitSources, postDependsOn, output)
-			if postGenErr != nil {
-				return nil, postGenErr
-			}
-			resources = append(resources, filepath.Join(postName, fileHelmRelease))
-			if postWroteCM {
-				resources = append(resources, filepath.Join(postName, fileConfigMap))
-			}
-			resources = append(resources, postExtra...)
+			resources = append(resources, postResources...)
 		}
+
+		readyResources, readyErr := g.emitReadinessRelease(ref, outputDir, gitSources, output)
+		if readyErr != nil {
+			return nil, readyErr
+		}
+		resources = append(resources, readyResources...)
 
 	default:
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
@@ -652,6 +653,67 @@ func (g *Generator) generateComponentResources(ctx context.Context, ref recipe.C
 	}
 
 	return resources, nil
+}
+
+// emitPostRelease writes the mixed component's <name>-post local chart and
+// HelmRelease. The post release depends on the primary.
+func (g *Generator) emitPostRelease(ref recipe.ComponentRef, outputDir string,
+	gitSources map[string]*GitRepoSourceData, output *deployer.Output) ([]string, error) {
+
+	postName := ManifestChartName(ref, false)
+	postDir, err := deployer.SafeJoin(outputDir, postName)
+	if err != nil {
+		return nil, err
+	}
+	if mkErr := os.MkdirAll(postDir, 0750); mkErr != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to create post directory %s", postName), mkErr)
+	}
+	appendRelease(output, postName, ref.Name, ref.Namespace, postName)
+	wroteCM, extra, genErr := g.generateManifestHelmChart(ref.Name, postName, ref.Namespace, postDir, ref.Version,
+		g.ComponentManifests[ref.Name], gitSources, []DependsOnRef{{Name: ref.Name}}, "", output)
+	if genErr != nil {
+		return nil, genErr
+	}
+	resources := []string{filepath.Join(postName, fileHelmRelease)}
+	if wroteCM {
+		resources = append(resources, filepath.Join(postName, fileConfigMap))
+	}
+	return append(resources, extra...), nil
+}
+
+// emitReadinessRelease writes the <name>-readiness local chart and HelmRelease
+// when ComponentReadiness has an entry for ref. The release depends on the
+// component's post release when one exists, otherwise on the primary.
+func (g *Generator) emitReadinessRelease(ref recipe.ComponentRef, outputDir string,
+	gitSources map[string]*GitRepoSourceData, output *deployer.Output) ([]string, error) {
+
+	manifests := g.ComponentReadiness[ref.Name]
+	if len(manifests) == 0 {
+		return nil, nil
+	}
+	readyName := ref.Name + "-readiness"
+	readyDir, err := deployer.SafeJoin(outputDir, readyName)
+	if err != nil {
+		return nil, err
+	}
+	if mkErr := os.MkdirAll(readyDir, 0750); mkErr != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to create readiness directory %s", readyName), mkErr)
+	}
+	dependsOn := []DependsOnRef{{Name: terminalReleaseNameFor(ref, g.ComponentManifests)}}
+	timeout := (defaults.ReadinessGateMaxWait + defaults.ReadinessGateHelmTimeoutBuffer).String()
+	wroteCM, extra, genErr := g.generateManifestHelmChart(ref.Name, readyName, ref.Namespace, readyDir, ref.Version,
+		manifests, gitSources, dependsOn, timeout, output)
+	if genErr != nil {
+		return nil, genErr
+	}
+	appendRelease(output, readyName, ref.Name, ref.Namespace, readyName)
+	resources := []string{filepath.Join(readyName, fileHelmRelease)}
+	if wroteCM {
+		resources = append(resources, filepath.Join(readyName, fileConfigMap))
+	}
+	return append(resources, extra...), nil
 }
 
 // isVendorable maps a ComponentRef to the localformat.ShouldVendor predicate.
@@ -846,6 +908,14 @@ func (g *Generator) detectInjectedReleaseCollisions(sortedRefs []recipe.Componen
 						ref.Name, ref.Name, ref.Name))
 			}
 		}
+		if len(g.ComponentReadiness[ref.Name]) > 0 {
+			readyName := ref.Name + "-readiness"
+			if _, clash := declared[readyName]; clash {
+				return errors.New(errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("component %q has a readiness gate and would inject %q, but a component named %q is already declared in the recipe — rename one to avoid collision",
+						ref.Name, readyName, readyName))
+			}
+		}
 	}
 	return nil
 }
@@ -884,7 +954,7 @@ func buildPrimaryDependsOn(deps map[string][]string, name string) []DependsOnRef
 // generating an edge to a release that will not exist, matching recipe
 // resolution's enabled-filtering. Targets are sorted for deterministic output;
 // components with no surviving edges are absent from the map (nil dependsOn).
-func declaredDependsOn(sortedRefs []recipe.ComponentRef, postManifests map[string]map[string][]byte) map[string][]string {
+func declaredDependsOn(sortedRefs []recipe.ComponentRef, postManifests, readiness map[string]map[string][]byte) map[string][]string {
 	refByName := make(map[string]recipe.ComponentRef, len(sortedRefs))
 	for _, r := range sortedRefs {
 		refByName[r.Name] = r
@@ -902,7 +972,7 @@ func declaredDependsOn(sortedRefs []recipe.ComponentRef, postManifests map[strin
 				// depend on. Recipe resolution already validated real edges.
 				continue
 			}
-			targets = append(targets, terminalReleaseNameFor(depRef, postManifests))
+			targets = append(targets, dependencyTerminalRelease(depRef, postManifests, readiness))
 		}
 		if len(targets) > 0 {
 			sort.Strings(targets)
@@ -918,14 +988,14 @@ func declaredDependsOn(sortedRefs []recipe.ComponentRef, postManifests map[strin
 // -> next) that --serial restores, so releases reconcile strictly one at a
 // time regardless of the actual dependency graph. The head of the chain (index
 // 0) has no predecessor and is absent from the map (nil dependsOn).
-func serialDependsOn(sortedRefs []recipe.ComponentRef, postManifests map[string]map[string][]byte) map[string][]string {
+func serialDependsOn(sortedRefs []recipe.ComponentRef, postManifests, readiness map[string]map[string][]byte) map[string][]string {
 	out := make(map[string][]string, len(sortedRefs))
 	prevTerminal := ""
 	for _, c := range sortedRefs {
 		if prevTerminal != "" {
 			out[c.Name] = []string{prevTerminal}
 		}
-		prevTerminal = terminalReleaseNameFor(c, postManifests)
+		prevTerminal = dependencyTerminalRelease(c, postManifests, readiness)
 	}
 	return out
 }
@@ -942,6 +1012,15 @@ func terminalReleaseNameFor(ref recipe.ComponentRef, postManifests map[string]ma
 		return ManifestChartName(ref, false)
 	}
 	return ref.Name
+}
+
+// dependencyTerminalRelease is the release a dependent waits on: the
+// readiness gate when one is emitted, otherwise the post or primary release.
+func dependencyTerminalRelease(ref recipe.ComponentRef, postManifests, readiness map[string]map[string][]byte) string {
+	if len(readiness[ref.Name]) > 0 {
+		return ref.Name + "-readiness"
+	}
+	return terminalReleaseNameFor(ref, postManifests)
 }
 
 // ManifestChartName returns the name of the local chart Flux builds from
@@ -1016,7 +1095,7 @@ func sourceResourcePaths(helmSources map[string]*HelmRepoSourceData, gitSources 
 // buildComponentSummaries builds the component summary list for the README.
 // The list mirrors the actual HelmRelease graph (pre → primary → post) so the
 // rendered "Depends On" column matches what Flux will reconcile.
-func buildComponentSummaries(sortedRefs []recipe.ComponentRef, preManifests, manifests map[string]map[string][]byte, deps map[string][]string) []ComponentSummary {
+func buildComponentSummaries(sortedRefs []recipe.ComponentRef, preManifests, manifests, readiness map[string]map[string][]byte, deps map[string][]string) []ComponentSummary {
 	summaries := make([]ComponentSummary, 0, len(sortedRefs))
 	for _, ref := range sortedRefs {
 		version := ref.Version
@@ -1063,6 +1142,18 @@ func buildComponentSummaries(sortedRefs []recipe.ComponentRef, preManifests, man
 				Type:         summaryTypeHelmRelease,
 				Namespace:    ref.Namespace,
 				DependsOnStr: ref.Name,
+			})
+		}
+		if len(readiness[ref.Name]) > 0 {
+			dependsOn := ref.Name
+			if isMixed {
+				dependsOn = ManifestChartName(ref, false)
+			}
+			summaries = append(summaries, ComponentSummary{
+				Name:         ref.Name + "-readiness",
+				Type:         summaryTypeHelmRelease,
+				Namespace:    ref.Namespace,
+				DependsOnStr: dependsOn,
 			})
 		}
 	}

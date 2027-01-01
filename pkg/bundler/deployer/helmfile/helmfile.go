@@ -86,6 +86,13 @@ type Generator struct {
 	// Forwarded to localformat.Options.ComponentPostManifests.
 	ComponentPostManifests map[string]map[string][]byte
 
+	// ComponentReadiness maps component name → manifest path → bytes for
+	// the readiness gate chart emitted after each component's primary
+	// chart (and after any -post folder). Forwarded to
+	// localformat.Options.ComponentReadiness. A peermem recipe emits the
+	// NicClusterPolicy gate here even when --readiness-hooks is off.
+	ComponentReadiness map[string]map[string][]byte
+
 	// DataFiles lists additional file paths (relative to output dir) to
 	// include in checksum generation.
 	DataFiles []string
@@ -166,6 +173,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		AICRVersion:            g.Version,
 		ComponentPreManifests:  g.ComponentPreManifests,
 		ComponentPostManifests: g.ComponentPostManifests,
+		ComponentReadiness:     g.ComponentReadiness,
 		VendorCharts:           g.VendorCharts,
 		Puller:                 g.Puller,
 	})
