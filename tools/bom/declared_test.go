@@ -262,6 +262,43 @@ func TestReadDeclaredImages(t *testing.T) {
 				`recipes/components/op/images.yaml, which the rendered pin check of make bom-docs does not read yet`,
 		},
 		{
+			name: "operator blocks in an entry of another version",
+			root: func(t *testing.T) string {
+				return declaredTree(t, `component: op
+charts:
+  - repository: https://charts.example.com
+    chart: example/op
+    sourceVersion: 1.0.0
+    rendered: [{image: "example.com/op/operator:1.0.0", pins: [{tag: image.tag}]}]
+  - repository: https://charts.example.com
+    chart: example/op
+    sourceVersion: 3.0.0
+    operators: [{container: op, image: "example.com/op/operator:3.0.0", launched: []}]
+`)
+			},
+			comp:     helmOp(),
+			version:  "1.0.0",
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg: `component "op" has operator blocks in recipes/components/op/images.yaml, which make bom-docs does not ` +
+				`read yet, so it cannot list the images they launch`,
+		},
+		{
+			name: "operator blocks on a manifest-only component",
+			root: func(t *testing.T) string {
+				return declaredTree(t, `component: op
+charts:
+  - repository: https://charts.example.com
+    chart: example/op
+    sourceVersion: 1.0.0
+    operators: [{container: op, image: "example.com/op/operator:1.0.0", launched: []}]
+`)
+			},
+			comp:      component{Name: "op"},
+			manifests: []string{"example.com/op/operator:1.0.0"},
+			wantCode:  errors.ErrCodeInvalidRequest,
+			wantMsg:   `component "op": charts entries do not apply to a component that deploys manifests and no chart`,
+		},
+		{
 			name:     "kustomize component with an enabledBy image reports the Kustomize source first",
 			root:     func(t *testing.T) string { return declaredTree(t, declaredEnabledByFixture) },
 			comp:     component{Name: "op", Kustomize: kustCfg{DefaultSource: "https://github.com/example/op"}},

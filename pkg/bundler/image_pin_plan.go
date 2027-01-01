@@ -51,8 +51,8 @@ type unpinnedKind string
 //   - unpinnedLookupFailed: an item the plan uses for the image has pins, and
 //     its digest could not be looked up.
 //   - unpinnedInvalidReference: the render shows a string where an image is
-//     expected that has a tag, a digest or a registry host and is not a valid
-//     image reference.
+//     expected that is not a valid image reference. Outside a container it has a
+//     tag, a digest or a registry host.
 const (
 	unpinnedBlockedUpstream  unpinnedKind = "blocked-upstream"
 	unpinnedNotListed        unpinnedKind = "not-listed"
@@ -61,11 +61,11 @@ const (
 )
 
 // imagePinPlan says which images a component's rendered chart shows by tag
-// and how each is to be handled. It leaves out driver descriptors and a
-// reference with no tag, no digest and no registry host, such as busybox. An
-// image the render shows by digest, with or without a tag, needs no pin and
-// is in neither list. An image is in both when the plan uses an item with pins
-// and another with a blockedBy for it.
+// and how each is to be handled. It leaves out driver descriptors and, outside
+// a container, a reference with no tag, no digest and no registry host, such as
+// busybox. An image the render shows by digest, with or without a tag, needs no
+// pin and is in neither list. An image is in both when the plan uses an item
+// with pins and another with a blockedBy for it.
 type imagePinPlan struct {
 	// Pins holds the items to pin, in the order the images.yaml rendered list
 	// names them. The items of one image have the same Digest.

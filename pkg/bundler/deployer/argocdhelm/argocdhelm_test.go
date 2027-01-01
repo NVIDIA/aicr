@@ -704,9 +704,16 @@ func TestGenerate_ProfileLockTemplateBytes(t *testing.T) {
 // and returns the combined output.
 func renderBundle(t *testing.T, dir string, args ...string) (string, error) {
 	t.Helper()
+	return renderBundleAs(t, "test", dir, args...)
+}
+
+// renderBundleAs renders the bundle in dir with helm template under release and
+// the extra args, and returns the combined output.
+func renderBundleAs(t *testing.T, release, dir string, args ...string) (string, error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), helmTemplateTimeout)
 	defer cancel()
-	args = append([]string{"template", "test", dir, "--set", "repoURL=oci://example.test/aicr"}, args...)
+	args = append([]string{"template", release, dir, "--set", "repoURL=oci://example.test/aicr"}, args...)
 	out, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput() //nolint:gosec // controlled test arguments
 	return string(out), err
 }
@@ -4700,6 +4707,50 @@ func TestHelmTemplate_IncludeRootAppToggle(t *testing.T) {
 			t.Fatalf("expected helm template to fail schema validation for string value, but it succeeded:\n%s", out)
 		}
 	})
+}
+
+// TestHelmTemplate_ParentSkipsItself covers the hook that keeps the parent
+// from tracking itself. It renders only under the release name Argo CD uses
+// when the parent renders the chart, which is the parent's own name.
+func TestHelmTemplate_ParentSkipsItself(t *testing.T) {
+	helmtest.RequireBinary(t)
+
+	outputDir := t.TempDir()
+	g := newTestHelmGenerator(t)
+	g.CascadeDelete = true
+	if _, err := g.Generate(t.Context(), outputDir); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	tests := []struct {
+		name, release, parent string
+		args                  []string
+		wantSkip              bool
+	}{
+		{name: "default parent name", release: DefaultAppName, parent: DefaultAppName, wantSkip: true},
+		{name: "appName value", release: "tenant-a", parent: "tenant-a", args: []string{"--set", "appName=tenant-a"}, wantSkip: true},
+		{name: "appName that is not a string", release: "123", parent: "123", args: []string{"--set", "appName=123"}, wantSkip: true},
+		{name: "other release name", release: DefaultChartName, parent: DefaultAppName},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := renderBundleAs(t, tt.release, outputDir, tt.args...)
+			if err != nil {
+				t.Fatalf("helm template failed: %v\noutput:\n%s", err, out)
+			}
+			want := map[string]any{
+				"name":       tt.parent,
+				"namespace":  "argocd",
+				"finalizers": []any{"resources-finalizer.argocd.argoproj.io"},
+			}
+			if tt.wantSkip {
+				want["annotations"] = map[string]any{"argocd.argoproj.io/hook": "Skip"}
+			}
+			if got := mapAt(t, renderedApplication(t, []byte(out), tt.parent), "metadata"); !reflect.DeepEqual(got, want) {
+				t.Errorf("parent metadata = %v, want %v", got, want)
+			}
+		})
+	}
 }
 
 // TestGenerate_ChildNameLimits verifies the bundle-time guards for

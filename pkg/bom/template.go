@@ -93,7 +93,7 @@ func (rc *RenderedContainers) Images(container string) []string {
 // decoded values, so an unquoted tag such as 1.10 keeps its text.
 func (rc *RenderedContainers) walk(n *yaml.Node) {
 	if n.Kind == yaml.MappingNode {
-		for _, key := range []string{"containers", "initContainers"} {
+		for _, key := range containerListKeys {
 			if list := lookup(n, key); list != nil && list.Kind == yaml.SequenceNode {
 				for _, c := range list.Content {
 					if c = dealias(c); c.Kind == yaml.MappingNode {
@@ -359,7 +359,7 @@ func (i DeclaredImage) Resolve(rc *RenderedContainers) (string, error) {
 		return "", errors.Wrap(errors.ErrCodeInvalidRequest, "resolve template of "+i.Image, err)
 	}
 	ref := withDefaultTag(out.String())
-	if err := validImageRef(ref); err != nil {
+	if _, err := validImageRef(ref); err != nil {
 		return "", errors.Wrap(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("template of %s yields %q", i.Image, ref), err)
 	}

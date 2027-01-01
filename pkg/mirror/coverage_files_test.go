@@ -18,6 +18,8 @@ import (
 	"context"
 	"encoding/json"
 	stderrors "errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -140,7 +142,7 @@ func TestCompareFiles(t *testing.T) {
 		{
 			name:   "every input without containers fails closed",
 			mirror: mirrorYAML, pods: []string{emptyList, emptyList},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "no -pods input holds a container",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "no pods file holds a container",
 		},
 		{
 			name:   "list item that is not a Pod",
@@ -283,9 +285,9 @@ func TestCompareFilesInputErrors(t *testing.T) {
 		{"pods path is a directory", t.Context(), mirrorList, []string{dir},
 			errors.ErrCodeInvalidRequest, "read " + dir},
 		{"read past its deadline", expired, mirrorList, []string{pods},
-			errors.ErrCodeTimeout, "read " + mirrorList + " within 30s"},
+			errors.ErrCodeTimeout, "timed out reading " + mirrorList},
 		{"read after a cancel", canceled, mirrorList, []string{pods},
-			errors.ErrCodeCanceled, "read " + mirrorList},
+			errors.ErrCodeCanceled, "canceled while reading " + mirrorList},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -317,5 +319,24 @@ func TestReadFileLimit(t *testing.T) {
 				t.Errorf("readFile() = %q, %v, want %q", got, err, "12345")
 			}
 		})
+	}
+}
+
+func TestReadFilePipe(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if _, err = w.WriteString("12345"); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The path a shell gives a command for <(kubectl get pods -o json).
+	got, err := readFile(t.Context(), fmt.Sprintf("/dev/fd/%d", r.Fd()), 5)
+	if err != nil || string(got) != "12345" {
+		t.Errorf("readFile() = %q, %v, want %q", got, err, "12345")
 	}
 }

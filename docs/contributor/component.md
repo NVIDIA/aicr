@@ -566,6 +566,8 @@ regenerated file in the **same PR** whenever you:
 - Change a `values.yaml` in a way that affects which images render
   (image-repo override, subchart enable/disable, etc.)
 - Change a component's `images.yaml`
+- Change `MirrorExtraAPIVersions` in `pkg/defaults`, the API versions every
+  chart is rendered with on top of Helm's own
 
 The BOM's version column and component set are gated at PR time
 (`TestCommittedBOMVersionsMatchRegistry` plus the `bom-freshness`
@@ -596,7 +598,7 @@ operator appends itself, one named without such a registry host
 (`nvidia/cuda:12.8.0`), one inside a shell command, or one tagged with a
 Kubernetes taint effect such as `NoSchedule`.
 
-`tools/mirror-coverage` prints each image a cluster's pods request that the
+`aicr mirror check` prints each image a cluster's pods request that the
 list does not name in the requested form. It compares the image of every
 regular, init and ephemeral container in the pod specs, injected ones such as
 `grove-initc` included. Pods absent at export time are not compared, such as
@@ -607,7 +609,7 @@ A declared image with no `template`, or whose template does not resolve, is
 listed at the reference its `images.yaml` names (see
 [Declared Images](#declared-images)). When a `--set` override changes the
 registry or tag the operator reads for such an image, the cluster pulls a
-reference the list does not name, so the tool prints it as missing.
+reference the list does not name, so the command prints it as missing.
 
 #### Running the comparison
 
@@ -622,28 +624,25 @@ Generate the mirror list to match the deployed bundle:
   `spec.bundle.deployment.set`, which `mirror list` does not read, and each
   install-time value for a `--dynamic` path.
 
-Then, from a clone of this repository:
+Then compare it with an export of the cluster's pods:
 
 ```shell
 OUT="$(mktemp -d)"
 aicr mirror list --recipe recipe.yaml --format json > "$OUT/mirror.json"
 kubectl get pods -A -o json > "$OUT/pods.json"
-go build -o "$OUT/mirror-coverage" ./tools/mirror-coverage
-"$OUT/mirror-coverage" -mirror-list "$OUT/mirror.json" -pods "$OUT/pods.json"
+aicr mirror check --mirror-list "$OUT/mirror.json" --pods "$OUT/pods.json"
 ```
 
 The export needs `list` on pods, which the built-in `view` ClusterRole grants
 when bound cluster-wide. The export holds pod specs, including inline
 environment values, so keep it out of the repository and remove `$OUT`
 afterward. To compare several exports, such as one per namespace, pass each
-with its own `-pods`. An input with no container, such as the export of a
+with its own `--pods`. An input with no container, such as the export of a
 mistyped namespace, is logged with "adds nothing to the comparison".
 
-The tool exits 1 when an image is missing, or when an image is a mismatch
-and `-strict` is set, and 0 otherwise. It exits 2 on an invalid argument, an
-input larger than 1 GiB or that it cannot read within 30 seconds, parse or
-compare, a mirror list with no images, or no container in any input. Build the
-binary, since `go run` exits 1 for both 1 and 2.
+The command fails when an image is missing or a mismatch. See
+[`aicr mirror check`](../user/cli-reference.md#aicr-mirror-check) for its flags
+and exit codes.
 
 #### How images match
 
@@ -674,17 +673,17 @@ in the nodes' container runtime instead.
 
 #### Reading the output
 
-The tool prints one tab-separated line per image that is not covered, sorted.
+The command prints one tab-separated line per image that is not covered, sorted.
 A line is `missing<TAB>reference` or `mismatch<TAB>reference<TAB>reason`. Each image
 prints once, by its normalized reference. Mirror a missing image by hand by
-that reference. A mismatch is also logged as a warning. Resolve it by
-mirroring the image in the requested form, or by confirming the mirror tool
-serves it that way. Pass `-strict` to make a mismatch fail the run.
+that reference. Resolve a mismatch by mirroring the image in the requested
+form, or by confirming the mirror tool serves it that way. Then pass
+`--fail-on-mismatch=false` so that a mismatch does not fail the run.
 
 The output also lists images no component deploys, such as a model server,
 the CNI, kube-proxy and a managed provider's add-ons. Images mounted as pod
 volumes are not compared, and neither is the container runtime's sandbox
-(pause) image, which no pod spec names. The tool logs each `mirror list`
+(pause) image, which no pod spec names. The command logs each `mirror list`
 discovery warning, since that component may be missing images.
 
 ## Declared Images
@@ -806,9 +805,10 @@ charts:
   or an image tag, even when the template resolves to `image`. A reference
   the operator compiles in, which no value changes, needs no template.
 - `rendered` lists the images the chart renders by tag at the component's
-  values, each with how to pin it by digest. An entry needs `launched`,
-  `rendered`, or both. A chart version whose operator launches no image
-  and whose chart renders none by tag has no valid entry, so a file cannot
+  values, each with how to pin it by digest. An entry needs `launched` or
+  `operators`, or a `rendered` list, or both. With no `operators`, a chart
+  version whose operator launches no image and whose chart renders none by
+  tag has no valid entry, so a file cannot
   record a `rendered` list for another version the BOM surveys. Each
   item's `image` is the reference the chart renders, with its tag, and the
   item has exactly one of a non-empty `pins` and `blockedBy`. The `pins`
@@ -904,9 +904,9 @@ charts:
   `make bom-pinning-check` runs the BOM with `-skip-helm`, so it does not
   run this check, and neither does `make test`. The check covers the
   images the BOM lists. A reference with no tag, no digest and no registry
-  host, such as `busybox`, is not in the BOM, so the list cannot name it
-  yet. An item for it needs a tag, such as `busybox:latest`, and fails as
-  listed but not rendered. Nor does the check cover a driver descriptor,
+  host, such as `busybox`, is in the BOM only as a container's image, and
+  its item names it as `busybox:latest`. Elsewhere an item for it fails as
+  listed but not rendered. The check does not cover a driver descriptor,
   such as a ClusterPolicy `spec.driver`. Its operator completes the tag
   with the node OS, so no values path pins one image, and the list does not
   name it. The check never resolves a `launched` template with the pins
@@ -980,6 +980,47 @@ charts:
   own default may be on, so the image is listed, with a warning when its
   `template` does not resolve. A value that is not a bool, or one on its
   path that is not a map, lists the image with a warning.
+- `operators` lists the same images under the operator that launches them,
+  one operator block for each container and build of it. A `charts` entry
+  can use it in place of `launched`, and counts as listing launched images
+  when it does. The `rendered` list stays on the entry.
+
+  ```yaml
+  charts:
+    - repository: oci://registry.example.com/charts
+      chart: example-operator
+      sourceVersion: v1.2.0
+      operators:
+        - container: manager
+          image: registry.example.com/example/operator:v1.2.0
+          launched:
+            - image: registry.example.com/example/init:v1.2.0
+              source: Init container the operator injects into the pods it manages.
+        - container: webhook
+          image: registry.example.com/example/webhook:v1.2.0
+          launched: []  # launches nothing
+  ```
+
+  `container` is the name of the operator's container, and `image` the
+  reference it runs in the build the list was read for, with a tag or
+  digest. A `launched` item takes the same keys as in a flat list, and the
+  rules on pin paths and `enabledBy` hold across all operators of the entry.
+  Two operators can launch the same image. The parser rejects a file that
+  has both forms, `operators: []`, an operator with no value for
+  `container`, `image` or `launched`, a `container` that is not a valid
+  container name, an `image` that is not a valid reference with a tag or
+  digest, and two operators of one entry with the same `container` and the
+  same build. `operators:` with no value counts as absent. Two images count
+  as the same build when their digests are equal, or, when either has no
+  digest, when their name and tag are equal at any registry and path. A
+  digest on each tells two builds with one name and tag apart.
+
+  No command reads the form yet. For a component in the registry,
+  `make bom-docs` and `make lint` (through `bom-pinning-check`) fail on a
+  file that has it. `aicr mirror list` and `aicr assess` fail on it for any
+  component. `TestDeclaredImagesAnchored` looks up its entries as it does
+  those with a flat list, and does not report the form. Support follows in
+  [#3659](https://github.com/NVIDIA/aicr/issues/3659).
 - A component that deploys vendored manifests and neither a Helm chart nor
   a Kustomize source keys its entries on its operator image instead, in a
   top-level `manifests` list. Each entry names `operatorImage`, the
@@ -1037,9 +1078,12 @@ charts:
       value: "1.23.0"
       operatorComponent: example-operator
       sourceVersion: v1.23.1
-      launched:
-        - image: registry.example.com/example/activator@sha256:<digest>
-          source: serving/1.23.0/core.yaml in the operator image.
+      operators:
+        - container: example-operator
+          image: registry.example.com/example/operator:v1.23.1
+          launched:
+            - image: registry.example.com/example/activator@sha256:<digest>
+              source: serving/1.23.0/core.yaml in the operator image.
   ```
 
   `path` is the dot-separated path of a value of this component, with the
@@ -1053,9 +1097,10 @@ charts:
   and `operatorComponent`. A file with `values` entries has no `charts` or
   `manifests`. Only a component with neither a Helm chart nor a Kustomize
   source uses them, which the lookup enforces and not the parser. Each entry
-  needs at least one `launched` image. Such an image can take `blockedBy`,
-  but not `pins`, `template` or `enabledBy`. To pin one, set its reference by
-  digest in the resource the operator reads.
+  lists its images under `operators`, as described above, and takes no flat
+  `launched` list. Such an image can take `blockedBy`, but not `pins`,
+  `template` or `enabledBy`. To pin one, set its reference by digest in the
+  resource the operator reads.
 
   `TestDeclaredImagesAnchored` checks `values` entries, as described below.
   For a component in the registry, `make bom-docs` and `make lint` (through
@@ -1068,9 +1113,10 @@ charts:
   the same image and `enabledBy`, a `values` entry with a missing key, a
   malformed `path`, the component itself as
   `operatorComponent`, or a `path` or `operatorComponent` other than the
-  first entry's, a `values` entry with no launched image or with `pins`,
-  `template` or `enabledBy` on one,
-  a `charts` entry with no launched or rendered image, a `manifests` entry
+  first entry's, a `values` entry with no `operators` or with `pins`,
+  `template` or `enabledBy` on a launched image,
+  a `charts` entry with no launched or rendered image and no `operators`,
+  a `manifests` entry
   with no launched image, no `operatorImage`, or an `operatorImage` with no
   tag or digest, a launched image with no tag or digest, a launched image
   with no `source`, and a template that does not parse are all errors. So
@@ -1187,7 +1233,8 @@ registry, when a manifest of such a component does not render, uses what
 that rule refuses, or renders a template directive,
 `helm.sh/hook` or YAML that Kubernetes does not decode, such as a workload whose containers are not a valid pod spec or a
 container with no image, when the file is invalid, when a `manifests` entry has a
-template, when a `rendered` item has an `enabledBy` with a value, when a
+template, when a `charts` entry has `operators`, when a `rendered` item has
+an `enabledBy` with a value, when a
 surveyed `launched` item has an `enabledBy` that the component's
 `values.yaml` does not parse, sets to a value that is not a bool, or sets a
 value on the path to that is not a map, when a Kustomize

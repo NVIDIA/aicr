@@ -18,6 +18,7 @@ command aicr evidence publish  aliases= hidden=false
 command aicr evidence sign  aliases= hidden=false
 command aicr evidence verify  aliases= hidden=false
 command aicr mirror  aliases= hidden=false
+command aicr mirror check  aliases= hidden=false
 command aicr mirror list  aliases= hidden=false
 command aicr query  aliases= hidden=false
 command aicr recipe  aliases= hidden=false
@@ -162,6 +163,9 @@ flag    aicr evidence verify  --registry-insecure-tls  type=bool default=false r
 flag    aicr evidence verify  --registry-plain-http  type=bool default=false required=false hidden=false env=
 flag    aicr evidence verify  --strict-results  type=bool default=false required=false hidden=false env=
 flag    aicr evidence verify  --trust-root  type=string default= required=false hidden=false env=
+flag    aicr mirror check  --fail-on-mismatch  type=bool default=true required=false hidden=false env=
+flag    aicr mirror check  --mirror-list  type=string default= required=false hidden=false env=
+flag    aicr mirror check  --pods  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --accelerator,--gpu  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --config  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --criteria-strict  type=bool default=false required=false hidden=false env=
