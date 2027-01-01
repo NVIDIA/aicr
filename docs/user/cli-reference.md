@@ -2050,7 +2050,7 @@ aicr sweep --namespace my-validation --older-than 4h
 
 Compare two snapshots field-by-field to surface configuration drift between cluster states. Reports added, removed, and modified readings across every measurement type (K8s, GPU, OS, SystemD, NodeTopology, NetworkTopology). The comparison excludes `K8s.workload-images`, whose run-scoped Pod identities change when Pods are replaced.
 
-Snapshots from v1.5.0 or earlier hold no image volumes (`spec.volumes[].image`). With one as the baseline, an image that only an image volume uses shows as added under `K8s.image`.
+Snapshots from v1.5.0 or earlier hold no image volumes (`spec.volumes[].image`). With one as the baseline, the image of an image volume shows as added under `K8s.image` when the baseline has no image of that name. When a container uses an image of the same name, the entry keeps the container's tag and the volume's tag does not show.
 
 **Synopsis:**
 ```text
