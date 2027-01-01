@@ -54,14 +54,16 @@ func TestURLCarriesCredential(t *testing.T) {
 func TestUnlessCredential(t *testing.T) {
 	const note = "(not shown because it can carry a credential)"
 	for value, want := range map[string]string{
-		"":                                    "",
-		"https://git.example.com/org/repo":    "https://git.example.com/org/repo",
-		"git@git.example.com:org/repo":        "git@git.example.com:org/repo",
-		"https://zuser:ZFAKESECRET@host/repo": note,
-		"https://host/repo?token=ZFAKESECRET": note,
-		"host/ORG/repo@sha256:abc":            "host/ORG/repo@sha256:abc",
-		"zuser:ZFAKESECRET@host/repo@sha256:": note,
-		"host/repo@sha256:?token=ZFAKESECRET": note,
+		"":                                          "",
+		"https://git.example.com/org/repo":          "https://git.example.com/org/repo",
+		"git@git.example.com:org/repo":              "git@git.example.com:org/repo",
+		"https://zuser:ZFAKESECRET@host/repo":       note,
+		"https://host/repo?token=ZFAKESECRET":       note,
+		"host/ORG/repo@sha256:abc":                  "host/ORG/repo@sha256:abc",
+		"zuser:ZFAKESECRET@host/repo@sha256:":       note,
+		"host/repo@sha256:?token=ZFAKESECRET":       note,
+		"https://zuser:ZFAKESECRET@sha256:443":      note,
+		"https://zuser:ZFAKESECRET@sha256:443/repo": note,
 	} {
 		if got := UnlessCredential(value); got != want {
 			t.Errorf("UnlessCredential(%q) = %q, want %q", value, got, want)
