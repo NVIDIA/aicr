@@ -49,7 +49,11 @@ git remote add origin YOUR_REPO_URL
 git tag {{ .PushTag }}
 git push origin tag {{ .PushTag }}{{ else if .PushBranch }}git push -u origin HEAD:{{ .PushBranch }}{{ else }}git push -u origin main{{ end }}
 ```
-
+{{ if .PushTag }}
+`git push -u origin HEAD` is rejected when that branch in the repository has
+commits yours does not. Continue with the next two commands: the tag push publishes this
+bundle, and Argo CD reads the tag.
+{{ end }}
 ### 2. Update Repository URL
 
 `repoURL` is baked into both `app-of-apps.yaml` *and* every per-component
