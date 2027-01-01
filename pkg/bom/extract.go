@@ -1099,17 +1099,22 @@ func imageReferenceFromMapping(n *yaml.Node, memo map[*yaml.Node]*containerField
 // imageMembers returns the keys and values of image mapping n. When n has a
 // merge key, the members containerFieldsOf finds follow them: those only a merge
 // key sets, and again those n sets, each with its last value. A member whose key
-// n writes as an alias is found only there.
+// n writes as an alias is found only there, because the Value of an alias node is
+// the name of its anchor, not the key.
 func imageMembers(n *yaml.Node, memo map[*yaml.Node]*containerFields) []*yaml.Node {
+	var members []*yaml.Node
 	merges := false
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		merges = merges || dealias(n.Content[i]).ShortTag() == yamlMergeTag
+		key, value := n.Content[i], n.Content[i+1]
+		merges = merges || dealias(key).ShortTag() == yamlMergeTag
+		if key.Kind != yaml.AliasNode {
+			members = append(members, key, value)
+		}
 	}
 	if !merges {
 		return n.Content
 	}
 	f := containerFieldsOf(n, memo)
-	members := slices.Clone(n.Content)
 	if f.registryKey != nil {
 		members = append(members, f.registryKey, f.registryKey)
 	}
