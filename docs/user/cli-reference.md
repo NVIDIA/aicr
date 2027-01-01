@@ -4230,9 +4230,10 @@ Application deploys the bundle. Default bundles do not carry it, and
 `argocd app delete --cascade` adds it only to the Application it names.
 
 If a sync of the parent still runs, for example because the install is stuck, end
-it first with `argocd app terminate-op` and the name of the parent. It can still
-create children, and in a default bundle those do not carry the finalizer. Step 1
-then prints `NotFound` for each child that was never created. Ignore that error.
+it first with `argocd app terminate-op <parent>`, and wait until it has ended with
+`argocd app wait <parent> --operation`. Until then it can still create children,
+and in a default bundle those do not carry the finalizer. Step 1 then prints
+`NotFound` for each child that was never created. Ignore that error.
 
 1. Add the finalizer to the parent and to every child it lists. This needs `jq`
    and is safe to repeat. Repeat it if a patch reports a conflict. Ignore the
@@ -4283,8 +4284,10 @@ for the parent and every child, and then follow both steps.
 
 Argo CD keeps every CRD, and the namespaces it created for the components. The
 CRD, PVC and namespace commands from the **helm** walkthrough above remove what
-is left. Argo CD does not run `helm uninstall` for Helm-templated children. It
-renders manifests with `helm template` and prunes rendered resources directly.
+is left. If the bundle deploys to another cluster (`--argocd-destination-server`),
+run them against that cluster. Argo CD does not run `helm uninstall` for
+Helm-templated children. It renders manifests with `helm template` and prunes
+rendered resources directly.
 For standalone PVCs, `Delete=false` (or the equivalent
 `helm.sh/resource-policy: keep`) prevents cleanup during Application deletion,
 while `Prune=false` prevents pruning during manual or automated sync after a PVC

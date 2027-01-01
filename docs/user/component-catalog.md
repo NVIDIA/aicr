@@ -4036,7 +4036,7 @@ helm uninstall gpu-operator-post --namespace gpu-operator
 
 **Helmfile** — the new bundle no longer references `gpu-operator-post`, so `helmfile apply` will not prune it on its own. Run the `helm uninstall` above first, then `helmfile apply`.
 
-**Argo CD.** Turn off the parent Application's auto-sync, because the parent recreates a deleted child Application that its source still declares. Then delete the stale Application with cascade:
+**Argo CD.** If the parent Application's auto-sync is on, turn it off, because the parent recreates a deleted child Application that its source still declares. A sync of the parent that still runs can do the same, so end it with `argocd app terminate-op <parent>`, and wait until it has ended with `argocd app wait <parent> --operation`. Then delete the stale Application with cascade:
 
 ```bash
 APP="nvidia-stack"  # replace with the parent Application. Its name is --app-name, by default nvidia-stack (argocd) or aicr-stack (argocd-helm)
@@ -4044,7 +4044,7 @@ argocd app set "${APP}" --sync-policy none
 argocd app delete gpu-operator-post --cascade
 ```
 
-Then publish the new bundle and turn auto-sync back on, as step 2 of the [k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) shows.
+Then publish the new bundle as step 2 of the [k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) shows. Turn auto-sync back on only if it was on before.
 
 **Flux** — delete the stale `HelmRelease` so Flux uninstalls the release and removes the ConfigMap, then reconcile the updated `gpu-operator` HelmRelease. The example below assumes the Flux control plane runs in `flux-system`; substitute the namespace where your Flux installation lives:
 
