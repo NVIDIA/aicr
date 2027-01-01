@@ -2702,14 +2702,18 @@ CRDs underneath it.
 
    - For `argocd` with a branch, do not apply `app-of-apps.yaml`. With a fixed
      tag, remove `automated` from its `syncPolicy` before you apply it.
-   - For `argocd-helm`, skip the `argocd app set` command. `helm upgrade` can
-     turn auto-sync on by itself, because the chart declares it. If the last
-     command prints a policy, run `argocd app set "${APP}" --sync-policy none`.
-     For a bundle built with `--vendor-charts`, remove `automated` from the
+   - For `argocd-helm`, skip the `argocd app set` command. `helm upgrade`
+     changes the child Applications itself, before any sync. To see the new
+     ones first, run it with `--dry-run=server`. With Helm 4 it can also turn
+     auto-sync on, because the chart declares it, and a sync can run before
+     you turn it off. If the last command prints a policy, run
+     `argocd app set "${APP}" --sync-policy none`.
+   - For a bundle built with `--vendor-charts`, remove `automated` from the
      rendered parent before `kubectl replace`.
    - When `Sync Status` names the new revision, check what a sync would change
      with `argocd app diff "${APP}" --refresh`. Then run
-     `argocd app sync "${APP}"`.
+     `argocd app sync "${APP}"`. For `argocd-helm`, the diff can list
+     the parent itself. The sync does not change the parent.
 
    If you noted a policy of your own, use it instead of the default one, in
    `app-of-apps.yaml`, in the rendered parent, or in the flags of
@@ -2734,10 +2738,11 @@ CRDs underneath it.
    `targetRevision` Helm value, so publishing alone never moves it. Push the
    regenerated chart as a new version, `helm upgrade` the bundle release with
    `targetRevision` set to that version, and check that `Sync Status` names
-   it. Then, if auto-sync was on before, turn it back on with `argocd app set`.
-   `helm upgrade` may not restore it, because Helm 3 patches a custom resource
-   from its old manifest to its new one, and both declare
-   `syncPolicy.automated`. For a bundle built with `--vendor-charts`, replace the parent Application as
+   it. Then, if auto-sync was on before, turn it back on with
+   `argocd app set`. `helm upgrade` may
+   not restore it, because Helm 3 patches a custom resource from its old
+   manifest to its new one, and both declare `syncPolicy.automated`. For a
+   bundle built with `--vendor-charts`, replace the parent Application as
    [Installing a vendored argocd-helm bundle](cli-reference.md#installing-a-vendored-argocd-helm-bundle)
    shows, in place of the `helm upgrade` below.
 
@@ -2761,8 +2766,10 @@ CRDs underneath it.
    tag, push it under a new tag and apply its `app-of-apps.yaml`. For
    `argocd-helm`, publish it and run the `helm upgrade` above, or replace the
    parent Application if the bundle was built with `--vendor-charts`. If
-   auto-sync was off before, make the changes above here too, but sync with
-   `argocd app sync "${APP}" --prune`. Without `--prune`, the child stays.
+   auto-sync was off before, make the changes above here too. For `argocd`
+   and for a bundle built with `--vendor-charts`, sync with
+   `argocd app sync "${APP}" --prune`, because the child stays without
+   `--prune`. `helm upgrade` removes the child itself.
 
    For Fleet, do not `helm uninstall` the release. Fleet still declares it and
    reinstalls it on the next reconcile. Remove it from Fleet instead, and leave
