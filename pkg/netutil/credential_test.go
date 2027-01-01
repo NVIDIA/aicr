@@ -60,6 +60,7 @@ func TestUnlessCredential(t *testing.T) {
 		"https://zuser:ZFAKESECRET@host/repo":       note,
 		"https://host/repo?token=ZFAKESECRET":       note,
 		"host/ORG/repo@sha256:abc":                  "host/ORG/repo@sha256:abc",
+		"oci://host:5000/repo:v1@sha256:abc":        "oci://host:5000/repo:v1@sha256:abc",
 		"zuser:ZFAKESECRET@host/repo@sha256:":       note,
 		"host/repo@sha256:?token=ZFAKESECRET":       note,
 		"https://zuser:ZFAKESECRET@sha256:443":      note,
@@ -67,6 +68,8 @@ func TestUnlessCredential(t *testing.T) {
 		"https://zuser:ZFAKESECRET@sha256:":         note,
 		"https://zuser:ZFAKESECRET@sha256:abc":      note,
 		"zuser:ZFAKESECRET@sha256:abc":              note,
+		"https://zuser:ZFAKE/SECRET@sha256:abc":     note,
+		"zuser:ZFAKE/SECRET@sha256:abc":             note,
 	} {
 		if got := UnlessCredential(value); got != want {
 			t.Errorf("UnlessCredential(%q) = %q, want %q", value, got, want)
