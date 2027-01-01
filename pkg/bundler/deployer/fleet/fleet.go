@@ -102,9 +102,13 @@ type HelmOptions struct {
 	Version           string   `yaml:"version,omitempty"`
 	ValuesFiles       []string `yaml:"valuesFiles,omitempty"`
 	DisablePreProcess bool     `yaml:"disablePreProcess,omitempty"`
-	// Timeout is the Helm wait budget. Set on readiness gate releases so
-	// Fleet does not preempt the gate's own max-wait.
-	Timeout string `yaml:"timeout,omitempty"`
+	// TimeoutSeconds is the Helm wait budget. Fleet ignores an omitted or
+	// zero value and does not wait. Set on readiness gate releases so the
+	// next bundle waits for the gate Job.
+	TimeoutSeconds int `yaml:"timeoutSeconds,omitempty"`
+	// WaitForJobs makes Fleet wait for Jobs, including the gate hook, up to
+	// TimeoutSeconds.
+	WaitForJobs bool `yaml:"waitForJobs,omitempty"`
 }
 
 // DependsOn references another Fleet bundle by name.
@@ -490,7 +494,8 @@ func buildFleetYAMLs(folders []localformat.Folder, appName string) ([]FleetYAML,
 			},
 		}
 		if f.IsReadiness() {
-			doc.Helm.Timeout = (defaults.ReadinessGateMaxWait + defaults.ReadinessGateHelmTimeoutBuffer).String()
+			doc.Helm.TimeoutSeconds = int((defaults.ReadinessGateMaxWait + defaults.ReadinessGateHelmTimeoutBuffer).Seconds())
+			doc.Helm.WaitForJobs = true
 		}
 		switch f.Kind {
 		case localformat.KindUpstreamHelm:

@@ -26,6 +26,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/bundler/deployer/localformat/localformattest"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
 )
@@ -226,6 +227,29 @@ func TestGenerate_PostManifestsLocalChart(t *testing.T) {
 	}
 	if len(post.DependsOn) != 1 || post.DependsOn[0].Name != "aicr-gpu-operator" {
 		t.Errorf("-post dependsOn = %+v, want [aicr-gpu-operator]", post.DependsOn)
+	}
+}
+
+func TestGenerate_ReadinessWaitsForGateJob(t *testing.T) {
+	g := &Generator{
+		RecipeResult: recipeWith(
+			ref("network-operator", "nvidia-network-operator", "network-operator", "v26.7.1", "https://helm.ngc.nvidia.com/nvidia"),
+		),
+		ComponentReadiness: map[string]map[string][]byte{
+			"network-operator": {
+				"readiness.yaml": []byte("apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: network-operator-readiness-gate\n"),
+			},
+		},
+		Version: testBundlerVersion,
+	}
+	out := t.TempDir()
+	if _, err := g.Generate(context.Background(), out); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	ready := readFleetYAML(t, filepath.Join(out, "002-network-operator-readiness"))
+	wantTimeout := int((defaults.ReadinessGateMaxWait + defaults.ReadinessGateHelmTimeoutBuffer).Seconds())
+	if ready.Helm.TimeoutSeconds != wantTimeout || !ready.Helm.WaitForJobs {
+		t.Errorf("readiness helm = %+v, want timeoutSeconds=%d waitForJobs=true", ready.Helm, wantTimeout)
 	}
 }
 
