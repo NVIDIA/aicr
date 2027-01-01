@@ -1,0 +1,43 @@
+{
+  "version": "v1.0.0",
+  "goVersion": "go1.27.5",
+  "files": [
+    {"path": "README.txt", "mode": "0644"},
+    {"path": "component.txt", "mode": "0644"},
+    {"path": "component/templates/config.txt", "mode": "0644"},
+    {"path": "component/values.txt", "mode": "0600"},
+    {"path": "data/gpu-operator-values-for-accelerated-training/rdma-shared-device-plugin-for-the-network-operator/config.txt", "mode": "0644"},
+    {"path": "scripts/apply", "mode": "0755"}
+  ],
+  "entries": [
+    {"name": "README.txt", "mode": "0644"},
+    {"name": "component.txt", "mode": "0644"},
+    {"name": "component/", "mode": "0755"},
+    {"name": "component/templates/", "mode": "0755"},
+    {"name": "component/templates/config.txt", "mode": "0644"},
+    {"name": "component/values.txt", "mode": "0600"},
+    {"name": "data/", "mode": "0755"},
+    {"name": "data/gpu-operator-values-for-accelerated-training/", "mode": "0755"},
+    {"name": "data/gpu-operator-values-for-accelerated-training/rdma-shared-device-plugin-for-the-network-operator/", "mode": "0755"},
+    {"name": "data/gpu-operator-values-for-accelerated-training/rdma-shared-device-plugin-for-the-network-operator/config.txt", "mode": "0644"},
+    {"name": "scripts/", "mode": "0755"},
+    {"name": "scripts/apply", "mode": "0755"}
+  ],
+  "tarDigest": "sha256:1117f230ac39a4edbbaac102bebbe4fc0721eb0763b1161c77886f8fc6b7a4a6",
+  "layerDigest": "sha256:cffeed9a365e4b48b052d6bf1e341c4f42d1f706103eb32664a9859420817ff2",
+  "layerSize": 503,
+  "manifestDigest": "sha256:d27837cdd1478dde7ba32812553e82da85cf8115a97dd8bcd7ebd1fe8078b1d2",
+  "manifestSize": 929,
+  "catalog": {
+    "registry": "ghcr.io",
+    "repository": "nvidia/aicr/catalog",
+    "tag": "v1.6.0",
+    "annotations": {
+      "org.opencontainers.image.version": "v1.6.0",
+      "aicr.run/catalog-aicr-versions": ">=1.6.0-0 <1.7.0-0",
+      "aicr.run/catalog-schema": "1"
+    },
+    "manifestDigest": "sha256:24acd3ac13374c184c6465e0c242c65c7bfe91fb7fe9ac97de51ec513b4119b3",
+    "manifestSize": 866
+  }
+}

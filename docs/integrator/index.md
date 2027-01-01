@@ -46,6 +46,7 @@ To bring an environment into the built-in catalog, from proposal through signed 
 | [Data Extension](data-extension.md) | Extending the embedded catalog via `--data` — overlays, components, and runtime criteria values without a rebuild |
 | [Validator Extension](validator-extension.md) | Adding custom validators and overriding embedded ones via `--data` |
 | [Supply Chain Verification](supply-chain-verification.md) | Verifying SLSA provenance, SBOMs, and attestations; admission policies; offline verification |
+| [OCI Bundle Format](oci-bundle-format.md) | The bundle artifact: manifest, layer, archive and gzip rules, with test vectors, for tools that build, mirror or verify bundles |
 | [Contributing Validation Capacity](validation-capacity.md) | How to contribute GPU capacity or credits to AICR's real-hardware validation: requirements, OIDC access, evidence, and onboarding |
 | [Nodewright Component](components/nodewright.md) | Nodewright component reference and configuration |
 
