@@ -197,14 +197,21 @@ before composing it, as you would read any dependency.
 directory, so a partner overlay stays `external` whether or not `--data` is
 also given.
 
+**When directories are read.** At startup AICR takes a separate snapshot of
+each `--with` directory and any `--data` override. It validates the composition
+and serves later reads from those same bytes. Start a new client to see files
+added, edited or removed after startup. The [capture limits](#catalog-identity-in-recipes)
+apply per directory. If capture refuses a directory, AICR warns and reads
+that directory live. Later edits to existing files will be visible to the
+client, so keep the directory unchanged while using it. Cancellation or
+expiry of the caller's deadline still stops construction.
+
 **Limits.**
 
 - `aicr bundle --attest` is rejected when the composition includes a catalog
-  directory or a `--data` layer. A bundle carries `data/` only for a single
-  `--data` directory, captured once so the files rendered are the files
-  copied. A composed directory is not copied, and a `--data` layer over a
-  composition is not captured. Remove `--attest`, or build the bundle from one
-  `--data` catalog.
+  directory or a `--data` layer. Only the override is copied into `data/`, so
+  the bundle cannot attest to the whole composition. Remove `--attest` or
+  build the bundle from a single `--data` catalog.
 - `--require-evidence` fails for any composed source, like `--data`.
 - Capturing a catalog artifact from a composed catalog is not supported, and a
   catalog directory that ships `artifacts/inventory.yaml` is rejected by

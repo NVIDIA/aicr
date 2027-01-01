@@ -170,7 +170,11 @@ func TestReadFileLayersErrors(t *testing.T) {
 	removed := mustLayer(t, providertest.NewMap(files), files)
 	removedOnly := mustLayer(t, nil, files)
 	partnerDir := mustLayer(t, nil, map[string][]byte{registryFileName: []byte(registryDoc("partner")), name: files[name]})
+	// A captured partner still serves the original file after removal.
+	// Exercise the live fallback here to keep testing failures on read.
+	restore := SetCaseInsensitiveDirectoryForTesting(func(string) bool { return true })
 	removedPartner, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), {Provider: partnerDir, Label: "./partner"}})
+	restore()
 	if err != nil {
 		t.Fatalf("NewComposedDataProvider() error = %v", err)
 	}

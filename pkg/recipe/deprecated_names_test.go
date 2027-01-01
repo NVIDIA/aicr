@@ -1949,6 +1949,20 @@ func TestOverlayFilesUnderBothNames(t *testing.T) {
 	}
 }
 
+func TestCancelDuringRenameNotice(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	previous := warnDeprecated
+	warnDeprecated = func(deprecation.Notice) { cancel() }
+	t.Cleanup(func() { warnDeprecated = previous })
+	dir := providertest.WriteDir(t, map[string][]byte{
+		registryFileName:               []byte(providertest.EmptyRegistryYAML),
+		overlaysDir + "vr200-lab.yaml": []byte("kind: RecipeMetadata\n"),
+	})
+	_, err := NewLayeredDataProvider(ctx, nil, LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+}
+
 // A pair whose comparison read misses its deadline is unchecked, so opening
 // the directory fails rather than letting one overlay replace the other.
 func TestOverlayFilesUnderBothNamesReadPastDeadline(t *testing.T) {
@@ -1957,7 +1971,8 @@ func TestOverlayFilesUnderBothNamesReadPastDeadline(t *testing.T) {
 	dir := providertest.WriteDir(t, map[string][]byte{earlier: overlay, current: overlay})
 	expired, cancel := context.WithTimeout(t.Context(), 0)
 	defer cancel()
-	err := sameOverlayUnderBothNames(expired, LayeredProviderConfig{ExternalDir: dir}, earlier, current)
+	layer := &LayeredDataProvider{externalDir: dir}
+	err := layer.sameOverlayUnderBothNames(expired, earlier, current)
 	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeTimeout)
 }
 

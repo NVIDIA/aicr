@@ -159,6 +159,15 @@ func NewComposedDataProvider(ctx context.Context, inputs []CatalogInput) (*Compo
 			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 				fmt.Sprintf("catalog %s has no provider", label))
 		}
+		// Freeze directory inputs before even reading the catalog name. The
+		// graph, ownership index and later reads must agree on the same bytes.
+		if dir, ok := in.Provider.(*LayeredDataProvider); ok && dir.externalOnly {
+			frozen, err := dir.captureForComposition(ctx)
+			if err != nil {
+				return nil, err
+			}
+			in.Provider = frozen
+		}
 		reg, err := readCatalogRegistry(ctx, in.Provider, label)
 		if err != nil {
 			return nil, err
@@ -806,11 +815,9 @@ func (p *ComposedDataProvider) sourceOf(indexes []int) string {
 }
 
 // ComposesExternalCatalogs reports whether dp is a composition that includes a
-// catalog other than the built-in one, or a --data layer over a composition or
-// over another layer. A bundle carries in data/ only the outermost --data
-// directory, and only a --data directory over the embedded catalog is captured
-// once and served from that capture, so a bundle built from any of these cannot
-// be attested.
+// catalog other than the built-in one, or a --data layer over a composition
+// or another layer. Capturing a directory for consistent reads does not give
+// the bundle a copy of each catalog or an identity for the composition.
 func ComposesExternalCatalogs(dp DataProvider) bool {
 	switch p := dp.(type) {
 	case *ComposedDataProvider:

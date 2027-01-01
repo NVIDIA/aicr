@@ -586,6 +586,11 @@ func ExternalFilesystemSource(path string) RecipeSourceOption {
 // EmbeddedSource out composes only the directories given, and no embedded
 // byte is read.
 //
+// Construction snapshots each directory, including the override, before
+// validating its contents. Later edits are visible only to a new Client,
+// except when capture refuses a directory and warns that it stays live.
+// These per-directory snapshots do not give the composition a catalog identity.
+//
 // Use WithOverride to layer one more directory over the composition with
 // last-wins precedence, which is what --data does.
 func ComposedSource(catalogs ...RecipeSourceOption) RecipeSourceOption {
