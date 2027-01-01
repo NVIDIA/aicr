@@ -14,8 +14,9 @@
 
 # os-talos mixin: redirects privileged AICR components to
 # pod-security.kubernetes.io/enforce=privileged namespaces and
-# bundles the Namespace manifests at sync-wave N-1 so they land
-# before the corresponding charts.
+# bundles the Namespace manifests at sync-wave N-1, one step ahead
+# of the corresponding charts. By default Argo CD does not wait for
+# one wave to become healthy before it starts the next.
 #
 # Opted into by a leaf overlay via spec.mixins: [os-talos].
 # See docs/integrator/talos-integration.md for details.

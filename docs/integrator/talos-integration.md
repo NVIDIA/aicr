@@ -45,8 +45,9 @@ selects on. See the
 [nfd and network-operator upgrade note](../user/component-catalog.md#nfd-and-network-operator-custom-overlays-must-select-the-nic-rule).
 
 No operator pre-cluster setup is required. `kubectl apply -f` or an
-Argo CD GitOps sync handles namespace creation and chart install in
-the right order.
+Argo CD GitOps sync handles namespace creation and chart install. By
+default Argo CD does not wait for the namespace before it starts the
+chart. See [Apply ordering](#apply-ordering) for what makes it wait.
 
 ## Namespaces the mixin creates
 

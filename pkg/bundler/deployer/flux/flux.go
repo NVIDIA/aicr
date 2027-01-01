@@ -385,8 +385,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	// Project each component's declared dependencyRefs straight onto Flux's
 	// native dependsOn DAG: a component gates only on its actual dependencies
 	// (their terminal releases), and components with none reconcile in
-	// parallel. See declaredDependsOn for why this differs from the tier-based
-	// argocd/helmfile deployers. Under --serial, fall back to a linear chain
+	// parallel. See declaredDependsOn. Under --serial, fall back to a linear chain
 	// (each component depends on the previous) so releases reconcile strictly
 	// one at a time.
 	depsByComponent := declaredDependsOn(sortedRefs, g.ComponentManifests)
@@ -838,13 +837,9 @@ func buildPrimaryDependsOn(deps map[string][]string, name string) []DependsOnRef
 
 // declaredDependsOn maps each component to the dependsOn targets its head
 // release should carry: the terminal release of each of its declared
-// dependencyRefs. Unlike the argocd and helmfile deployers — whose total-order
-// mechanisms (integer sync-waves / sequential sub-helmfiles) can only
-// approximate the dependency DAG as depth tiers, and therefore over-constrain
-// a component to wait on every sibling at the prior depth — Flux's dependsOn is
-// a native DAG, so this projects the recipe's declared edges onto it exactly.
-// A flux user reading the generated HelmRelease sees dependsOn mirror
-// dependencyRefs one-for-one.
+// dependencyRefs. Flux's dependsOn is a native DAG, so this projects the
+// recipe's declared edges onto it exactly. A flux user reading the generated
+// HelmRelease sees dependsOn mirror dependencyRefs one-for-one.
 //
 // The terminal release honors a dependency's -post tail (terminalReleaseNameFor),
 // so the dependent waits for the full chain. A dependencyRef pointing at a
