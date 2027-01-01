@@ -604,6 +604,9 @@ func buildDoublingTemplates(depth int, op, leaf string) string {
 func assertBudgetError(t *testing.T, err error, wantSub string) {
 	t.Helper()
 	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, wantSub)
+	if err == nil {
+		return
+	}
 	if IsFail(err) {
 		t.Errorf("IsFail(over-budget err) = true, want false: %v", err)
 	}
