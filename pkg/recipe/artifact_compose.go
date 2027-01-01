@@ -69,13 +69,20 @@ func ComposeArtifacts(ctx context.Context, provider DataProvider, options artifa
 func artifactInventoryActive(ctx context.Context, provider DataProvider, options artifact.Options) (bool, error) {
 	active := options.Inventory != ""
 	if p, ok := provider.(*LayeredDataProvider); ok && !active {
-		_, err := StatExternal(ctx, filepath.Join(p.externalDir, artifactInventoryPath), os.Lstat)
-		if err != nil && !stderrors.Is(err, fs.ErrNotExist) {
-			return false, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "locate artifact inventory")
+		if p.captured != nil {
+			return p.externalFiles[artifactInventoryPath], nil
 		}
-		active = err == nil
+		return externalInventoryPresent(ctx, p.externalDir)
 	}
 	return active, nil
+}
+
+func externalInventoryPresent(ctx context.Context, dir string) (bool, error) {
+	_, err := StatExternal(ctx, filepath.Join(dir, artifactInventoryPath), os.Lstat)
+	if err != nil && !stderrors.Is(err, fs.ErrNotExist) {
+		return false, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "locate artifact inventory")
+	}
+	return err == nil, nil
 }
 
 func mergedArtifactBindings(embedded, external map[string][]byte) (*artifact.Bindings, error) {

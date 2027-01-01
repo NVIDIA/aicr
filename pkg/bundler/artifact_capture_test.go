@@ -21,11 +21,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"aicr.run/pkg/bundler/config"
 
 	"aicr.run/pkg/artifact"
+	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/recipes"
@@ -213,6 +216,67 @@ func TestArtifactChartVersionHelmHandoffs(t *testing.T) {
 				t.Fatal("recipe lost literal OCI tag")
 			}
 		})
+	}
+}
+
+// The first bounded operation reads the file. Cancel when the next one
+// waits for its mode, without relying on filesystem timing.
+type cancelOnModeCheck struct {
+	context.Context
+	cancel context.CancelFunc
+	waits  atomic.Int32
+}
+
+func (c *cancelOnModeCheck) Done() <-chan struct{} {
+	if c.waits.Add(1) == 2 {
+		c.cancel()
+	}
+	return c.Context.Done()
+}
+
+func TestCopyDataFilesPreservesModeCancellation(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
+	layer, err := recipe.NewLayeredDataProvider(t.Context(), nil, recipe.LayeredProviderConfig{ExternalOnly: true, ExternalDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	run := &bundleRun{DefaultBundler: &DefaultBundler{}}
+	_, err = run.copyDataFiles(&cancelOnModeCheck{Context: ctx, cancel: cancel}, t.TempDir(), layer)
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+}
+
+func TestCopyDataFilesFromComposedOverride(t *testing.T) {
+	base, err := recipe.NewComposedDataProvider(t.Context(), []recipe.CatalogInput{{
+		Provider: recipe.NewEmbeddedDataProvider(recipes.FS, ""), Embedded: true,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml":   []byte(providertest.EmptyRegistryYAML),
+		"scripts/hook.sh": []byte("#!/bin/sh\n"),
+	})
+	if err = os.Chmod(filepath.Join(dir, "scripts/hook.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	layer, err := recipe.NewLayeredDataProviderOver(t.Context(), base, recipe.LayeredProviderConfig{ExternalDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	b := &bundleRun{DefaultBundler: &DefaultBundler{}}
+	files, err := b.copyDataFiles(t.Context(), dest, layer)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("copied override = %v, %v, want only the two external files", files, err)
+	}
+	info, err := os.Stat(filepath.Join(dest, "data/scripts/hook.sh"))
+	if err != nil || info.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("expected an executable hook after removal, got %v, %v", info, err)
 	}
 }
 

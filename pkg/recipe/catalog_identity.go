@@ -403,21 +403,9 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 	if parentErr := parent.Err(); parentErr != nil {
 		return nil, errors.WrapCtxErr(parentErr, errors.ErrCodeTimeout, "capture recipe catalog")
 	}
-	// An external-only catalog on a case-insensitive filesystem was read from
-	// disk, where a reference resolves a file under any spelling the
-	// filesystem treats as the same name. A snapshot cannot reproduce that,
-	// so such a catalog is not captured.
-	probe := caseInsensitiveDirectory
-	caseInsensitive, probeErr := awaitExternal(ctx, func() (bool, error) {
-		return probe(layered.externalDir), nil
-	}, func(err error) error {
-		return externalCheckEnded(err, layered.externalDir)
-	})
+	caseInsensitive, probeErr := probeCatalogDirectory(ctx, layered)
 	if probeErr != nil {
 		return nil, captureFailure(parent, ctx, probeErr)
-	}
-	if layered.externalOnly && caseInsensitive {
-		return nil, caseInsensitiveRefusal("external-only catalog on a case-insensitive filesystem is not captured")
 	}
 	modes := map[string]fs.FileMode{}
 	embedded := map[string][]byte{}
@@ -444,17 +432,15 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 	// On a case-insensitive filesystem LayeredDataProvider read registry.yaml
 	// from disk, so a differently cased name resolved; merge it the same way.
 	// The identity and the bundle's data/ copy keep the captured spelling.
-	mergeInput := external
-	if _, ok := external[registryFileName]; !ok && caseInsensitive {
-		if actual, found := foldedName(external, registryFileName); found {
-			mergeInput = maps.Clone(external)
-			mergeInput[registryFileName] = external[actual]
-			delete(mergeInput, actual)
-		}
+	registryPath, err := capturedRegistryPath(external, caseInsensitive)
+	if err != nil {
+		return nil, err
 	}
-	if _, ok := mergeInput[registryFileName]; !ok {
-		return nil, errors.New(errors.ErrCodeInvalidRequest,
-			"external catalog has no "+registryFileName+" at capture; it was removed after the catalog was opened")
+	mergeInput := external
+	if registryPath != registryFileName {
+		mergeInput = maps.Clone(external)
+		mergeInput[registryFileName] = external[registryPath]
+		delete(mergeInput, registryPath)
 	}
 	if _, ok := external[artifactInventoryPath]; ok {
 		return nil, errors.New(errors.ErrCodeConflict,
@@ -501,6 +487,25 @@ func caseInsensitiveRefusal(message string) error {
 		map[string]any{errorReasonKey: catalogNotCapturedReason, "caseInsensitive": true})
 }
 
+// An external-only directory may resolve a reference using a different
+// spelling on disk. In-memory lookups cannot preserve that behavior.
+func probeCatalogDirectory(ctx context.Context, layered *LayeredDataProvider) (bool, error) {
+	dir := layered.externalDir
+	probe := caseInsensitiveDirectory
+	caseInsensitive, err := awaitExternal(ctx, func() (bool, error) {
+		return probe(dir), nil
+	}, func(err error) error {
+		return externalCheckEnded(err, dir)
+	})
+	if err != nil {
+		return false, err
+	}
+	if layered.externalOnly && caseInsensitive {
+		return false, caseInsensitiveRefusal("external-only catalog on a case-insensitive filesystem is not captured")
+	}
+	return caseInsensitive, nil
+}
+
 // captureFailure classifies a failed or late capture: the caller's context
 // ending reports CANCELED or TIMEOUT, and a refusal for the directory's
 // contents, including the capture's own budget expiring, is marked
@@ -545,6 +550,21 @@ func swapCase(name string) string {
 		}
 		return unicode.ToUpper(r)
 	}, name)
+}
+
+// capturedRegistryPath resolves the required file without renaming the raw
+// directory entries used for walking, bundling and catalog identity.
+func capturedRegistryPath(files map[string][]byte, insensitive bool) (string, error) {
+	if _, ok := files[registryFileName]; ok {
+		return registryFileName, nil
+	}
+	if insensitive {
+		if actual, found := foldedName(files, registryFileName); found {
+			return actual, nil
+		}
+	}
+	return "", errors.New(errors.ErrCodeInvalidRequest,
+		"external catalog has no "+registryFileName+" at capture; it was removed after the catalog was opened")
 }
 
 // foldedName returns the one key of files equal to name ignoring case.

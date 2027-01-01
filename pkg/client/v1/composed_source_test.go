@@ -124,6 +124,41 @@ func resolvedComponentNames(t *testing.T, source RecipeSourceOption) []string {
 	return names
 }
 
+func TestComposedSourceSnapshot(t *testing.T) {
+	for _, override := range []bool{false, true} {
+		t.Run(fmt.Sprintf("override=%t", override), func(t *testing.T) {
+			alpha, beta := composedCatalogDirs(t)
+			source := ComposedSource(CatalogSource(alpha), CatalogSource(beta))
+			dir := beta
+			var want any = true
+			if override {
+				want = "override"
+				dir = providertest.WriteDir(t, map[string][]byte{
+					"registry.yaml":                []byte(providertest.EmptyRegistryYAML),
+					"components/extra/values.yaml": []byte("beta: override\n"),
+				})
+				source = source.WithOverride(dir)
+			}
+			client, err := NewClientContext(t.Context(), WithRecipeSource(source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			if err = os.WriteFile(filepath.Join(dir, "components/extra/values.yaml"), []byte("beta: false\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			result, err := client.ResolveRecipe(t.Context(), RecipeRequest{Service: "eks", Intent: "training"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			values, err := result.internal.GetValuesForComponentWithContext(t.Context(), "extra")
+			if err != nil || values["beta"] != want {
+				t.Errorf("values after edit = %v, error = %v, want original beta: %v", values, err, want)
+			}
+		})
+	}
+}
+
 // TestComposedSourceResolvesAcrossCatalogs composes two directory catalogs
 // without the embedded one: beta's overlay extends alpha's, and each
 // catalog's component values resolve from its own files.

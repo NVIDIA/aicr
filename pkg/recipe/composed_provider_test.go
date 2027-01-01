@@ -15,9 +15,14 @@
 package recipe
 
 import (
+	"bytes"
+	"context"
 	stderrors "errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -924,6 +929,171 @@ func TestComposedProviderNeverReadsEmbedded(t *testing.T) {
 	}
 }
 
+func TestCompositionChecksCapturedOverlayNames(t *testing.T) {
+	const earlier = "overlays/vr200-lab.yaml"
+	const current = "overlays/vera-rubin-nvl72-lab.yaml"
+	overlay := []byte("kind: RecipeMetadata\nmetadata:\n  name: lab-training\n")
+	dir := providertest.WriteDir(t, map[string][]byte{
+		registryFileName: []byte(registryDoc("partner")),
+		earlier:          overlay,
+		current:          []byte("kind: ConfigMap\nmetadata:\n  name: lab-training\n"),
+	})
+	layer, err := NewLayeredDataProvider(t.Context(), nil, LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The paths stay the same, but the second file now declares the same overlay.
+	if err = os.WriteFile(filepath.Join(dir, current), overlay, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), {Provider: layer}})
+	if err == nil || !strings.Contains(err.Error(), "both define overlay") {
+		t.Fatalf("composition error = %v, want duplicate overlay under both filenames", err)
+	}
+}
+
+func TestCompositionWarnsAboutLiveReads(t *testing.T) {
+	const name = "components/partner/values.yaml"
+	dir := providertest.WriteDir(t, map[string][]byte{
+		registryFileName: []byte(registryDoc("partner")),
+		name:             []byte("original"),
+	})
+	layer, err := NewLayeredDataProvider(t.Context(), nil, LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(SetCaseInsensitiveDirectoryForTesting(func(string) bool { return true }))
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	dp, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), {Provider: layer}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "later file changes will be visible") {
+		t.Errorf("missing live directory warning in %q", logs.String())
+	}
+	if err = os.WriteFile(filepath.Join(dir, name), []byte("edited"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := dp.ReadFile(t.Context(), name)
+	if err != nil || string(data) != "edited" {
+		t.Fatalf("read after fallback = %q, %v, want edited contents", data, err)
+	}
+}
+
+func TestCompositionCaptureStopsOnCallerCancellation(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(registryDoc("partner"))})
+	layer, err := NewLayeredDataProvider(t.Context(), nil, LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	t.Cleanup(SetCaseInsensitiveDirectoryForTesting(func(string) bool {
+		cancel()
+		return true
+	}))
+	_, err = NewComposedDataProvider(ctx, []CatalogInput{{Provider: layer}})
+	if !stderrors.Is(err, context.Canceled) || IsCatalogNotCaptured(err) {
+		t.Fatalf("constructor error = %v, want caller cancellation without fallback", err)
+	}
+}
+
+func TestComposedDirectoryWalkUsesOriginalFiles(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml":               []byte(registryDoc("partner", "partner-operator")),
+		"components/partner/old.yaml": []byte("original"),
+	})
+	layer, err := NewLayeredDataProvider(t.Context(), nil, LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dp, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), {Provider: layer}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const old = "components/partner/old.yaml"
+	const added = "components/partner/new.yaml"
+	if err = os.Rename(filepath.Join(dir, old), filepath.Join(dir, added)); err != nil {
+		t.Fatal(err)
+	}
+	files := walkFiles(t, dp)
+	if !slices.Contains(files, old) || slices.Contains(files, added) {
+		t.Fatalf("walk after rename = %v, want only the original path for partner", files)
+	}
+	data, err := dp.ReadFile(t.Context(), old)
+	if err != nil || string(data) != "original" {
+		t.Fatalf("read after rename = %q, %v", data, err)
+	}
+	data[0] = 'X'
+	again, err := dp.ReadFile(t.Context(), old)
+	if err != nil || string(again) != "original" {
+		t.Fatalf("caller changed captured data: %q, %v", again, err)
+	}
+}
+
+func TestComposedOverrideFoldedRegistry(t *testing.T) {
+	base, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), partnerCatalog()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := providertest.WriteDir(t, map[string][]byte{
+		registryFileName: []byte(registryDoc("", "override-operator")),
+		"values.yaml":    []byte("original"),
+	})
+	// Simulate a case-insensitive filesystem after the initial path check.
+	forceCaseInsensitive(t)
+	layer, err := newLayeredDataProviderOver(t.Context(), base, LayeredProviderConfig{ExternalDir: dir}, func(root string, visit fs.WalkDirFunc) error {
+		if renameErr := os.Rename(filepath.Join(dir, registryFileName), filepath.Join(dir, "Registry.yaml")); renameErr != nil {
+			return renameErr
+		}
+		return filepath.WalkDir(root, visit)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if data, readErr := layer.ReadFile(t.Context(), registryFileName); readErr != nil || !bytes.Contains(data, []byte("override-operator")) {
+		t.Errorf("merged registry = %q, %v, want override component", data, readErr)
+	}
+	if data, readErr := layer.ReadExternalFile(t.Context(), "Registry.yaml"); readErr != nil || !bytes.Contains(data, []byte("override-operator")) {
+		t.Errorf("original registry spelling = %q, %v", data, readErr)
+	}
+	if data, readErr := layer.ReadFile(t.Context(), "values.yaml"); readErr != nil || string(data) != "original" {
+		t.Errorf("captured override = %q, %v, want original", data, readErr)
+	}
+}
+
+func TestComposedOverrideInvalidPaths(t *testing.T) {
+	base, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), partnerCatalog()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"artifacts", artifactInventoryPath, registryFileName} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string][]byte{}
+			if name != registryFileName {
+				files[registryFileName] = []byte(providertest.EmptyRegistryYAML)
+			}
+			if name == "artifacts" {
+				files[name] = []byte("file")
+			}
+			dir := providertest.WriteDir(t, files)
+			if name != "artifacts" {
+				if mkdirErr := os.MkdirAll(filepath.Join(dir, name), 0o750); mkdirErr != nil {
+					t.Fatal(mkdirErr)
+				}
+			}
+			_, openErr := NewLayeredDataProviderOver(t.Context(), base, LayeredProviderConfig{ExternalDir: dir})
+			errorstest.WantReportedCode(t, openErr, aicrerrors.ErrCodeInvalidRequest)
+		})
+	}
+}
+
 // TestLayeredOverComposed pins that --data keeps its meaning on top of a
 // composition: one override layer, applied last, last wins.
 func TestLayeredOverComposed(t *testing.T) {
@@ -943,6 +1113,14 @@ func TestLayeredOverComposed(t *testing.T) {
 		t.Fatalf("NewLayeredDataProviderOver: %v", err)
 	}
 
+	// The first registry merge, directory walk and override read all happen
+	// after the directory is gone. None may consult the filesystem again.
+	if err = os.RemoveAll(override); err != nil {
+		t.Fatal(err)
+	}
+	if files := walkFiles(t, layered); !slices.Contains(files, "components/new/vals.yml") {
+		t.Errorf("walk after removal = %v, missing override", files)
+	}
 	got, err := layered.ReadFile(t.Context(), "components/p/vals.yml")
 	if err != nil || string(got) != "override: true\n" {
 		t.Errorf("override file = %q, %v; want the --data file to win", got, err)

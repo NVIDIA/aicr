@@ -230,7 +230,7 @@ func (canceledReader) ReadFile(_ context.Context, _ string) ([]byte, error) {
 func TestMergeKeepsBaseReadCode(t *testing.T) {
 	t.Parallel()
 
-	_, err := mergeEmbeddedAndExternal(t.Context(), canceledReader{}, t.TempDir(), 1<<20, false,
+	_, err := mergeEmbeddedAndExternal(t.Context(), canceledReader{}, nil,
 		registryFileName, false, nil, mergeRegistries)
 	if err == nil {
 		t.Fatal("expected the base read failure")

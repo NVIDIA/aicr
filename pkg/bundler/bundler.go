@@ -369,11 +369,9 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if err := r.validateDeployerConfig(); err != nil {
 		return nil, err
 	}
-	// A composition that includes a catalog directory (--with) copies none of
-	// that catalog into data/, and a --data layer over a composition is not
-	// captured, so the files rendered and the files copied may differ. Refuse
-	// to sign either until compositions are captured and carried into the
-	// bundle.
+	// Only the outermost --data layer is copied into the bundle. Retaining
+	// the input files in memory does not give the bundle a verifiable
+	// identity for every catalog in the composition.
 	if r.Config.Attest() && recipe.ComposesExternalCatalogs(recipeResult.DataProvider()) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, attestComposedCatalogMessage)
 	}
@@ -3883,14 +3881,14 @@ func (r *bundleRun) copyDataFiles(ctx context.Context, dir string, provider reci
 		if readErr != nil {
 			return nil, errors.PropagateOrWrap(readErr, errors.ErrCodeInternal, "failed to read external data file")
 		}
-		info, statErr := os.Stat(filepath.Join(layered.ExternalDir(), filepath.FromSlash(relPath)))
+		bits, statErr := layered.ExternalFileExecBits(ctx, relPath)
 		if statErr != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to inspect external data file %s", relPath), statErr)
+			return nil, errors.PropagateOrWrap(statErr, errors.ErrCodeInternal, fmt.Sprintf("failed to inspect external data file %s", relPath))
 		}
 		if mkErr := os.MkdirAll(filepath.Dir(dst), 0755); mkErr != nil {
 			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create data directory", mkErr)
 		}
-		if writeErr := os.WriteFile(dst, data, 0666|info.Mode().Perm()&0111); writeErr != nil {
+		if writeErr := os.WriteFile(dst, data, 0666|bits); writeErr != nil {
 			return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to copy external data file %s", relPath), writeErr)
 		}
 		copiedFiles = append(copiedFiles, filepath.Join("data", relPath))

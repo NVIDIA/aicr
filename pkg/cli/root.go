@@ -579,10 +579,9 @@ func declaresFlag(cmd *cli.Command, name string) bool {
 
 // rejectAttestedComposition fails --attest for a bundle built from a
 // composition that includes a catalog directory or a --data layer. The bundle
-// does not carry a composed directory's files in data/, and a --data layer over
-// a composition is not captured, so the attestation would not describe the
-// recipe data the bundle was built from. It runs before any signing prompt; the
-// bundler enforces the same rule for SDK and server callers.
+// does not carry each composed catalog in data/ or record its identity.
+// Capturing its files for consistent reads does not make it attestable.
+// The CLI checks before prompting. The bundler also checks SDK and server callers.
 func rejectAttestedComposition(cmd *cli.Command, cfg *aicr.Config) error {
 	refs, err := catalogRefsFromCmd(cmd, cfg)
 	if err != nil || len(refs) == 0 {

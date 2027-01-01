@@ -376,6 +376,11 @@ type LayeredDataProvider struct {
 
 	// Track which files came from external (for debugging)
 	externalFiles map[string]bool
+	// A composition retains each directory separately. The override still
+	// merges over the union, and only its own raw files go into a bundle.
+	captured         map[string][]byte
+	modes            map[string]fs.FileMode
+	capturedRegistry string
 
 	// earlierPaths maps one path of a renamed file to the other path, for
 	// a file the external directory ships under only that other path.
@@ -531,23 +536,6 @@ func newLayeredDataProviderOver(ctx context.Context, base DataProvider, config L
 	for path := range externalFiles {
 		slog.Debug("external file registered", "path", path)
 	}
-	// A file still at the path it had before the accelerator rename keeps
-	// replacing the renamed embedded file. Say so: nothing in the file
-	// itself may use an earlier spelling, and at the removal it would stop
-	// replacing anything without a word.
-	for _, path := range slices.Sorted(maps.Keys(externalFiles)) {
-		current, renamed := currentCatalogPath(path)
-		if !renamed {
-			continue
-		}
-		if _, overlay := currentOverlayPath(path); overlay && externalFiles[current] {
-			if err := sameOverlayUnderBothNames(ctx, config, path, current); err != nil {
-				return nil, err
-			}
-		}
-		warnDeprecated(overlayNameNotice("file", path, current, "the external data directory"))
-	}
-
 	// A renamed manifest can be asked for by either path, and the external
 	// directory can ship it under either. A request for the path it does
 	// not ship reads the one it does, so the external copy wins over the
@@ -568,10 +556,7 @@ func newLayeredDataProviderOver(ctx context.Context, base DataProvider, config L
 		}
 	}
 
-	if err := ctx.Err(); err != nil {
-		return nil, externalCheckEnded(err, config.ExternalDir)
-	}
-	return &LayeredDataProvider{
+	p := &LayeredDataProvider{
 		externalOnly:  config.ExternalOnly,
 		embedded:      base,
 		externalDir:   config.ExternalDir,
@@ -579,7 +564,20 @@ func newLayeredDataProviderOver(ctx context.Context, base DataProvider, config L
 		allowSymlinks: config.AllowSymlinks,
 		externalFiles: externalFiles,
 		earlierPaths:  earlierPaths,
-	}, nil
+	}
+	if IsComposedCatalog(base) {
+		p, err = p.captureForComposition(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err = p.checkRenamedFiles(ctx, true); err != nil {
+		return nil, err
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, externalCheckEnded(err, config.ExternalDir)
+	}
+	return p, nil
 }
 
 // scanExternalDir owns its index until the entire scan succeeds. A blocked
@@ -650,6 +648,30 @@ func scanExternalDir(ctx context.Context, config LayeredProviderConfig, walk ext
 	return externalFiles, nil
 }
 
+// Check the bytes this provider serves. A partner directory is opened before
+// composition, so its snapshot needs a fresh check without repeating notices.
+func (p *LayeredDataProvider) checkRenamedFiles(ctx context.Context, warn bool) error {
+	for _, path := range slices.Sorted(maps.Keys(p.externalFiles)) {
+		current, renamed := currentCatalogPath(path)
+		if !renamed {
+			continue
+		}
+		if _, overlay := currentOverlayPath(path); overlay && p.externalFiles[current] {
+			if err := p.sameOverlayUnderBothNames(ctx, path, current); err != nil {
+				return err
+			}
+		}
+		// A file still at the path it had before the accelerator rename keeps
+		// replacing the renamed embedded file. Say so: nothing in the file
+		// itself may use an earlier spelling, and at the removal it would stop
+		// replacing anything without a word.
+		if warn {
+			warnDeprecated(overlayNameNotice("file", path, current, "the external data directory"))
+		}
+	}
+	return nil
+}
+
 // sameOverlayUnderBothNames returns an error when the two files, which
 // differ only in the accelerator's spelling, define one overlay. They are
 // then one overlay shipped under both names of its file, and loading would
@@ -661,11 +683,11 @@ func scanExternalDir(ctx context.Context, config LayeredProviderConfig, walk ext
 // cannot be read or parsed is left to the catalog load. A read that misses
 // defaults.FileReadTimeout returns its timeout error, since the pair is then
 // unchecked.
-func sameOverlayUnderBothNames(ctx context.Context, config LayeredProviderConfig, earlier, current string) error {
+func (p *LayeredDataProvider) sameOverlayUnderBothNames(ctx context.Context, earlier, current string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
 	defer cancel()
 	declared := func(path string) (string, error) {
-		data, err := readExternalFile(ctx, config.ExternalDir, path, config.MaxFileSize, config.AllowSymlinks)
+		data, err := p.readExternal(ctx, path)
 		if err != nil {
 			if isTransientLoadError(err) {
 				return "", err
@@ -705,6 +727,117 @@ func (p *LayeredDataProvider) ExternalFiles() []string {
 	return files
 }
 
+// captureForComposition keeps the original catalog paths and raw bytes. A
+// CatalogSnapshot would merge the override with the built-in catalog and
+// assign a single identity to a composition that has none.
+func (p *LayeredDataProvider) captureForComposition(parent context.Context) (*LayeredDataProvider, error) {
+	if p.captured != nil {
+		return p, nil
+	}
+	ctx, cancel := context.WithTimeout(parent, catalogCaptureTimeout)
+	defer cancel()
+	frozen, err := p.captureDirectory(ctx)
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		err = captureFailure(parent, ctx, err)
+		if !IsCatalogNotCaptured(err) {
+			return nil, err
+		}
+		slog.Warn("composed catalog directory not captured; later file changes will be visible to this client", "directory", p.externalDir, "reason", err)
+		return p, nil
+	}
+
+	if p.externalOnly {
+		if err := frozen.checkRenamedFiles(parent, false); err != nil {
+			return nil, err
+		}
+	}
+	return frozen, nil
+}
+
+func (p *LayeredDataProvider) captureDirectory(ctx context.Context) (*LayeredDataProvider, error) {
+	insensitive, err := probeCatalogDirectory(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	// Bundles copy only the outer --data layer, so --with needs no execute bits.
+	var modes map[string]fs.FileMode
+	if !p.externalOnly {
+		modes = make(map[string]fs.FileMode)
+	}
+	files, err := captureExternalLayer(ctx, p, modes)
+	if err != nil {
+		return nil, err
+	}
+	// The path index must describe the directory we captured.
+	if !maps.EqualFunc(files, p.externalFiles, func(_ []byte, indexed bool) bool { return indexed }) {
+		return nil, aicrerrors.New(aicrerrors.ErrCodeConflict, "catalog directory changed during capture: "+p.externalDir)
+	}
+	registryPath, err := capturedRegistryPath(files, insensitive)
+	if err != nil {
+		return nil, err
+	}
+	if insensitive {
+		if actual, found := foldedName(files, artifactInventoryPath); found && actual != artifactInventoryPath {
+			return nil, caseInsensitiveRefusal("composed override has a differently cased " + artifactInventoryPath)
+		}
+	}
+	// A files-only capture omits empty directories and cannot report ENOTDIR.
+	// Resolve the default inventory once while the override is still live.
+	if !p.externalOnly && !p.externalFiles[artifactInventoryPath] {
+		present, lookupErr := externalInventoryPresent(ctx, p.externalDir)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		if present {
+			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, artifactInventoryPath+" must be a regular file at capture")
+		}
+	}
+	// Leave the input provider and its merge caches untouched.
+	return &LayeredDataProvider{
+		externalOnly: p.externalOnly, embedded: p.embedded, externalDir: p.externalDir,
+		maxFileSize: p.maxFileSize, allowSymlinks: p.allowSymlinks,
+		externalFiles: p.externalFiles, earlierPaths: p.earlierPaths,
+		captured: files, modes: modes, capturedRegistry: registryPath,
+	}, nil
+}
+
+func (p *LayeredDataProvider) readExternal(ctx context.Context, name string) ([]byte, error) {
+	if p.captured == nil {
+		return readExternalFile(ctx, p.externalDir, name, p.maxFileSize, p.allowSymlinks)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, externalReadEnded(err, name)
+	}
+	if name == registryFileName {
+		name = p.capturedRegistry
+	}
+	data, ok := p.captured[name]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return bytes.Clone(data), nil
+}
+
+// ExternalFileExecBits returns the execute bits for a file in ExternalFiles
+// from the same directory capture as ReadExternalFile, or from the live layer.
+func (p *LayeredDataProvider) ExternalFileExecBits(ctx context.Context, name string) (fs.FileMode, error) {
+	name = filepath.ToSlash(name)
+	if !p.externalFiles[name] {
+		return 0, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrNotExist}
+	}
+	if p.captured != nil {
+		return p.modes[name].Perm() & 0o111, nil
+	}
+	info, err := StatExternal(ctx, filepath.Join(p.externalDir, filepath.FromSlash(name)), os.Stat)
+	if err != nil {
+		return 0, err
+	}
+	return info.Mode().Perm() & 0o111, nil
+}
+
 // ExternalDir returns the path to the external data directory.
 func (p *LayeredDataProvider) ExternalDir() string {
 	return p.externalDir
@@ -721,7 +854,7 @@ func (p *LayeredDataProvider) ReadExternalFile(ctx context.Context, relPath stri
 	if !p.externalFiles[lookupPath] {
 		return nil, aicrerrors.New(aicrerrors.ErrCodeNotFound, fmt.Sprintf("external data file %q not found", relPath))
 	}
-	data, err := readExternalFile(ctx, p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
+	data, err := p.readExternal(ctx, lookupPath)
 	if err != nil {
 		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, fmt.Sprintf("failed to read external file %s", relPath))
 	}
@@ -746,7 +879,7 @@ func (p *LayeredDataProvider) ReadFile(ctx context.Context, path string) ([]byte
 		lookupPath = earlier
 	}
 	if p.externalOnly {
-		data, err := readExternalFile(ctx, p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
+		data, err := p.readExternal(ctx, lookupPath)
 		if err != nil {
 			return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to read external catalog file %q", lookupPath))
 		}
@@ -767,7 +900,7 @@ func (p *LayeredDataProvider) ReadFile(ctx context.Context, path string) ([]byte
 
 	// Check external directory first
 	if p.externalFiles[lookupPath] {
-		data, err := readExternalFile(ctx, p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
+		data, err := p.readExternal(ctx, lookupPath)
 		if err != nil {
 			return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, fmt.Sprintf("failed to read external file %s", path))
 		}
@@ -853,6 +986,36 @@ func walkExternal(ctx context.Context, root string, walk externalWalkFunc, fn fs
 	}
 }
 
+// walkDirectory visits only the external layer. An absent root in this
+// layer still lets the base supply that subtree.
+func (p *LayeredDataProvider) walkDirectory(ctx context.Context, root string, fn fs.WalkDirFunc) error {
+	if p.captured != nil {
+		return walkCapturedFiles(ctx, p.captured, filepath.ToSlash(root), func(name string, d fs.DirEntry, err error) error {
+			if stderrors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return fn(name, d, err)
+		})
+	}
+	externalRoot := filepath.Join(p.externalDir, root)
+	if _, err := StatExternal(ctx, externalRoot, os.Stat); err != nil {
+		if isTransientLoadError(err) {
+			return err
+		}
+		return nil
+	}
+	return walkExternal(ctx, externalRoot, filepath.WalkDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to walk external directory", err)
+		}
+		rel, err := filepath.Rel(p.externalDir, path)
+		if err != nil {
+			return aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to compute relative path", err)
+		}
+		return fn(filepath.ToSlash(rel), d, nil)
+	})
+}
+
 // WalkDir walks both embedded and external directories.
 // External files take precedence over embedded files.
 func (p *LayeredDataProvider) WalkDir(ctx context.Context, root string, fn fs.WalkDirFunc) error {
@@ -868,41 +1031,26 @@ func (p *LayeredDataProvider) WalkDir(ctx context.Context, root string, fn fs.Wa
 	// recorded here to keep the walk from continuing into the base.
 	stopped := false
 
-	// Walk external directory first
-	externalRoot := filepath.Join(p.externalDir, root)
-	if _, err := StatExternal(ctx, externalRoot, os.Stat); isTransientLoadError(err) {
-		return err
-	} else if err == nil {
-		slog.Debug("walking external directory", "path", externalRoot)
-		err := walkExternal(ctx, externalRoot, filepath.WalkDir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to walk external directory", err)
-			}
-
-			relPath, relErr := filepath.Rel(p.externalDir, path)
-			if relErr != nil {
-				return aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to compute relative path", relErr)
-			}
-			slashRelPath := filepath.ToSlash(relPath)
-
-			visited[slashRelPath] = true
-			// An external file named for the earlier accelerator value
-			// replaced the embedded file of that name. The embedded file
-			// has since been renamed, so shadow its current path too.
-			if current, renamed := currentCatalogPath(slashRelPath); renamed {
-				visited[current] = true
-			}
-			slog.Debug("visiting external file", "path", slashRelPath, "isDir", d.IsDir())
-			fnErr := fn(slashRelPath, d, nil)
-			if stderrors.Is(fnErr, fs.SkipAll) {
-				stopped = true
-			}
-			return fnErr
-		})
+	visit := func(slashRelPath string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal,
-				"failed to walk external directory tree")
+			return err
 		}
+		visited[slashRelPath] = true
+		// An external file named for the earlier accelerator value
+		// replaced the embedded file of that name. The embedded file
+		// has since been renamed, so shadow its current path too.
+		if current, renamed := currentCatalogPath(slashRelPath); renamed {
+			visited[current] = true
+		}
+		slog.Debug("visiting external file", "path", slashRelPath, "isDir", d.IsDir())
+		fnErr := fn(slashRelPath, d, nil)
+		if stderrors.Is(fnErr, fs.SkipAll) {
+			stopped = true
+		}
+		return fnErr
+	}
+	if err := p.walkDirectory(ctx, root, visit); err != nil {
+		return aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "failed to walk external directory tree")
 	}
 
 	if p.externalOnly || stopped {
@@ -992,7 +1140,7 @@ type fileReader interface {
 // base. Any other read failure is still an error.
 func mergeEmbeddedAndExternal[T any](
 	ctx context.Context,
-	embedded fileReader, externalDir string, maxFileSize int64, allowSymlinks bool,
+	embedded fileReader, readExternal func(context.Context, string) ([]byte, error),
 	fileName string, baseOptional bool, validateExternal func(data []byte, external *T) error,
 	merge func(embedded, external *T) *T,
 ) ([]byte, error) {
@@ -1016,7 +1164,7 @@ func mergeEmbeddedAndExternal[T any](
 	}
 
 	// Load external
-	externalData, err := readExternalFile(ctx, externalDir, fileName, maxFileSize, allowSymlinks)
+	externalData, err := readExternal(ctx, fileName)
 	if err != nil {
 		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "failed to read external "+kind)
 	}
@@ -1077,7 +1225,7 @@ func (c *mergeCache) get(merge func() ([]byte, error)) ([]byte, error) {
 func (p *LayeredDataProvider) getMergedRegistry(ctx context.Context) ([]byte, error) {
 	return p.mergedRegistry.get(func() ([]byte, error) {
 		return mergeEmbeddedAndExternal(
-			ctx, p.embedded, p.externalDir, p.maxFileSize, p.allowSymlinks, registryFileName, false,
+			ctx, p.embedded, p.readExternal, registryFileName, false,
 			func(data []byte, registry *ComponentRegistry) error {
 				const source = "external " + registryFileName
 				if err := decodeOne(data, false, new(yaml.Node), source); err != nil {
@@ -1322,7 +1470,7 @@ func (v validatorEntry) MarshalYAML() (any, error) {
 func (p *LayeredDataProvider) getMergedCatalog(ctx context.Context) ([]byte, error) {
 	return p.mergedCatalog.get(func() ([]byte, error) {
 		return mergeEmbeddedAndExternal(
-			ctx, p.embedded, p.externalDir, p.maxFileSize, p.allowSymlinks, catalogFileName, true,
+			ctx, p.embedded, p.readExternal, catalogFileName, true,
 			func(data []byte, _ *catalogForMerge) error {
 				WarnMultiDocumentCatalog(data, externalValidatorCatalog)
 				return nil

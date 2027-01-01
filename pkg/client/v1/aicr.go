@@ -506,7 +506,7 @@ func newClientWithContextAndDependencies(
 	// until uncapturedCatalogNotice's removal release. A case-insensitive
 	// refusal is not deprecated and keeps loading after that release.
 	//
-	// A catalog composed with ComposedSource is not captured, and records no
+	// ComposedSource captures its directories separately and records no
 	// identity: the identity describes one embedded catalog, or one --data
 	// directory over it, and per-catalog digests are a later phase.
 	if layered, ok := dp.(*recipe.LayeredDataProvider); ok && !recipe.IsComposedCatalog(layered) {
