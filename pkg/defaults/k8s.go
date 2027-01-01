@@ -48,6 +48,10 @@ const (
 	// the snapshot agent it deploys.
 	ValidationNamespace = "aicr-validation"
 
+	// KubeDefaultServiceAccount is the ServiceAccount Kubernetes creates in
+	// every namespace and assigns to pods that name none.
+	KubeDefaultServiceAccount = "default"
+
 	// GangSchedulingTestNamespacePrefix prefixes the per-run namespace the
 	// gang-scheduling conformance check creates.
 	GangSchedulingTestNamespacePrefix = "gang-scheduling-test-"

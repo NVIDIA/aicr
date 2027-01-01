@@ -54,6 +54,10 @@ const testNamespace = "test-ns"
 // ServiceAccount under a generated one carrying none of its annotations.
 func TestResolveServiceAccount(t *testing.T) {
 	saGR := schema.GroupResource{Group: "", Resource: "serviceaccounts"}
+	const (
+		dedicatedAdvice = "name a dedicated ServiceAccount"
+		enableAdvice    = "remove the field or set it to true"
+	)
 
 	tests := []struct {
 		name string
@@ -62,6 +66,9 @@ func TestResolveServiceAccount(t *testing.T) {
 		// seeded, when non-empty, pre-creates a ServiceAccount of that
 		// name in the namespace.
 		seeded string
+		// seededAutomount is automountServiceAccountToken on the seeded
+		// ServiceAccount; nil leaves it unset.
+		seededAutomount *bool
 		// getErr, when non-nil, is returned by every ServiceAccount Get.
 		getErr error
 		// wantErrCode is the structured code the failure must carry. A
@@ -70,7 +77,11 @@ func TestResolveServiceAccount(t *testing.T) {
 		wantErrCode aicrerrors.ErrorCode
 		// wantExisting is the ServiceAccount the run should adopt
 		// verbatim; "" means prefix mode.
-		wantExisting  string
+		wantExisting string
+		// wantErrSubstr is the remedy the failure must give the operator, and
+		// notWantErr the one it must not.
+		wantErrSubstr string
+		notWantErr    string
 		wantErr       bool
 		wantLogSubstr string
 		notWantLog    string
@@ -81,6 +92,36 @@ func TestResolveServiceAccount(t *testing.T) {
 			seeded:        "irsa-snapshotter",
 			wantExisting:  "irsa-snapshotter",
 			wantLogSubstr: "aicr manages no RBAC for this run",
+		},
+		{
+			name:            "automount explicitly on is adopted",
+			configured:      "irsa-snapshotter",
+			seeded:          "irsa-snapshotter",
+			seededAutomount: new(true),
+			wantExisting:    "irsa-snapshotter",
+			wantLogSubstr:   "aicr manages no RBAC for this run",
+		},
+		{
+			name:            "automount off on default is told to use a dedicated account",
+			configured:      "default",
+			seeded:          "default",
+			seededAutomount: new(false),
+			wantErr:         true,
+			wantErrCode:     aicrerrors.ErrCodeInvalidRequest,
+			wantErrSubstr:   dedicatedAdvice,
+			notWantErr:      enableAdvice,
+			notWantLog:      "aicr manages no RBAC for this run",
+		},
+		{
+			name:            "automount off on a named account is told to enable it",
+			configured:      "irsa-snapshotter",
+			seeded:          "irsa-snapshotter",
+			seededAutomount: new(false),
+			wantErr:         true,
+			wantErrCode:     aicrerrors.ErrCodeInvalidRequest,
+			wantErrSubstr:   enableAdvice,
+			notWantErr:      dedicatedAdvice,
+			notWantLog:      "aicr manages no RBAC for this run",
 		},
 		{
 			name:       "no match keeps prefix mode",
@@ -118,7 +159,8 @@ func TestResolveServiceAccount(t *testing.T) {
 			clientset := fake.NewClientset()
 			if tt.seeded != "" {
 				if _, err := clientset.CoreV1().ServiceAccounts(testNamespace).Create(ctx, &corev1.ServiceAccount{
-					ObjectMeta: metav1.ObjectMeta{Name: tt.seeded, Namespace: testNamespace},
+					ObjectMeta:                   metav1.ObjectMeta{Name: tt.seeded, Namespace: testNamespace},
+					AutomountServiceAccountToken: tt.seededAutomount,
 				}, metav1.CreateOptions{}); err != nil {
 					t.Fatalf("seeding ServiceAccount: %v", err)
 				}
@@ -141,6 +183,12 @@ func TestResolveServiceAccount(t *testing.T) {
 			}
 			if tt.wantErr && errorstest.ReportedCode(err) != tt.wantErrCode {
 				t.Errorf("error = %v, want code %s", err, tt.wantErrCode)
+			}
+			if tt.wantErrSubstr != "" && !strings.Contains(err.Error(), tt.wantErrSubstr) {
+				t.Errorf("error = %v, want it to contain %q", err, tt.wantErrSubstr)
+			}
+			if tt.notWantErr != "" && strings.Contains(err.Error(), tt.notWantErr) {
+				t.Errorf("error = %v, want it NOT to contain %q", err, tt.notWantErr)
 			}
 			if got := d.existingServiceAccount(); got != tt.wantExisting {
 				t.Errorf("existingServiceAccount() = %q, want %q", got, tt.wantExisting)
