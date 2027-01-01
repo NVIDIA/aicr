@@ -28,6 +28,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/valuepath"
 )
 
 // ReadDeclaredImages returns the parsed images.yaml of the named component as
@@ -79,15 +80,16 @@ func readDeclaredImages(ctx context.Context, dp recipe.DataProvider, name string
 // declaredImages returns the launched images d, ref's parsed images.yaml,
 // declares for the deployment ref describes. For charts entries they are
 // those of the entry bom.DeclaredImages.ChartFor selects for the chart
-// repository, chart and version ref deploys, as resolveLaunched resolves them
-// against renders, the rendered documents of the component. For manifests
-// entries they are those of each entry whose operator image is in
-// manifestImages, the container images ref's rendered manifests run. An
-// operator image no entry names is the user's own, which replaces a declared
-// one. It is no error. It adds no launched image, and a warning to ci because
-// the images it launches are unknown. There is no warning when it comes from
-// another repository path and another declared operator still runs. A nil d
-// declares nothing.
+// repository, chart and version ref deploys, less the ones withoutGatedOff
+// leaves out, as resolveLaunched resolves them against renders. renders holds
+// the rendered documents of the component, and values the values its chart was
+// rendered with. For manifests entries they are those of each entry whose
+// operator image is in manifestImages, the container images ref's rendered
+// manifests run. An operator image no entry names is the user's own, which
+// replaces a declared one. It is no error. It adds no launched image, and a
+// warning to ci because the images it launches are unknown. There is no
+// warning when it comes from another repository path and another declared
+// operator still runs. A nil d declares nothing.
 //
 // The following declare nothing and add a warning to ci:
 //   - readErr, the error of a read of the file that failed
@@ -97,13 +99,13 @@ func readDeclaredImages(ctx context.Context, dp recipe.DataProvider, name string
 //   - a file with charts entries on a component that deploys no external
 //     Helm chart
 //
-// It returns an ErrCodeInvalidRequest error for an image with enabledBy or a
-// file with values entries, which it does not read yet, for a launched image
-// of a manifests entry with a template, for manifests entries on a component
-// that deploys a chart or a Kustomize source, and, for a file with manifests
+// It returns an ErrCodeInvalidRequest error for a file with values entries or
+// operator blocks, which it does not read yet, for a launched image of a
+// manifests entry with a template, for manifests entries on a component that
+// deploys a chart or a Kustomize source, and, for a file with manifests
 // entries, for a reference in manifestImages that does not parse.
 func declaredImages(ref recipe.ComponentRef, d *bom.DeclaredImages, readErr error, manifestImages []string,
-	renders [][]byte, ci *ComponentImages) ([]string, error) {
+	values map[string]any, renders [][]byte, ci *ComponentImages) ([]string, error) {
 
 	if readErr != nil {
 		warn(ci, ref.Name, "declared images omitted", readErr)
@@ -116,6 +118,11 @@ func declaredImages(ref recipe.ComponentRef, d *bom.DeclaredImages, readErr erro
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"component %q has values entries in %s, which mirror list does not read yet, so it cannot list the "+
 				"images they declare", ref.Name, bom.DeclaredImagesFile))
+	}
+	if d.HasChartOperators() {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"component %q has operator blocks in %s, which mirror list does not read yet, so it cannot list the "+
+				"images they launch", ref.Name, bom.DeclaredImagesFile))
 	}
 	if image, operatorImage, ok := d.TemplatedManifestImage(); ok {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
@@ -147,12 +154,6 @@ func declaredImages(ref recipe.ComponentRef, d *bom.DeclaredImages, readErr erro
 		}
 		return resolveLaunched(ci, ref.Name, launched, nil), nil
 	}
-	if image, gated := d.GatedImage(); gated {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"component %q gates image %s with enabledBy in %s, which mirror list does not read yet, so it "+
-				"cannot tell whether the deployment runs the image or which values its template resolves against",
-			ref.Name, image, bom.DeclaredImagesFile))
-	}
 	if !ref.HasExternalChart() {
 		warn(ci, ref.Name, "declared images omitted", errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("component %q declares images in %s but deploys no Helm chart", ref.Name, bom.DeclaredImagesFile)))
@@ -166,7 +167,29 @@ func declaredImages(ref recipe.ComponentRef, d *bom.DeclaredImages, readErr erro
 		warn(ci, ref.Name, "declared images omitted", err)
 		return nil, nil
 	}
-	return resolveLaunched(ci, ref.Name, entry.Launched, renders), nil
+	return resolveLaunched(ci, ref.Name, withoutGatedOff(ci, ref.Name, entry.Launched, values), renders), nil
+}
+
+// withoutGatedOff returns the images in launched, those of the named
+// component, less each whose enabledBy path is false in values. An image whose
+// path is not set in values stays, since the chart's own default may turn it
+// on. One whose path bom.GateOn cannot read as a bool stays with a warning
+// added to ci, since the list must not miss an image the chart may deploy.
+func withoutGatedOff(ci *ComponentImages, name string, launched []bom.DeclaredImage,
+	values map[string]any) []bom.DeclaredImage {
+
+	return slices.DeleteFunc(slices.Clone(launched), func(i bom.DeclaredImage) bool {
+		on, err := bom.GateOn(i.EnabledBy, values)
+		if err != nil {
+			warn(ci, name, "declared image "+i.Image+" listed, since its enabledBy does not turn it off", err)
+			return false
+		}
+		if on {
+			return false
+		}
+		_, set := valuepath.Get(values, *i.EnabledBy)
+		return set
+	})
 }
 
 // deployedType returns how ref deploys, as bom.TypeKustomize, bom.TypeHelm for
@@ -185,7 +208,8 @@ func deployedType(ref recipe.ComponentRef) string {
 // image in launched in renders, the rendered documents of the named
 // component. An image with no template is its Image. A templated image is its
 // Image, with a warning added to ci, when:
-//   - its template does not resolve, one warning naming the image
+//   - its template does not resolve, one warning naming the image and any
+//     enabledBy it has
 //   - renders is empty or does not index, one warning for all such images
 func resolveLaunched(ci *ComponentImages, name string, launched []bom.DeclaredImage, renders [][]byte) []string {
 	var rc *bom.RenderedContainers
@@ -206,7 +230,11 @@ func resolveLaunched(ci *ComponentImages, name string, launched []bom.DeclaredIm
 		if rc != nil {
 			resolved, err := i.Resolve(rc)
 			if err != nil {
-				warn(ci, name, "declared image "+i.Image+" listed at its default reference", err)
+				gate := ""
+				if i.EnabledBy != nil {
+					gate = ", which " + *i.EnabledBy + " turns on,"
+				}
+				warn(ci, name, "declared image "+i.Image+gate+" listed at its default reference", err)
 			} else {
 				ref = resolved
 			}

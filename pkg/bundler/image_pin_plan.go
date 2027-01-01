@@ -32,7 +32,8 @@ import (
 // imageDigestResolver looks up the digest each image tag points at.
 type imageDigestResolver interface {
 	// ResolveAll returns one result per reference in refs, in the order of
-	// refs.
+	// refs. References that normalize to one image get the same digest or
+	// error.
 	ResolveAll(ctx context.Context, refs []string) []oci.ImageDigest
 }
 
@@ -42,15 +43,16 @@ type imageDigestResolver interface {
 type unpinnedKind string
 
 // unpinnedKind values:
-//   - unpinnedBlockedUpstream: the image's item carries a blockedBy URL, the
-//     upstream issue that blocks pinning it.
+//   - unpinnedBlockedUpstream: an item the plan uses for the image carries a
+//     blockedBy URL, the upstream issue that blocks pinning it.
 //   - unpinnedNotListed: no item names the image at the tag the render shows,
-//     even when one names its repository at another tag.
-//   - unpinnedLookupFailed: the image's item has pins, and its digest could
-//     not be looked up.
+//     even when one names its repository at another tag, or each that does has
+//     an enabledBy the values do not turn on.
+//   - unpinnedLookupFailed: an item the plan uses for the image has pins, and
+//     its digest could not be looked up.
 //   - unpinnedInvalidReference: the render shows a string where an image is
-//     expected that has a tag, a digest or a registry host and is not a valid
-//     image reference.
+//     expected that is not a valid image reference. Outside a container it has a
+//     tag, a digest or a registry host.
 const (
 	unpinnedBlockedUpstream  unpinnedKind = "blocked-upstream"
 	unpinnedNotListed        unpinnedKind = "not-listed"
@@ -59,19 +61,21 @@ const (
 )
 
 // imagePinPlan says which images a component's rendered chart shows by tag
-// and how each is to be handled. It leaves out driver descriptors and a
-// reference with no tag, no digest and no registry host, such as busybox. An
-// image the render shows by digest, with or without a tag, needs no pin and
-// is in neither list.
+// and how each is to be handled. It leaves out driver descriptors and, outside
+// a container, a reference with no tag, no digest and no registry host, such as
+// busybox. An image the render shows by digest, with or without a tag, needs no
+// pin and is in neither list. An image is in both when the plan uses an item
+// with pins and another with a blockedBy for it.
 type imagePinPlan struct {
-	// Pins holds the images to pin, in the order the images.yaml rendered
-	// list names them.
+	// Pins holds the items to pin, in the order the images.yaml rendered list
+	// names them. The items of one image have the same Digest.
 	Pins []plannedPin
-	// Unpinned holds the images that stay on a tag, sorted by Reference.
+	// Unpinned holds the images that stay on a tag, sorted by Reference. An
+	// image with several items is in it once for each different reason.
 	Unpinned []unpinnedImage
 }
 
-// plannedPin is an image to pin. Writing it replaces the scalar, null or
+// plannedPin is an item to pin. Writing it replaces the scalar, null or
 // absent value at each path of Item.Pins. Digest is what the tag of
 // Item.Image pointed at when the plan was built. A tag can move, so a later
 // lookup can return another digest.
@@ -85,13 +89,13 @@ type imagePinPlan struct {
 type plannedPin struct {
 	Item   bom.PinnableImage
 	Digest string
-	// OtherForms holds, for an item with more than one pin, each reference
-	// the render shows for the item's repository other than Item.Image, as
-	// the render spells it and sorted, such as another tag or a digest. Each
-	// may come from a path of Item.Pins that the bundle's values override, or
-	// from another item or site. It names no reference in another
-	// repository, such as a mirror, so an empty OtherForms does not show that
-	// the paths hold no override.
+	// OtherForms holds, for an item with more than one pin or one of several
+	// items the plan uses for its image, each reference the render shows for
+	// the item's repository other than Item.Image, as the render spells it
+	// and sorted, such as another tag or a digest. Each may come from a path
+	// of Item.Pins that the bundle's values override, or from another item or
+	// site. It names no reference in another repository, such as a mirror, so
+	// an empty OtherForms does not show that the paths hold no override.
 	OtherForms []string
 }
 
@@ -114,7 +118,7 @@ type unpinnedImage struct {
 }
 
 // planImagePins returns the digest pin plan for the images that rendered
-// shows. rendered must be the chart rendered with the values the bundle
+// shows. rendered must be the chart rendered with values, the values the bundle
 // ships, since overlays and user overrides can drop a listed image, add one
 // the list does not name, change a tag, or set a digest. An empty rendered
 // gives an empty plan. items must come from the rendered list
@@ -123,9 +127,11 @@ type unpinnedImage struct {
 //
 // References are compared in normalized form, so busybox:1.36 and
 // docker.io/library/busybox:1.36 are one image, and a reference with no tag
-// is read at latest. An image the render shows by tag is a pin when an item
-// with pins names it at that tag and its digest is found, and is unpinned
-// otherwise, with the kind that says why. A failed lookup, including a result
+// is read at latest. The plan uses the items that name an image the render
+// shows by tag, at that tag, and whose enabledBy bom.GateOn finds on in values.
+// Each with pins is a pin when the image's digest is found. The image is
+// unpinned when an item has no pins, the digest is not found or the plan uses
+// no item, with the kind that says why. A failed lookup, including a result
 // with neither an error nor a digest digestform.IsAccepted accepts, is an
 // unpinnedLookupFailed image, not an error. An item whose image the render
 // does not show is ignored.
@@ -139,14 +145,16 @@ type unpinnedImage struct {
 //   - resolver is nil and an image needs a lookup, with ErrCodeInternal,
 //   - rendered cannot be read, with ErrCodeInvalidRequest,
 //   - an image in items is not a valid reference, with
-//     ErrCodeInvalidRequest, or
+//     ErrCodeInvalidRequest,
+//   - bom.GateOn cannot read the enabledBy of an item whose image the render
+//     shows by tag, with ErrCodeInvalidRequest, or
 //   - resolver returns a result count other than the references it was
 //     given, or a result for another reference, with ErrCodeInternal.
 //
-// Errors and reasons quote no content of rendered other than image
-// references, since a render can hold secrets.
-func planImagePins(ctx context.Context, component string, items []bom.PinnableImage, rendered []byte,
-	resolver imageDigestResolver) (*imagePinPlan, error) {
+// Errors and reasons quote no value of values, and no content of rendered
+// other than image references, since both can hold secrets.
+func planImagePins(ctx context.Context, component string, items []bom.PinnableImage, values map[string]any,
+	rendered []byte, resolver imageDigestResolver) (*imagePinPlan, error) {
 
 	scope := fmt.Sprintf("plan image pins for component %q", component)
 	if err := ctx.Err(); err != nil {
@@ -172,18 +180,22 @@ func planImagePins(ctx context.Context, component string, items []bom.PinnableIm
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("%s: read the images of the rendered chart: %s", scope, reason))
 	}
-	plan, toPin := classifyRenderedImages(set.Images, items, listed)
+	plan, toPin, err := classifyRenderedImages(scope, set.Images, items, values, listed)
+	if err != nil {
+		return nil, err
+	}
 	if err := resolvePins(ctx, scope, items, toPin, resolver, plan); err != nil {
 		return nil, err
 	}
-	slices.SortFunc(plan.Unpinned, func(a, b unpinnedImage) int { return cmp.Compare(a.Reference, b.Reference) })
+	slices.SortStableFunc(plan.Unpinned, func(a, b unpinnedImage) int { return cmp.Compare(a.Reference, b.Reference) })
 	return plan, nil
 }
 
 // classifyRenderedImages divides images, which must be sorted, between the
-// unpinned images of plan and the items to pin, keyed by item index.
-func classifyRenderedImages(images []string, items []bom.PinnableImage,
-	listed itemIndex) (plan *imagePinPlan, toPin map[int]pendingPin) {
+// unpinned images of plan and the items to pin, keyed by item index. It
+// returns the error of bom.GateOn for an item whose image it reads by tag.
+func classifyRenderedImages(scope string, images []string, items []bom.PinnableImage, values map[string]any,
+	listed itemIndex) (plan *imagePinPlan, toPin map[int]pendingPin, err error) {
 
 	plan = &imagePinPlan{}
 	toPin = map[int]pendingPin{}
@@ -205,34 +217,55 @@ func classifyRenderedImages(images []string, items []bom.PinnableImage,
 			continue
 		}
 		seen[ref.Normalized] = true
-		i, ok := listed.byImage[ref.Normalized]
-		switch {
-		case !ok:
+		var used []int
+		var off []string // the gates of the other items
+		for _, i := range listed.byImage[ref.Normalized] {
+			on, gateErr := bom.GateOn(items[i].EnabledBy, values)
+			if gateErr != nil {
+				return nil, nil, errors.Wrap(errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("%s: rendered image %q", scope, items[i].Image), gateErr)
+			}
+			if on {
+				used = append(used, i)
+			} else {
+				off = append(off, *items[i].EnabledBy)
+			}
+		}
+		if len(used) == 0 {
 			plan.Unpinned = append(plan.Unpinned, unpinnedImage{Reference: raw, Kind: unpinnedNotListed,
-				Reason: listed.notListedReason(ref)})
-		case items[i].BlockedBy != nil:
-			plan.Unpinned = append(plan.Unpinned, unpinnedImage{Reference: raw, Kind: unpinnedBlockedUpstream,
-				Reason:    "pinning it is blocked upstream, see " + *items[i].BlockedBy,
-				BlockedBy: *items[i].BlockedBy})
-		default:
-			toPin[i] = pendingPin{raw: raw}
+				Reason: listed.notListedReason(ref, off)})
+		}
+		var blockers []string
+		for _, i := range used {
+			url := items[i].BlockedBy
+			if url == nil {
+				toPin[i] = pendingPin{raw: raw, severalPaths: len(used) > 1 || len(items[i].Pins) > 1}
+				continue
+			}
+			if !slices.Contains(blockers, *url) {
+				blockers = append(blockers, *url)
+				plan.Unpinned = append(plan.Unpinned, unpinnedImage{Reference: raw, Kind: unpinnedBlockedUpstream,
+					Reason: "pinning it is blocked upstream, see " + *url, BlockedBy: *url})
+			}
 		}
 	}
 	for i, p := range toPin {
-		if len(items[i].Pins) > 1 {
+		if p.severalPaths {
 			p.otherForms = forms.other(listed.names[i])
 			toPin[i] = p
 		}
 	}
-	return plan, toPin
+	return plan, toPin, nil
 }
 
-// pendingPin is an item to pin, with the reference the render spells it with
-// and, for an item with more than one pin, the other references the render
-// shows for its repository.
+// pendingPin is an item to pin, with the reference the render spells it with.
+// severalPaths is whether its image can render from several values paths, and
+// otherForms then holds the other references the render shows for its
+// repository.
 type pendingPin struct {
-	raw        string
-	otherForms []string
+	raw          string
+	severalPaths bool
+	otherForms   []string
 }
 
 // renderedForms holds, for each normalized repository, the references the
@@ -262,8 +295,8 @@ func (f renderedForms) other(ref bom.NormalizedImageRef) []string {
 }
 
 // resolvePins looks up the digests of the items toPin names, in a single
-// resolver call, and adds each to plan.Pins in item order, or to
-// plan.Unpinned when its lookup fails. It returns an error when ctx ends or
+// resolver call, and adds each to plan.Pins in item order, or its image once
+// to plan.Unpinned when the lookup fails. It returns an error when ctx ends or
 // the resolver's results do not match the references it was given.
 func resolvePins(ctx context.Context, scope string, items []bom.PinnableImage, toPin map[int]pendingPin,
 	resolver imageDigestResolver, plan *imagePinPlan) error {
@@ -292,6 +325,7 @@ func resolvePins(ctx context.Context, scope string, items []bom.PinnableImage, t
 		return errors.New(errors.ErrCodeInternal, fmt.Sprintf("%s: the resolver returned %d results for %d images",
 			scope, len(results), len(refs)))
 	}
+	failed := map[string]bool{} // by the reference the render shows
 	for k, i := range order {
 		r := results[k]
 		if r.Reference != refs[k] {
@@ -306,8 +340,11 @@ func resolvePins(ctx context.Context, scope string, items []bom.PinnableImage, t
 			}
 		}
 		if lookupErr != nil {
-			plan.Unpinned = append(plan.Unpinned, unpinnedImage{Reference: toPin[i].raw, Kind: unpinnedLookupFailed,
-				Reason: "its digest lookup failed: " + lookupErr.Error(), Err: lookupErr})
+			if raw := toPin[i].raw; !failed[raw] {
+				failed[raw] = true
+				plan.Unpinned = append(plan.Unpinned, unpinnedImage{Reference: raw, Kind: unpinnedLookupFailed,
+					Reason: "its digest lookup failed: " + lookupErr.Error(), Err: lookupErr})
+			}
 			continue
 		}
 		plan.Pins = append(plan.Pins, plannedPin{Item: items[i], Digest: r.Digest, OtherForms: toPin[i].otherForms})
@@ -319,8 +356,8 @@ func resolvePins(ctx context.Context, scope string, items []bom.PinnableImage, t
 type itemIndex struct {
 	// names holds the normalized image of each item, by item index.
 	names []bom.NormalizedImageRef
-	// byImage maps each normalized image to its item's index.
-	byImage map[string]int
+	// byImage maps each normalized image to the indexes of its items.
+	byImage map[string][]int
 	// tagsByName holds the listed tags of each normalized repository.
 	tagsByName map[string][]string
 }
@@ -329,7 +366,7 @@ type itemIndex struct {
 // matches no rendered image. It returns an ErrCodeInvalidRequest error when
 // the image of an item is not a valid reference.
 func indexItems(scope string, items []bom.PinnableImage) (itemIndex, error) {
-	idx := itemIndex{names: make([]bom.NormalizedImageRef, len(items)), byImage: map[string]int{},
+	idx := itemIndex{names: make([]bom.NormalizedImageRef, len(items)), byImage: map[string][]int{},
 		tagsByName: map[string][]string{}}
 	for i, item := range items {
 		ref, err := bom.ParseNormalizedImageRef(item.Image)
@@ -342,7 +379,7 @@ func indexItems(scope string, items []bom.PinnableImage) (itemIndex, error) {
 		if ref.LatestAdded {
 			continue
 		}
-		idx.byImage[ref.Normalized] = i
+		idx.byImage[ref.Normalized] = append(idx.byImage[ref.Normalized], i)
 		if ref.Tag != "" {
 			idx.tagsByName[ref.Name] = append(idx.tagsByName[ref.Name], ref.Tag)
 		}
@@ -350,13 +387,18 @@ func indexItems(scope string, items []bom.PinnableImage) (itemIndex, error) {
 	return idx, nil
 }
 
-// notListedReason says that no item names ref, which must be tagged, and
-// which tags the list names its repository at, if any.
-func (idx itemIndex) notListedReason(ref bom.NormalizedImageRef) string {
+// notListedReason says why the plan uses no item for ref, which must be
+// tagged. off holds the enabledBy of each item that names ref. When it is
+// empty, the reason says which tags the list names its repository at, if any.
+func (idx itemIndex) notListedReason(ref bom.NormalizedImageRef, off []string) string {
+	if len(off) > 0 {
+		return fmt.Sprintf("the rendered list names it only with enabledBy %s, which the values do not turn on",
+			strings.Join(off, ", "))
+	}
 	tags := idx.tagsByName[ref.Name]
 	if len(tags) == 0 {
 		return "the rendered list names no item for it"
 	}
 	return fmt.Sprintf("the rendered list names its repository only at %s, not at %s",
-		strings.Join(slices.Sorted(slices.Values(tags)), ", "), ref.Tag)
+		strings.Join(slices.Compact(slices.Sorted(slices.Values(tags))), ", "), ref.Tag)
 }

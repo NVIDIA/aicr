@@ -66,6 +66,10 @@ func TestDiscover_RenderedManifests(t *testing.T) {
 			manifest: podManifest("name: c\n{{ if .Values.op.image }}\n    image: '{{ .Values.op.image }}'\n" +
 				"{{ else }}\n    image: example.com/op/default:v1\n{{ end }}"),
 			want: map[string][]ImageUse{image: podUse}},
+		{name: "default image a value replaces beside an object with a YAML alias and no image",
+			manifest: podManifest("name: c\n{{ if .Values.op.image }}\n    image: '{{ .Values.op.image }}'\n"+
+				"{{ else }}\n    image: example.com/op/default:v1\n{{ end }}") + "---\nkind: ConfigMap\ndata: {a: &a x, b: *a}\n",
+			want: map[string][]ImageUse{image: podUse}},
 		{name: "image a value replaces in one container and leaves out in another",
 			manifest: podManifest("name: c\n{{ if .Values.op.image }}\n    image: '{{ .Values.op.image }}'\n" +
 				"{{ else }}\n    image: " + off + "\n{{ end }}\n{{ if .Values.op.unset }}\n  - name: d\n    image: " + off + "\n{{ end }}"),
@@ -85,8 +89,9 @@ func TestDiscover_RenderedManifests(t *testing.T) {
 				"\n{{ end }}\n  - image: '{{ .Values.op.sidecar }}'"),
 			want: map[string][]ImageUse{image: podUse, off: podUse, "example.com/op/sidecar:v1": podUse}},
 		{name: "file that is YAML only once rendered",
-			manifest: podManifest("image: '{{ .Values.op.image }}'") + "{{ if .Values.op.unset }}: [{{ end }}\n",
-			want:     map[string][]ImageUse{image: podUse}},
+			manifest: podManifest("image: '{{ .Values.op.image }}'") +
+				"{{ if .Values.op.unset }}\n  - image: " + off + "\n: [\n{{ end }}\n",
+			want: map[string][]ImageUse{image: podUse}},
 		{name: "driver with a tag a value supplies, before one the values leave out",
 			manifest: policy + "    version: '{{ .Values.op.doca }}'\n{{ if .Values.op.unset }}\n---\n" +
 				policy + "    version: " + digest + "\n{{ end }}\n",
@@ -111,6 +116,12 @@ func TestDiscover_RenderedManifests(t *testing.T) {
 			manifest: podManifest("image: "+image) + "---\nkind: Op\nspec:\n  image:\n    repository: '{{ .Values.op.repository }}'\n    tag: v1\n",
 			want:     map[string][]ImageUse{image: podUse},
 			wantWarn: `invalid structured image descriptor in component "op" manifest "` + renderedPath + ` (rendered)"`, wantNotice: true},
+		{name: "container images with no tag, digest or registry host",
+			manifest: podManifest("image: '{{ .Values.op.bare }}'\n  initContainers:\n  - image: busybox"),
+			want:     map[string][]ImageUse{"nvidia/app": podUse, "busybox": podUse}},
+		{name: "container image with no tag that is not a valid reference",
+			manifest: podManifest("image: Nvidia/App"),
+			wantWarn: "manifest " + renderedPath + ` names image "Nvidia/App"`, wantNotice: true},
 		{name: "image that is not a valid reference",
 			manifest: podManifest("image: '{{ .Values.op.image }}@sha256:abc'\n    args: ['--sidecar={{ .Values.op.sidecar }}']"),
 			want:     map[string][]ImageUse{"example.com/op/sidecar:v1": podUse},
@@ -125,7 +136,7 @@ func TestDiscover_RenderedManifests(t *testing.T) {
 
 			ref := recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm, ManifestFiles: []string{renderedPath},
 				Overrides: map[string]any{"image": image, "sidecar": "example.com/op/sidecar:v1",
-					"init": "example.com/op/init:v1", "doca": "doca3.2.0", "pod": "p", "off": false, "broken": "[",
+					"init": "example.com/op/init:v1", "bare": "nvidia/app", "doca": "doca3.2.0", "pod": "p", "off": false, "broken": "[",
 					"cycle": "&l [*l]"}}
 			rec := &recipe.RecipeResult{APIVersion: recipe.RecipeResultAPIVersion, ComponentRefs: []recipe.ComponentRef{ref}}
 			rec.BindDataProvider(&inMemoryDataProvider{files: map[string][]byte{renderedPath: []byte(tt.manifest)}})

@@ -2355,7 +2355,7 @@ artifacts:
   archiveDigest: sha256:%s
 `, cmp.Or(chart, ref.EffectiveChart()), ref.Version, strings.Repeat("a", 64), strings.Repeat("b", 64)),
 	})
-	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""), recipe.LayeredProviderConfig{ExternalDir: dir})
+	layered, err := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""), recipe.LayeredProviderConfig{ExternalDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6911,8 +6911,13 @@ func TestMake_RejectsDeployerConfigBeforeOutput(t *testing.T) {
 // data, as --data does, with its cached registry evicted.
 func dataDirProvider(t *testing.T, dataDir string) *recipe.LayeredDataProvider {
 	t.Helper()
+	return dataDirProviderWithContext(t.Context(), t, dataDir)
+}
+
+func dataDirProviderWithContext(ctx context.Context, t *testing.T, dataDir string) *recipe.LayeredDataProvider {
+	t.Helper()
 	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
-	layered, err := recipe.NewLayeredDataProvider(embedded, recipe.LayeredProviderConfig{ExternalDir: dataDir})
+	layered, err := recipe.NewLayeredDataProvider(ctx, embedded, recipe.LayeredProviderConfig{ExternalDir: dataDir})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProvider: %v", err)
 	}

@@ -816,6 +816,10 @@ paths:
         another release is not affected when the server also uses the embedded
         catalog. A recipe resolved with an artifact inventory is still
         rejected with 400 when its recorded inputs differ from the server's.
+        Every request is rejected with 400 while the server's external catalog
+        has a chart repository, chart or Kustomize source URL that can carry a
+        credential, even on a component the recipe does not use. Only the
+        server's operator can correct that catalog.
         A recipe written by a release that used the earlier Vera Rubin
         accelerator value, or the overlay and manifest names built from it,
         is deprecated in favor of `vera-rubin-nvl72`: it is still accepted
@@ -900,7 +904,9 @@ paths:
                 type: string
                 format: binary
         "400":
-          description: Invalid Content-Type, recipe, profile lock violation, or bundle option
+          description: >
+            Invalid Content-Type, recipe, profile lock violation, bundle option,
+            or a server catalog with a URL that can carry a credential
           headers:
             X-Catalog-Mode:
               $ref: '#/components/headers/CatalogMode'
@@ -1547,7 +1553,10 @@ components:
       name: serial
       in: query
       required: false
-      description: Sequence components strictly in deployment order.
+      description: >-
+        Sequence components strictly in deployment order. The Argo CD
+        deployers wait for each component only as "Sync Waves and Child
+        Health" in the CLI reference describes.
       schema:
         type: boolean
         default: false
@@ -2064,22 +2073,24 @@ components:
                 description: >-
                   Chart repository URL (Helm) or Git repository URL
                   (Kustomize). For Helm refs, values with surrounding
-                  whitespace are rejected with 400 — deployers consume the
+                  whitespace are rejected with 400, since deployers consume the
                   field verbatim. A Kustomize source must be an https, http,
                   ssh or file URL, `user@host:path`, or `github.com/org/repo`,
                   naming the repository after the host. One that begins with
                   `-`, or contains whitespace, a control character, `?`, or
-                  `//` after the scheme, is rejected. A Kustomize source that
-                  holds an `@` is rejected with 400 and not quoted, since it
-                  can carry a credential, except one that ends a plain ssh
-                  login with it, such as `git@host:org/repo`.
+                  `//` after the scheme, is rejected. A Helm or Kustomize
+                  source that holds an `@`, or a Helm source that holds a `?`,
+                  is rejected with 400 and not quoted, since it can carry a
+                  credential. One `@` that ends a plain ssh login, such as
+                  `git@host:org/repo`, is accepted.
               chart:
                 type: string
                 description: >-
-                  Helm chart name; falls back to the component name when unset
-                  on a source-backed ref. Values with surrounding whitespace
-                  are rejected with 400. A chart without a source is rejected
-                  (nothing to pull from).
+                  Helm chart name. It falls back to the component name when
+                  unset on a source-backed ref. Values with surrounding
+                  whitespace are rejected with 400. So is a value that holds a `?`, or an
+                  `@` that can carry a credential. A chart without a source is
+                  rejected (nothing to pull from).
               valuesFile:
                 type: string
                 description: Path to component values relative to the data directory

@@ -196,7 +196,7 @@ func TestGenerate_RejectsInvalidRegistrySyncRetry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal registry: %v", err)
 	}
-	provider, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
+	provider, err := recipe.NewLayeredDataProvider(t.Context(), recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
 		recipe.LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: data})})
 	if err != nil {
 		t.Fatalf("layer registry: %v", err)

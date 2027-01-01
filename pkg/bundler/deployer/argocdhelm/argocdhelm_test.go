@@ -704,9 +704,16 @@ func TestGenerate_ProfileLockTemplateBytes(t *testing.T) {
 // and returns the combined output.
 func renderBundle(t *testing.T, dir string, args ...string) (string, error) {
 	t.Helper()
+	return renderBundleAs(t, "test", dir, args...)
+}
+
+// renderBundleAs renders the bundle in dir with helm template under release and
+// the extra args, and returns the combined output.
+func renderBundleAs(t *testing.T, release, dir string, args ...string) (string, error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), helmTemplateTimeout)
 	defer cancel()
-	args = append([]string{"template", "test", dir, "--set", "repoURL=oci://example.test/aicr"}, args...)
+	args = append([]string{"template", release, dir, "--set", "repoURL=oci://example.test/aicr"}, args...)
 	out, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput() //nolint:gosec // controlled test arguments
 	return string(out), err
 }
@@ -1300,6 +1307,7 @@ components:
 		t.Fatalf("write registry: %v", err)
 	}
 	provider, err := recipe.NewLayeredDataProvider(
+		t.Context(),
 		recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
 		recipe.LayeredProviderConfig{ExternalDir: dataDir},
 	)
@@ -3058,10 +3066,9 @@ func TestBundleGolden_OCI_BakesRepoURL(t *testing.T) {
 
 // TestBundleGolden_ReadinessGate freezes the argocd-helm bundle output when a
 // component ships a readiness gate. The delegated argocd.Generator emits a
-// 002-<name>-readiness/ local-helm folder after the primary; the argocdhelm
+// 002-<name>-readiness/ local-helm folder after the primary. The argocdhelm
 // transform flips it into a path-based child App (templates/<name>-readiness.yaml)
-// that inherits the next sync-wave, so Argo CD blocks on the gate Job via its
-// built-in batch/Job health. See #904.
+// that inherits the next sync-wave.
 func TestBundleGolden_ReadinessGate(t *testing.T) {
 	ctx := context.Background()
 	outputDir := t.TempDir()
@@ -3961,7 +3968,7 @@ components:
 `
 		dataDir := providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: []byte(registryYAML)})
 		embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
-		layered, err := recipe.NewLayeredDataProvider(embedded, recipe.LayeredProviderConfig{ExternalDir: dataDir})
+		layered, err := recipe.NewLayeredDataProvider(t.Context(), embedded, recipe.LayeredProviderConfig{ExternalDir: dataDir})
 		if err != nil {
 			t.Fatalf("NewLayeredDataProvider: %v", err)
 		}
@@ -4386,8 +4393,8 @@ func TestGenerate_UpgradeNotice(t *testing.T) {
 				if strings.Contains(readme, "Before You Upgrade") {
 					t.Errorf("README rendered an upgrade notice that was not set:\n%s", readme)
 				}
-				if !strings.Contains(readme, "different registry.\n\n## Deploy\n") {
-					t.Errorf("intro paragraph must be followed by one blank line and Deploy:\n%s", readme)
+				if !strings.Contains(readme, "different registry.\n\n## Prerequisites\n") {
+					t.Errorf("intro paragraph must be followed by one blank line and Prerequisites:\n%s", readme)
 				}
 				return
 			}
@@ -4398,8 +4405,8 @@ func TestGenerate_UpgradeNotice(t *testing.T) {
 			if !strings.HasSuffix(readme[:idx], "different registry.\n\n") {
 				t.Errorf("upgrade notice must follow the intro paragraph after one blank line:\n%s", readme)
 			}
-			if !strings.HasPrefix(readme[idx+len(tt.notice):], "## Deploy\n") {
-				t.Errorf("upgrade notice must directly precede ## Deploy:\n%s", readme)
+			if !strings.HasPrefix(readme[idx+len(tt.notice):], "## Prerequisites\n") {
+				t.Errorf("upgrade notice must directly precede ## Prerequisites:\n%s", readme)
 			}
 		})
 	}
@@ -4700,6 +4707,50 @@ func TestHelmTemplate_IncludeRootAppToggle(t *testing.T) {
 			t.Fatalf("expected helm template to fail schema validation for string value, but it succeeded:\n%s", out)
 		}
 	})
+}
+
+// TestHelmTemplate_ParentSkipsItself covers the hook that keeps the parent
+// from tracking itself. It renders only under the release name Argo CD uses
+// when the parent renders the chart, which is the parent's own name.
+func TestHelmTemplate_ParentSkipsItself(t *testing.T) {
+	helmtest.RequireBinary(t)
+
+	outputDir := t.TempDir()
+	g := newTestHelmGenerator(t)
+	g.CascadeDelete = true
+	if _, err := g.Generate(t.Context(), outputDir); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	tests := []struct {
+		name, release, parent string
+		args                  []string
+		wantSkip              bool
+	}{
+		{name: "default parent name", release: DefaultAppName, parent: DefaultAppName, wantSkip: true},
+		{name: "appName value", release: "tenant-a", parent: "tenant-a", args: []string{"--set", "appName=tenant-a"}, wantSkip: true},
+		{name: "appName that is not a string", release: "123", parent: "123", args: []string{"--set", "appName=123"}, wantSkip: true},
+		{name: "other release name", release: DefaultChartName, parent: DefaultAppName},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := renderBundleAs(t, tt.release, outputDir, tt.args...)
+			if err != nil {
+				t.Fatalf("helm template failed: %v\noutput:\n%s", err, out)
+			}
+			want := map[string]any{
+				"name":       tt.parent,
+				"namespace":  "argocd",
+				"finalizers": []any{"resources-finalizer.argocd.argoproj.io"},
+			}
+			if tt.wantSkip {
+				want["annotations"] = map[string]any{"argocd.argoproj.io/hook": "Skip"}
+			}
+			if got := mapAt(t, renderedApplication(t, []byte(out), tt.parent), "metadata"); !reflect.DeepEqual(got, want) {
+				t.Errorf("parent metadata = %v, want %v", got, want)
+			}
+		})
+	}
 }
 
 // TestGenerate_ChildNameLimits verifies the bundle-time guards for

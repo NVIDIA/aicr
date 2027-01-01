@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"path"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,16 +51,18 @@ import (
 // so the check shows what writing every pin does to each value, not what one
 // pin does without the others, such as set a value another image reads only
 // when its own pin is absent. A list with pins fails for a render whose sites
-// cannot be read, such as one with a YAML alias, and for a chart whose sites
-// differ from one render to the next, such as an object with a random name.
+// cannot be read, such as one with a YAML alias in an object that has an image,
+// and for a chart whose sites differ from one render to the next, such as an
+// object with a random name.
 //
 // It covers the images the BOM lists. A reference with no tag, no digest and
-// no registry host, such as busybox, is not in the BOM, so a list cannot name
-// it yet. An item for it fails as listed but not rendered. A driver
-// descriptor is not checked either. Its operator completes the tag
-// with the node OS, so no values path pins one image, and the BOM lists it
-// through bom.DriverImage.Qualify. A launched template is never resolved with
-// the pins written, so a pin that changes what one resolves to is not caught.
+// no registry host, such as busybox, is in the BOM only as a container's
+// image, and its item names it at latest. Elsewhere an item for it fails as
+// listed but not rendered. A driver descriptor is not checked. Its operator
+// completes the tag with the node OS, so no values path pins one image, and
+// the BOM lists it through bom.DriverImage.Qualify. A launched template is
+// never resolved with the pins written, so a pin that changes what one
+// resolves to is not caught.
 //
 // It returns nil when c has no images.yaml or the entry has no rendered list.
 // It returns the errors loading and ChartFor return, the error of a probe
@@ -104,7 +107,7 @@ func verifyRenderedPins(ctx context.Context, repoRoot string, c component, r hel
 		}
 	}
 	// The render can spell one image several ways, such as busybox:1.36 and
-	// docker.io/library/busybox:1.36, and the list takes one item for it.
+	// docker.io/library/busybox:1.36, and an item covers every spelling.
 	unlisted := sets.New[string]()
 	for _, ref := range defaults {
 		if ref.err != nil {
@@ -169,7 +172,7 @@ func probeProblems(ctx context.Context, repoRoot string, c component, r helm.Ren
 	defaultSites, err := bom.ExtractImageSitesFromYAML(defaultRender)
 	if err != nil {
 		return []string{fmt.Sprintf("read image sites of the default render: %v. No pin can be checked for this "+
-			"chart, so give each item a blockedBy URL for the upstream issue asking the chart to drop that YAML",
+			"chart, so give each item a blockedBy URL for the upstream issue asking the chart to change that document",
 			err)}, nil
 	}
 
@@ -385,14 +388,21 @@ func shown(ref string) string {
 }
 
 // probeValues returns the values that write each pin's own probe digest
-// through every pin of items, and those pins.
+// through every pin of items, and those pins, with a pin that several items
+// share once.
 func probeValues(items []bom.PinnableImage) (map[string]any, []probePin) {
 	values := map[string]any{}
 	var pins []probePin
+	written := map[string]int{} // the number of pins of each image in pins
 	for _, item := range items {
 		want := parseRenderedRef(item.Image)
-		for i, pin := range item.Pins {
-			p := probePin{image: item.Image, want: want, pin: pin, digest: probeDigest(item.Image, i)}
+		for _, pin := range item.Pins {
+			shared := func(p probePin) bool { return p.image == item.Image && reflect.DeepEqual(p.pin, pin) }
+			if slices.ContainsFunc(pins, shared) {
+				continue
+			}
+			p := probePin{image: item.Image, want: want, pin: pin, digest: probeDigest(item.Image, written[item.Image])}
+			written[item.Image]++
 			one := bom.PinnableImage{Image: item.Image, Pins: []*bom.ImagePin{pin}}
 			for valuePath, v := range one.PinValues(p.digest) {
 				pkgcomponent.SetValueByPath(values, valuePath, v)
@@ -427,9 +437,9 @@ func describePin(p probePin) string {
 	return s
 }
 
-// probeDigest returns the digest the check writes through pin i of image's
-// item. It is derived from both, so each pin gets its own digest and every
-// run writes the same.
+// probeDigest returns the digest the check writes through pin i of image,
+// counted across its items. It is derived from both, so each pin gets its own
+// digest and every run writes the same.
 func probeDigest(image string, i int) string {
 	return digest.FromString("aicr-bom-probe " + image + " " + strconv.Itoa(i)).String()
 }

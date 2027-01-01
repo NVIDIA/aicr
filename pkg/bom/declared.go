@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/fileformat"
@@ -47,6 +48,8 @@ const declaredManifestRereadHint = "Add a manifests entry whose operatorImage is
 const declaredValueRereadHint = "Add a values entry for that value and operator version, and re-read the images " +
 	"the operator launches for them"
 
+const operatorsNotRead = "the entry that applies lists its launched images under operators, which this lookup does not read"
+
 // launchingComponents names the components whose operators launch images
 // that no render of their chart or manifests shows. A component belongs here
 // only if every entry of its images.yaml must list launched images. A
@@ -55,7 +58,8 @@ var launchingComponents = []string{"agentgateway", "grove", "kubeflow-training-o
 
 // LaunchingComponents returns the components whose operators launch images
 // that no render of their chart or manifests shows. ParseDeclaredImages
-// rejects an entry of one of them that lists no launched images.
+// rejects an entry of one of them that lists neither a launched image nor an
+// operator.
 func LaunchingComponents() []string {
 	return slices.Clone(launchingComponents)
 }
@@ -78,16 +82,28 @@ type DeclaredImages struct {
 }
 
 // DeclaredChart lists the declared images of one chart version. Launched
-// holds the images the chart's operator launches at run time, each with how
-// to pin it when that is recorded. Rendered holds the images the chart
-// renders by tag, each with how to pin it. An empty Rendered means they are
-// not recorded.
+// holds the images the chart's operators launch at run time, each with how
+// to pin it when that is recorded, and Operators the same images listed under
+// the operator that launches them. The charts entries of a file use at most
+// one of the two. Rendered holds the images the chart renders by tag, each
+// with how to pin it. An empty Rendered means they are not recorded.
 type DeclaredChart struct {
-	Repository    string          `yaml:"repository"`
-	Chart         string          `yaml:"chart"`
-	SourceVersion string          `yaml:"sourceVersion"`
-	Launched      []DeclaredImage `yaml:"launched"`
-	Rendered      []RenderedImage `yaml:"rendered"`
+	Repository    string             `yaml:"repository"`
+	Chart         string             `yaml:"chart"`
+	SourceVersion string             `yaml:"sourceVersion"`
+	Launched      []DeclaredImage    `yaml:"launched"`
+	Operators     []DeclaredOperator `yaml:"operators"`
+	Rendered      []RenderedImage    `yaml:"rendered"`
+}
+
+// DeclaredOperator lists the images one operator launches at run time.
+// Container names the operator's container, and Image is the reference that
+// container runs in the build the list was read for. An empty Launched means
+// the operator launches nothing.
+type DeclaredOperator struct {
+	Container string          `yaml:"container"`
+	Image     string          `yaml:"image"`
+	Launched  []DeclaredImage `yaml:"launched"`
 }
 
 // DeclaredManifest lists the images an operator launches at run time, keyed on
@@ -103,12 +119,14 @@ type DeclaredManifest struct {
 // the operator's version. Path is the dot-separated path of the value, and
 // Value the text it prints as. OperatorComponent names the component whose
 // chart deploys the operator, and SourceVersion that chart's version.
+// Operators holds the images under the operator of that chart that launches
+// them.
 type DeclaredValue struct {
-	Path              string          `yaml:"path"`
-	Value             string          `yaml:"value"`
-	OperatorComponent string          `yaml:"operatorComponent"`
-	SourceVersion     string          `yaml:"sourceVersion"`
-	Launched          []DeclaredImage `yaml:"launched"`
+	Path              string             `yaml:"path"`
+	Value             string             `yaml:"value"`
+	OperatorComponent string             `yaml:"operatorComponent"`
+	SourceVersion     string             `yaml:"sourceVersion"`
+	Operators         []DeclaredOperator `yaml:"operators"`
 }
 
 // DeclaredImage is one declared image reference. Source says where the
@@ -163,16 +181,25 @@ func (i DeclaredImage) checkPinsOrBlocker() ([]writtenPath, error) {
 }
 
 // ParseDeclaredImages decodes and validates the images.yaml document of the
-// named component. An enabledBy, pins or blockedBy with no value decodes as
-// absent. It returns an ErrCodeInvalidRequest error for:
+// named component. An enabledBy, operators, pins or blockedBy with no value
+// decodes as absent. It returns an ErrCodeInvalidRequest error for:
 //
 //   - an empty document, an unknown field, a missing required field, or a
 //     second YAML document
 //   - a component other than component, more than one of charts, manifests and
-//     values entries, or a duplicate entry or image
-//   - a charts entry with no launched or rendered image, a manifests or values
-//     entry with no launched image, or a charts entry with no launched image
-//     when component is in LaunchingComponents
+//     values entries, a duplicate entry, or two items of one list with the
+//     same image and enabledBy
+//   - a charts entry with no launched or rendered image and no operator, a
+//     manifests entry with no launched image, a values entry with no operator,
+//     or a charts entry with neither a launched image nor an operator when
+//     component is in LaunchingComponents
+//   - a file whose charts entries hold both a launched list and operators
+//   - an empty operators, or an operator with no launched list, with a
+//     container that is not a valid container name, or with an image that is
+//     not a valid reference with a tag or digest
+//   - two operators of one entry with the same container and with images that
+//     NormalizedImageRef.SameBuild matches, which includes the same name and
+//     tag at another registry
 //   - a manifests entry with no operatorImage or one that is not a valid
 //     reference with a tag or digest
 //   - a values entry with no path, value, operatorComponent or sourceVersion,
@@ -182,15 +209,15 @@ func (i DeclaredImage) checkPinsOrBlocker() ([]writtenPath, error) {
 //     a template that does not parse
 //   - a rendered image with no tag or with a digest, with both or neither of
 //     pins and a blockedBy, with an empty pins, with a pin that has no form or
-//     several or sets clearTag without digest, that names an empty, malformed
-//     or overlapping path, or with a blockedBy that is not an https URL with a
+//     several or sets clearTag without digest, that names an empty or
+//     malformed path, or with a blockedBy that is not an https URL with a
 //     hostname and no credentials
 //   - a launched image with both pins and a blockedBy, with either one and a
 //     digest, with pins on a manifests or values entry, or whose pins or
 //     blockedBy break a rule for a rendered image other than needing one of
-//     them or sharing an identical pin
-//   - a launched pin path that overlaps any other pin path of its entry,
-//     except a pin identical to one of a rendered item of the same image,
+//     them
+//   - a launched or rendered pin path that overlaps any other pin path of its
+//     entry, except a pin identical to one of another item of the same image,
 //     written the same way
 //   - an enabledBy of a launched or rendered image that is an empty string,
 //     is not a well-formed dotted path, equals, contains or lies under a path
@@ -242,28 +269,40 @@ func (d *DeclaredImages) validate() error {
 			return d.invalid("chart entry needs repository, chart and sourceVersion")
 		}
 		key := fmt.Sprintf("chart %s %s@%s", repository, path.Base(c.Chart), version)
+		if c.Launched != nil && d.HasChartOperators() {
+			return d.invalid(key + " has a launched list in a file that uses operators. Keep one form in the file")
+		}
 		if err := d.checkEntry(seen, key, c.Launched); err != nil {
 			return err
 		}
-		if len(c.Launched) == 0 && slices.Contains(launchingComponents, d.Component) {
+		operators, err := d.checkOperators(key, c.Operators)
+		if err != nil {
+			return err
+		}
+		if len(c.Launched) == 0 && len(operators) == 0 && slices.Contains(launchingComponents, d.Component) {
 			return d.invalid(fmt.Sprintf("%s lists no launched images, which every entry of a component in "+
 				"LaunchingComponents needs. Restore them, or, if its operator no longer launches images its chart "+
 				"does not render, remove %q from launchingComponents in pkg/bom/declared.go", key, d.Component))
 		}
-		if len(c.Launched) == 0 && len(c.Rendered) == 0 {
+		if len(c.Launched) == 0 && len(operators) == 0 && len(c.Rendered) == 0 {
 			return d.invalid(key + " lists no launched or rendered images")
 		}
 		written, err := d.checkRendered(key, c.Rendered)
 		if err != nil {
 			return err
 		}
-		if written, err = d.checkLaunchedPins(key, c.Launched, written); err != nil {
-			return err
+		lists := append([]launchedList{{label: launchedLabel, items: c.Launched}}, operators...)
+		for _, l := range lists {
+			if written, err = d.checkLaunchedPins(key, l, written); err != nil {
+				return err
+			}
 		}
 		var gates []gatePath
-		for _, i := range c.Launched {
-			if gates, err = d.checkEnabledBy(key, launchedLabel, i.Image, i.EnabledBy, written, gates); err != nil {
-				return err
+		for _, l := range lists {
+			for _, i := range l.items {
+				if gates, err = d.checkEnabledBy(key, l.label, i.Image, i.EnabledBy, written, gates); err != nil {
+					return err
+				}
 			}
 		}
 		for _, i := range c.Rendered {
@@ -276,7 +315,7 @@ func (d *DeclaredImages) validate() error {
 		if m.OperatorImage == "" {
 			return d.invalid("manifest entry needs operatorImage")
 		}
-		if err := validImageRef(m.OperatorImage); err != nil {
+		if _, err := validImageRef(m.OperatorImage); err != nil {
 			return d.invalid(fmt.Sprintf("manifest entry operatorImage %q: %v", m.OperatorImage, err))
 		}
 		key := "operator image " + m.OperatorImage
@@ -329,27 +368,86 @@ func (d *DeclaredImages) checkValue(seen map[string]struct{}, v DeclaredValue) e
 			"names the same path and operatorComponent", first.Path, first.OperatorComponent, v.Path, v.OperatorComponent))
 	}
 	key := fmt.Sprintf("%s %q with %s@%s", v.Path, v.Value, v.OperatorComponent, version)
-	if err := d.checkEntry(seen, key, v.Launched); err != nil {
+	if err := d.checkEntry(seen, key, nil); err != nil {
 		return err
 	}
-	if len(v.Launched) == 0 {
-		return d.invalid(key + " lists no launched images, which every values entry needs. Restore them, or remove the entry")
+	operators, err := d.checkOperators(key, v.Operators)
+	if err != nil {
+		return err
 	}
-	for _, i := range v.Launched {
-		if i.EnabledBy != nil || i.Template != "" {
-			return d.invalid(fmt.Sprintf("%s: launched image %q has enabledBy or template, which a values entry does not "+
-				"take. Both read a chart, and the component deploys none", key, i.Image))
-		}
-		if i.Pins != nil && ParseImageRef(i.Image).Digest == "" {
-			return d.invalid(fmt.Sprintf("%s: launched image %q has pins, which a values entry does not take. Set the "+
-				"reference by digest in the resource the operator reads and declare it by digest, or give a blockedBy "+
-				"URL when the resource cannot set it", key, i.Image))
-		}
-		if _, err := i.checkPinsOrBlocker(); err != nil {
-			return d.invalid(fmt.Sprintf("%s: launched image %q %v", key, i.Image, err))
+	if len(operators) == 0 {
+		return d.invalid(key + " lists no operators, which every values entry needs. Restore them, or remove the entry")
+	}
+	for _, l := range operators {
+		for _, i := range l.items {
+			if i.EnabledBy != nil || i.Template != "" {
+				return d.invalid(fmt.Sprintf("%s: %s %q has enabledBy or template, which a values entry does not "+
+					"take. Both read a chart, and the component deploys none", key, l.label, i.Image))
+			}
+			if i.Pins != nil && ParseImageRef(i.Image).Digest == "" {
+				return d.invalid(fmt.Sprintf("%s: %s %q has pins, which a values entry does not take. Set the "+
+					"reference by digest in the resource the operator reads and declare it by digest, or give a blockedBy "+
+					"URL when the resource cannot set it", key, l.label, i.Image))
+			}
+			if _, err := i.checkPinsOrBlocker(); err != nil {
+				return d.invalid(fmt.Sprintf("%s: %s %q %v", key, l.label, i.Image, err))
+			}
 		}
 	}
 	return nil
+}
+
+// launchedList is the launched list of a charts entry or of one of an entry's
+// operators. label names its items in errors and differs between the lists of
+// one entry.
+type launchedList struct {
+	label string
+	items []DeclaredImage
+}
+
+// checkOperators validates the operators of the entry named key and returns
+// the launched list of each.
+func (d *DeclaredImages) checkOperators(key string, operators []DeclaredOperator) ([]launchedList, error) {
+	if operators != nil && len(operators) == 0 {
+		return nil, d.invalid(key + ": operators is empty. List at least one operator")
+	}
+	lists := make([]launchedList, 0, len(operators))
+	builds := make([]NormalizedImageRef, 0, len(operators))
+	for n, op := range operators {
+		if op.Container == "" || op.Image == "" {
+			return nil, d.invalid(fmt.Sprintf("%s: operator %d needs container and image", key, n+1))
+		}
+		if problems := validation.IsDNS1123Label(op.Container); len(problems) > 0 {
+			return nil, d.invalid(fmt.Sprintf("%s: operator %d container is not a valid container name: %s",
+				key, n+1, strings.Join(problems, "; ")))
+		}
+		build, err := validImageRef(op.Image)
+		if err != nil {
+			return nil, d.invalid(fmt.Sprintf("%s: operator %d image is not a valid reference with a tag or digest", key, n+1))
+		}
+		name := op.describe()
+		for m, other := range operators[:n] {
+			if other.Container == op.Container && builds[m].SameBuild(build) {
+				return nil, d.invalid(fmt.Sprintf("%s: %s and %s count as the same build. Keep one, or name "+
+					"each by digest when they are two builds", key, other.describe(), name))
+			}
+		}
+		if op.Launched == nil {
+			return nil, d.invalid(fmt.Sprintf("%s: %s has no launched list. List the images it launches, or write "+
+				"launched: [] when it launches none", key, name))
+		}
+		if err := d.checkItems(key+": "+name, op.Launched); err != nil {
+			return nil, err
+		}
+		builds = append(builds, build)
+		lists = append(lists, launchedList{label: name + " " + launchedLabel, items: op.Launched})
+	}
+	return lists, nil
+}
+
+// describe returns o's container, quoted, and its image, for an error.
+func (o DeclaredOperator) describe() string {
+	return fmt.Sprintf("operator %q (%s)", o.Container, o.Image)
 }
 
 func (d *DeclaredImages) checkEntry(seen map[string]struct{}, key string, images []DeclaredImage) error {
@@ -357,9 +455,15 @@ func (d *DeclaredImages) checkEntry(seen map[string]struct{}, key string, images
 		return d.invalid("duplicate entry for " + key)
 	}
 	seen[key] = struct{}{}
-	refs := map[string]struct{}{}
+	return d.checkItems(key, images)
+}
+
+// checkItems validates the launched list of the entry or operator named key,
+// apart from the pins and enabledBy of its items.
+func (d *DeclaredImages) checkItems(key string, images []DeclaredImage) error {
+	items := map[itemKey]struct{}{}
 	for _, i := range images {
-		if err := validImageRef(i.Image); err != nil {
+		if _, err := validImageRef(i.Image); err != nil {
 			return d.invalid(fmt.Sprintf("%s: image %q: %v", key, i.Image, err))
 		}
 		if i.Source == "" {
@@ -370,39 +474,41 @@ func (d *DeclaredImages) checkEntry(seen map[string]struct{}, key string, images
 				return d.invalid(fmt.Sprintf("%s: image %q template: %v", key, i.Image, err))
 			}
 		}
-		if _, dup := refs[i.Image]; dup {
-			return d.invalid(fmt.Sprintf("%s lists image %q twice", key, i.Image))
+		item := newItemKey(i.Image, i.EnabledBy)
+		if _, dup := items[item]; dup {
+			return d.invalid(fmt.Sprintf("%s lists image %s twice", key, item.describe()))
 		}
-		refs[i.Image] = struct{}{}
+		items[item] = struct{}{}
 	}
 	return nil
 }
 
-// checkLaunchedPins validates the pins and blockedBy of the launched images of
-// the charts entry named key. written holds the paths the pins of the entry's
-// rendered images write. It returns written with the paths the launched pins
-// write appended, and fails when any two of those paths overlap as
+// checkLaunchedPins validates the pins and blockedBy of list, a launched list
+// of the charts entry named key. written holds the paths that the pins of the
+// entry's rendered images write, and those of the launched lists already
+// checked. No two of them overlap. It returns written with the paths list's
+// pins write appended, and fails when any two of those paths overlap as
 // overlappingPaths reports.
-func (d *DeclaredImages) checkLaunchedPins(key string, items []DeclaredImage, written []writtenPath) ([]writtenPath, error) {
-	for _, i := range items {
+func (d *DeclaredImages) checkLaunchedPins(key string, list launchedList, written []writtenPath) ([]writtenPath, error) {
+	for _, i := range list.items {
 		paths, err := i.checkPinsOrBlocker()
 		if err != nil {
-			return nil, d.invalid(fmt.Sprintf("%s: launched image %q %v", key, i.Image, err))
+			return nil, d.invalid(fmt.Sprintf("%s: %s %q %v", key, list.label, i.Image, err))
 		}
 		for _, w := range paths {
 			if !wellFormedValuePath(w.path) {
-				return nil, d.invalid(fmt.Sprintf("%s: launched image %q: path %q is not a well-formed dotted path. %s",
-					key, i.Image, w.path, valuePathRule))
+				return nil, d.invalid(fmt.Sprintf("%s: %s %q: path %q is not a well-formed dotted path. %s",
+					key, list.label, i.Image, w.path, valuePathRule))
 			}
-			w.label, w.image, w.order = launchedLabel, i.Image, len(written)
+			w.label, w.itemKey, w.order = list.label, newItemKey(i.Image, i.EnabledBy), len(written)
 			written = append(written, w)
 		}
 	}
-	// The rendered paths do not overlap one another and come first, so the
-	// later path of an overlap is a launched one.
+	// The paths checked before do not overlap one another, so the later path
+	// of an overlap is one of list's.
 	if later, earlier, found := overlappingPaths(written); found {
-		return nil, d.invalid(fmt.Sprintf("%s: %s %q: path %q overlaps path %q, which %s %q already writes",
-			key, later.label, later.image, later.path, earlier.path, earlier.label, earlier.image))
+		return nil, d.invalid(fmt.Sprintf("%s: %s %s: path %q overlaps path %q, which %s %s already writes",
+			key, later.label, later.describe(), later.path, earlier.path, earlier.label, earlier.describe()))
 	}
 	return written, nil
 }
@@ -512,17 +618,18 @@ func isOCI(repository string) bool {
 	return strings.HasPrefix(repository, "oci://")
 }
 
-// validImageRef rejects a reference that does not parse or that names neither
-// a tag nor a digest, which a runtime would resolve to a moving latest tag.
-func validImageRef(ref string) error {
+// validImageRef returns ref parsed. It rejects a reference that does not parse
+// or that names neither a tag nor a digest, which a runtime would resolve to a
+// moving latest tag.
+func validImageRef(ref string) (NormalizedImageRef, error) {
 	n, err := ParseNormalizedImageRef(ref)
 	if err != nil {
-		return stderrors.Unwrap(err)
+		return NormalizedImageRef{}, stderrors.Unwrap(err)
 	}
 	if n.LatestAdded {
-		return stderrors.New("needs a tag or digest")
+		return NormalizedImageRef{}, stderrors.New("needs a tag or digest")
 	}
-	return nil
+	return n, nil
 }
 
 // ChartFor returns the entry for a deployed chart. Charts match by the last
@@ -685,12 +792,13 @@ type DeployedComponent struct {
 
 // LaunchedFor returns the launched images d declares for c. For a TypeHelm
 // component they are those of the charts entry ChartFor selects, and for a
-// TypeManifest component those of the values entry ValueFor selects when d has
-// values entries, or else of every manifests entry ManifestsFor selects, in
-// file order. It returns the ErrCodeInvalidRequest error ChartFor, ValueFor or
-// ManifestsFor returns, the last with the images of the entries that come with
-// it, and an ErrCodeInvalidRequest error for a TypeKustomize component or any
-// other Type.
+// TypeManifest component those of every manifests entry ManifestsFor selects,
+// in file order. It does not read operators, so it returns an
+// ErrCodeInvalidRequest error when the charts entry it selects has any, or when
+// d has values entries and ValueFor selects one. It also returns the
+// ErrCodeInvalidRequest error ChartFor, ValueFor or ManifestsFor returns, the
+// last with the images of the entries that come with it, and an
+// ErrCodeInvalidRequest error for a TypeKustomize component or any other Type.
 func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, error) {
 	switch c.Type {
 	case TypeHelm:
@@ -698,14 +806,16 @@ func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, erro
 		if err != nil {
 			return nil, err
 		}
+		if len(entry.Operators) > 0 {
+			return nil, d.invalid(operatorsNotRead)
+		}
 		return entry.Launched, nil
 	case TypeManifest:
 		if len(d.Values) > 0 {
-			entry, err := d.ValueFor(c.Values, c.ChartVersions)
-			if err != nil {
+			if _, err := d.ValueFor(c.Values, c.ChartVersions); err != nil {
 				return nil, err
 			}
-			return entry.Launched, nil
+			return nil, d.invalid(operatorsNotRead)
 		}
 		entries, err := d.ManifestsFor(c.ManifestImages)
 		var launched []DeclaredImage
@@ -723,25 +833,6 @@ func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, erro
 		d.Component, c.Type, TypeHelm, TypeKustomize, TypeManifest))
 }
 
-// GatedImage returns the first image of a charts entry whose EnabledBy is
-// non-nil, taking entries in file order and an entry's launched images before
-// its rendered ones. ok is false when no image has one.
-func (d *DeclaredImages) GatedImage() (image string, ok bool) {
-	for _, c := range d.Charts {
-		for _, i := range c.Launched {
-			if i.EnabledBy != nil {
-				return i.Image, true
-			}
-		}
-		for _, i := range c.Rendered {
-			if i.EnabledBy != nil {
-				return i.Image, true
-			}
-		}
-	}
-	return "", false
-}
-
 // TemplatedManifestImage returns the first launched image of a manifests
 // entry that has a template, taking entries in file order, and the operator
 // image of its entry. ok is false when none has one. A template resolves only
@@ -755,6 +846,12 @@ func (d *DeclaredImages) TemplatedManifestImage() (image, operatorImage string, 
 		}
 	}
 	return "", "", false
+}
+
+// HasChartOperators reports whether a charts entry of d lists its launched
+// images under the operator that launches them.
+func (d *DeclaredImages) HasChartOperators() bool {
+	return slices.ContainsFunc(d.Charts, func(c DeclaredChart) bool { return len(c.Operators) > 0 })
 }
 
 // imageRepository returns the normalized repository of ref, so references that

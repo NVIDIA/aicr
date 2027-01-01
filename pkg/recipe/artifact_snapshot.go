@@ -239,9 +239,12 @@ func captureArtifactFiles(ctx context.Context, provider DataProvider, modes map[
 		}
 		files[name] = bytes.Clone(data)
 		if modes != nil {
-			info, infoErr := entry.Info()
+			// A directory entry can fetch its metadata lazily with another stat.
+			info, infoErr := awaitExternal(ctx, entry.Info, func(err error) error {
+				return externalCheckEnded(err, name)
+			})
 			if infoErr != nil {
-				return errors.Wrap(errors.ErrCodeInvalidRequest, "inspect catalog file", infoErr)
+				return errors.PropagateOrWrap(infoErr, errors.ErrCodeInvalidRequest, "inspect catalog file")
 			}
 			modes[name] = info.Mode()
 		}
@@ -292,7 +295,7 @@ func captureLayers(ctx context.Context, p *LayeredDataProvider, modes map[string
 // captureExternalLayer captures a layered provider's external directory as raw
 // unmerged bytes. modes, when non-nil, receives the files' modes.
 func captureExternalLayer(ctx context.Context, p *LayeredDataProvider, modes map[string]fs.FileMode) (map[string][]byte, error) {
-	info, err := statExternal(ctx, p.externalDir, os.Stat)
+	info, err := StatExternal(ctx, p.externalDir, os.Stat)
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "external catalog directory unavailable during capture")
 	}
@@ -353,6 +356,7 @@ func mergeCapturedCatalog(embedded, external map[string][]byte, origins map[stri
 		if err := yaml.Unmarshal(externalData, &overlay); err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode captured validator overlay", err)
 		}
+		WarnMultiDocumentCatalog(externalData, externalValidatorCatalog)
 		data, err := yaml.Marshal(mergeCatalogs(&base, &overlay))
 		if err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInternal, "encode captured validator catalog", err)

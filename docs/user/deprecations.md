@@ -187,7 +187,10 @@ and a ConfigMap (`cm://`) destination are not paths and are not checked. The
 other flags take a file name as written, so `-` there names a file.
 
 Through v1.x, the output is still written and the command warns, naming the
-path. From v2.0.0 the command fails instead. Go SDK callers see the warning
+path. From v2.0.0 the command fails instead. An `argocd-helm` bundle written
+there makes the next `aicr bundle` with the same `--data` fail from v1.6.0. See
+[Unreadable overlays and mixins in a catalog copied into a bundle](#unreadable-overlays-and-mixins-in-a-catalog-copied-into-a-bundle).
+Go SDK callers see the warning
 through `slog`; no identifier is deprecated, so `staticcheck` reports nothing.
 `Client.CheckOutputPath` runs the same check for an output the caller writes
 itself, and returns an error from v2.0.0.
@@ -740,6 +743,41 @@ It then takes effect for the first time and can change the recipes you
 resolve. Registry entries belong in the `components` list of the first
 document instead, since a catalog reads one `registry.yaml`.
 
+### Validator catalogs with more than one YAML document
+
+**Surface:** CLI, Go SDK, aicrd serving an `AICR_DATA_DIR` catalog ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+The `validators/catalog.yaml` of an external catalog is read as one YAML
+document. A file with a second document after a `---` marker loads its first
+document only and drops the rest. A validator in the second document then does
+not exist, and with `--data` one meant to replace a built-in validator leaves
+the built-in one in place. A final `---` with nothing after it counts as a
+second document, and so does a second document that does not parse.
+
+Through v1.x such a file still loads its first document, and AICR logs a
+warning that names v2.0.0. This covers `--data`, `--with`, `AICR_DATA_DIR` and
+the Go SDK. From v2.0.0 AICR refuses the file with an `INVALID_REQUEST` error.
+
+A catalog that is read on its own, with `--external-only` or
+`ExternalFilesystemSource`, is covered too. AICR reads its validators only when
+a command needs them, as `aicr validate` does, so the warning appears then and
+not in `aicr recipe`. An API server never reads them, so with
+`AICR_EXTERNAL_ONLY` it logs no warning.
+
+Go SDK callers see the warning through `slog`. No identifier is deprecated, so
+`staticcheck` reports nothing. A process that loads several `--data` catalogs
+logs one warning for all of them. Catalogs composed with `--with` each get
+their own warning, which names the catalog. An API server logs the warning in
+its own log, and responses carry no `Deprecation` or `Link` header for it.
+
+**What to do.** Move the entries of every later document into the `validators`
+and `scale` lists of the first one, and remove a final `---` that has nothing
+after it. Entries you move take effect for the first time. In a `--with`
+catalog, a moved entry with a name that another catalog defines fails the load,
+so rename it or leave it out. To keep the result you get today, delete every
+document after the first instead.
+
 ### NCCL checks on GPU nodes with mixed or partial `nvidia.com/gpu.product` labels
 
 **Surface:** CLI, config file, Go SDK ·
@@ -780,7 +818,9 @@ for example `--node-selector nvidia.com/gpu.product=NVIDIA-H100-80GB-HBM3`,
 
 From v1.6.0, `aicr mirror list` renders each manifest file of a component with
 the component's values, and lists the images of that render, with those the file
-holds as written that the values leave out. In v1.5 it only scanned the file as
+holds as written that the values leave out. When AICR cannot parse a file, or
+YAML embedded in it, before the render, the images the values leave out of it are
+not listed, with no warning. In v1.5 the command only scanned the file as
 written, and exited 0 with a list that could lack an image the bundle deploys.
 `Client.MirrorInventory` finds images the same way, and so do `aicr assess` and
 `Client.Assess`, which are new in v1.6. All of them fail in these cases:
@@ -841,10 +881,10 @@ list holds the images the manifest file holds as written. Images that values
 supply to that file are missing, and an image they replace can be listed. For
 the second, only that image is left out. v1.5 listed the same images for the
 first form with no warning, and listed the invalid reference of the second when
-the file itself held it. The command also warns once per process that v2.0.0
-rejects such an image. Go SDK callers see that warning through `slog`. No
-identifier is deprecated, so `staticcheck` reports nothing. From v2.0.0 both
-fail with an `INVALID_REQUEST` error.
+the file itself held it with a tag, a digest or a registry host. The command
+also warns once per process that v2.0.0 rejects such an image. Go SDK callers
+see that warning through `slog`. No identifier is deprecated, so `staticcheck`
+reports nothing. From v2.0.0 both fail with an `INVALID_REQUEST` error.
 
 Some images that lost a part to an unset value are in neither form, and get no
 warning. The [air-gap mirroring guide](air-gap-mirror.md#overview) lists them.
@@ -872,7 +912,8 @@ repository, and in errors and logs that quoted the URL.
   a `source` that comes from an overlay or a registry `defaultSource` in a
   `--data` or `AICR_DATA_DIR` catalog. A component that sets `tag` or `path`
   counts as Kustomize whatever its `type`. A `defaultSource` that no component
-  in the recipe uses is not checked.
+  in the recipe uses is checked only when
+  [the catalog is copied into a bundle](#credentials-in-urls-of-a-catalog-copied-into-a-bundle).
 - **The GitOps repository URL.** `aicr bundle --repo`,
   `spec.bundle.deployment.repo`, the `repo` query on `POST /v1/bundle` and
   `BundleOptions.Repo` are rejected when the bundle is made, even with a
@@ -905,12 +946,177 @@ notice window.
   `bundle-info.yaml` does not record them, so neither command can pin or
   compare the names.
 - Remove a credential from the `--data` or `AICR_DATA_DIR` catalog itself.
-  The catalog's files are copied into the bundle's `data/` folder without this
-  check, `registry.yaml` included.
+  The catalog's files are copied into the bundle's `data/` folder. See
+  [Credentials in URLs of a catalog copied into a bundle](#credentials-in-urls-of-a-catalog-copied-into-a-bundle).
 - For the GitOps repository URL, give Argo CD, Flux or Fleet the repository
   credential in their own configuration, and write an ssh login as
   `ssh://git@host/org/repo`. If you drop a user name from the URL, drop it from
   the URL in the Argo CD repository Secret too, or the Secret no longer matches.
+
+### Credentials in Helm chart repository URLs
+
+**Surface:** CLI, REST, Go SDK, bundle and artifact schemas ·
+**Deprecated in:** none (refuses a credential bound for a generated file) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+From v1.6.0, AICR rejects a Helm component whose `source` or `chart` holds a
+`?`, or an `@` that can carry a credential, with `INVALID_REQUEST` (HTTP 400).
+The deployers write both into the bundle, as they do the
+[Kustomize source](#credentials-in-kustomize-source-and-gitops-repository-urls).
+
+The check runs when the recipe is resolved or loaded, on every component in it,
+enabled or not. It covers a `source` from an overlay, and a registry
+`defaultRepository` in a `--data` or `AICR_DATA_DIR` catalog. A
+`defaultRepository` or `defaultChart` that no component in the recipe uses is
+checked only when
+[the catalog is copied into a bundle](#credentials-in-urls-of-a-catalog-copied-into-a-bundle).
+The error names the component and does not quote the value.
+
+Any `@` in an `https://` or `oci://` URL is rejected, including one in a path
+that holds no credential. The check looks only for `@` and `?`, so it does not
+find a token in the path of a URL. Two forms that worked with some deployers have no
+replacement. One is a signed URL, with a token in its query. The other is a URL
+for a Helm plugin that uses `@` or `?`, such as
+`git+https://github.com/org/repo@charts?ref=v1`. Publish such a chart to a chart
+repository or an OCI registry.
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+refusing input that would write a credential into a generated file has no
+notice window.
+
+**What to do.**
+
+- If a chart repository URL held a credential in a bundle made before v1.6.0,
+  revoke and reissue the credential first. Changing the URL does not remove it
+  from the history of a Git repository or from a bundle already pushed to a
+  registry.
+- Remove the user name, password and query from the URL, in the recipe and in
+  the `--data` or `AICR_DATA_DIR` catalog itself.
+- Do the same in an older recipe that you pass to `--inherit-from` or
+  `aicr upgrade-check`. For an older bundle directory, edit `recipe.yaml` in a
+  copy, as described for a
+  [Kustomize source](#credentials-in-kustomize-source-and-gitops-repository-urls).
+- To make a bundle that needs no chart repository, use `--vendor-charts` and set
+  `HELM_REPOSITORY_USERNAME`, `HELM_REPOSITORY_PASSWORD` and
+  `AICR_HELM_REPOSITORY_HOST`. This needs an `https` repository that is not on a
+  private address. See
+  [Vendoring Charts for Air-Gap](cli-reference.md#vendoring-charts-for-air-gap).
+- Without `--vendor-charts`, give the credential to what installs the charts:
+  - `argocd` and `argocd-helm`: a repository Secret in the Argo CD namespace
+    whose URL matches the `repoURL` of the `Application` source that sets
+    `chart`. For an OCI chart, that URL ends in the chart name.
+  - `flux`: a Secret in the same namespace, named in `spec.secretRef` of the
+    generated `HelmRepository`.
+  - `fleet`: a Secret in the same namespace, named in `spec.helmSecretName` of
+    the generated `GitRepo` beside a `spec.helmRepoURLRegex` that matches the
+    repository, or in `spec.helmSecretName` of the generated `HelmOp`.
+  - `helmfile`: `<NAME>_USERNAME` and `<NAME>_PASSWORD` in the environment.
+    `<NAME>` is the repository's `name` in the generated `helmfile.yaml` or
+    `level-N.yaml`, in upper case with `_` for each `-`. No file changes.
+  - `terraform`: `repository_username` and `repository_password` on
+    `helm_release.this` in `modules/component/main.tf`. Every component shares
+    that module, so read them from module variables that default to `null`, and
+    set those only on the `module` block of the component that uses the private
+    repository. Pass them from root variables marked `sensitive`, set with
+    `TF_VAR_` environment variables, and never write the value in a file.
+    Terraform keeps the password in its state.
+  - `helm`: serve the chart from an OCI registry and run `helm registry login`
+    before `deploy.sh`. The generated scripts pass no credential for an `https`
+    repository.
+- A generated file that you edit no longer matches the bundle's
+  `checksums.txt`, and the next `aicr bundle` run writes it again without the
+  edit.
+- `aicr mirror list` and `aicr assess` have no way to log in to a private
+  `https` chart repository. They warn and miss the images that only the chart
+  names, unless the chart is in an OCI registry that you are logged in to.
+
+### Credentials in URLs of a catalog copied into a bundle
+
+**Surface:** `aicr bundle --data`, `POST /v1/bundle` serving an `AICR_DATA_DIR`
+catalog, Go SDK `MakeBundle` ·
+**Deprecated in:** none (refuses a credential bound for a generated file) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+A bundle made with a directory catalog from `--data`, `AICR_DATA_DIR` or the Go
+SDK holds a copy of every file of the catalog in its `data/` folder, including
+the files the recipe does not use. From v1.6.0, AICR makes no bundle from a
+catalog with a `?`, or an `@` that can carry a credential, in one of these
+fields of any `.yaml`, `.yml` or `.json` file:
+
+- `helm.defaultRepository`, `helm.defaultChart` and `kustomize.defaultSource` of
+  a `components` entry, as in `registry.yaml`
+- `source` and `chart` of a `componentRefs` entry, as in an overlay, a mixin or
+  a saved recipe
+
+The check covers components that the recipe does not use. It fails with
+`INVALID_REQUEST` (HTTP 400) before anything is written. The error names each
+file, field and component, and does not quote the value. One `@` that ends a
+plain ssh login, as in `git@host:org/repo`, is accepted. `aicr recipe`,
+`aicr query` and `aicr mirror list` still accept such a catalog when no recipe
+they resolve uses the component.
+
+The check reads only these fields, and looks only for `@` and `?`. A secret
+anywhere else in the catalog, such as in a values file or in the path of a URL,
+is still copied into the bundle. So is one in a JSON value that a later repeat
+of its key replaces. A file that is neither valid YAML nor valid JSON, such as a
+YAML recipe with a repeated key, is not checked. It is copied unless AICR reads
+it as an [overlay or mixin](#unreadable-overlays-and-mixins-in-a-catalog-copied-into-a-bundle).
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+refusing input that would write a credential into a generated file has no
+notice window.
+
+**What to do.**
+
+- If a catalog held a credential when a bundle was made from it before v1.6.0,
+  revoke and reissue the credential first. Changing the catalog does not remove
+  it from the history of a Git repository or from a bundle already pushed to a
+  registry.
+- Remove the user name, password and query from each URL that the error names.
+  Move a saved recipe or an older bundle that it names out of the catalog.
+- Point `--data` at a directory without Git metadata, such as a `git archive`
+  export. Every file is copied, so a `.git/` folder carries the old value into
+  the bundle after you correct the file.
+- Before you upgrade a server, run `aicr bundle` from v1.6.0 with a recipe and
+  with `--data` on the server's catalog directory. It makes the same check. The
+  server reads its catalog once, so restart it after you correct a file.
+- Give the credential to what fetches from the repository, as described for a
+  [Kustomize source](#credentials-in-kustomize-source-and-gitops-repository-urls)
+  and a [Helm chart repository](#credentials-in-helm-chart-repository-urls). A
+  chart repository reached through a signed URL, such as one with an Azure Blob
+  SAS token, has no supported form. Publish such a chart to a chart repository
+  or an OCI registry.
+
+### Unreadable overlays and mixins in a catalog copied into a bundle
+
+**Surface:** `aicr bundle --data` with a saved recipe, Go SDK `MakeBundle` ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+AICR reads each `.yaml` file in `mixins/` as a mixin, and every other `.yaml`
+file as a possible overlay unless it has a fixed role, such as `registry.yaml`,
+or lies under `components/` or `checks/`. `aicr recipe --data` rejects a catalog
+with such a file if its content is not a YAML mapping. It also rejects an
+overlay or a mixin that has a field of the wrong type or holds
+[a second document](#a-second-document-in-an-overlay-mixin-or-registryyaml), and
+an unknown field in a mixin or in an `aicr.run/v1beta2` overlay.
+
+Through v1.5, `aicr bundle --data` with a recipe saved earlier did not load these
+files and copied them into the bundle unchecked. From v1.6.0 the bundle fails
+with `INVALID_REQUEST` before anything is written. The error names each file and
+shows none of its content. Any other file that is not valid YAML, such as a
+manifest template under `components/`, is still copied.
+
+The refusal covers a Helm chart template kept elsewhere in the catalog, such as
+one in an earlier `argocd-helm` bundle written inside the `--data` directory.
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+this aligns the permissive path with the strict one, so it has no notice
+window. ADR-022 §8 has external data fail closed.
+
+**What to do.** Correct an overlay or a mixin that the error names. Move any
+other file that it names, such as a chart template or an older bundle, out of
+the catalog. `aicr recipe` with the same `--data` reports what is wrong.
 
 ### `aicr validate` passing runs that strict results would fail
 
@@ -1112,6 +1318,37 @@ window. A bundle that is already built does not change.
 **What to do.** Drop the value from the install, and from any Application
 that sets it. To change what the profile decides, regenerate the recipe with
 another `aicr recipe --profile` value.
+
+### `aicr mirror list` overrides of a component the list leaves out
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+`aicr mirror list` ignored a `--set` that cannot take effect. It exited 0 with
+the same list as without that override, so a typo in a component name left the
+image the override chose out of the mirror. From v1.6.0 the command fails with
+`INVALID_REQUEST` (exit code 2) in these cases:
+
+- The recipe does not declare the component.
+- The recipe declares the component but disables it, or
+  `--set <component>:enabled=false` removes it. The check accepts that
+  `enabled=false` override itself on any component the recipe declares.
+
+`--set-json` and `--set-file` fail in the same cases. `Client.MirrorInventory`
+returns the same error for an override passed with `WithMirrorValueOverrides` or
+`WithMirrorTypedValueOverrides`.
+
+`aicr bundle` already rejects each of these overrides for the same recipe, so
+under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+this aligns the permissive path with the strict one and has no notice window.
+No ADR governs this check, so this entry records the rationale.
+
+**What to do.** Correct the component name, or remove the override. A script
+that passes one list of overrides for several recipes has to leave out those
+whose component a recipe does not deploy, as it already does for
+`aicr bundle`. See
+[Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
 
 ## Removed
 

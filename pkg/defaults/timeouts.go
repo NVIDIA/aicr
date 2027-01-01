@@ -1333,7 +1333,7 @@ const (
 	// allocate the whole file into memory.
 	MaxBOMBytes int64 = 8 * 1024 * 1024 // 8 MiB
 
-	// MaxClusterExportBytes caps each file tools/mirror-coverage reads, an
+	// MaxClusterExportBytes caps each file `aicr mirror check` reads, an
 	// `aicr mirror list` document or a `kubectl get pods -o json` export. A
 	// pod export runs about 14 KiB per pod, so 1 GiB holds roughly 75,000
 	// pods while bounding a path such as /dev/zero before it exhausts memory.
@@ -1535,25 +1535,22 @@ const (
 
 	// EnvHelmRepositoryHost names the single repository host the vendor
 	// path is allowed to send EnvHelmRepositoryUsername /
-	// EnvHelmRepositoryPassword to during the index.yaml pre-check.
+	// EnvHelmRepositoryPassword to, for the index.yaml pre-check and the
+	// chart pull. It includes the port when the repository URL has one.
 	// Unset (default) suppresses credentials even when the username env
 	// is set, so a caller-supplied Repository URL cannot steer operator
 	// credentials at an attacker-controlled host. Credentials are also
-	// only attached over HTTPS; a scheme mismatch or host mismatch
-	// suppresses them silently. Go's http.Client strips Authorization on
-	// cross-origin redirects automatically, so this env var is the
-	// initial-URL gate.
+	// only attached over HTTPS. A scheme mismatch or host mismatch
+	// suppresses them silently. A redirect of the index.yaml pre-check is
+	// held to the same rule. helm applies its own rule to a redirect of the
+	// chart pull.
 	EnvHelmRepositoryHost = "AICR_HELM_REPOSITORY_HOST"
 
-	// EnvHelmRepositoryUsername / EnvHelmRepositoryPassword are the
-	// commonly-documented Helm repository-auth env vars. The upstream
-	// helm CLI does NOT read these for `helm pull --repo <url>` — the
-	// subprocess sends no Authorization header regardless. They are
-	// consumed only by the vendor path's own index.yaml pre-check when
-	// EnvHelmRepositoryHost gates the attachment (see attachHelmBasicAuth
-	// in pkg/bundler/deployer/localformat/vendor.go). Named here as
-	// constants so the raw string literals do not drift between the
-	// production call site, the attachment gate, and the test coverage.
+	// EnvHelmRepositoryUsername / EnvHelmRepositoryPassword hold the
+	// basic-auth credential for a private HTTPS chart repository. The helm
+	// CLI reads neither. The vendor path sends them on its index.yaml
+	// pre-check and hands them to helm for the chart pull, both only when
+	// EnvHelmRepositoryHost gates the attachment.
 	EnvHelmRepositoryUsername = "HELM_REPOSITORY_USERNAME"
 	EnvHelmRepositoryPassword = "HELM_REPOSITORY_PASSWORD"
 )
@@ -1952,8 +1949,8 @@ const (
 // the presence of specific APIs (e.g., nvidia-dra-driver-gpu checking
 // for resource.k8s.io) fail at template time unless we declare them.
 //
-// This list covers APIs checked by charts in recipes/registry.yaml.
-// Update it when a new chart adds an APIVersion gate.
+// This list does not cover every API a chart in recipes/registry.yaml gates
+// on. Add an API when a chart fails to render or hides an image without it.
 var MirrorExtraAPIVersions = []string{
 	// Dynamic Resource Allocation (DRA) — checked by nvidia-dra-driver-gpu.
 	// v1beta1 shipped in K8s 1.32, v1 went GA in K8s 1.34.
@@ -1963,6 +1960,9 @@ var MirrorExtraAPIVersions = []string{
 	// group/version/kind string, so the group/version alone is not enough.
 	"monitoring.coreos.com/v1/ServiceMonitor",
 	"monitoring.coreos.com/v1/PodMonitor",
+	// CSI volume snapshots. The aws-ebs-csi-driver chart gates its snapshotter
+	// sidecar on this API.
+	"snapshot.storage.k8s.io/v1",
 }
 
 // Shared Helm template rendering timeout. Used as the default deadline

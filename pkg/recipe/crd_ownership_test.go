@@ -945,7 +945,7 @@ func conflictingInferenceOverlay(t *testing.T, embedded *EmbeddedDataProvider, e
 	if err != nil {
 		t.Fatalf("read registry: %v", err)
 	}
-	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			RegistryFileName:                   registry,
 			overlaysDir + "eks-inference.yaml": []byte(conflicting),
@@ -1170,7 +1170,7 @@ func TestBuilderChecksCRDOwnershipThroughExternalOnlyCatalog(t *testing.T) {
 		"    - name: second-crds\n      type: Helm\n      manifestFiles:\n        - components/second-crds/manifests/crds.yaml\n"
 	leaf := "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: external-eks\n" +
 		"spec:\n  base: base\n  criteria:\n    service: eks\n"
-	provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{
+	provider, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{
 		ExternalOnly: true,
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			RegistryFileName:                             []byte(registry),
@@ -1316,7 +1316,7 @@ spec:
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{
+			provider, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{
 				ExternalDir: providertest.WriteDir(t, map[string][]byte{
 					RegistryFileName:                 []byte(tt.registry),
 					"mixins/platform-inference.yaml": []byte(tt.mixin),

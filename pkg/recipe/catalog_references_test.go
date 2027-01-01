@@ -80,7 +80,7 @@ func smallCatalogDir(t *testing.T, edit func(files map[string][]byte)) string {
 // catalogProvider serves dir over the embedded catalog, or alone.
 func catalogProvider(t *testing.T, dir string, externalOnly bool) DataProvider {
 	t.Helper()
-	dp, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""),
+	dp, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""),
 		LayeredProviderConfig{ExternalDir: dir, ExternalOnly: externalOnly})
 	if err != nil {
 		t.Fatal(err)

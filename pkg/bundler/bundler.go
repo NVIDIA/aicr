@@ -15,9 +15,11 @@
 package bundler
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"io"
@@ -55,12 +57,14 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/upgrade"
 	"aicr.run/pkg/valuepath"
+	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -414,7 +418,6 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if ownershipErr := r.enforceNodewrightMonitorOwnership(recipeResult); ownershipErr != nil {
 		return nil, ownershipErr
 	}
-	monitorOmitted := r.omitNodewrightMonitorForHelmOp(recipeResult)
 	// Before values are extracted, so an operator on the wrong deployer
 	// hears that first rather than a required-value hint to declare the
 	// secret --dynamic, which that deployer would then refuse.
@@ -469,7 +472,7 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if monitorErr := InjectNodewrightMonitorNamespace(recipeResult.DataProvider(), platformRefs, componentValues); monitorErr != nil {
 		return nil, monitorErr
 	}
-	if monitorOmitted {
+	if r.omitsNodewrightMonitorForHelmOp() && hasNodewrightMonitor(recipeResult) {
 		if warnErr := r.warnNodewrightMonitorOmission(ctx, recipeResult, componentValues); warnErr != nil {
 			return nil, warnErr
 		}
@@ -534,6 +537,10 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	upgradeNotes, upgradeNotice, err := r.selectUpgradeNotes(ctx, recipeResult)
 	if err != nil {
 		return nil, err
+	}
+
+	if catalogErr := RefuseCatalogCredentials(ctx, recipeResult.DataProvider()); catalogErr != nil {
+		return nil, catalogErr
 	}
 
 	// A class-partitioned set (ADR-018) branches here: every gate above ran
@@ -1526,9 +1533,9 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			Project:                argoOpts.Project,
 			CascadeDelete:          argoOpts.CascadeDelete,
 			SyncRetry:              argoOpts.SyncRetry,
-			// Inline values when the bundle repo is OCI: Argo CD's $values
-			// multi-source ref is Git-only (see #960), so an OCI repoURL
-			// must use single-source with helm.valuesObject embedded.
+			// Inline values when the bundle repo is OCI. Argo CD's $values
+			// multi-source ref is Git-only, so an OCI repoURL must use
+			// single-source with a helm.values string embedded.
 			InlineUpstreamValues: strings.HasPrefix(b.Config.RepoURL(), "oci://"),
 		}, nil
 
@@ -1659,11 +1666,13 @@ func (b *DefaultBundler) validateDeployerConfig() error {
 	// Readiness gate emission is wired for the deployers whose ordering
 	// primitive can block on the gate Job:
 	//   - helm: deploy.sh runs the folder's install.sh with
-	//     `helm upgrade --install --wait`; the gate Job is a helm hook, and
+	//     `helm upgrade --install --wait`. The gate Job is a helm hook, and
 	//     helm blocks on hook completion as part of the release.
-	//   - argocd / argocd-helm: the gate folder inherits the next sync-wave,
-	//     and Argo CD's built-in batch/Job health blocks that wave until the
-	//     Job completes.
+	//   - argocd / argocd-helm: the gate folder inherits the next sync-wave.
+	//     Later waves wait for the gate Job only when argocd-cm holds a
+	//     health check for Application objects, which Argo CD does not ship,
+	//     and the parent Application creates the children, which helm install
+	//     of an argocd-helm bundle does itself.
 	//   - terraform: the gate is the last helm_release in the component's
 	//     module call, and the provider blocks on the hook as helm does.
 	// Flux, helmfile and fleet wrap each folder in HelmRelease / needs /
@@ -2265,7 +2274,7 @@ func (r *bundleRun) filterAndValidateRecipe(ctx context.Context, recipeResult *r
 	// the generated bundle cannot take effect. Reject it rather than drop
 	// it on the floor. Runs immediately after filtering, so the "present"
 	// set is exactly what will be rendered.
-	if overrideErr := r.rejectOverridesForAbsentComponents(recipeResult, selection.emitted, selection.excluded); overrideErr != nil {
+	if overrideErr := r.rejectOverridesForAbsentComponents(recipeResult, selection.emitted, selection.excluded, "bundle"); overrideErr != nil {
 		return nil, nil, overrideErr
 	}
 
@@ -2412,8 +2421,24 @@ func (r *bundleRun) filterEnabledComponents(ctx context.Context, recipeResult *r
 	}, nil
 }
 
-// platformEnabledComponents returns the recipe's enabled refs minus those
+// platformEnabledComponents is enabledComponents with a log line and the
+// bundle's warnings for each component it leaves out.
+func (r *bundleRun) platformEnabledComponents(ctx context.Context, recipeResult *recipe.RecipeResult) ([]recipe.ComponentRef, map[string]string, error) {
+	return r.enabledComponents(recipeResult, func(name string, disabledBySet bool) {
+		msg, how := "skipping disabled component", "disabled by the recipe"
+		if disabledBySet {
+			msg, how = "skipping component disabled via --set", "disabled via --set"
+		}
+		slog.Info(msg, "component", name)
+		r.warnExcludedDriverInstaller(recipeResult, name, how)
+		r.warnExcludedToolkitHardening(ctx, recipeResult, name, how)
+	})
+}
+
+// enabledComponents returns the recipe's enabled refs minus those
 // --set <c>:enabled=false removes, and why each other component was dropped.
+// It calls onExcluded for each dropped component, with whether an override
+// disables it.
 //
 // Bundle-time --set can disable a component the recipe enabled
 // (--set <c>:enabled=false), but it cannot re-enable a component the recipe
@@ -2421,13 +2446,13 @@ func (r *bundleRun) filterEnabledComponents(ctx context.Context, recipeResult *r
 // already provides it (e.g. a CSP-managed cert-manager on OKE), so re-enabling
 // would install a conflicting second copy and there is no authored deployment
 // order for it. Such an attempt is rejected with ErrCodeInvalidRequest.
-func (r *bundleRun) platformEnabledComponents(ctx context.Context, recipeResult *recipe.RecipeResult) ([]recipe.ComponentRef, map[string]string, error) {
+func (b *DefaultBundler) enabledComponents(recipeResult *recipe.RecipeResult, onExcluded func(name string, disabledBySet bool)) ([]recipe.ComponentRef, map[string]string, error) {
 	enabledRefs := make([]recipe.ComponentRef, 0, len(recipeResult.ComponentRefs))
 	// excludedReasons records, per dropped component, the reason phrase
 	// rejectOverridesForAbsentComponents quotes back to the operator.
 	excludedReasons := make(map[string]string)
 	for _, ref := range recipeResult.ComponentRefs {
-		setEnabled, ok, overrideErr := r.EnabledOverride(ref.Name, recipeResult.DataProvider())
+		setEnabled, ok, overrideErr := b.EnabledOverride(ref.Name, recipeResult.DataProvider())
 		if overrideErr != nil {
 			return nil, nil, overrideErr
 		}
@@ -2439,7 +2464,6 @@ func (r *bundleRun) platformEnabledComponents(ctx context.Context, recipeResult 
 						"--set %s:%s=true", ref.Name, ref.Name, config.ComponentEnabledKey))
 			}
 			if !setEnabled {
-				slog.Info("skipping component disabled via --set", "component", ref.Name)
 				// A redundant enabled=false on a component the recipe
 				// already disables keeps the recipe-disabled reason — it
 				// is the more fundamental one, and the override merely
@@ -2449,16 +2473,13 @@ func (r *bundleRun) platformEnabledComponents(ctx context.Context, recipeResult 
 				} else {
 					excludedReasons[ref.Name] = "the recipe disables it"
 				}
-				r.warnExcludedDriverInstaller(recipeResult, ref.Name, "disabled via --set")
-				r.warnExcludedToolkitHardening(ctx, recipeResult, ref.Name, "disabled via --set")
+				onExcluded(ref.Name, true)
 				continue
 			}
 			// setEnabled && recipeEnabled: explicit --set enabled=true is a no-op.
 		} else if !recipeEnabled {
-			slog.Info("skipping disabled component", "component", ref.Name)
 			excludedReasons[ref.Name] = "the recipe disables it"
-			r.warnExcludedDriverInstaller(recipeResult, ref.Name, "disabled by the recipe")
-			r.warnExcludedToolkitHardening(ctx, recipeResult, ref.Name, "disabled by the recipe")
+			onExcluded(ref.Name, false)
 			continue
 		}
 		enabledRefs = append(enabledRefs, ref)
@@ -2466,26 +2487,33 @@ func (r *bundleRun) platformEnabledComponents(ctx context.Context, recipeResult 
 	return enabledRefs, excludedReasons, nil
 }
 
-// RejectOverridesForUndeclaredComponents returns an ErrCodeInvalidRequest error
-// when a value override or dynamic declaration names a component that rec does
-// not declare, by name or by registry alias, or when a typed override names the
-// reserved deployer key. A component that rec declares and disables is accepted.
-func (b *DefaultBundler) RejectOverridesForUndeclaredComponents(rec *recipe.RecipeResult) error {
+// RejectIneffectiveOverrides returns an ErrCodeInvalidRequest error when a
+// value override or dynamic declaration names, by name or by registry alias, a
+// component that rec does not declare, that rec disables, or that an
+// enabled=false override removes. That override itself is accepted on a
+// component rec declares. A typed override of the reserved deployer key is an
+// error too. output names what the caller generates from rec, such as "bundle",
+// in the error for a component rec declares. It must not be empty.
+func (b *DefaultBundler) RejectIneffectiveOverrides(rec *recipe.RecipeResult, output string) error {
 	if b.Config != nil && len(b.Config.ValueOverridesTyped()[config.DeployerOverrideKey]) > 0 {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"deployer options are not component values and do not support --set-json/--set-file")
 	}
-	return b.rejectOverridesForAbsentComponents(rec, rec.ComponentRefs, nil)
+	enabledRefs, excludedReasons, err := b.enabledComponents(rec, func(string, bool) {})
+	if err != nil {
+		return err
+	}
+	return b.rejectOverridesForAbsentComponents(rec, enabledRefs, excludedReasons, output)
 }
 
 // rejectOverridesForAbsentComponents rejects a value override
 // (--set / --set-json / --set-file, and the equivalent REST `set`
 // parameters) whose component key names something that will not appear
-// in the generated bundle. Such an override is silently discarded
-// otherwise: the operator asked for a configuration change and got a
-// bundle that does not contain it, exit 0, no warning. The likeliest
+// in what is generated. Without this check such an override is silently
+// discarded. The operator asked for a configuration change and got an
+// output that does not contain it, exit 0, no warning. The likeliest
 // causes are a typo in the component name or alias, and a
-// misunderstanding of what `--set <c>:enabled=false` removed —
+// misunderstanding of what `--set <c>:enabled=false` removed. For example,
 // `--set nv-sentinel:enabled=false --set nv-sentinel:labeler.x=true` is
 // two contradictory requests, one of which used to vanish.
 //
@@ -2498,14 +2526,14 @@ func (b *DefaultBundler) RejectOverridesForUndeclaredComponents(rec *recipe.Reci
 //
 //   - The reserved `deployer:` key carries Argo deployer options rather
 //     than component values, so it is never a component name.
-//   - A component present in the bundle accepts every path, as before.
+//   - A component present in the output accepts every path.
 //   - On an ABSENT but recipe-declared component, the `enabled` path
-//     itself is still accepted: `--set <c>:enabled=false` is the
+//     itself is still accepted. `--set <c>:enabled=false` is the
 //     supported way to remove a component, and it is also accepted (as a
 //     no-op that agrees with reality) on one the recipe already
 //     disabled. Only the OTHER paths on such a component are rejected.
 //     `--set <c>:enabled=true` on a recipe-disabled component never
-//     reaches here — filterEnabledComponents rejects it first — so the
+//     reaches here, because enabledComponents rejects it first. The
 //     two errors cannot double-report.
 //   - On a name the recipe does not declare at all, every path is
 //     rejected including `enabled`: nothing can act on it. The message
@@ -2515,10 +2543,14 @@ func (b *DefaultBundler) RejectOverridesForUndeclaredComponents(rec *recipe.Reci
 // Alias resolution matches the bundler's own: an override supplied under
 // a registry alias (gpuoperator, nv-sentinel) resolves to its canonical
 // component exactly as extractComponentValues would resolve it.
+//
+// output names what is generated, such as "bundle", in the error for a
+// component the recipe declares.
 func (b *DefaultBundler) rejectOverridesForAbsentComponents(
 	recipeResult *recipe.RecipeResult,
 	enabledRefs []recipe.ComponentRef,
 	excludedReasons map[string]string,
+	output string,
 ) error {
 
 	if b.Config == nil {
@@ -2556,42 +2588,42 @@ func (b *DefaultBundler) rejectOverridesForAbsentComponents(
 		}
 		canonical, isDeclared := declared[overrideKey]
 		if isDeclared {
-			// Only enabled=FALSE is exempt on an absent component: it is
-			// the supported removal mechanism (and a truthful no-op on
-			// one the recipe already disables). enabled=TRUE on an
-			// absent component is a discarded request — reachable when
-			// the bundlers filter removed the component, since
-			// filterEnabledComponents treats enabled=true as a no-op and
-			// the positive filter then drops the component AFTER it
-			// (recipe-disabled re-enables never get here; they are
-			// rejected in filterEnabledComponents first).
+			// Only enabled=FALSE is exempt on an absent component. It is
+			// the supported removal mechanism, and a truthful no-op on
+			// one the recipe already disables. enabled=TRUE on an absent
+			// component is a discarded request. It gets here when the
+			// bundlers filter removed the component, since
+			// enabledComponents treats enabled=true as a no-op and the
+			// positive filter then drops the component AFTER it.
+			// Recipe-disabled re-enables never get here, because
+			// enabledComponents rejects them first.
 			if valuePath == config.ComponentEnabledKey && expressesDisable {
 				return nil
 			}
 			reason := excludedReasons[canonical]
 			if reason == "" {
-				reason = "it is not in the generated bundle"
+				reason = "it is not in the generated " + output
 			}
 			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"%s %s:%s cannot take effect: component %q is not in the generated bundle "+
-					"because %s. Drop the override, or keep the component in the bundle",
-				flag, overrideKey, valuePath, canonical, reason))
+				"%s %s:%s cannot take effect: component %q is not in the generated %s "+
+					"because %s. Drop the override, or keep the component in the %s",
+				flag, overrideKey, valuePath, canonical, output, reason, output))
 		}
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"%s %s:%s cannot take effect: unknown component %q; recipe declares: %s",
 			flag, overrideKey, valuePath, overrideKey, strings.Join(declaredNames, ", ")))
 	}
 
-	// expressesDisable resolver — scalar --set ONLY: strconv.ParseBool,
-	// matching EnabledOverride. An unparseable value on a declared
-	// component never reaches here (filterEnabledComponents rejects it
+	// expressesDisable is resolved for scalar --set ONLY, with
+	// strconv.ParseBool as in EnabledOverride. An unparseable value on a
+	// declared component never reaches here (enabledComponents rejects it
 	// first), and on an undeclared name every path is rejected anyway.
-	// The typed sources get no exemption: "enabled" is valid only on
-	// scalar --set (config.ComponentEnabledKey's contract — the typed
+	// The typed sources get no exemption, because "enabled" is valid only
+	// on scalar --set, as config.ComponentEnabledKey documents. The typed
 	// path would write a stray literal `enabled:` into chart values, and
-	// extractComponentValues rejects it on every PRESENT component), so
-	// a typed enabled on an ABSENT component is rejected here too rather
-	// than exempted into silence.
+	// extractComponentValues rejects it on every PRESENT component. A
+	// typed enabled on an ABSENT component is therefore rejected here too
+	// rather than exempted into silence.
 	// Config.ValueOverrides() deep-copies the whole map on every call, so
 	// snapshot it once instead of once per checked path.
 	scalarOverrides := b.Config.ValueOverrides()
@@ -3804,6 +3836,8 @@ func (r *bundleRun) copyDataFiles(ctx context.Context, dir string, provider reci
 		if pathErr != nil {
 			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "unsafe external data path", pathErr)
 		}
+		// Reads the directory again, so an edit made after
+		// RefuseCatalogCredentials ran is copied unchecked.
 		data, readErr := layered.ReadExternalFile(ctx, relPath)
 		if readErr != nil {
 			return nil, errors.PropagateOrWrap(readErr, errors.ErrCodeInternal, "failed to read external data file")
@@ -3823,6 +3857,123 @@ func (r *bundleRun) copyDataFiles(ctx context.Context, dir string, provider reci
 
 	slog.Info("external data files copied into bundle", "count", len(copiedFiles))
 	return copiedFiles, nil
+}
+
+// UnreadableFilesContextKey is the StructuredError.Context key under which Make
+// lists, as a []string of paths in the catalog, the files that are read as an
+// overlay or mixin and do not decode.
+const UnreadableFilesContextKey = "unreadableFiles"
+
+// RefuseCatalogCredentials returns an ErrCodeInvalidRequest error if a YAML or
+// JSON file that Make would copy from provider into a bundle has a URL that can
+// carry a credential, or is read as an overlay or mixin but does not decode and
+// so cannot be checked. The error names every file with such a URL, or every
+// unreadable file if there is none, and quotes no content.
+func RefuseCatalogCredentials(ctx context.Context, provider recipe.DataProvider) error {
+	var names []string
+	var read func(context.Context, string) ([]byte, error)
+	switch p := provider.(type) {
+	case *recipe.ArtifactProvider:
+		inputs := p.ArtifactInputs()
+		names = slices.Sorted(maps.Keys(inputs))
+		read = func(_ context.Context, name string) ([]byte, error) { return inputs[name], nil }
+	case *recipe.CatalogSnapshot:
+		names, read = p.ExternalFiles(), p.ReadExternalFile
+	case *recipe.LayeredDataProvider:
+		names, read = p.ExternalFiles(), p.ReadExternalFile
+	}
+	var found, unreadable []string
+	for _, name := range names {
+		if !fileformat.IsYAMLOrJSON(strings.ToLower(name)) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "check external data files for credentials")
+		}
+		data, err := read(ctx, name)
+		if err != nil {
+			return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to read external data file")
+		}
+		for _, field := range catalogCredentialFields(data) {
+			found = append(found, fmt.Sprintf("%s in %q", field, name))
+		}
+		if recipe.UnreadableCatalogDocument(name, data) {
+			unreadable = append(unreadable, name)
+		}
+	}
+	if len(found) == 0 && len(unreadable) == 0 {
+		return nil
+	}
+	if len(found) > 0 {
+		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"the bundle would hold a copy of the catalog, and the catalog has a URL with a \"?\", or an \"@\" that is "+
+				"not a plain ssh login such as git@host:org/repo. It can carry a credential, so the catalog is refused "+
+				"and the value is not shown. Remove the user name, password and query from %s, even if the recipe does "+
+				"not use the component. For a Kustomize source, set the git ref in the tag, and clone over ssh with a "+
+				"key or give git the credential through a credential helper. To vendor a chart from a private https "+
+				"repository, set %s, %s and %s where the bundle is made. Otherwise give the credential to the deployer, "+
+				"or serve the chart from an OCI registry that helm is logged in to",
+			strings.Join(found, ", "), defaults.EnvHelmRepositoryUsername, defaults.EnvHelmRepositoryPassword,
+			defaults.EnvHelmRepositoryHost))
+	}
+	quoted := make([]string, 0, len(unreadable))
+	for _, name := range unreadable {
+		quoted = append(quoted, strconv.Quote(name))
+	}
+	return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+		"the bundle would hold a copy of the catalog, and a file that AICR reads as an overlay or mixin does not decode, "+
+			"so it cannot be checked for a credential. The catalog is refused and the content is not shown. Correct %s, "+
+			"or move it out of the catalog if it is not an overlay or mixin, such as a chart template or an older bundle. "+
+			"aicr recipe with the same catalog reports what is wrong",
+		strings.Join(quoted, ", ")), map[string]any{UnreadableFilesContextKey: unreadable})
+}
+
+// catalogCredentialFields returns the chart repository, chart and Kustomize
+// source fields in data that can carry a credential, each with its component,
+// for a registry, overlay, mixin or recipe file. Other content has none.
+func catalogCredentialFields(data []byte) []string {
+	var found []string
+	check := func(component, field, value string) {
+		if !recipe.URLCarriesCredential(value) {
+			return
+		}
+		if name := fmt.Sprintf("%s of component %q", field, component); !slices.Contains(found, name) {
+			found = append(found, name)
+		}
+	}
+	// AICR reads a JSON recipe with encoding/json, which accepts some files that
+	// yaml.v3 does not, such as one with a repeated key or an escaped slash.
+	for _, dec := range []interface{ Decode(v any) error }{
+		yaml.NewDecoder(bytes.NewReader(data)), json.NewDecoder(bytes.NewReader(data)),
+	} {
+		for {
+			var doc struct {
+				Components    []recipe.ComponentConfig `yaml:"components" json:"components"`
+				ComponentRefs []recipe.ComponentRef    `yaml:"componentRefs" json:"componentRefs"`
+				Spec          struct {
+					ComponentRefs []recipe.ComponentRef `yaml:"componentRefs" json:"componentRefs"`
+				} `yaml:"spec" json:"spec"`
+			}
+			// Decode fills the fields that decode even when it returns an error
+			// for one that does not. yaml.v3 can read on after a TypeError.
+			err := dec.Decode(&doc)
+			for i := range doc.Components {
+				c := &doc.Components[i]
+				check(c.Name, "helm.defaultRepository", c.Helm.DefaultRepository)
+				check(c.Name, "helm.defaultChart", c.Helm.DefaultChart)
+				check(c.Name, "kustomize.defaultSource", c.Kustomize.DefaultSource)
+			}
+			for _, ref := range slices.Concat(doc.ComponentRefs, doc.Spec.ComponentRefs) {
+				check(ref.Name, "source", ref.Source)
+				check(ref.Name, "chart", ref.Chart)
+			}
+			var typeErr *yaml.TypeError
+			if err != nil && !stderrors.As(err, &typeErr) {
+				break
+			}
+		}
+	}
+	return found
 }
 
 // copySnapshotDataFiles writes a snapshot's captured external files under
@@ -4373,6 +4524,15 @@ func (b *DefaultBundler) collectComponentManifestsByPhase(
 		}
 		if len(paths) == 0 {
 			continue
+		}
+
+		if phase == phasePostManifests && ref.Name == nktpComponentName && b.omitsNodewrightMonitorForHelmOp() {
+			paths = slices.DeleteFunc(slices.Clone(paths), func(p string) bool {
+				return p == nodewrightMonitorManifestPath
+			})
+			if len(paths) == 0 {
+				continue
+			}
 		}
 
 		componentManifests := make(map[string][]byte, len(paths))

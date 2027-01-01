@@ -278,7 +278,9 @@ func TestDiscover_QualifiesChartDriverImage(t *testing.T) {
 			}
 			if tt.wantWarnings > 0 {
 				w := warnings[0]
-				for _, want := range []string{"nvcr.io/nvidia/driver:580.173.02", "<version>-<os><os-version>", "OS.release.VERSION_ID is not set"} {
+				for _, want := range []string{"nvcr.io/nvidia/driver:580.173.02", "<version>-<os><os-version>", "for rhel or ubuntu nodes",
+					"set them as the recipe's OS.release.ID and OS.release.VERSION_ID constraints (OS.release.VERSION_ID is not set)",
+					"mirror the tag for your nodes yourself"} {
 					if !strings.Contains(w, want) {
 						t.Errorf("warning %q does not mention %q", w, want)
 					}

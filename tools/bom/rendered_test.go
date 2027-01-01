@@ -513,16 +513,23 @@ func TestVerifyRenderedPins(t *testing.T) {
 			name:       "default render with a YAML alias",
 			file:       renderedFixture(appItem),
 			images:     []string{"app"},
-			extra:      "kind: ConfigMap\ndata:\n  a: &a x\n  b: *a\n",
+			extra:      "kind: ConfigMap\ndata:\n  a: &a x\n  image: *a\n",
 			wantRender: 0,
 			wantMsgs: []string{"read image sites of the default render",
-				"image sites are not read from YAML with an alias", "give each item a blockedBy URL"},
+				"image sites are not read from a document with an image key and an alias", "give each item a blockedBy URL"},
+		},
+		{
+			name:       "YAML alias in an object with no image key",
+			file:       renderedFixture(appItem),
+			images:     []string{"app"},
+			extra:      "kind: ConfigMap\ndata:\n  a: &a x\n  b: *a\n",
+			wantRender: 1,
 		},
 		{
 			name:   "default render with a YAML alias and no pins",
 			file:   renderedFixture(blockedItem),
 			images: []string{"blocked"},
-			extra:  "kind: ConfigMap\ndata:\n  a: &a x\n  b: *a\n",
+			extra:  "kind: ConfigMap\ndata:\n  a: &a x\n  image: *a\n",
 		},
 		{
 			name: "one pinned and one blockedBy image of one repository found by index",
@@ -676,10 +683,10 @@ func TestVerifyRenderedPins(t *testing.T) {
 			name:       "probe render with a YAML alias",
 			file:       renderedFixture(appItem),
 			images:     []string{"app"},
-			probeOut:   "kind: ConfigMap\ndata:\n  a: &a x\n  b: *a\n",
+			probeOut:   "kind: ConfigMap\ndata:\n  a: &a x\n  image: *a\n",
 			wantRender: 1,
 			wantMsgs: []string{"read images of the render with probe digests",
-				"image sites are not read from YAML with an alias"},
+				"image sites are not read from a document with an image key and an alias"},
 		},
 		{
 			name:       "images a container passes in a flag and an env entry that change",
@@ -719,18 +726,17 @@ func TestVerifyRenderedPins(t *testing.T) {
 			wantMsgs: []string{`the chart renders image "example.com/op/bare", which the list does not name. ` +
 				`Add an item for "example.com/op/bare:latest"`},
 		},
-		// The check covers the images the BOM lists, and the BOM skips a
-		// reference with no tag, no digest and no registry host.
 		{
-			name:   "short name with no tag is not checked",
+			name:   "short name with no tag is checked",
 			file:   renderedFixture(blockedItem),
 			images: []string{"shortbare", "blocked"},
+			wantMsgs: []string{`the chart renders image "busybox", which the list does not name. ` +
+				`Add an item for "busybox:latest"`},
 		},
 		{
-			name:     "short name with no tag cannot have an item",
-			file:     renderedFixture(blockedItem, `{image: "busybox:latest", blockedBy: "https://example.com/1"}`),
-			images:   []string{"shortbare", "blocked"},
-			wantMsgs: []string{`image "busybox:latest" is listed but the chart does not render it`},
+			name:   "short name with no tag has an item at latest",
+			file:   renderedFixture(blockedItem, `{image: "busybox:latest", blockedBy: "https://example.com/1"}`),
+			images: []string{"shortbare", "blocked"},
 		},
 		{
 			name:   "short name tagged latest is checked",
@@ -836,6 +842,41 @@ charts:
 			}
 			if tt.wantProbe != nil && !reflect.DeepEqual(chart.inputs[0].Values, tt.wantProbe) {
 				t.Errorf("values of the probe render = %v, want %v", chart.inputs[0].Values, tt.wantProbe)
+			}
+		})
+	}
+}
+
+// TestProbeProblemsOfTwoItems probes two items of one image, each behind its
+// own gate, against a chart that reads logger.a.tag and logger.b.tag.
+func TestProbeProblemsOfTwoItems(t *testing.T) {
+	const image = "example.com/op/logger:1.0.0"
+	tag := func(p string) *bom.ImagePin { return &bom.ImagePin{Tag: &p} }
+	tests := []struct {
+		name          string
+		first, second *bom.ImagePin
+		images        []string
+		want          []string // a substring of each problem
+	}{
+		{name: "the second with a pin the chart does not read", first: tag("logger.a.tag"), second: tag("logger.c.tag"),
+			images: []string{"logger1", "logger2"},
+			want: []string{`with pin tag logger.c.tag: writing probe digest ` + probeDigest(image, 1) + ` does not render`,
+				`containers[logger2].image still renders "` + image + `"`}},
+		{name: "sharing a pin", first: tag("logger.a.tag"), second: tag("logger.a.tag"), images: []string{"logger1"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			chart := &fakeChart{images: tt.images}
+			first, second := "a.enabled", "b.enabled"
+			got, err := probeProblems(context.Background(), declaredTree(t, ""), helmOp(), chart, []bom.PinnableImage{
+				{Image: image, Pins: []*bom.ImagePin{tt.first}, EnabledBy: &first},
+				{Image: image, Pins: []*bom.ImagePin{tt.second}, EnabledBy: &second},
+			}, chart.defaultRender(t))
+			if err != nil {
+				t.Fatalf("probeProblems() error = %v", err)
+			}
+			if !slices.EqualFunc(got, tt.want, strings.Contains) {
+				t.Errorf("problems = %q, want %q", got, tt.want)
 			}
 		})
 	}

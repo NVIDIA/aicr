@@ -85,6 +85,10 @@ const (
 	keyEnv     = "env"
 )
 
+// containerListKeys names the lists of a pod spec that hold containers. The API
+// server refuses ephemeralContainers in a new pod, so it is not one.
+var containerListKeys = []string{"containers", "initContainers"}
+
 var helmTemplateRE = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 
 // stripHelmTemplates pre-processes a YAML document so the parser doesn't
@@ -99,7 +103,7 @@ var helmTemplateRE = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 //  2. On surviving lines, replace inline directives with a placeholder so a
 //     value like `key: {{ .Values.x }}` becomes `key: _aicr_helm_template_`
 //     instead of breaking YAML parsing. The placeholder is filtered out by
-//     isLikelyImage so it never appears as an "image".
+//     mayBeImage so it never appears as an "image".
 func stripHelmTemplates(data []byte) []byte {
 	lines := bytes.Split(data, []byte("\n"))
 	out := make([][]byte, 0, len(lines))
@@ -118,7 +122,10 @@ func stripHelmTemplates(data []byte) []byte {
 // sorted, de-duplicated set of container image references. It recognizes both
 // scalar `image:` values and operator-style `image: {name, repository, tag}`
 // mappings. Empty or null scalar `image:` values and values still containing an
-// unrendered Go template directive are skipped. A recognized structured
+// unrendered Go template directive are skipped. One with no tag, digest or
+// registry host, such as nvidia/app, is returned as written when a container
+// or init container holds it, in any object. Elsewhere it is skipped, since it
+// can be the placeholder of a section that is turned off. A recognized structured
 // descriptor returns an invalid-request error when a present name or
 // repository field is null, empty, or non-scalar, when a tag or digest field
 // is non-scalar, or when a registry member is present (which cannot be folded
@@ -127,12 +134,13 @@ func stripHelmTemplates(data []byte) []byte {
 // non-empty digest must be one digestform.IsAccepted accepts and is folded in
 // as an @<digest> suffix.
 //
-// CRD-style siblings (NicClusterPolicy, Skyhook Package) are recognized too:
-// an `image` with optional `repository` and `version`, where a `containerSHA`,
-// or a `version` that starts with `sha256:`, supplies the digest. That digest
-// returns the same invalid-request error when digestform.IsAccepted refuses
-// it, or when a digest `version` and a `containerSHA` are both set. A digest
-// holding an unresolved Helm value is treated as absent.
+// CRD-style siblings (NicClusterPolicy, Skyhook Package) are recognized too.
+// They are an `image` with optional `repository` and `version`, where a
+// `containerSHA`, or a `version` that starts with `sha256:`, supplies the
+// digest. That digest returns the same invalid-request error when
+// digestform.IsAccepted refuses it, or when a digest `version` and a
+// `containerSHA` are both set. A sibling that is null or empty, or a digest
+// holding an unresolved Helm value, is treated as absent.
 //
 // A scalar that is itself a serialized YAML document is also recursed into,
 // e.g. a ConfigMap data value embedding a whole manifest. An error from such a
@@ -416,10 +424,12 @@ type ImageSite struct {
 // data["values.yaml"], and so is an object identity that holds one of `:|"`. A
 // site that holds more than one image also places them by position.
 //
-// It returns an ErrCodeInvalidRequest error for YAML with an alias, a merge key
-// or a mapping key that is not a scalar. YAML embedded in a scalar is checked
-// only when it holds an image other than a driver. It also returns the errors
-// ExtractImageSetFromYAML returns.
+// It returns an ErrCodeInvalidRequest error for a document that has both an
+// image or scalingPodImage key and an alias, a merge key or a mapping key that
+// is not a scalar. The image key can be one an alias leads to, or one in YAML
+// embedded in a scalar of the document. YAML embedded in a scalar is itself
+// checked only when it holds an image other than a driver. It also returns the
+// errors ExtractImageSetFromYAML returns.
 func ExtractImageSitesFromYAML(data []byte) (map[string]ImageSite, error) {
 	x := newExtraction(yamlalias.New(yamlalias.WithMaxAliasedNodes(defaults.ImageWalkAliasNodeLimit)))
 	x.sites = map[string]ImageSite{}
@@ -453,7 +463,15 @@ func (x *extraction) walk(data []byte) error {
 		if x.sites != nil {
 			x.site = x.base + objectIdentity(node) + ":"
 		}
-		return walkForImages(node, "", x)
+		imageKeys := x.imageKeys
+		x.shared = nil
+		if err := walkForImages(node, "", x); err != nil {
+			return err
+		}
+		if x.sites != nil && x.shared != nil && x.imageKeys > imageKeys {
+			x.dropSites()
+		}
+		return nil
 	})
 }
 
@@ -466,11 +484,11 @@ func objectIdentity(doc *yaml.Node) string {
 		root = doc.Content[0]
 	}
 	metadata := mappingValue(root, "metadata")
-	name := siteScalar(metadata, "name")
-	if namespace := siteScalar(metadata, "namespace"); namespace != "" {
+	name := mappingScalar(metadata, "name")
+	if namespace := mappingScalar(metadata, "namespace"); namespace != "" {
 		name = namespace + "/" + name
 	}
-	fields := slices.DeleteFunc([]string{siteScalar(root, "apiVersion"), siteScalar(root, "kind"), name},
+	fields := slices.DeleteFunc([]string{mappingScalar(root, "apiVersion"), mappingScalar(root, "kind"), name},
 		func(s string) bool { return s == "" })
 	id := cmp.Or(strings.Join(fields, " "), "document")
 	if strings.ContainsAny(id, `:|"`) {
@@ -512,6 +530,12 @@ func EachYAMLDocument(data []byte, fn func(*yaml.Node) error) error {
 // list that places it by position, outermost first. For YAML embedded in a
 // scalar, base is the scalar's site followed by "|". sitesErr is the error of a
 // walk that stopped keeping sites.
+//
+// While x keeps sites, shared is the first alias, merge key or mapping key that
+// is not a scalar in the document being walked, or nil, and imageKeys counts the
+// image and scalingPodImage keys met so far, whatever their value. No image is
+// found without such a key, and one can hold an image the walk does not see, such
+// as a mapping whose parts are merged into it.
 type extraction struct {
 	seen       map[string]struct{}
 	uses       map[string][]ImageUse
@@ -528,6 +552,8 @@ type extraction struct {
 	lists      []string
 	base       string
 	sitesErr   error
+	shared     *yaml.Node
+	imageKeys  int
 }
 
 // aliasCycleError reports an alias the walk reaches inside the node it refers
@@ -591,16 +617,11 @@ func (x *extraction) addDriver(d DriverImage) {
 	}
 }
 
-// scalarValue returns n's trimmed value when it is, or aliases, a scalar, and
-// "" otherwise.
+// scalarValue returns n's trimmed value when it is, or aliases, a scalar other
+// than null, and "" otherwise.
 func scalarValue(n *yaml.Node) string {
-	if n == nil {
-		return ""
-	}
-	if t := dealias(n); t.Kind == yaml.ScalarNode {
-		return strings.TrimSpace(t.Value)
-	}
-	return ""
+	text, _ := yamlalias.Text(n)
+	return strings.TrimSpace(text)
 }
 
 // add records img as referenced by the document being walked, by a container
@@ -631,19 +652,17 @@ func (x *extraction) siteOf(key string) string {
 	return x.site + "." + key
 }
 
-// dropSites stops x keeping sites because of node n, an alias, a merge key or a
-// mapping key that is not a scalar. The walk goes on, so that it still returns
-// the errors of a walk without sites.
-func (x *extraction) dropSites(n *yaml.Node) {
-	if x.sites == nil {
-		return
-	}
+// dropSites stops x keeping sites because of x.shared, in a document with an
+// image key. The walk goes on, so that it still returns the errors of a walk
+// without sites.
+func (x *extraction) dropSites() {
 	at := ""
 	if x.base != "" {
 		at = fmt.Sprintf(" of the YAML embedded at %q", strings.TrimSuffix(x.base, "|"))
 	}
 	x.sites, x.sitesErr = nil, errors.New(errors.ErrCodeInvalidRequest,
-		fmt.Sprintf("line %d%s: image sites are not read from YAML with an alias, a merge key or a non-scalar key", n.Line, at))
+		fmt.Sprintf("line %d%s: image sites are not read from a document with an image key and "+
+			"an alias, a merge key or a non-scalar key", x.shared.Line, at))
 }
 
 // documentKind returns the `kind` scalar of a document's root mapping, or "".
@@ -677,21 +696,9 @@ func dealias(n *yaml.Node) *yaml.Node {
 	return n
 }
 
-// mappingScalar returns the trimmed scalar value of key in mapping n, or "".
+// mappingScalar returns the scalarValue of the value of key in mapping n.
 func mappingScalar(n *yaml.Node, key string) string {
-	if v := mappingValue(n, key); v != nil && v.Kind == yaml.ScalarNode {
-		return strings.TrimSpace(v.Value)
-	}
-	return ""
-}
-
-// siteScalar returns the trimmed scalar value of key in mapping n for use in a
-// site, or "" when it is null or not set.
-func siteScalar(n *yaml.Node, key string) string {
-	if v := mappingValue(n, key); v == nil || v.ShortTag() == yamlNullTag {
-		return ""
-	}
-	return mappingScalar(n, key)
+	return scalarValue(mappingValue(n, key))
 }
 
 // clusterPolicyDriverOff reports whether the ClusterPolicy document doc sets
@@ -767,18 +774,15 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 				imgMappings = append(imgMappings, i)
 				continue
 			}
-			if target.Kind != yaml.ScalarNode {
-				continue
-			}
 			switch k.Value {
 			case imageKey:
-				imgScalar = strings.TrimSpace(target.Value)
+				imgScalar = scalarValue(target)
 			case imageRepositoryKey:
-				repoScalar = strings.TrimSpace(target.Value)
+				repoScalar = scalarValue(target)
 			case imageVersionKey:
-				verScalar, verNode = strings.TrimSpace(target.Value), target
+				verScalar, verNode = scalarValue(target), target
 			case containerSHAKey:
-				shaScalar, shaNode = strings.TrimSpace(target.Value), target
+				shaScalar, shaNode = scalarValue(target), target
 			}
 		}
 		// The pull policy, and a container's image, may come through a YAML
@@ -810,7 +814,7 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 			if err != nil {
 				return err
 			}
-			if isLikelyImage(withDigest) {
+			if isImageUnder(parentKey, withDigest) {
 				if driverKind, site, ok := driverKindFor(x.kind, parentKey); ok {
 					x.addDriver(newDriverImage(driverKind, site, withDigest, n, x.driverOff))
 				} else {
@@ -819,7 +823,7 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 			}
 		}
 		if imgScalar == "" && fields.repository == nil && fields.version == nil && fields.containerSHA == nil {
-			if inherited := scalarValue(fields.image); isLikelyImage(inherited) {
+			if inherited := scalarValue(fields.image); isImageUnder(parentKey, inherited) {
 				if _, _, driver := driverKindFor(x.kind, parentKey); !driver {
 					x.add(inherited, pullPolicy, imageKey, "")
 				}
@@ -841,7 +845,7 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 			}
 		}
 	case yaml.AliasNode:
-		x.dropSites(n)
+		x.shared = cmp.Or(x.shared, n)
 		// Follow the anchor target so an `image:` value reached via *alias
 		// is still surveyed. Rare in K8s manifests but cheap to handle.
 		if !x.aliases.Follow(n) {
@@ -862,10 +866,16 @@ func walkMappingValues(n *yaml.Node, x *extraction) error {
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k := n.Content[i]
 		if x.sites != nil {
-			if k.Kind != yaml.ScalarNode || k.ShortTag() == yamlMergeTag {
-				x.dropSites(k)
+			// For an alias, Value is its anchor name, by which walkForImages
+			// reads the key, and Text is the key a deployer reads.
+			name := k.Value
+			if text, _ := yamlalias.Text(k); isStructuredImageKey(name) || isStructuredImageKey(text) {
+				x.imageKeys++
 			}
-			x.site = x.siteOf(mapKey(k.Value))
+			if k.Kind != yaml.ScalarNode || k.ShortTag() == yamlMergeTag {
+				x.shared = cmp.Or(x.shared, k)
+			}
+			x.site = x.siteOf(mapKey(name))
 		}
 		if err := walkForImages(n.Content[i+1], k.Value, x); err != nil {
 			return err
@@ -883,7 +893,7 @@ func walkSequence(n *yaml.Node, parentKey string, x *extraction) error {
 		if x.sites != nil {
 			name := ""
 			if c.Kind == yaml.MappingNode {
-				name = siteScalar(c, "name")
+				name = mappingScalar(c, "name")
 			}
 			if name == "" {
 				x.lists = append(x.lists, site)
@@ -906,10 +916,11 @@ func walkSequence(n *yaml.Node, parentKey string, x *extraction) error {
 // The embedded document is walked with its own kind and x's alias guard. A
 // scalar reached again through an alias is not walked again, since what it
 // holds does not depend on where it is reached.
-// When x keeps sites, a node that dropSites refuses stops x keeping them only
-// if its embedded document holds an image other than a driver.
+// When x keeps sites, an embedded document whose sites are not read stops x
+// keeping them only if n holds an image other than a driver.
 func walkEmbeddedYAMLScalar(n *yaml.Node, x *extraction) error {
-	if !strings.Contains(n.Value, "\n") || x.scanned[n] {
+	text, _ := yamlalias.Text(n)
+	if !strings.Contains(text, "\n") || x.scanned[n] {
 		return nil
 	}
 	x.scanned[n] = true
@@ -918,7 +929,7 @@ func walkEmbeddedYAMLScalar(n *yaml.Node, x *extraction) error {
 	if x.sites != nil {
 		inner.sites, inner.base, inner.lists = map[string]ImageSite{}, x.site+"|", x.lists
 	}
-	if err := inner.walk([]byte(n.Value)); err != nil {
+	if err := inner.walk([]byte(text)); err != nil {
 		if x.ctx != nil && x.ctx.Err() != nil {
 			return err
 		}
@@ -929,6 +940,7 @@ func walkEmbeddedYAMLScalar(n *yaml.Node, x *extraction) error {
 			fmt.Sprintf("YAML document embedded in the scalar at line %d", n.Line), err)
 	}
 	maps.Copy(x.seen, inner.seen)
+	x.imageKeys += inner.imageKeys
 	for img, uses := range inner.uses {
 		for _, use := range uses {
 			x.addUse(img, use)
@@ -1019,12 +1031,12 @@ func imageReferenceFromMapping(n *yaml.Node) (string, error) {
 			continue
 		}
 
-		scalar, ok := nonNullImageMappingScalar(value)
-		if !ok {
-			if (key.Value == imageTagKey || key.Value == imageDigestKey) && isNullOrEmptyScalar(value) {
-				// tag: "" / tag: null — the Helm "use appVersion" idiom.
-				// digest: "" / digest: null — unpinned default in charts
-				// that optionally carry a digest pin.
+		scalar := scalarValue(value)
+		if scalar == "" {
+			if (key.Value == imageTagKey || key.Value == imageDigestKey) && dealias(value).Kind == yaml.ScalarNode {
+				// An empty or null tag is the Helm "use appVersion" idiom. An
+				// empty or null digest is the unpinned default in charts that
+				// optionally carry a digest pin.
 				// Treat both as absent rather than failing the whole survey.
 				continue
 			}
@@ -1085,24 +1097,6 @@ const (
 	yamlNullTag  = "!!null"
 	yamlMergeTag = "!!merge"
 )
-
-func nonNullImageMappingScalar(n *yaml.Node) (string, bool) {
-	n = dealias(n)
-	if n.Kind != yaml.ScalarNode || n.Tag == yamlNullTag {
-		return "", false
-	}
-	value := strings.TrimSpace(n.Value)
-	return value, value != ""
-}
-
-// isNullOrEmptyScalar reports whether n is a null or empty-string scalar —
-// the shapes a Helm chart's `tag: ""` appVersion default renders to. A
-// non-scalar node is not covered; that stays a descriptor error.
-func isNullOrEmptyScalar(n *yaml.Node) bool {
-	n = dealias(n)
-	return n.Kind == yaml.ScalarNode &&
-		(n.Tag == yamlNullTag || strings.TrimSpace(n.Value) == "")
-}
 
 type invalidStructuredImageDescriptorError struct {
 	field  string
@@ -1214,19 +1208,20 @@ func invalidDescriptorMember(field string, node *yaml.Node, reason string) error
 	)
 }
 
+// isImageUnder reports whether v, the image scalar of a mapping under
+// parentKey, is an image. A container's image is one with no tag, digest or
+// registry host too. A mapping set directly under one of containerListKeys
+// counts as a container, as an entry of the list does.
+func isImageUnder(parentKey, v string) bool {
+	if slices.Contains(containerListKeys, parentKey) {
+		return mayBeImage(v)
+	}
+	return isLikelyImage(v)
+}
+
+// isLikelyImage reports whether v, a value that need not name an image, reads
+// as one.
 func isLikelyImage(v string) bool {
-	if v == "" || v == "null" || strings.EqualFold(v, "true") || strings.EqualFold(v, "false") {
-		return false
-	}
-	if strings.Contains(v, "{{") || strings.Contains(v, "}}") {
-		return false
-	}
-	if strings.Contains(v, helmTemplatePlaceholder) {
-		return false
-	}
-	if strings.HasPrefix(v, "/") || strings.HasPrefix(v, "./") {
-		return false
-	}
 	// A real container image reference carries at least one of:
 	//   - a registry host as the first path segment (contains "." or ":"
 	//     or equals "localhost"),
@@ -1237,10 +1232,22 @@ func isLikelyImage(v string) bool {
 	// sub-images whose enclosing section sets `enabled: false`) don't
 	// represent real deployments and dilute the published BOM. Reject
 	// them here rather than chase per-chart enable flags.
-	if !hasTagOrDigest(v) && !hasRegistryFirstSegment(v) {
+	return mayBeImage(v) && (hasTagOrDigest(v) || hasRegistryFirstSegment(v))
+}
+
+// mayBeImage reports whether v is other than empty, a boolean, a null, a path
+// or a value that holds an unrendered template directive.
+func mayBeImage(v string) bool {
+	if v == "" || v == "null" || strings.EqualFold(v, "true") || strings.EqualFold(v, "false") {
 		return false
 	}
-	return true
+	if strings.Contains(v, "{{") || strings.Contains(v, "}}") {
+		return false
+	}
+	if strings.Contains(v, helmTemplatePlaceholder) {
+		return false
+	}
+	return !strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "./")
 }
 
 // hasTagOrDigest reports whether v carries a `:tag` after its last `/`
@@ -1344,7 +1351,8 @@ func decodeList[T any](n *yaml.Node, kind yaml.Kind) []T {
 }
 
 // repeatsKey reports whether mapping n sets a key twice, which yaml.v3 does not
-// decode. It is false for an alias, since YAML with one has no sites.
+// decode. It is false for an alias, since a document with an image and an alias
+// has no sites.
 func repeatsKey(n *yaml.Node) bool {
 	type key struct {
 		kind  yaml.Kind

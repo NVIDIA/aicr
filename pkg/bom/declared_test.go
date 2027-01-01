@@ -18,6 +18,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -50,29 +51,39 @@ values:
     value: "1.0"
     operatorComponent: op
     sourceVersion: v2.0
-    launched:
-      - image: example.com/c/activator:1.0
-        source: manifest in the operator image
+    operators:
+      - container: manager
+        image: example.com/op/operator:v2
+        launched:
+          - image: example.com/c/activator:1.0
+            source: manifest in the operator image
   - path: serving.version
     value: "1.0"
     operatorComponent: op
     sourceVersion: v2.1
-    launched:
-      - image: example.com/c/activator:1.0-1
-        source: manifest in the operator image
+    operators:
+      - container: manager
+        image: example.com/op/operator:v2
+        launched:
+          - image: example.com/c/activator:1.0-1
+            source: manifest in the operator image
   - path: serving.version
     value: "2"
     operatorComponent: op
     sourceVersion: v2.1
-    launched:
-      - image: example.com/c/activator:2
-        source: manifest in the operator image
+    operators:
+      - container: manager
+        image: example.com/op/operator:v2
+        launched:
+          - image: example.com/c/activator:2
+            source: manifest in the operator image
 `
 
 // valuesDoc returns an images.yaml whose one values entry has the fields in
-// key and launched as its launched list, each in YAML flow form.
+// key and one operator with launched as its launched list, each in YAML flow
+// form.
 func valuesDoc(key, launched string) string {
-	return "component: c\nvalues:\n  - {" + key + ", launched: " + launched + "}\n"
+	return "component: c\nvalues:\n  - {" + key + ", operators: [{container: m, image: \"op:1\", launched: " + launched + "}]}\n"
 }
 
 func TestParseDeclaredImages(t *testing.T) {
@@ -166,23 +177,26 @@ manifests:
 			valuesDoc(`path: "p[0]", value: "1", operatorComponent: o, sourceVersion: "1"`, launchedA),
 			`values entry path "p[0]" is not a well-formed dotted path`},
 		{"values entries with two paths", declaredValues +
-			`  - {path: q, value: "1", operatorComponent: op, sourceVersion: "2", launched: [{image: "a:1", source: s}]}
+			`  - {path: q, value: "1", operatorComponent: op, sourceVersion: "2", operators: [{container: m, image: "op:1", launched: []}]}
 `, `values entries name both "serving.version" with op and "q" with op`},
 		{"values entries with two operator components", declaredValues +
-			`  - {path: serving.version, value: "1", operatorComponent: q, sourceVersion: "2", launched: [{image: "a:1", source: s}]}
+			`  - {path: serving.version, value: "1", operatorComponent: q, sourceVersion: "2", operators: [{container: m, image: "op:1", launched: []}]}
 `, `values entries name both "serving.version" with op and "serving.version" with q`},
 		{"values entry whose operator component is the component itself",
 			valuesDoc(`path: p, value: "1", operatorComponent: c, sourceVersion: "1"`, launchedA),
 			"values entry names the component itself as operatorComponent"},
 		{"duplicate values entry under a v prefix", declaredValues +
-			`  - {path: serving.version, value: "1.0", operatorComponent: op, sourceVersion: "2.0", launched: [{image: "a:1", source: s}]}
+			`  - {path: serving.version, value: "1.0", operatorComponent: op, sourceVersion: "2.0", operators: [{container: m, image: "op:1", launched: []}]}
 `, `duplicate entry for serving.version "1.0" with op@2.0`},
-		{"values entry lists no images", valuesDoc(valuesKey, `[]`),
-			`p "1" with o@1 lists no launched images, which every values entry needs`},
+		{"values entry whose operator launches nothing", valuesDoc(valuesKey, `[]`), ""},
+		{"values entry without operators", "component: c\nvalues:\n  - {" + valuesKey + "}\n",
+			`p "1" with o@1 lists no operators, which every values entry needs`},
+		{"flat launched list on a values entry", "component: c\nvalues:\n  - {" + valuesKey + ", launched: " + launchedA + "}\n",
+			"field launched not found"},
 		{"values entry image without source", valuesDoc(valuesKey, `[{image: "a:1"}]`),
-			`p "1" with o@1: image "a:1" has no source`},
+			`p "1" with o@1: operator "m" (op:1): image "a:1" has no source`},
 		{"template on a values entry image", valuesDoc(valuesKey, `[{image: "a:1", template: '{{env "A"}}', source: s}]`),
-			`p "1" with o@1: launched image "a:1" has enabledBy or template, which a values entry does not take`},
+			`p "1" with o@1: operator "m" (op:1) launched image "a:1" has enabledBy or template, which a values entry does not take`},
 		{"enabledBy on a values entry image", valuesDoc(valuesKey, `[{image: "a:1", enabledBy: x.enabled, source: s}]`),
 			`launched image "a:1" has enabledBy or template, which a values entry does not take`},
 		{"pins on a values entry image", valuesDoc(valuesKey, `[{image: "a:1", pins: [{tag: a.tag}], source: s}]`),
@@ -190,7 +204,7 @@ manifests:
 		{"blockedBy on a values entry image",
 			valuesDoc(valuesKey, `[{image: "a:1", blockedBy: "https://example.com/1", source: s}]`), ""},
 		{"invalid blockedBy on a values entry image", valuesDoc(valuesKey, `[{image: "a:1", blockedBy: x, source: s}]`),
-			`p "1" with o@1: launched image "a:1" blockedBy is not an https URL`},
+			`p "1" with o@1: operator "m" (op:1) launched image "a:1" blockedBy is not an https URL`},
 		{"rendered list on a values entry", valuesDoc(valuesKey+`, rendered: []`, launchedA), "field rendered not found"},
 		{"charts and values entries", declaredValid + strings.TrimPrefix(declaredValues, "component: c\n"),
 			"declares values entries beside charts or manifests entries"},
@@ -238,7 +252,12 @@ charts:
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [
       {image: "a:1", enabledBy: x.enabled, source: s}, {image: "a:1", enabledBy: y.enabled, source: s}]}
-`, `chart r c@1 lists image "a:1" twice`},
+`, ""},
+		{"launched image twice behind one value", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [
+      {image: "a:1", enabledBy: x.enabled, source: s}, {image: "a:1", enabledBy: x.enabled, source: s}]}
+`, `chart r c@1 lists image "a:1" with enabledBy "x.enabled" twice`},
 		{"image in both lists of an entry behind two values", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.enabled, source: s}],
@@ -456,9 +475,6 @@ charts:
 }
 
 func TestParseDeclaredImagesLaunchingComponents(t *testing.T) {
-	entry := func(component, lists string) string {
-		return "component: " + component + "\ncharts:\n  - {repository: r, chart: c, sourceVersion: \"1\", " + lists + "}\n"
-	}
 	const (
 		launched = `launched: [{image: "example.com/initc:1", source: env}]`
 		rendered = `rendered: [{image: "example.com/operator:1", pins: [{tag: image.tag}]}]`
@@ -469,13 +485,15 @@ func TestParseDeclaredImagesLaunchingComponents(t *testing.T) {
 		data      string
 		wantErr   string // substring, empty when valid
 	}{
-		{"listed component with launched images", "grove", entry("grove", launched), ""},
-		{"listed component with launched and rendered images", "grove", entry("grove", launched+", "+rendered), ""},
+		{"listed component with launched images", "grove", chartsDoc("grove", launched), ""},
+		{"listed component with launched and rendered images", "grove", chartsDoc("grove", launched+", "+rendered), ""},
 		{"listed component with only gated launched images", "grove",
-			entry("grove", `launched: [{image: "example.com/initc:1", enabledBy: initc.enabled, source: env}]`), ""},
-		{"listed component with rendered images only", "grove", entry("grove", rendered),
+			chartsDoc("grove", `launched: [{image: "example.com/initc:1", enabledBy: initc.enabled, source: env}]`), ""},
+		{"listed component with rendered images only", "grove", chartsDoc("grove", rendered),
 			`chart r c@1 lists no launched images, which every entry of a component in LaunchingComponents needs`},
-		{"unlisted component with rendered images only", "op", entry("op", rendered), ""},
+		{"listed component with launched images under an operator", "grove",
+			chartsDoc("grove", `operators: [{container: m, image: "op:1", launched: [{image: "a:1", source: env}]}]`), ""},
+		{"unlisted component with rendered images only", "op", chartsDoc("op", rendered), ""},
 		{"listed component with a manifests entry that lists no launched images", "grove",
 			"component: grove\nmanifests:\n  - {operatorImage: \"op:1\", launched: []}\n",
 			`operator image op:1 lists no launched images, which every manifests entry needs`},
@@ -601,50 +619,6 @@ func TestDeclaredImagesLaunchedForKeepsEnabledBy(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("LaunchedFor() = %+v, want %+v", got, want)
-	}
-}
-
-func TestDeclaredImagesGatedImage(t *testing.T) {
-	tests := []struct {
-		name   string
-		file   string
-		want   string
-		wantOK bool
-	}{
-		{"no enabledBy", `component: c
-charts:
-  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", source: s}],
-     rendered: [{image: "b:1", pins: [{tag: b.tag}]}]}
-`, "", false},
-		{"bare enabledBy", `component: c
-charts:
-  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: , source: s}]}
-`, "", false},
-		{"manifests entries", declaredManifests, "", false},
-		{"launched before rendered", `component: c
-charts:
-  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", source: s},
-     {image: "b:1", enabledBy: b.enabled, source: s}], rendered: [{image: "c:1", enabledBy: c.enabled,
-     pins: [{tag: c.tag}]}]}
-`, "b:1", true},
-		{"rendered of an earlier entry before launched of a later one", `component: c
-charts:
-  - {repository: r, chart: c, sourceVersion: "1", rendered: [{image: "c:1", enabledBy: c.enabled,
-     pins: [{tag: c.tag}]}]}
-  - {repository: r, chart: c, sourceVersion: "2", launched: [{image: "b:1", enabledBy: b.enabled, source: s}]}
-`, "c:1", true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			d, err := ParseDeclaredImages("c", []byte(tt.file))
-			if err != nil {
-				t.Fatalf("ParseDeclaredImages() error = %v", err)
-			}
-			got, ok := d.GatedImage()
-			if got != tt.want || ok != tt.wantOK {
-				t.Errorf("GatedImage() = %q, %v, want %q, %v", got, ok, tt.want, tt.wantOK)
-			}
-		})
 	}
 }
 
@@ -860,10 +834,6 @@ func TestDeclaredImagesLaunchedFor(t *testing.T) {
 			"its manifests deploy registry.internal/c/helper:v1"},
 		{"manifest that runs no container", manifests, DeployedComponent{Type: TypeManifest}, nil,
 			"its manifests run no container"},
-		{"value and operator version", values, valued("1.0", map[string]string{"other": "2.0", "op": "2.1"}),
-			[]string{"example.com/c/activator:1.0-1"}, ""},
-		{"number that prints as the value", values, valued(int64(2), map[string]string{"op": "v2.1"}),
-			[]string{"example.com/c/activator:2"}, ""},
 		{"value with no entry", values, valued("3.0", map[string]string{"op": "v2.1"}), nil,
 			`no entry for "3.0" at serving.version, deployed with op@v2.1. Add a values entry for that value and operator version`},
 		{"operator version with no entry", values, valued("1.0", map[string]string{"op": "v3.0"}), nil,
@@ -902,6 +872,82 @@ func TestDeclaredImagesLaunchedFor(t *testing.T) {
 			}
 			if !reflect.DeepEqual(images, tt.want) {
 				t.Errorf("LaunchedFor() = %v, want %v", images, tt.want)
+			}
+		})
+	}
+}
+
+func TestDeclaredImagesValueFor(t *testing.T) {
+	d, err := ParseDeclaredImages("c", []byte(declaredValues))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
+	tests := []struct {
+		name          string
+		version       any
+		chartVersions map[string]string
+		want          string
+	}{
+		{"value and operator version", "1.0", map[string]string{"other": "2.0", "op": "2.1"}, "example.com/c/activator:1.0-1"},
+		{"number that prints as the value", int64(2), map[string]string{"op": "v2.1"}, "example.com/c/activator:2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entry, err := d.ValueFor(map[string]any{"serving": map[string]any{"version": tt.version}}, tt.chartVersions)
+			if err != nil {
+				t.Fatalf("ValueFor() error = %v", err)
+			}
+			if got := entry.Operators[0].Launched[0].Image; got != tt.want {
+				t.Errorf("ValueFor() launches %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDeclaredImagesLaunchedForOperators(t *testing.T) {
+	const operators = `operators: [{container: m, image: "op:1", launched: []}]`
+	tests := []struct {
+		name string
+		data string
+		c    DeployedComponent
+	}{
+		{"charts entry", chartsDoc("c", operators), DeployedComponent{Type: TypeHelm, Repository: "r", Chart: "c", Version: "1"}},
+		{"values entry", declaredValues, DeployedComponent{Type: TypeManifest, ChartVersions: map[string]string{"op": "v2.1"},
+			Values: map[string]any{"serving": map[string]any{"version": "2"}}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d, err := ParseDeclaredImages("c", []byte(tt.data))
+			if err != nil {
+				t.Fatalf("ParseDeclaredImages() error = %v", err)
+			}
+			_, err = d.LaunchedFor(tt.c)
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "lists its launched images under operators")
+		})
+	}
+}
+
+func TestDeclaredImagesHasChartOperators(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		want bool
+	}{
+		{"flat launched lists", declaredValid, false},
+		{"manifests entries", declaredManifests, false},
+		{"values entries", declaredValues, false},
+		{"operators of a later charts entry", chartsDoc("c", `rendered: [{image: "a:1", pins: [{tag: a.tag}]}]`) +
+			`  - {repository: r, chart: c, sourceVersion: "2", operators: [{container: m, image: "op:1", launched: []}]}
+`, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d, err := ParseDeclaredImages("c", []byte(tt.data))
+			if err != nil {
+				t.Fatalf("ParseDeclaredImages() error = %v", err)
+			}
+			if got := d.HasChartOperators(); got != tt.want {
+				t.Errorf("HasChartOperators() = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -1062,7 +1108,13 @@ func launchedDoc(launched, rendered string) string {
 	if rendered != "" {
 		lists += ", rendered: " + rendered
 	}
-	return "component: c\ncharts:\n  - {repository: r, chart: c, sourceVersion: \"1\", " + lists + "}\n"
+	return chartsDoc("c", lists)
+}
+
+// chartsDoc returns the images.yaml of component whose one charts entry has
+// lists, the fields that hold its images in YAML flow form.
+func chartsDoc(component, lists string) string {
+	return "component: " + component + "\ncharts:\n  - {repository: r, chart: c, sourceVersion: \"1\", " + lists + "}\n"
 }
 
 // launchedManifestDoc returns an images.yaml whose one manifests entry has
@@ -1221,6 +1273,14 @@ charts:
 				`[{image: "example.com/a:1", pins: [{tag: a.tag}]}]`),
 			`chart r c@1: launched image "example.com/b:1": path "a.tag" overlaps path "a.tag", which rendered image ` +
 				`"example.com/a:1" already writes`},
+		{"one launched image behind two values sharing a pin", launchedDoc(`[
+      {image: "a:1", enabledBy: x.enabled, pins: [{tag: a.tag}], source: s},
+      {image: "a:1", enabledBy: y.enabled, pins: [{tag: a.tag}], source: s}]`, ""), ""},
+		{"one launched image behind two values in two forms at one path", launchedDoc(`[
+      {image: "a:1", enabledBy: x.enabled, pins: [{tag: a.tag}], source: s},
+      {image: "a:1", enabledBy: y.enabled, pins: [{digest: a.tag}], source: s}]`, ""),
+			`chart r c@1: launched image "a:1" with enabledBy "y.enabled": path "a.tag" overlaps path "a.tag", ` +
+				`which launched image "a:1" with enabledBy "x.enabled" already writes`},
 		{"one launched image with the same pin twice", launchedDoc(`[{image: "a:1", pins: [{tag: a.tag}, {tag: a.tag}], source: s}]`, ""),
 			`chart r c@1: launched image "a:1": path "a.tag" overlaps path "a.tag", which launched image "a:1" already writes`},
 		{"enabledBy at a path one image shares across both lists",
@@ -1393,7 +1453,8 @@ func TestParseDeclaredImagesSharedPinValues(t *testing.T) {
 
 func TestSharedPin(t *testing.T) {
 	pin := &ImagePin{Digest: new("a.digest"), ClearTag: new("a.tag")}
-	launched := writtenPath{path: "a.digest", pin: pin, label: launchedLabel, image: "example.com/a:1"}
+	a := itemKey{image: "example.com/a:1"}
+	launched := writtenPath{path: "a.digest", pin: pin, label: launchedLabel, itemKey: a}
 	tests := []struct {
 		name string
 		b    writtenPath
@@ -1401,19 +1462,110 @@ func TestSharedPin(t *testing.T) {
 	}{
 		{"same path, image and an equal pin in the other list",
 			writtenPath{path: "a.digest", pin: &ImagePin{Digest: new("a.digest"), ClearTag: new("a.tag")}, label: renderedLabel,
-				image: "example.com/a:1"}, true},
+				itemKey: a}, true},
 		{"another path of the same pin",
-			writtenPath{path: "a.tag", pin: pin, label: renderedLabel, image: "example.com/a:1"}, false},
-		{"same list", writtenPath{path: "a.digest", pin: pin, label: launchedLabel, image: "example.com/a:1"}, false},
-		{"another image", writtenPath{path: "a.digest", pin: pin, label: renderedLabel, image: "example.com/b:1"}, false},
+			writtenPath{path: "a.tag", pin: pin, label: renderedLabel, itemKey: a}, false},
+		{"same item", writtenPath{path: "a.digest", pin: pin, label: launchedLabel, itemKey: a}, false},
+		{"another image", writtenPath{path: "a.digest", pin: pin, label: renderedLabel,
+			itemKey: itemKey{image: "example.com/b:1"}}, false},
 		{"another pin", writtenPath{path: "a.digest", pin: &ImagePin{Digest: new("a.digest")}, label: renderedLabel,
-			image: "example.com/a:1"}, false},
+			itemKey: a}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := sharedPin(launched, tt.b); got != tt.want {
 				t.Errorf("sharedPin() = %v, want %v", got, tt.want)
 			}
+		})
+	}
+}
+
+func TestParseDeclaredImagesOperators(t *testing.T) {
+	block := func(container, image, launched string) string {
+		return "{container: " + container + ", image: " + strconv.Quote(image) + ", launched: " + launched + "}"
+	}
+	operators := func(blocks ...string) string { return chartsDoc("c", "operators: ["+strings.Join(blocks, ", ")+"]") }
+	const pinned = `[{image: "a:1", pins: [{tag: a.tag}], source: s}]`
+	digest := func(c string) string { return "@sha256:" + strings.Repeat(c, 64) }
+	tests := []struct {
+		name    string
+		data    string
+		wantErr string // substring, empty when valid
+	}{
+		{"operators beside a rendered list", chartsDoc("c", `operators: [`+block("m", "op:1", pinned)+
+			`], rendered: [{image: "b:1", pins: [{tag: b.tag}]}]`), ""},
+		{"operator that launches nothing", operators(block("m", "op:1", "[]")), ""},
+		{"launched with no value beside operators", chartsDoc("c", `launched: , operators: [`+block("m", "op:1", "[]")+`]`), ""},
+		{"operators with no value", chartsDoc("c", `operators: , rendered: [{image: "b:1", pins: [{tag: b.tag}]}]`), ""},
+		{"operators in one entry and rendered images in another", operators(block("m", "op:1", "[]")) +
+			`  - {repository: r, chart: c, sourceVersion: "2", rendered: [{image: "b:1", pins: [{tag: b.tag}]}]}
+`, ""},
+		{"one container at two builds", operators(block("m", "op:1", "[]"), block("m", "op:2", "[]")), ""},
+		{"one container at two digests of a tag",
+			operators(block("m", "op:1"+digest("a"), "[]"), block("m", "op:1"+digest("b"), "[]")), ""},
+		{"one build in two containers", operators(block("m", "op:1", "[]"), block("n", "op:1", "[]")), ""},
+		{"one item in two operators with an identical pin", operators(block("m", "op:1", pinned), block("n", "op:1", pinned)), ""},
+		{"one item in two builds of a container with an identical pin",
+			operators(block("m", "op:1", pinned), block("m", "op:2", pinned)), ""},
+
+		{"operators on a manifests entry",
+			"component: c\nmanifests:\n  - {operatorImage: \"op:1\", operators: [" + block("m", "op:1", "[]") + "]}\n",
+			"field operators not found"},
+		{"operators beside a launched list in one entry",
+			chartsDoc("c", `launched: [{image: "a:1", source: s}], operators: [`+block("m", "op:1", "[]")+`]`),
+			"chart r c@1 has a launched list in a file that uses operators. Keep one form in the file"},
+		{"operators beside an empty launched list", chartsDoc("c", `launched: [], operators: [`+block("m", "op:1", "[]")+`]`),
+			"chart r c@1 has a launched list in a file that uses operators"},
+		{"operators in one entry and a launched list in another", operators(block("m", "op:1", "[]")) +
+			`  - {repository: r, chart: c, sourceVersion: "2", launched: [{image: "a:1", source: s}]}
+`, "chart r c@2 has a launched list in a file that uses operators"},
+		{"empty operators", chartsDoc("c", `operators: [], rendered: [{image: "b:1", pins: [{tag: b.tag}]}]`),
+			"chart r c@1: operators is empty. List at least one operator"},
+		{"operator without a container", operators(block("m", "op:1", "[]"), `{image: "op:1", launched: []}`),
+			"chart r c@1: operator 2 needs container and image"},
+		{"operator without an image", operators(`{container: m, launched: []}`),
+			"chart r c@1: operator 1 needs container and image"},
+		{"container that is not a container name", operators(block("Manager", "op:1", "[]")),
+			`chart r c@1: operator 1 container is not a valid container name: `},
+		{"operator image with no tag", operators(block("m", "example.com/op", "[]")),
+			"chart r c@1: operator 1 image is not a valid reference with a tag or digest"},
+		{"operator image that does not parse", operators(block("m", "https://user:fake@example.com/op:1", "[]")),
+			"chart r c@1: operator 1 image is not a valid reference with a tag or digest"},
+		{"operator without a launched list", operators(`{container: m, image: "op:1"}`),
+			`chart r c@1: operator "m" (op:1) has no launched list. List the images it launches, or write launched: [] ` +
+				`when it launches none`},
+		{"unknown field on an operator", operators(`{container: m, image: "op:1", launched: [], rendered: []}`),
+			"field rendered not found"},
+		{"one build of a container at two registries",
+			operators(block("m", "example.com/x/op:1", "[]"), block("m", "registry.internal/op:1", "[]")),
+			`chart r c@1: operator "m" (example.com/x/op:1) and operator "m" (registry.internal/op:1) count as the same build. ` +
+				"Keep one, or name each by digest when they are two builds"},
+		{"one item twice in an operator", operators(block("m", "op:1", `[{image: "a:1", source: s}, {image: "a:1", source: t}]`)),
+			`chart r c@1: operator "m" (op:1) lists image "a:1" twice`},
+		{"two images of two operators at one path",
+			operators(block("m", "op:1", pinned), block("n", "op:1", `[{image: "b:1", pins: [{tag: a.tag}], source: s}]`)),
+			`chart r c@1: operator "n" (op:1) launched image "b:1": path "a.tag" overlaps path "a.tag", which operator "m" ` +
+				`(op:1) launched image "a:1" already writes`},
+		{"pins and blockedBy on an item of an operator", operators(block("m", "op:1",
+			`[{image: "a:1", pins: [{tag: a.tag}], blockedBy: "https://example.com/1", source: s}]`)),
+			`chart r c@1: operator "m" (op:1) launched image "a:1" has both`},
+		{"malformed pin path on an item of an operator", operators(block("m", "op:1", `[{image: "a:1", pins: [{tag: "a[0]"}], source: s}]`)),
+			`chart r c@1: operator "m" (op:1) launched image "a:1": path "a[0]" is not a well-formed dotted path`},
+		{"enabledBy at a pin path of another operator",
+			operators(block("m", "op:1", `[{image: "b:1", enabledBy: a.tag, source: s}]`), block("n", "op:1", pinned)),
+			`chart r c@1: operator "m" (op:1) launched image "b:1": enabledBy "a.tag" overlaps path "a.tag", which operator ` +
+				`"n" (op:1) launched image "a:1" pins`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseDeclaredImages("c", []byte(tt.data))
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("ParseDeclaredImages() error = %v", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
 		})
 	}
 }

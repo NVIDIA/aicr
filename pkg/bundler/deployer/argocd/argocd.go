@@ -25,17 +25,19 @@
 // # Application shape rule
 //
 // The shape of each application.yaml branches on the localformat folder kind
-// (Chart.yaml presence — see localformat.FolderKind):
+// (Chart.yaml presence, see localformat.FolderKind):
 //
 //   - KindUpstreamHelm (Chart.yaml absent): today's multi-source Application
 //     pointing at the upstream Helm repository plus a values $ref to the
-//     user's git repo. Unchanged for current users.
+//     user's git repo. Unchanged for current users. When the bundle repo is
+//     OCI, a single-source Application with the values inlined as a string.
 //   - KindLocalHelm (Chart.yaml present): single-source path-based Application
 //     pointing at the user's git/OCI repo with path: NNN-<name>. Argo's repo
 //     server reads the wrapped chart bytes directly. Used for manifest-only
-//     and kustomize-wrapped components, and (when enabled) vendored Helm.
+//     and kustomize-wrapped components, and (when enabled) vendored Helm, whose
+//     Application also lists values.yaml under helm.valueFiles.
 //
-// This mirrors the deploy.sh branching rule used by --deployer helm: one
+// This mirrors the deploy.sh branching rule used by --deployer helm. One
 // on-disk signal (Chart.yaml presence) drives every consumer.
 package argocd
 
@@ -47,6 +49,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,19 +86,23 @@ const fileAppOfApps = "app-of-apps.yaml"
 
 // ApplicationData contains data for rendering an Argo CD Application.
 //
-// IsLocalChart drives the Application shape: when true, the rendered
-// Application is single-source path-based (used for KindLocalHelm folders —
-// manifest-only and kustomize-wrapped components). When false, the
-// Application is multi-source upstream-helm (today's shape, unchanged for
-// pure-Helm KindUpstreamHelm folders). BundleDir carries the NNN-<name>
-// directory name for both kinds: it is the chart path for KindLocalHelm and
-// the values $ref path for KindUpstreamHelm.
+// IsLocalChart drives the Application shape. When true, the rendered
+// Application is single-source path-based (used for KindLocalHelm folders).
+// When false, the Application is multi-source upstream-helm (today's shape,
+// unchanged for pure-Helm KindUpstreamHelm folders). BundleDir carries the
+// NNN-<name> directory name for both kinds. It is the chart path for
+// KindLocalHelm and the values $ref path for KindUpstreamHelm.
+//
+// Vendored makes a local-chart Application pass the folder's values.yaml
+// through helm.valueFiles. Helm would otherwise read that file only as the
+// wrapper chart's own defaults, where Helm 4 does not let a null remove a
+// default of the vendored chart.
 //
 // InlineValues drives the Application shape for KindUpstreamHelm when the
-// bundle repo is OCI: instead of the multi-source $values pattern (Git-only
-// in Argo CD), the Application is rendered single-source with helm.valuesObject
-// inlined from ValuesYAML. See InlineUpstreamValues on Generator for the
-// reason.
+// bundle repo is OCI. Instead of the multi-source $values pattern (Git-only
+// in Argo CD), the Application is rendered single-source with ValuesYAML
+// inlined as the helm.values string. See InlineUpstreamValues on Generator for
+// the reason.
 type ApplicationData struct {
 	Name           string
 	Namespace      string
@@ -106,9 +113,10 @@ type ApplicationData struct {
 	RepoURL        string // User's git/OCI repo (where the bundle is published)
 	TargetRevision string // Target revision for the user's repo
 	BundleDir      string // NNN-<name> directory inside the bundle
-	IsLocalChart   bool   // true → path-based single-source; false → multi-source upstream-helm
-	InlineValues   bool   // KindUpstreamHelm + OCI → single-source with helm.valuesObject inlined
-	ValuesYAML     string // Pre-indented YAML (8 spaces) for helm.valuesObject; used when InlineValues
+	IsLocalChart   bool   // Path-based single-source when true, multi-source upstream-helm when false
+	Vendored       bool   // KindLocalHelm folder that wraps a vendored upstream chart
+	InlineValues   bool   // KindUpstreamHelm with an OCI repo, single-source with helm.values inlined
+	ValuesYAML     string // Pre-indented YAML (8 spaces) for helm.values, set when InlineValues
 
 	// DestinationServer is the spec.destination.server value; populated
 	// from Generator.DestinationServer with DefaultDestinationServer as
@@ -213,11 +221,11 @@ const ResourcesFinalizer = "resources-finalizer.argocd.argoproj.io"
 // syncWaveStride is the number of Argo CD sync-wave slots reserved per
 // dependency level. Each component contributes up to four ordered folders
 // within its level's band (-pre, primary, -post, -readiness), so reserving a
-// fixed stride of that width keeps every level's band disjoint: level N+1's
+// fixed stride of that width keeps every level's band disjoint. Level N+1's
 // first wave is strictly greater than level N's last (its readiness gate).
 // Components that share a level share a band and therefore deploy in
-// parallel, while dependents in a later level still wait for the whole prior
-// level — including its gate Jobs — to go Healthy. See waveForFolder.
+// parallel, while dependents land in a later wave than the whole prior level,
+// gate Jobs included. See waveForFolder.
 const syncWaveStride = 4
 
 // ReadmeData contains data for rendering the README.
@@ -276,16 +284,14 @@ type Generator struct {
 	// appear in the map.
 	ComponentPostManifests map[string]map[string][]byte
 
-	// ComponentReadiness maps component name → manifest path → rendered bytes
+	// ComponentReadiness maps component name to manifest path to rendered bytes
 	// for the per-component readiness gate (a local Helm chart wrapping the
 	// gate Job + RBAC + ConfigMap). localformat.Write emits it as a folder
 	// immediately after the component's primary (and any -post) folder, so the
-	// generated Argo CD Application inherits the next sync-wave index. Argo CD
-	// blocks that wave on the gate Job via its built-in batch/Job health —
-	// Progressing until the Job completes, Healthy on success, Degraded on
-	// failure — the analog of helm --wait-for-jobs. No custom health Lua is
-	// required. Populated by the bundler from readiness.yaml only when
-	// --readiness-hooks is set; empty otherwise. See #904.
+	// generated Argo CD Application inherits the next sync-wave index. That
+	// Application takes its health from the gate Job. Populated by the bundler
+	// from readiness.yaml only when --readiness-hooks is set, and empty
+	// otherwise.
 	ComponentReadiness map[string]map[string][]byte
 
 	// DynamicValues maps component names to their dynamic value paths. The
@@ -321,9 +327,9 @@ type Generator struct {
 
 	// Serial assigns each folder a strictly increasing sync-wave equal to its
 	// linear position instead of the dependency-depth band (waveForFolder),
-	// so components deploy one at a time in deployment order. Off by default
-	// (parallel). Operator escape hatch wired from --serial; see
-	// config.Serial. argocdhelm forwards its own Serial here.
+	// so no two components share a wave. Off by default (parallel). Operator
+	// escape hatch wired from --serial, see config.Serial. argocdhelm forwards
+	// its own Serial here.
 	Serial bool
 
 	// AppName overrides the parent App-of-Apps `metadata.name`. Empty
@@ -363,15 +369,17 @@ type Generator struct {
 	SyncRetry *bundlercfg.SyncRetry
 
 	// InlineUpstreamValues replaces the multi-source $values pattern for
-	// KindUpstreamHelm Applications with a single source whose helm.valuesObject
-	// is inlined from ComponentValues. Required when RepoURL is OCI because
-	// Argo CD's $values multi-source ref is Git-only — the repo-server
+	// KindUpstreamHelm Applications with a single source whose helm.values
+	// string is inlined from ComponentValues. The values are a string because
+	// kubectl apply, which Argo CD runs for each child, removes the nulls from
+	// helm.valuesObject. Required when RepoURL is OCI because
+	// Argo CD's $values multi-source ref is Git-only. The repo-server
 	// attempts a `git ListRefs` against the OCI URL and fails with
 	// `unsupported scheme "oci"`. Off by default to preserve the existing
 	// multi-source shape for Git-backed deployments (operators retain
 	// per-component values.yaml edit ergonomics). Wired by the bundler
 	// when --deployer argocd targets oci://. Should remain off for
-	// argocdhelm's inner Generator — that path relies on the multi-source
+	// argocdhelm's inner Generator. That path relies on the multi-source
 	// shape to transform it into a Helm template with dynamic merging.
 	InlineUpstreamValues bool
 
@@ -455,11 +463,12 @@ func isUnusedForArgoBundle(base string) bool {
 //     (use --deployer argocd-helm for install-time values), so this file
 //     is always an empty stub. Including it confuses users.
 //
-// Argo CD only reads application.yaml, values.yaml (multi-source
-// helm.valueFiles for upstream-helm or local-chart Helm rendering for
-// KindLocalHelm), and Chart.yaml/templates/ for local-helm. The kept set
-// in each folder.Files is rewritten in place so the subsequent checksum
-// tracking sees only the files that survive in the bundle.
+// Argo CD only reads application.yaml, values.yaml (helm.valueFiles for
+// upstream-helm and vendored charts, or the chart's own defaults for any
+// other KindLocalHelm), and Chart.yaml/templates/ for local-helm. An
+// upstream-helm values.yaml stays as a record for bundleinfo when the bundle
+// repo is OCI. The kept set in each folder.Files is rewritten in place so the
+// subsequent checksum tracking sees only the files that survive in the bundle.
 func stripUnusedHelmFiles(outputDir string, folders []localformat.Folder) error {
 	for i := range folders {
 		kept := folders[i].Files[:0]
@@ -675,11 +684,11 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	// turns (level, folder phase) into the concrete sync-wave.
 	//
 	// Computed unconditionally so cycle / undeclared-dependency validation
-	// runs on both paths — Generate is exported, and a direct caller could
+	// runs on both paths. Generate is exported, and a direct caller could
 	// otherwise hand-build a RecipeResult with a bad graph and skip the check
-	// in --serial mode. levelOf is only populated for the parallel path; in
+	// in --serial mode. levelOf is only populated for the parallel path. In
 	// --serial mode it stays empty and the folder loop uses each folder's
-	// linear index as the sync-wave (one component at a time).
+	// linear index as the sync-wave.
 	levels, levelErr := recipe.ComponentRefsTopologicalLevels(components)
 	if levelErr != nil {
 		return nil, errors.PropagateOrWrap(levelErr, errors.ErrCodeInternal,
@@ -725,6 +734,9 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		if err != nil {
 			return nil, err
 		}
+		appData.Vendored = slices.ContainsFunc(g.vendorRecords, func(r localformat.VendorRecord) bool {
+			return r.Name == f.Name
+		})
 		appData.Name = g.NamePrefix + appData.Name
 		appData.DestinationServer = g.destinationServer()
 		appData.Project = g.project()
@@ -919,14 +931,11 @@ func findComponentRef(refs []recipe.ComponentRef, parent string) *recipe.Compone
 //	-pre        base + 0   (namespaces / PSS prereqs, before the chart)
 //	primary     base + 1   (the component's chart or manifests)
 //	-post       base + 2   (raw manifests applied after the chart's CRDs)
-//	-readiness  base + 3   (gate Job; its wave blocks the next level)
+//	-readiness  base + 3   (gate Job)
 //
 // where base = level*syncWaveStride. Because the band width equals the phase
 // count, level N+1's first wave ((level+1)*syncWaveStride) is strictly greater
-// than level N's readiness wave, so Argo CD holds the next tier until every
-// resource in the prior level — the gate Job included — is Healthy. That is
-// the same barrier the linear scheme provided, now applied per dependency
-// level rather than per component.
+// than level N's readiness wave.
 //
 // The phase is derived from the folder name relative to its parent component
 // (a primary folder has Name == Parent). A component literally named
@@ -949,14 +958,14 @@ func waveForFolder(f localformat.Folder, level int) int {
 }
 
 // buildApplicationData constructs ApplicationData for a single folder. The
-// FolderKind drives the Application shape — KindLocalHelm sets IsLocalChart
-// (path-based single-source); KindUpstreamHelm leaves it empty (multi-source
+// FolderKind drives the Application shape. KindLocalHelm sets IsLocalChart
+// (path-based single-source). KindUpstreamHelm leaves it empty (multi-source
 // upstream-helm). The folder's name is used as the Application name to keep
 // primary and injected -post folders distinct in Argo.
 //
 // When inline is true and the folder is KindUpstreamHelm, values are
 // marshaled to deterministic YAML and indented 8 spaces for embedding under
-// helm.valuesObject. The result is a single-source Application that avoids
+// helm.values. The result is a single-source Application that avoids
 // Argo CD's Git-only $values multi-source ref. Errors from value marshaling
 // surface as ErrCodeInternal.
 func buildApplicationData(comp recipe.ComponentRef, f localformat.Folder, syncWave int, repoURL, targetRevision string, values map[string]any, inline bool) (ApplicationData, error) {
@@ -1010,33 +1019,24 @@ func buildApplicationData(comp recipe.ComponentRef, f localformat.Folder, syncWa
 	return data, nil
 }
 
-// renderInlineValuesYAML marshals values to deterministic YAML and indents
-// every line by 8 spaces so the result drops cleanly under
-// `spec.source.helm.valuesObject:` (column 6) at column 8.
-//
-// Empty / nil values produce "        {}\n" so the template always emits a
-// well-formed map node — Argo CD's schema validation rejects a bare key with
-// no value. Trailing-blank lines from yaml.v3 are stripped to keep the
-// rendered Application stable across runs.
+// renderInlineValuesYAML returns values as deterministic YAML with every
+// non-blank line indented by 8 spaces, for `spec.source.helm.values: |+` at
+// column 6. The final newline is left off because the template writes it. Empty
+// or nil values produce "        {}".
 func renderInlineValuesYAML(values map[string]any) (string, error) {
-	if len(values) == 0 {
-		return "        {}\n", nil
-	}
 	yamlBytes, err := serializer.MarshalYAMLDeterministic(values)
 	if err != nil {
 		return "", err
 	}
 	const indent = "        "
-	lines := strings.Split(strings.TrimRight(string(yamlBytes), "\n"), "\n")
+	// A YAML parser can also end a line at U+2028 or U+2029.
+	separators := strings.NewReplacer("\u2028", "\u2028"+indent, "\u2029", "\u2029"+indent)
 	var b strings.Builder
-	for _, line := range lines {
-		if line == "" {
-			b.WriteString("\n")
-			continue
+	for line := range strings.Lines(string(yamlBytes)) {
+		if line != "\n" {
+			b.WriteString(indent)
 		}
-		b.WriteString(indent)
-		b.WriteString(line)
-		b.WriteString("\n")
+		b.WriteString(separators.Replace(line))
 	}
-	return b.String(), nil
+	return strings.TrimSuffix(b.String(), "\n"), nil
 }

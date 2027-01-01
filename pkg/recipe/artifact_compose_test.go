@@ -268,7 +268,7 @@ func writeArtifactCatalog(t *testing.T, files map[string][]byte) string {
 func TestArtifactActivationAndSnapshot(t *testing.T) {
 	files, inventory := artifactCatalogFixture()
 	dir := writeArtifactCatalog(t, files)
-	provider, providerErr := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	provider, providerErr := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 	if providerErr != nil {
 		t.Fatal(providerErr)
 	}
@@ -364,7 +364,7 @@ func TestStaticArtifactValidation(t *testing.T) {
 				files[artifactInventoryPath] = inventory
 			}
 			dir := writeArtifactCatalog(t, files)
-			provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+			provider, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -643,7 +643,7 @@ func TestArtifactSnapshotRejectsSymlink(t *testing.T) {
 	files, inventory := artifactCatalogFixture()
 	files[artifactInventoryPath] = inventory
 	dir := writeArtifactCatalog(t, files)
-	provider, providerErr := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	provider, providerErr := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 	if providerErr != nil {
 		t.Fatal(providerErr)
 	}
@@ -663,7 +663,7 @@ func TestArtifactInventoryOverrideCapture(t *testing.T) {
 	files["release.yaml"] = inventory
 	files[artifactInventoryPath] = []byte("this default must not override the explicit choice")
 	dir := writeArtifactCatalog(t, files)
-	provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	provider, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -822,7 +822,7 @@ func TestArtifactCaptureStatsClassifyErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			files, _ := artifactCatalogFixture()
 			dir := writeArtifactCatalog(t, files)
-			layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+			layered, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1022,7 +1022,7 @@ func TestStaticArtifactInactiveDoesNotCaptureCatalog(t *testing.T) {
 	if truncateErr := os.Truncate(filepath.Join(dir, "unrelated.bin"), defaults.ArtifactCatalogBytes+1); truncateErr != nil {
 		t.Fatal(truncateErr)
 	}
-	provider, providerErr := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true, MaxFileSize: defaults.ArtifactCatalogBytes + 1})
+	provider, providerErr := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true, MaxFileSize: defaults.ArtifactCatalogBytes + 1})
 	if providerErr != nil {
 		t.Fatal(providerErr)
 	}
@@ -1071,7 +1071,7 @@ func TestStaticArtifactInactiveEnforcesCRDOwnershipLayer(t *testing.T) {
 				}
 			}
 			newProvider := func(files map[string][]byte) DataProvider {
-				provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: writeArtifactCatalog(t, files)})
+				provider, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: writeArtifactCatalog(t, files)})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1091,7 +1091,7 @@ func TestStaticArtifactCandidateMergesEmbeddedBindings(t *testing.T) {
 			files, _ := artifactCatalogFixture()
 			files[artifactBindingsPath] = []byte("invalid replaced candidate")
 			dir := writeArtifactCatalog(t, files)
-			provider, providerErr := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: externalOnly})
+			provider, providerErr := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: externalOnly})
 			if providerErr != nil {
 				t.Fatal(providerErr)
 			}
@@ -1111,7 +1111,7 @@ func TestArtifactExternalOnlyExcludesEmbeddedInputs(t *testing.T) {
 	files, inventory := artifactCatalogFixture()
 	files[artifactInventoryPath] = inventory
 	dir := writeArtifactCatalog(t, files)
-	provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+	provider, err := NewLayeredDataProvider(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -262,6 +262,43 @@ func TestReadDeclaredImages(t *testing.T) {
 				`recipes/components/op/images.yaml, which the rendered pin check of make bom-docs does not read yet`,
 		},
 		{
+			name: "operator blocks in an entry of another version",
+			root: func(t *testing.T) string {
+				return declaredTree(t, `component: op
+charts:
+  - repository: https://charts.example.com
+    chart: example/op
+    sourceVersion: 1.0.0
+    rendered: [{image: "example.com/op/operator:1.0.0", pins: [{tag: image.tag}]}]
+  - repository: https://charts.example.com
+    chart: example/op
+    sourceVersion: 3.0.0
+    operators: [{container: op, image: "example.com/op/operator:3.0.0", launched: []}]
+`)
+			},
+			comp:     helmOp(),
+			version:  "1.0.0",
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg: `component "op" has operator blocks in recipes/components/op/images.yaml, which make bom-docs does not ` +
+				`read yet, so it cannot list the images they launch`,
+		},
+		{
+			name: "operator blocks on a manifest-only component",
+			root: func(t *testing.T) string {
+				return declaredTree(t, `component: op
+charts:
+  - repository: https://charts.example.com
+    chart: example/op
+    sourceVersion: 1.0.0
+    operators: [{container: op, image: "example.com/op/operator:1.0.0", launched: []}]
+`)
+			},
+			comp:      component{Name: "op"},
+			manifests: []string{"example.com/op/operator:1.0.0"},
+			wantCode:  errors.ErrCodeInvalidRequest,
+			wantMsg:   `component "op": charts entries do not apply to a component that deploys manifests and no chart`,
+		},
+		{
 			name:     "kustomize component with an enabledBy image reports the Kustomize source first",
 			root:     func(t *testing.T) string { return declaredTree(t, declaredEnabledByFixture) },
 			comp:     component{Name: "op", Kustomize: kustCfg{DefaultSource: "https://github.com/example/op"}},
@@ -723,12 +760,18 @@ func TestVerifyTemplatesGated(t *testing.T) {
 func TestSurveyComponentListsGatedImage(t *testing.T) {
 	tests := []struct {
 		name     string
+		items    string // launched items added to the fixture
 		skipHelm bool
 		want     []string
 		renders  []string
 	}{
 		{name: "rendered with the gate on", want: []string{"example.com/op/agent:1.0.0",
 			"example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"}, renders: []string{"", "agent.enabled"}},
+		{name: "image with another item behind another gate is listed once", items: `      - image: example.com/op/agent:1.0.0
+        enabledBy: worker.enabled
+        source: Default compiled into the worker
+`, want: []string{"example.com/op/agent:1.0.0", "example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"},
+			renders: []string{"", "agent.enabled"}},
 		{name: "without a render", skipHelm: true, want: []string{"example.com/op/agent:1.0.0",
 			"example.com/op/initc:1.0.0"}},
 	}
@@ -736,7 +779,7 @@ func TestSurveyComponentListsGatedImage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &gateRenderer{gates: map[string]string{
 				"agent.enabled": envPod("agent", "AGENT_IMAGE", "example.com/op/agent:1.0.0")}}
-			res, err := surveyComponent(context.Background(), declaredTree(t, declaredEnabledByFixture), helmOp(), r,
+			res, err := surveyComponent(context.Background(), declaredTree(t, declaredEnabledByFixture+tt.items), helmOp(), r,
 				tt.skipHelm, catalogDriverTargets{})
 			if err != nil {
 				t.Fatalf("surveyComponent() error = %v", err)

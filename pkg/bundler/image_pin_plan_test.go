@@ -29,8 +29,10 @@ import (
 	"time"
 
 	"github.com/opencontainers/go-digest"
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	"aicr.run/pkg/bom"
+	pkgcomponent "aicr.run/pkg/component"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
@@ -108,6 +110,17 @@ func planBlocked(image string) bom.PinnableImage {
 	return bom.PinnableImage{Image: image, BlockedBy: pinPath(planTestBlocker)}
 }
 
+// planGated returns item behind the gate <name>.enabled.
+func planGated(name string, item bom.PinnableImage) bom.PinnableImage {
+	item.EnabledBy = pinPath(name + ".enabled")
+	return item
+}
+
+// planGates returns values that set a.enabled and b.enabled.
+func planGates(a, b bool) map[string]any {
+	return map[string]any{"a": map[string]any{"enabled": a}, "b": map[string]any{"enabled": b}}
+}
+
 // wantUnpinned is an unpinned image a test expects, with a substring its
 // reason must hold and, when code is set, the code its Err must report.
 type wantUnpinned struct {
@@ -122,6 +135,7 @@ func TestPlanImagePins(t *testing.T) {
 	tests := []struct {
 		name         string
 		items        []bom.PinnableImage
+		values       map[string]any
 		render       []byte
 		errs         map[string]error
 		digests      map[string]string
@@ -144,9 +158,11 @@ func TestPlanImagePins(t *testing.T) {
 				reason: "names no item"}},
 		},
 		{
-			name:   "a bare name with no tag and no registry host is in neither list",
-			items:  []bom.PinnableImage{planItem("busybox:latest")},
-			render: planRender("busybox"),
+			name:      "a bare name with no tag and no registry host is pinned by its item at latest",
+			items:     []bom.PinnableImage{planItem("busybox:latest")},
+			render:    planRender("busybox"),
+			wantPins:  []string{"busybox:latest"},
+			wantCalls: [][]string{{"busybox:latest"}},
 		},
 		{
 			name:  "a driver descriptor is in neither list",
@@ -345,11 +361,67 @@ func TestPlanImagePins(t *testing.T) {
 				"registry.example.com/m/middle:v1",
 			}},
 		},
+		{
+			name:      "an item whose gate is off is not used",
+			items:     []bom.PinnableImage{planGated("a", planItem(planTestApp)), planGated("b", planBlocked(planTestApp))},
+			values:    planGates(true, false),
+			render:    planRender(planTestApp),
+			wantPins:  []string{planTestApp},
+			wantCalls: [][]string{{planTestApp}},
+		},
+		{
+			name:   "an image whose items all have their gate off is not listed",
+			items:  []bom.PinnableImage{planGated("a", planItem(planTestApp)), planGated("b", planItem(planTestApp))},
+			values: planGates(false, false),
+			render: planRender(planTestApp),
+			wantUnpinned: []wantUnpinned{{ref: planTestApp, kind: unpinnedNotListed,
+				reason: "only with enabledBy a.enabled, b.enabled, which the values do not turn on"}},
+		},
+		{
+			name:         "an image with a pinned and a blocked item is pinned and unpinned",
+			items:        []bom.PinnableImage{planItem(planTestApp), planGated("a", planBlocked(planTestApp))},
+			values:       planGates(true, false),
+			render:       planRender(planTestApp),
+			wantPins:     []string{planTestApp},
+			wantUnpinned: []wantUnpinned{{ref: planTestApp, kind: unpinnedBlockedUpstream, reason: planTestBlocker}},
+			wantCalls:    [][]string{{planTestApp}},
+		},
+		{
+			name: "an image is unpinned once for each upstream issue",
+			items: []bom.PinnableImage{
+				planBlocked(planTestApp), planGated("a", planBlocked(planTestApp)),
+				planGated("b", bom.PinnableImage{Image: planTestApp, BlockedBy: pinPath(planTestBlocker + "2")}),
+			},
+			values: planGates(true, true),
+			render: planRender(planTestApp),
+			wantUnpinned: []wantUnpinned{
+				{ref: planTestApp, kind: unpinnedBlockedUpstream, reason: planTestBlocker},
+				{ref: planTestApp, kind: unpinnedBlockedUpstream, reason: planTestBlocker + "2"},
+			},
+		},
+		{
+			name:   "a failed lookup of an image with two items is reported once",
+			items:  []bom.PinnableImage{planItem(planTestApp), planGated("a", planItem(planTestApp))},
+			values: planGates(true, false),
+			render: planRender(planTestApp),
+			errs:   map[string]error{planTestApp: lookupErr},
+			wantUnpinned: []wantUnpinned{{ref: planTestApp, kind: unpinnedLookupFailed,
+				reason: "manifest unknown"}},
+			wantCalls: [][]string{{planTestApp, planTestApp}},
+		},
+		{
+			name:      "a gate that is not a bool is not read for an image the render does not show",
+			items:     []bom.PinnableImage{planGated("a", planItem(planTestSidecar)), planItem(planTestApp)},
+			values:    map[string]any{"a": map[string]any{"enabled": "yes"}},
+			render:    planRender(planTestApp),
+			wantPins:  []string{planTestApp},
+			wantCalls: [][]string{{planTestApp}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resolver := &fakeDigestResolver{errs: tt.errs, digests: tt.digests, results: tt.results}
-			plan, err := planImagePins(context.Background(), "example", tt.items, tt.render, resolver)
+			plan, err := planImagePins(context.Background(), "example", tt.items, tt.values, tt.render, resolver)
 			if err != nil {
 				t.Fatalf("planImagePins() error = %v", err)
 			}
@@ -393,7 +465,7 @@ func TestPlanImagePinsKeepsBlockerAndLookupError(t *testing.T) {
 	resolver := &fakeDigestResolver{errs: map[string]error{planTestApp: lookupErr}}
 	plan, err := planImagePins(context.Background(), "example",
 		[]bom.PinnableImage{planItem(planTestApp), planBlocked(planTestSidecar)},
-		planRender(planTestApp, planTestSidecar), resolver)
+		nil, planRender(planTestApp, planTestSidecar), resolver)
 	if err != nil {
 		t.Fatalf("planImagePins() error = %v", err)
 	}
@@ -472,7 +544,7 @@ func TestPlanImagePinsOtherForms(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			plan, err := planImagePins(context.Background(), "example", []bom.PinnableImage{tt.item}, tt.render,
+			plan, err := planImagePins(context.Background(), "example", []bom.PinnableImage{tt.item}, nil, tt.render,
 				&fakeDigestResolver{})
 			if err != nil {
 				t.Fatalf("planImagePins() error = %v", err)
@@ -491,6 +563,31 @@ func TestPlanImagePinsOtherForms(t *testing.T) {
 				t.Errorf("unpinned = %q, want %q", notPinned, tt.wantNotPin)
 			}
 		})
+	}
+}
+
+// TestPlanImagePinsOtherFormsAcrossItems overrides the image of one of two
+// items the plan uses, and checks that both are pinned and report the user's
+// image.
+func TestPlanImagePinsOtherFormsAcrossItems(t *testing.T) {
+	override := pinTestRepo + ":v9.9.9"
+	plan, err := planImagePins(context.Background(), "example", []bom.PinnableImage{
+		planGated("a", planItem(pinTestImage)), planGated("b", planItem(pinTestImage)),
+	}, planGates(true, true), planRender(pinTestImage, override), &fakeDigestResolver{})
+	if err != nil {
+		t.Fatalf("planImagePins() error = %v", err)
+	}
+	if len(plan.Pins) != 2 {
+		t.Fatalf("pins = %+v, want two", plan.Pins)
+	}
+	for i, p := range plan.Pins {
+		if !slices.Equal(p.OtherForms, []string{override}) {
+			t.Errorf("pins[%d] OtherForms = %q, want %q", i, p.OtherForms, override)
+		}
+	}
+	const wantReason = "the rendered list names its repository only at v1.2.0, not at v9.9.9"
+	if len(plan.Unpinned) != 1 || plan.Unpinned[0].Reason != wantReason {
+		t.Errorf("unpinned = %+v, want one with reason %q", plan.Unpinned, wantReason)
 	}
 }
 
@@ -560,7 +657,7 @@ func TestPlanImagePinsContextEnds(t *testing.T) {
 				} else {
 					cancel()
 				}
-				plan, err := planImagePins(ctx, "example", items, render, resolver)
+				plan, err := planImagePins(ctx, "example", items, nil, render, resolver)
 				errorstest.WantReportedCode(t, err, tt.wantCode)
 				if plan != nil {
 					t.Errorf("plan = %+v, want nil", plan)
@@ -575,11 +672,11 @@ func TestPlanImagePinsContextEnds(t *testing.T) {
 
 func TestPlanImagePinsNilResolver(t *testing.T) {
 	_, err := planImagePins(context.Background(), "example", []bom.PinnableImage{planItem(pinTestImage)},
-		planRender(pinTestImage), nil)
+		nil, planRender(pinTestImage), nil)
 	errorstest.WantError(t, err, errors.ErrCodeInternal, "no digest resolver")
 
 	plan, err := planImagePins(context.Background(), "example", []bom.PinnableImage{planBlocked(pinTestImage)},
-		planRender(pinTestImage, planTestApp), nil)
+		nil, planRender(pinTestImage, planTestApp), nil)
 	if err != nil {
 		t.Fatalf("planImagePins() with no lookup error = %v", err)
 	}
@@ -592,6 +689,7 @@ func TestPlanImagePinsRefuses(t *testing.T) {
 	tests := []struct {
 		name     string
 		items    []bom.PinnableImage
+		values   map[string]any
 		render   []byte
 		results  []oci.ImageDigest
 		wantCode errors.ErrorCode
@@ -632,6 +730,14 @@ func TestPlanImagePinsRefuses(t *testing.T) {
 				`invalid reference format: repository name (Example/App) must be lowercase`,
 		},
 		{
+			name:     "a gate that is not a bool",
+			items:    []bom.PinnableImage{planGated("a", planItem(pinTestImage))},
+			values:   map[string]any{"a": map[string]any{"enabled": "yes"}},
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantText: `plan image pins for component "example": rendered image "` + pinTestImage +
+				`": [INVALID_REQUEST] enabledBy "a.enabled" is a string in the values`,
+		},
+		{
 			name:     "a resolver that returns too few results",
 			items:    []bom.PinnableImage{planItem(pinTestImage)},
 			render:   planRender(pinTestImage),
@@ -666,7 +772,7 @@ func TestPlanImagePinsRefuses(t *testing.T) {
 			if render == nil {
 				render = planRender(pinTestImage)
 			}
-			plan, err := planImagePins(context.Background(), "example", tt.items, render,
+			plan, err := planImagePins(context.Background(), "example", tt.items, tt.values, render,
 				&fakeDigestResolver{results: tt.results})
 			errorstest.WantError(t, err, tt.wantCode, tt.wantText)
 			if plan != nil {
@@ -691,7 +797,7 @@ func TestPlanImagePinsQuotesOnlyReferences(t *testing.T) {
 		planTestApp: errors.New(errors.ErrCodeUnavailable, "resolve image "+planTestApp+": registry unavailable"),
 	}}
 	items := []bom.PinnableImage{planItem(pinTestImage), planItem(planTestApp), planBlocked(planTestSidecar)}
-	plan, err := planImagePins(context.Background(), "example", items, []byte(readable), resolver)
+	plan, err := planImagePins(context.Background(), "example", items, nil, []byte(readable), resolver)
 	if err != nil {
 		t.Fatalf("planImagePins() error = %v", err)
 	}
@@ -715,7 +821,7 @@ func TestPlanImagePinsQuotesOnlyReferences(t *testing.T) {
 		secretDocs + "---\nkind: Pod\nspec: &" + pinTestSecret + " [*" + pinTestSecret + "]\n",
 	}
 	for _, render := range unreadable {
-		_, err := planImagePins(context.Background(), "example", items, []byte(render), &fakeDigestResolver{})
+		_, err := planImagePins(context.Background(), "example", items, nil, []byte(render), &fakeDigestResolver{})
 		if err == nil {
 			t.Fatalf("planImagePins() error = nil for an unreadable render")
 		}
@@ -739,7 +845,7 @@ func TestPlanImagePinsPinsAreWritable(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			plan, err := planImagePins(context.Background(), "example",
-				[]bom.PinnableImage{planItem(pinTestImage, tt.pin)}, planRender(pinTestImage), &fakeDigestResolver{})
+				[]bom.PinnableImage{planItem(pinTestImage, tt.pin)}, nil, planRender(pinTestImage), &fakeDigestResolver{})
 			if err != nil {
 				t.Fatalf("planImagePins() error = %v", err)
 			}
@@ -780,24 +886,35 @@ func TestPlanImagePinsDeclaredLists(t *testing.T) {
 			t.Run(component+"@"+chart.SourceVersion, func(t *testing.T) {
 				var images []string
 				var items []bom.PinnableImage
+				values := map[string]any{}
 				for _, item := range chart.Rendered {
 					images = append(images, item.Image)
 					items = append(items, item.PinnableImage())
+					if gateErr := pkgcomponent.ApplyTypedOverrides(values, bom.GateValues(item.EnabledBy)); gateErr != nil {
+						t.Fatalf("turn on the gate of %s: %v", item.Image, gateErr)
+					}
 				}
 				resolver := &fakeDigestResolver{}
-				plan, err := planImagePins(context.Background(), component, items, planRender(images...),
+				plan, err := planImagePins(context.Background(), component, items, values, planRender(images...),
 					resolver)
 				if err != nil {
 					t.Fatalf("planImagePins() error = %v", err)
 				}
 				pinned := 0
+				blocked := sets.New[string]() // each image with each of its blockers
 				for _, item := range chart.Rendered {
 					if item.BlockedBy == nil {
 						pinned++
+						continue
 					}
+					ref, refErr := bom.ParseNormalizedImageRef(item.Image)
+					if refErr != nil {
+						t.Fatalf("ParseNormalizedImageRef(%q) error = %v", item.Image, refErr)
+					}
+					blocked.Insert(ref.Normalized + " " + *item.BlockedBy)
 				}
-				if len(plan.Pins) != pinned || len(plan.Unpinned) != len(chart.Rendered)-pinned {
-					t.Fatalf("plan = %+v, want %d pins and the rest blocked", plan, pinned)
+				if len(plan.Pins) != pinned || len(plan.Unpinned) != blocked.Len() {
+					t.Fatalf("plan = %+v, want %d pins and %d blocked", plan, pinned, blocked.Len())
 				}
 				for _, u := range plan.Unpinned {
 					if u.Kind != unpinnedBlockedUpstream {

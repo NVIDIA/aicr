@@ -138,9 +138,8 @@ type Image struct {
 // Use is where a component deploys an image: its discovery source (one of
 // the mirror.Source values) and, for a chart or manifest, the document's kind,
 // name and Helm hook, and the imagePullPolicy of the container that names it.
-// The use of a manifest container's image that image extraction does not find,
-// such as one with no tag, digest or registry host, has only Component and
-// Source.
+// The use of a manifest container's image that image extraction does not find
+// has only Component and Source.
 type Use struct {
 	Component  string `json:"component" yaml:"component"`
 	Source     string `json:"source" yaml:"source"`

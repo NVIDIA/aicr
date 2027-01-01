@@ -39,6 +39,7 @@ AICR supports three logging modes:
 1. **CLI Mode (default)**: Minimal user-friendly output
    - Just message text without timestamps or metadata
    - Error messages display in red (ANSI color)
+   - Extra lines of a multi-line message are indented
    - Example: `Snapshot captured successfully`
 
 2. **Text Mode (`--debug`)**: Debug output with full metadata
@@ -48,6 +49,8 @@ AICR supports three logging modes:
 3. **JSON Mode (`--log-json`)**: Structured JSON for automation
    - Machine-readable format for log aggregation
    - Example: `{"time":"2025-01-06T10:30:00.123Z","level":"INFO","msg":"snapshot started"}`
+
+In CLI Mode messages and in text tables and reports, control characters from a file or a cluster, such as terminal escape sequences, print escaped (`\x1b`). The value from `aicr query --selector` and the log lines of the snapshot agent pod print as they are.
 
 **Examples:**
 ```shell
@@ -2378,15 +2381,15 @@ aicr bundle [flags]
 | `--runtime-metrics-series` | | string[] | Metric name pattern the runtime Prometheus server keeps, on top of the series AICR's components declare (repeatable). RE2, matched against the whole name as scraped. Fails on a recipe with no runtime Prometheus server. See [Autoscaling on a workload metric](component-catalog.md#autoscaling-on-a-workload-metric). |
 | `--runtime-metrics-namespace` | | string[] | Namespace whose ServiceMonitors and PodMonitors the runtime Prometheus server loads, on top of its own namespace and the namespaces AICR's own consumers read, such as `gpu-operator` (repeatable). A monitor in the server's own namespace needs no flag; one in any other namespace, another component's included, does. Fails on a recipe with no runtime Prometheus server. |
 | `--vendor-charts` | | bool | Pull upstream Helm chart bytes into the bundle at bundle time so the artifact is fully self-contained and air-gap deployable. Requires `helm` on `$PATH`. A chart that keeps its registry pin must match the entry's `helm.defaultDigest`, when set, or else the recipe's `componentRefs[].archiveDigest`, when set, or the bundle fails. See [Vendoring Charts for Air-Gap](#vendoring-charts-for-air-gap). |
-| `--readiness-hooks` | | bool | Emit a per-component readiness gate (`NNN-<name>-readiness/`) for each component that ships a `recipes/components/<name>/readiness.yaml` Chainsaw test. The gate runs as a post-component Job so the deploy blocks on component-specific readiness signals (e.g. `ClusterPolicy` state). Supported with `--deployer helm`, `argocd`, `argocd-helm`, and `terraform`. Off by default. See [Readiness Gates](#readiness-gates). |
-| `--serial` | | bool | Sequence components strictly one at a time in deployment order, disabling the parallel rollout of independent components. Affects `--deployer argocd`, `argocd-helm`, `flux`, `helmfile`, and `terraform` (helm is already serial): argocd falls back to a linear sync-wave per folder, flux chains each `HelmRelease` `dependsOn` to the previous component, helmfile chains every release via `needs:`, and terraform chains every module call via `depends_on`, into one linear apply chain. An escape hatch for reproducing the pre-parallelism ordering or bisecting a rollout. Off by default. |
+| `--readiness-hooks` | | bool | Emit a per-component readiness gate (`NNN-<name>-readiness/`) for each component that ships a `recipes/components/<name>/readiness.yaml` Chainsaw test. The gate runs as a post-component Job so the deploy blocks on component-specific readiness signals (e.g. `ClusterPolicy` state). Supported with `--deployer helm`, `argocd`, `argocd-helm`, and `terraform`. The Argo CD deployers block only under [two conditions](#sync-waves-and-child-health). Off by default. See [Readiness Gates](#readiness-gates). |
+| `--serial` | | bool | Sequence components strictly one at a time in deployment order, disabling the parallel rollout of independent components. Affects `--deployer argocd`, `argocd-helm`, `flux`, `helmfile`, and `terraform` (helm is already serial). argocd falls back to a linear sync-wave per folder, flux chains each `HelmRelease` `dependsOn` to the previous component, helmfile chains every release via `needs:`, and terraform chains every module call via `depends_on`, into one linear apply chain. The Argo CD chain waits for each component only under [two conditions](#sync-waves-and-child-health). An escape hatch for reproducing the pre-parallelism ordering or bisecting a rollout. Off by default. |
 | `--split` | | bool | Generate a bundle set partitioned by registry class ([ADR-018](https://github.com/NVIDIA/aicr/blob/main/docs/design/018-class-partitioned-bundles.md)) instead of one bundle: one directory per class with enabled components (`core`, then `ops`) under a set root holding the full `recipe.yaml`, `split.yaml`, `bundle-info.yaml`, `checksums.txt` and, with `--attest`, the attestation. The complete recipe is validated once before the partition is rendered, and the set is published with one atomic move to `--output`, which is required and must not exist yet. Install the classes in order and tear them down in reverse. `--deployer helm` and a local output directory only. See [Split a bundle by class](bundling.md#split-a-bundle-by-class). |
 | `--terraform-child-module` | | bool | Emit the bundle as a child module rather than a standalone root module: no provider configuration and no cluster-connection variables, so the calling configuration owns the provider and the module calls inherit it (`--deployer terraform` only, rejected elsewhere). Use this when the cluster is declared in the same configuration as the bundle — a module carrying its own provider block cannot take `depends_on`, `count` or `for_each`, which is exactly what a caller needs to sequence the bundle behind the cluster that hosts it. |
 | `--terraform-cluster-rollover` | | bool | Emit a containment shim in each component module so replacing the cluster replaces every release (destroy-then-create), instead of leaving state that describes objects in a cluster that no longer exists (`--deployer terraform` only, rejected elsewhere). Off by default. The shim keys on `var.cluster_keepers`, the caller's statement of what identifies the cluster — attributes that change when it is rebuilt, such as its CA certificate, a provider-assigned id or creation time, or an endpoint minted per cluster (a map combines several). The variable is required in both forms: a default would contain nothing, and the first real value would then replace every release. |
 | `--flux-oci-source-name` | | string | Name of the OCIRepository CR that Flux uses to pull the bundle (default: `aicr-bundle`). Used with `--deployer flux` and OCI output. Must match the OCIRepository deployed in the target cluster. See [Flux OCI Mode](#flux-oci-mode). |
 | `--flux-namespace` | | string | Kubernetes namespace where Flux CRs (HelmRelease, sources, ArtifactGenerator) are deployed (default: `flux-system`). Must match the namespace of the Flux installation in the target cluster. |
 | `--fleet-namespace` | | string | Fleet workspace the generated GitRepo or HelmOps are applied to (default: `fleet-default`, which targets downstream clusters registered with Rancher). `fleet-local` targets the Rancher local cluster. Used with `--deployer fleet`. |
-| `--fleet-mode` | | string | Fleet output shape for `--deployer fleet`: `gitrepo` (default) writes a `fleet.yaml` per component plus `gitrepo.yaml`; `helmop` writes `helmops.yaml` with one HelmOp per component and needs Fleet v0.13 or later. In `gitrepo` mode Fleet embeds each chart in a Bundle object (gzip-compressed above 1MB, capped by etcd at about 1.5MiB); kube-prometheus-stack compresses to about 1.4MB, which deploys from a GitRepo but is rejected when `fleet apply` posts it through Rancher's 1Mi `public-api-body-limit`. HelmOps reference charts instead of embedding them, so Bundle size does not apply, but local charts (raw manifests, `--vendor-charts`) are rejected. |
+| `--fleet-mode` | | string | Fleet output shape for `--deployer fleet`: `gitrepo` (default) writes a `fleet.yaml` per component plus `gitrepo.yaml`; `helmop` writes `helmops.yaml` with one HelmOp per component and needs Fleet v0.13 or later. In `gitrepo` mode Fleet embeds each chart in a Bundle object (gzip-compressed above 1MB, capped by etcd at about 1.5MiB); kube-prometheus-stack compresses to about 1.4MB, which deploys from a GitRepo but is rejected when `fleet apply` posts it through Rancher's 1Mi `public-api-body-limit`. HelmOps reference charts instead of embedding them, so Bundle size does not apply, but local charts (raw manifests, `--vendor-charts`) are rejected, except the optional `nodewright-operator` ServiceMonitor on `nktp`, which is left out with a `NODEWRIGHT_MONITOR_OMITTED` warning. |
 | `--app-name` | | string | Parent Argo Application name (default: `aicr-stack` for `--deployer argocd-helm`, `nvidia-stack` for `--deployer argocd`), or the Fleet GitRepo name and bundle-name prefix for `--deployer fleet` (default: `aicr`). Must be a DNS-1123 subdomain. With `--deployer fleet` it must be a DNS-1123 label, and every `<app-name>-<release>` bundle name must be at most 63 characters (Fleet copies it into a label value). Required when deploying multiple non-overlapping AICR bundles to the same Argo CD namespace so the parent Applications do not collide. For `--deployer argocd-helm`, the value is the chart default and can still be overridden at install time through Helm's `--set appName=...`. Rejected on other deployers (`helm`, `flux`, `helmfile`, `terraform`). |
 | `--argocd-name-prefix` | | string | Prefix prepended to every child Application name (`--deployer argocd` or `argocd-helm` only). See [Argo CD Deployer Options](#argo-cd-deployer-options). |
 | `--argocd-destination-server` | | string | Cluster API URL child Applications deploy to (default: `https://kubernetes.default.svc`; `--deployer argocd` or `argocd-helm` only). |
@@ -2783,16 +2786,16 @@ The `--deployer` flag controls how deployment artifacts are generated:
 
 **Deployment Order:**
 
-Ordering follows each component's declared dependencies (`dependencyRefs`), not its position in the bundle. Components with no dependency between them deploy **in parallel**; a component with a real dependency waits for that dependency to become healthy. The `NNN-<name>/` folder numbers reflect a valid serialization for readability only.
+Ordering follows each component's declared dependencies (`dependencyRefs`), not its position in the bundle. Components with no dependency between them deploy **in parallel**. A component with a real dependency waits for that dependency to become healthy. With the Argo CD deployers it waits only under [two conditions](#sync-waves-and-child-health). The `NNN-<name>/` folder numbers reflect a valid serialization for readability only.
 
 - **Helm**: `deploy.sh` installs one component at a time in deployment order (intentionally serial).
-- **Argo CD** / **Argo CD (Helm)**: `argocd.argoproj.io/sync-wave` annotation assigned by dependency depth. Independent components share a wave and sync together; a dependent lands in a later wave band that Argo starts only after the prior tier (including any readiness gate) is healthy.
+- **Argo CD** / **Argo CD (Helm)**: `argocd.argoproj.io/sync-wave` annotation assigned by dependency depth. Independent components share a wave and sync together. A dependent lands in a later wave band. By default Argo CD starts that band about 2 seconds after it creates the Applications of the prior tier, whether or not they are healthy. `helm install` and `helm upgrade` of an `argocd-helm` bundle create or change every Application at once, so the waves order nothing there. See [Sync Waves and Child Health](#sync-waves-and-child-health) for what makes it wait.
 - **Flux**: `dependsOn` references in each `HelmRelease` mirror the component's declared `dependencyRefs` directly (a component with no dependencies has no `dependsOn` and reconciles in parallel). Pre/post manifests preserve the per-component chain `<name>-pre -> <name> -> <name>-post`. The bundle's root `kustomization.yaml` is a plain Kustomize file (not a Flux Kustomization CR).
 - **Helmfile**: emits one `level-N.yaml` sub-helmfile per dependency tier, processed in sequence (so each tier's CRDs register before the next tier renders). Within a tier, `needs:` chains only a component's own `-pre -> primary -> -post` releases. Independent components carry no edge, so helmfile applies them concurrently.
 - **Terraform**: `depends_on` on each module call mirrors the component's declared `dependencyRefs` directly, like Flux — Terraform's graph is native, so no tiering is involved and independent components apply concurrently. The edge is on the module **call**, so it orders everything inside the module; a dependent waits for the last release in a component's `-pre -> primary -> -post -> -readiness` chain, not just its primary chart. `var.wait` (default `true`) is what makes an ordering edge a readiness edge.
 - **Fleet**: every folder's `fleet.yaml` (or HelmOp) `dependsOn` the previous folder's bundle, so Fleet reconciles strictly in folder order, including `-pre` / `-post` folders. Each bundle starts only after its predecessor is `Ready`.
 
-Pass `--serial` to force every deployer to install strictly one component at a time in deployment order (reverts argocd/argocd-helm/flux/helmfile/terraform to a linear chain; helm is already serial). For the full model and per-deployer rationale, see [Deployment ordering](../contributor/component.md#deployment-ordering).
+Pass `--serial` to force every deployer to install strictly one component at a time in deployment order (reverts argocd/argocd-helm/flux/helmfile/terraform to a linear chain, and helm is already serial). The Argo CD chain waits for each component only under [two conditions](#sync-waves-and-child-health). For the full model and per-deployer rationale, see [Deployment ordering](../contributor/component.md#deployment-ordering).
 
 #### Value Overrides
 
@@ -2889,7 +2892,7 @@ A flag overrides the same field in `--config`, field by field. An unset flag is 
 
 **Install-time overrides with argocd-helm:** for `--deployer argocd-helm`, the name prefix, destination server and project ship as defaults in the bundle chart's root `values.yaml` and can also be overridden at install time through Helm's `--set deployer.<key>=...` (`deployer.namePrefix`, `deployer.destinationServer`, `deployer.project`). The bundle ships a `values.schema.json` that Helm applies on install/upgrade/template/lint: unknown `deployer.*` keys (e.g. a `destinationSever` typo) and malformed values are rejected at install time instead of silently falling back to defaults. Cascade delete and sync retry are bundle-time only. Cascade delete adds the [`resources-finalizer.argocd.argoproj.io` finalizer](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/) (a list field, not overridable via `--set`) so deleting an Application also deletes its deployed resources.
 
-**Children-only rendering (`deployer.includeRootApp`, install-time only):** argocd-helm bundles render the parent app-of-apps Application as a chart template, so an *externally managed* root Application pointed at the published chart — for example one created by a controller such as a Cluster API addon provider — would otherwise render a second parent (`aicr-stack`) that owns the same child Applications and fights the external root through its automated prune/selfHeal sync policy. Set `deployer.includeRootApp: false` in that root Application's `spec.source.helm.valuesObject` (or pass Helm's `--set deployer.includeRootApp=false` at install time) to render children-only. The default (`true`) keeps the standalone `helm install` flow unchanged; the same published bundle serves both consumption modes. This is a **boolean** key — pass it with plain `--set` (not `--set-string`), and note it has no bundle-time `--argocd-*` flag.
+**Children-only rendering (`deployer.includeRootApp`, install-time only):** argocd-helm bundles render the parent app-of-apps Application as a chart template, so an *externally managed* root Application pointed at the published chart, for example one created by a controller such as a Cluster API addon provider, would otherwise render a second parent (`aicr-stack`) that owns the same child Applications and fights the external root through its automated prune/selfHeal sync policy. Set `deployer.includeRootApp: false` in that root Application's `spec.source.helm.valuesObject` (or pass Helm's `--set deployer.includeRootApp=false` at install time) to render children-only. Set it too when you render the bundle with `helm template` and your own root Application applies the output. Without it, the output also holds the bundled parent. Your root then applies a second parent that fights it over the children, or skips the bundled parent when the `helm template` release name is that parent's name. If your root already applied the bundled parent, first remove it as [Upgrading an argocd-helm bundle](#upgrading-an-argocd-helm-bundle) shows. The default (`true`) keeps the standalone `helm install` flow unchanged. The same published bundle serves both consumption modes. This is a **boolean** key. Pass it with plain `--set` (not `--set-string`), and note it has no bundle-time `--argocd-*` flag.
 
 **Use `--set-string` for values Helm would type-infer:** apart from the boolean `deployer.includeRootApp` and the integer `deployer.sizing.nodeCount`, the schema is intentionally string-typed, and Helm's plain `--set` parses booleans and bare numbers into their inferred types — `helm install ... --set deployer.project=true` delivers a boolean, which the schema rejects. Pass such values with `--set-string` so they stay strings: `helm install ... --set-string deployer.project=true`. Pass `deployer.sizing.nodeCount` with plain `--set`: `--set-string deployer.sizing.nodeCount=200` delivers a string, which the schema rejects.
 
@@ -2926,6 +2929,105 @@ helm template aicr-bundle oci://ghcr.io/myorg/aicr-bundle \
   --set repoURL=oci://ghcr.io/myorg \
   --set deployer.includeRootApp=false
 ```
+
+#### Sync Waves and Child Health
+
+An Argo CD bundle is an app of apps. The parent Application creates one child Application per folder, in sync-wave order. By default Argo CD does not assess the health of an `Application` object, so the parent counts a child as done once it exists and starts the next wave about 2 seconds later. A component can then sync before the one it depends on is ready, and a [readiness gate](#readiness-gates) holds nothing back.
+
+Each wave waits for the one before it only when both of these are true:
+
+- **Argo CD has the health check below.** Add it before you install the bundle.
+- **The parent Application creates the children.** With `argocd` it always does. With `argocd-helm`, `helm install` and `helm upgrade` create or change every child at once, so the waves order nothing, with or without the health check. To get the order, apply only the parent with the `helm template --show-only templates/aicr-stack.yaml` commands under [Installing a vendored argocd-helm bundle](#installing-a-vendored-argocd-helm-bundle). They work without `--vendor-charts` too. A root Application of your own that deploys the chart with `deployer.includeRootApp=false` also creates the children in order.
+
+Save the health check as `application-health.yaml`:
+
+```yaml
+data:
+  resource.customizations.health.argoproj.io_Application: |
+    local meta = obj.metadata
+    local owner = (meta.annotations or {})["argocd.argoproj.io/tracking-id"]
+    local self = meta.name .. ":argoproj.io/Application:" .. (meta.namespace or "") .. "/" .. meta.name
+    if owner == self or owner == (meta.namespace or "") .. "_" .. self then
+      return {status = "Healthy", message = "This Application manages itself"}
+    end
+
+    local function same(a, b)
+      if type(a) ~= "table" or type(b) ~= "table" then
+        return a == b
+      end
+      for k, v in pairs(a) do
+        if not same(v, b[k]) then return false end
+      end
+      for k in pairs(b) do
+        if a[k] == nil then return false end
+      end
+      return true
+    end
+
+    local function inputs(t)
+      local r = {}
+      for _, s in ipairs(t.sources or {t.source}) do
+        local helm = s.helm or {}
+        table.insert(r, {s.targetRevision or "", helm.values or "", helm.valuesObject or ""})
+      end
+      return r
+    end
+
+    local status = obj.status or {}
+    local health = status.health or {}
+    local sync = status.sync or {}
+    local last = status.operationState or {}
+    local compared, finished = status.reconciledAt or "", last.finishedAt or ""
+    local want = inputs(obj.spec)
+
+    if obj.operation ~= nil
+      or compared < finished
+      or (compared == finished and sync.status == "OutOfSync")
+      or (#want > 0 and not same(want, inputs(sync.comparedTo or {}))) then
+      return {status = "Progressing", message = "Waiting for the latest sync to finish"}
+    end
+    if health.status == "Healthy" and sync.status == "Unknown" then
+      return {status = "Progressing", message = "Argo CD cannot load the manifests"}
+    end
+    if health.status == "Healthy" and (last.phase == "Failed" or last.phase == "Error") then
+      return {status = "Progressing", message = "The latest sync failed"}
+    end
+    return {status = health.status or "Progressing", message = health.message or ""}
+```
+
+Then merge it into the `argocd-cm` ConfigMap. This replaces any health check for `Application` objects that is already there, so look for one first with `kubectl get configmap argocd-cm -n argocd -o yaml`.
+
+```shell
+kubectl patch configmap argocd-cm -n argocd --type merge --patch-file application-health.yaml
+```
+
+If something manages `argocd-cm` for you, set the health check there, or your change can be reverted:
+
+- **Argo CD Helm chart:** put the same key and script under `configs.cm` in the chart's values.
+- **OpenShift GitOps:** add an entry with `group: argoproj.io`, `kind: Application` and the script as `check` to `spec.resourceHealthChecks` in the `ArgoCD` resource.
+
+This health check is AICR's own, not Argo CD's. The [one in Argo CD's documentation](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#argocd-app) is shorter and only copies the health the child reports. A child can report `Healthy` while its sync is still creating objects, after its sync has failed, when its chart cannot be pulled, or before it has looked at a new version or new inline Helm values. AICR's check holds the wave in all of these cases. With the shorter one, later waves did not wait for readiness gates.
+
+**The health check affects every Application on the Argo CD instance, other teams' included.** Any app of apps with sync waves or sync hooks starts to wait for its children, and a child that nobody has synced yet holds its parent. The health an app of apps reports now includes its children's, so one that showed `Healthy` can turn `Progressing` or `Degraded`. The check was tested on Argo CD v3.6.4 with `argocd` bundles from Git and OCI, with `argocd-helm` bundles, and with four kinds of Application that are not AICR's: a plain directory, a Kustomize one, one that uses the source hydrator, and a root that manages itself and has sync waves. Those four stayed `Healthy`. It was not tested on other Argo CD versions, on OpenShift GitOps, with vendored bundles, or with a root Application of your own.
+
+With the check in place, a child that has a problem stops the rollout:
+
+- **A child that is still starting, whose sync has failed, or whose manifests cannot be loaded holds every later wave.** The parent's sync stays `Running` with the message `waiting for healthy state`. If you can fix the cause in the cluster, do that and run `argocd app sync <child>`. The parent then carries on by itself. If the fix is a new version of the bundle, publish it and update the parent Application. Argo CD does not start a new sync while the old one is running, so end that one with `argocd app terminate-op <parent>`.
+- **A child that turns `Degraded` fails the parent's sync.** Argo CD retries it 5 times over several minutes and then stops. If the child recovers after that, run `argocd app sync <parent>`. A readiness gate whose Job failed does not recover by itself. Fix the cause and delete the Job, and Argo CD creates it again.
+
+These cases are still not ordered, or need care:
+
+- **A Git bundle that tracks a branch.** `aicr` writes `targetRevision: main` into a Git bundle. A commit to `main` that changes only values or manifests then reaches every child at the same time, because the child Applications themselves do not change. For an upgrade that must go in order:
+  1. Commit the new bundle to another branch. Keep it off `main` for now, because a child that still tracks `main` would sync it at once.
+  2. In that commit, set `targetRevision` to a new tag in `app-of-apps.yaml` and in every `application.yaml`, but only for sources whose `repoURL` is your Git repository. On a source with a `chart`, `targetRevision` is the chart version, so leave it as the new bundle has it.
+  3. Push the tag, then run `kubectl apply -f app-of-apps.yaml`. The parent does not read that file from Git, so pushing it is not enough. The parent now reads the children from the tag and moves them to it wave by wave.
+  4. Merge to `main` once every child tracks the tag.
+- **A change to other fields of a child**, such as `helm.parameters` or `helm.valueFiles`. The check compares only versions and inline Helm values (`helm.values` and `helm.valuesObject`), so the next wave can start before the child has looked at the change.
+- **A child that a sync window holds back.** It stays `Healthy` on its old version, so the next wave starts.
+- **A child that stays `OutOfSync` after a successful sync**, for example because another controller keeps changing a field, can hold every later wave until Argo CD next refreshes it. Remove the lasting difference.
+- **A child that is `Suspended`**, for example by a paused Deployment, holds every later wave until it resumes.
+- **An `argocd-helm` parent when Argo CD tracks resources by label.** The check recognizes a parent that manages itself by the tracking annotation, which is Argo CD's default. With `application.resourceTrackingMethod: label` the parent waits for itself.
+- **A child with the same name as its parent, in another namespace.** The check takes it for a parent that manages itself, so nothing waits for it. AICR bundles do not contain one.
 
 #### List and Object Value Overrides
 
@@ -3071,10 +3173,14 @@ aicr bundle -r recipe.yaml \
 
 The `--vendor-charts` flag pulls upstream Helm chart bytes into the bundle at bundle time. With the flag set, every Helm-typed component becomes a local chart inside the generated bundle and the resulting artifact deploys end-to-end with zero registry egress. Without the flag, deploy-time `helm upgrade --install` calls fetch from the upstream repository — which works for connected clusters but breaks in air-gapped environments.
 
-**Bundle-time requirement:** the `helm` binary must be on `$PATH` when `aicr bundle --vendor-charts` runs. Authentication for private chart registries flows through Helm's own conventions:
+**Bundle-time requirement:** the `helm` binary must be on `$PATH` when `aicr bundle --vendor-charts` runs. A chart repository URL that holds a `?` or an `@` is refused, since either can carry a credential (see [Deprecations](deprecations.md#credentials-in-helm-chart-repository-urls)). Give the credential for a private repository this way instead:
 
-- **HTTP(S) repositories** — `HELM_REPOSITORY_USERNAME` / `HELM_REPOSITORY_PASSWORD` environment variables.
-- **OCI registries** — standard docker config (`~/.docker/config.json` or `$DOCKER_CONFIG`); run `docker login <registry>` ahead of time.
+- **HTTPS repositories.** Set `HELM_REPOSITORY_USERNAME`, `HELM_REPOSITORY_PASSWORD` and `AICR_HELM_REPOSITORY_HOST`. The host is the one in the repository URL, with its port if the URL has one. AICR sends the credential only to that host, only over `https`, and passes it to `helm` in a temporary file that only your user can read. The file is removed after the pull, but a run that is killed can leave it in the temporary directory. If that host redirects the chart download to another port, a subdomain or plain `http`, `helm` sends the credential there too. Use helm v3.18.0 or later, since earlier versions can send it to another host that the repository's index or a redirect names. Set all three to a value that is not empty, or the pull is not authenticated. One run takes one host and one credential, so it cannot vendor from two private hosts.
+- **OCI registries.** Use the standard docker config (`~/.docker/config.json` or `$DOCKER_CONFIG`), for example with `docker login <registry>` ahead of time.
+
+`--vendor-charts` refuses a repository host that resolves to a private, loopback, link-local or cloud-metadata address, with or without a credential. For a chart repository on a private network, leave the flag off and give the credential to the deployer, or serve the chart from an OCI registry that the deployer is logged in to.
+
+These variables apply to `--vendor-charts` only. `aicr mirror list` and `aicr assess` render charts without them, so for a chart in a private HTTPS repository they report a warning and miss the images that only the chart names.
 
 **Digest pinning.** `--vendor-charts` compares the SHA-256 of each pulled chart archive with the digest pinned for it: the registry entry's `helm.defaultDigest` when the recipe keeps that entry's chart source, name and version, or else the recipe's own `componentRefs[].archiveDigest`. On a mismatch the bundle fails with a `CONFLICT` error (exit code 2) before the archive is written, so a chart substituted upstream under the same version never lands in the bundle. A recipe whose `archiveDigest` differs from the registry's digest for the same chart pin fails with the same error whenever the recipe is loaded, with or without `--vendor-charts`. A chart with neither digest is vendored unchecked, and that is most charts today: few embedded registry entries set `helm.defaultDigest` yet, and AICR does not write `archiveDigest` into recipes yet ([#3221](https://github.com/NVIDIA/aicr/issues/3221)). The registry's digest names its own pin, and overlays cannot set `archiveDigest`, so an overlay or mixin that pins another chart source, name or version leaves that component unchecked in every recipe that inherits the pin. To tell whether a component is checked, see whether its ref sets `archiveDigest`, or compare its `source`, `chart` and `version` in `aicr recipe` output with its registry entry and see whether the entry sets `helm.defaultDigest`. Bundles built without `--vendor-charts` fetch charts at deploy time, so their chart bytes are not checked. The digest is the `sha256` that `provenance.yaml` records for a vendored chart, prefixed with `sha256:`.
 
@@ -3138,9 +3244,10 @@ aicr bundle --recipe recipe.yaml --vendor-charts -o ./bundle
 docker login nvcr.io
 aicr bundle --recipe recipe.yaml --vendor-charts -o ./bundle
 
-# Vendor with private HTTP(S) chart repo credentials
+# Vendor with private HTTPS chart repo credentials
 HELM_REPOSITORY_USERNAME=robot \
 HELM_REPOSITORY_PASSWORD=secret \
+AICR_HELM_REPOSITORY_HOST=charts.example.com \
   aicr bundle --recipe recipe.yaml --vendor-charts -o ./bundle
 ```
 
@@ -3193,6 +3300,51 @@ No Helm release is created, so `helm list`, `helm upgrade`, `helm rollback` and 
 
 If your own root Application deploys the published chart with `deployer.includeRootApp=false`, publish the bundle and skip these commands. To upgrade, publish the new version, then set the `targetRevision` of that Application's source to it. If the Application also passes the chart's `targetRevision` value, change that too. Before an upgrade from v1.5 or earlier, first review the values it sets, as described above.
 
+#### Upgrading an argocd-helm bundle
+
+The parent Application does not manage itself. When the parent renders the chart, its own entry carries `argocd.argoproj.io/hook: Skip`, so Argo CD does not apply it. A change to the parent arrives only through `helm upgrade` or, for a [vendored bundle](#installing-a-vendored-argocd-helm-bundle), `kubectl replace`. Argo CD does not revert a hand edit to the parent. It still syncs the child Applications from the parent and reverts hand edits to them.
+
+**From a bundle built with v1.5 or earlier:** in those bundles the parent tracks itself, and a [cascade delete](#bundle-uninstall) of it never finishes. `kubectl replace` removes the tracking mark from the parent, but `helm upgrade` keeps it. After a `helm upgrade`, remove the mark once.
+
+The mark depends on how Argo CD tracks resources, which `application.resourceTrackingMethod` in the `argocd-cm` ConfigMap sets. Argo CD v3.0 and later use the annotation `argocd.argoproj.io/tracking-id` by default, and earlier versions use a label. The label is `app.kubernetes.io/instance` unless `application.instanceLabelKey` names another, which the Argo CD Helm chart does.
+
+```shell
+APP="aicr-stack"  # replace with the parent Application, if --app-name or appName set another name
+
+# Continue when this prints Synced and the new chart version
+kubectl get application "${APP}" -n argocd -o jsonpath='{.status.sync.status} {.status.sync.comparedTo.source.targetRevision}{"\n"}'
+
+# Tracking by annotation
+kubectl annotate application "${APP}" -n argocd argocd.argoproj.io/tracking-id-
+
+# Tracking by label
+KEY=$(kubectl get configmap argocd-cm -n argocd -o jsonpath='{.data.application\.instanceLabelKey}')
+kubectl label application "${APP}" -n argocd "${KEY:-app.kubernetes.io/instance}-"
+```
+
+**When your own root Application applied the bundled parent:** a root that applies the output of `helm template` may have created the bundled parent from an earlier bundle. Do not go straight to `deployer.includeRootApp=false`. Your root can then prune the parent. If the parent has the cascade finalizer, that can delete components, which your root then creates again, or leave the parent stuck in deletion.
+
+1. In the output your root applies now, add the annotation `argocd.argoproj.io/hook: Skip` to the bundled parent Application and change nothing else. Your root then leaves the parent alone. Do not publish a new bundle yet. The parent still syncs the old one and would put the child Applications back to the old version.
+2. When your root's sync of that change has succeeded, remove the parent and keep its children. Turn off the parent's auto-sync first, because a sync puts the finalizer back:
+
+   ```shell
+   APP="aicr-stack"  # replace with the parent Application, if --app-name or appName set another name
+
+   # Turn auto-sync off and request a refresh.
+   kubectl patch application "${APP}" -n argocd --type=merge \
+     -p '{"metadata":{"annotations":{"argocd.argoproj.io/refresh":"normal"}},"spec":{"syncPolicy":{"automated":null}}}'
+
+   # Repeat this until it prints nothing. Every earlier refresh and sync has then ended.
+   # If only the auto-sync settings are left, a sync turned auto-sync on again. Run the patch above again first.
+   kubectl get application "${APP}" -n argocd \
+     -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/refresh}{.operation}{.spec.syncPolicy.automated}'
+
+   kubectl patch application "${APP}" -n argocd --type=merge -p '{"metadata":{"finalizers":null}}' &&
+     kubectl delete application "${APP}" -n argocd
+   ```
+
+3. When the parent is gone, publish the new bundle, rendered with `--set deployer.includeRootApp=false`. Render it that way from then on.
+
 #### Readiness Gates
 
 The `--readiness-hooks` flag makes a deploy block on **component-specific readiness signals** rather than just the chart's own resources reporting Ready. A component opts in by shipping a `recipes/components/<name>/readiness.yaml` Chainsaw test that asserts the signal that actually means "ready" — for example, `gpu-operator` waits for its `ClusterPolicy` to reach `status.state: ready`, which Helm and Argo CD cannot assess natively.
@@ -3200,7 +3352,7 @@ The `--readiness-hooks` flag makes a deploy block on **component-specific readin
 With the flag set, the bundler emits an extra folder, `NNN-<name>-readiness/`, immediately after each opted-in component. The folder is a small chart containing a Kubernetes `Job` (plus the ServiceAccount/RBAC and a ConfigMap holding the Chainsaw test). The Job runs the `gate` CLI (`ghcr.io/nvidia/aicr-gate`), which polls the test until it passes continuously for a stability window or a `--max-wait` ceiling elapses. The deploy blocks on that Job:
 
 - **`helm`** — `deploy.sh` runs the readiness folder with `helm upgrade --install --wait`. The gate Job is a `post-install,post-upgrade` hook, and `--wait` blocks on hook completion regardless of `--wait-for-jobs`, so the latter is not needed. Helm's own `--timeout` is derived by the bundler from the gate's `--max-wait` plus a buffer, so the gate owns the deadline (Helm never preempts it).
-- **`argocd` / `argocd-helm`**: the readiness folder inherits the next sync-wave after its component, and Argo CD blocks that wave on the gate Job via its built-in `batch/Job` health (Progressing -> Healthy on success, Degraded on failure). The Job name includes a revision of the gate spec, effective placement, and readiness test. The Job mounts an immutable ConfigMap named for the test payload, so a test change cannot reuse an older mounted copy. Argo CD prunes replaced Jobs and unused test ConfigMaps, including the unsuffixed resources from older bundles. An unchanged gate keeps its Job and does not rerun on resync.
+- **`argocd` / `argocd-helm`**: the readiness folder becomes a child Application in the next sync-wave after its component. That Application takes its health from the gate Job through Argo CD's built-in `batch/Job` health (`Healthy` on success, `Degraded` on failure). **By default Argo CD does not wait for a child Application's health, so the gate runs but holds nothing back.** See [Sync Waves and Child Health](#sync-waves-and-child-health) for what makes later waves wait for the gate. The Job name includes a revision of the gate spec, effective placement, and readiness test. The Job mounts an immutable ConfigMap named for the test payload, so a test change cannot reuse an older mounted copy. Argo CD prunes replaced Jobs and unused test ConfigMaps, including the unsuffixed resources from older bundles. An unchanged gate keeps its Job and does not rerun on resync.
 
 - **`terraform`** — the readiness folder becomes the last `helm_release` inside its component's module, and every dependent's `depends_on` on that module already waits for it. The gate Job is the same `post-install,post-upgrade` hook as under `helm`, so the release blocks on the Job's completion and re-runs the gate on every upgrade of that release; the slot's `timeout` is derived from the gate's `--max-wait` plus the same buffer `deploy.sh` uses, so the gate owns the deadline.
 
@@ -3221,6 +3373,7 @@ Two independent controls keep a readiness test read-only. First, the executor ho
 aicr bundle --recipe recipe.yaml --readiness-hooks -o ./bundle
 
 # Same, generating an Argo CD app-of-apps that gates per sync-wave
+# (needs the Argo CD setting from "Sync Waves and Child Health")
 aicr bundle --recipe recipe.yaml --readiness-hooks --deployer argocd -o ./bundle
 ```
 
@@ -3457,7 +3610,9 @@ helm install aicr-bundle "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VE
   --set "targetRevision=${CHART_VERSION}"
 ```
 
-The chart's `templates/aicr-stack.yaml` renders the parent Argo Application with `.Values.repoURL` and `.Values.targetRevision` substituted in. The parent Application then triggers Argo to render the chart again from the OCI source, creating the per-component child Applications with sync-wave ordering preserved. Child Applications whose source is path-based (manifest-only and mixed-component `-pre` / `-post` folders) inherit `.Values.repoURL` and append `.Chart.Name` so they pull from the same published artifact as the parent.
+The chart's `templates/aicr-stack.yaml` renders the parent Argo Application with `.Values.repoURL` and `.Values.targetRevision` substituted in. The parent Application then triggers Argo to render the chart again from the OCI source, creating the per-component child Applications with their sync-wave annotations preserved. `helm install` also creates every child itself, all at once, so nothing is ordered this way. See [Sync Waves and Child Health](#sync-waves-and-child-health) for an install in sync-wave order. Child Applications whose source is path-based (manifest-only and mixed-component `-pre` / `-post` folders) inherit `.Values.repoURL` and append `.Chart.Name` so they pull from the same published artifact as the parent.
+
+Argo CD does not apply the parent from its own chart. See [Upgrading an argocd-helm bundle](#upgrading-an-argocd-helm-bundle) for how to change it.
 
 **Argo CD OCI prerequisites.** Path-based child Applications use Argo CD's generic OCI artifact source type (introduced in Argo CD v2.13). The argocd-helm bundle therefore requires:
 - Argo CD **≥ v2.13** on the target cluster.
@@ -3521,10 +3676,10 @@ Previous releases used a flat `<component>/` layout with `manifests/` siblings a
 
 The argocd deployer uses the same uniform `NNN-<component>/` folder layout as `--deployer helm`. Each folder carries an `application.yaml` whose Application shape is decided by the folder kind:
 
-- **`Chart.yaml` absent** (KindUpstreamHelm — pure Helm components): today's multi-source Application pointing at the upstream Helm repository plus a values $ref to the user's git repo. Unchanged for current users.
-- **`Chart.yaml` present** (KindLocalHelm — manifest-only, kustomize-wrapped, mixed `-post`): single-source path-based Application with `source.path: NNN-<name>` against the user's repo.
+- **`Chart.yaml` absent** (KindUpstreamHelm, for pure Helm components): today's multi-source Application pointing at the upstream Helm repository plus a values $ref to the user's git repo. Unchanged for current users. In a bundle built for an `oci://` repository, this Application has one source instead, with the component's values inlined as a string under `spec.source.helm.values`, because Argo CD resolves a values $ref only from Git. Argo CD does not read the folder's `values.yaml` in that case. To change a value there, rebuild the bundle with `--set`. The parent Application reverts an edit made on the cluster. Do not add `spec.source.helm.valuesObject`. Argo CD ignores `values` when `valuesObject` is set, so the component would lose every value in the bundle.
+- **`Chart.yaml` present** (KindLocalHelm, for manifest-only, kustomize-wrapped, mixed `-post` and vendored charts): single-source path-based Application with `source.path: NNN-<name>` against the user's repo. For a vendored chart it also lists the folder's `values.yaml` under `spec.source.helm.valueFiles`. Keep that entry. Without it, Helm 4 ignores a null that `values.yaml` sets to remove a chart default.
 
-The argocd deployer emits only what Argo CD's repo-server consumes: `application.yaml`, `values.yaml` (multi-source `helm.valueFiles` for upstream-helm, or local-chart Helm rendering for KindLocalHelm), and `Chart.yaml`/`templates/` for KindLocalHelm. The helm-deployer orchestration files (`install.sh`, `upstream.env`, `cluster-values.yaml`) are stripped — Argo doesn't run shell scripts or source shell env, and `--dynamic` is rejected with `--deployer argocd` (use `--deployer argocd-helm` for install-time values).
+The argocd deployer emits only what Argo CD's repo-server consumes: `application.yaml`, `values.yaml` (multi-source `helm.valueFiles` for upstream-helm, single-source `helm.valueFiles` for a vendored chart, the chart's own defaults for any other KindLocalHelm, and a record that only `--inherit-from` and `aicr upgrade-check` read where an `oci://` bundle inlines the values), and `Chart.yaml`/`templates/` for KindLocalHelm. The helm-deployer orchestration files (`install.sh`, `upstream.env`, `cluster-values.yaml`) are stripped. Argo doesn't run shell scripts or source shell env, and `--dynamic` is rejected with `--deployer argocd` (use `--deployer argocd-helm` for install-time values).
 
 ```text
 bundles/
@@ -4122,6 +4277,14 @@ argocd app delete "${APP}" --cascade --propagation-policy foreground
 The kubectl + finalizer-patch fallback from the **argocd** walkthrough
 applies here too, and CRD / PVC cleanup follows the **helm** notes above.
 
+If the parent was first installed from a bundle built with v1.5 or earlier,
+the parent can wait for itself, and the delete then never finishes. While the
+delete is still running, remove the parent's tracking mark with the commands in
+[Upgrading an argocd-helm bundle](#upgrading-an-argocd-helm-bundle). Skip the
+check for `Synced` there, which is only for an upgrade. The delete goes on at
+Argo CD's next refresh of the parent, which takes a few minutes at most by
+default.
+
 See the [Argo CD Helm user guide](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/)
 and the [Argo CD FAQ entry on `helm ls`](https://argo-cd.readthedocs.io/en/stable/faq/#after-deploying-my-helm-application-with-argo-cd-i-cannot-see-it-with-helm-ls-and-other-helm-commands)
 for why Helm CLI tools don't see Argo-deployed releases.
@@ -4198,7 +4361,10 @@ mirroring. Renders each component's Helm chart with recipe-resolved values, and
 scans referenced manifests as those values render them, to produce a
 deduplicated image and chart list. An image written in a manifest that the
 values leave out stays listed, so the list can name one that a given bundle does
-not deploy. A manifest that does not render fails the command, and so do a
+not deploy. In a manifest file, or YAML embedded in one, that AICR cannot parse
+before the render, such an image is not listed (see
+[Air-Gapped Mirroring](air-gap-mirror.md#overview)).
+A manifest that does not render fails the command, and so do a
 component's values that do not load or a value override that does not apply to
 them. A saved recipe does not record a `--data` directory, so pass
 `--data <dir>` to `aicr mirror list` again when the recipe was resolved with one.
@@ -4236,7 +4402,9 @@ is listed at the reference the file names, whatever the value overrides, unless 
 `template` in its `images.yaml` entry. An image with a
 template is listed at the reference the template resolves to in the chart render, so it
 follows a value override. A template that does not resolve lists its image at the reference the file
-names with a warning. A deployed chart
+names with a warning. An image with an `enabledBy` is left out when the recipe's values or a
+value override set the chart value it names to `false` (see
+[Air-Gapped Mirroring](air-gap-mirror.md#overriding-component-values)). A deployed chart
 version with no entry omits that component's declared images with a warning, unless
 no entry in the file lists `launched` images, since then no declared image is omitted.
 For a component with no chart or Kustomize source whose `images.yaml` has `manifests`
@@ -4252,8 +4420,7 @@ exactly as the container's image, tag and digest included (see
 [Air-Gapped Mirroring](air-gap-mirror.md)). For such a component, manifests that cannot
 be read or run a container image that is not a valid reference fail the
 command. So do `manifests` entries on a component that deploys a chart or Kustomize
-source, a `template` on an image of a `manifests` entry, a malformed `images.yaml`, and
-one with an `enabledBy` that has a value, which `mirror list` does not read yet (see
+source, a `template` on an image of a `manifests` entry, and a malformed `images.yaml` (see
 [Declared Images](../contributor/component.md#declared-images)).
 
 For an end-to-end walkthrough covering Hauler and Zarf workflows, see
@@ -4276,8 +4443,8 @@ aicr mirror list [flags]
 | `--profile` | | string | | Profile selection in exact `name=value` form when resolving from criteria. Cannot be combined with `--recipe`. |
 | `--inherit-from` | | string | | Prior recipe file, or bundle directory, whose component namespace, chart, source, path, manifest files and pre-manifest files the resolved recipe keeps instead of re-deriving them from the registry; a bundle directory also supplies its object names. When both artifacts state a deployment type and they differ, such as a Helm to Kustomize change, only the namespace is kept for that component and `aicr upgrade-check` reports the type move. Applies to criteria-based resolution only, and cannot be combined with `--recipe`, because that file already records the identity it resolved to. See [Upgrading a Deployed Stack](upgrading.md#pinning-the-namespaces-you-already-deployed-into). |
 | `--inherit` | | string | `all` | Select what to keep from `--inherit-from`: `all` preserves full component identity; `namespace` preserves only namespaces and rebinds health checks, leaving chart, source, path, manifest sets and object names as newly resolved. Requires `--inherit-from`; cannot be combined with `--recipe`. |
-| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. A comma separates two overrides, so a value that holds a comma needs `--set-json`. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. For a component with no chart or Kustomize source, an override that changes the operator image its manifests run also changes which entry's images are listed. Otherwise an override changes a declared image only through the image's `template`. |
-| `--set-json` | | string[] | | Override values with a JSON-encoded scalar, list or object (format: `component:path.to.field=<json>`). Repeatable, and each value is taken whole, commas included. The value merges as on `aicr bundle` (see [List and Object Value Overrides](#list-and-object-value-overrides)) and changes the listed images as `--set` does, except that it cannot set `enabled` and that naming a component the recipe does not declare is an error. |
+| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. A comma separates two overrides, so a value that holds a comma needs `--set-json`. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. For a component with no chart or Kustomize source, an override that changes the operator image its manifests run also changes which entry's images are listed. Otherwise an override changes a declared image only through the image's `template` or `enabledBy`. Except for `enabled=false` on a component the recipe declares, an override of a component the list leaves out is rejected as on `aicr bundle`. See [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected). |
+| `--set-json` | | string[] | | Override values with a JSON-encoded scalar, list or object (format: `component:path.to.field=<json>`). Repeatable, and each value is taken whole, commas included. The value merges as on `aicr bundle` (see [List and Object Value Overrides](#list-and-object-value-overrides)) and changes the listed images as `--set` does, except that it cannot set `enabled`. An override of a component the list leaves out is rejected as for `--set`. |
 | `--set-file` | | string[] | | Override values with a JSON or YAML value read from a file (format: `component:path.to.field=<filepath>`). Otherwise the same as `--set-json`, which wins on the same path. |
 | `--data` | | string | | External data directory to overlay on embedded data. Overlay-provided component values, manifests and `images.yaml` files feed image discovery (see [External Data](#external-data-directory)). |
 | `--external-only` | | bool | false | Use only `--data`, without embedded catalog merging or fallback |
@@ -4307,6 +4474,68 @@ aicr mirror list --recipe recipe.yaml --set gpuoperator:driver.enabled=false
 
 # Override an object value, read from a file
 aicr mirror list --recipe recipe.yaml --set-file gpuoperator:driver=driver.yaml
+```
+
+---
+
+### aicr mirror check
+
+Report the images a cluster's pods request that a mirror list does not cover.
+`aicr mirror check` compares a file `aicr mirror list` wrote with one or more
+exported pod lists. It checks the image of every regular, init and ephemeral
+container, injected ones included. It reads only those files and contacts no
+cluster or registry.
+
+The pod export holds inline environment values, so treat it as sensitive. For how
+to generate a list that matches a deployed bundle and which pods to export, see
+[Checking a Cluster Against the List](air-gap-mirror.md#checking-a-cluster-against-the-list).
+
+**Synopsis:**
+```text
+aicr mirror check --mirror-list <file> --pods <file> [--pods <file>...] [flags]
+```
+
+**Flags:**
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--mirror-list` | | string | | File `aicr mirror list` wrote with `--format yaml` or `json`. Required. |
+| `--pods` | | string[] | | File holding a `kubectl get pods -o json` list. Required. Repeatable, and each value is taken whole, commas included. A file with no container, such as the export of a mistyped namespace, is logged as a warning and fails the run only when every file is like it. |
+| `--fail-on-mismatch` | | bool | **true** | Exit non-zero when the list names an image only in a form a mirror may not serve as requested. A missing image fails either way. |
+
+**Output:** One tab-separated line on stdout per image the list does not cover,
+mismatches first. A covered image prints nothing.
+
+| Line | Meaning |
+|------|---------|
+| `missing<TAB>image` | The list does not name the image. |
+| `mismatch<TAB>image<TAB>reason` | The list names the image only in another form, such as with a digest when the pod pulls by tag. See [How images match](../contributor/component.md#how-images-match). |
+
+**Exit Codes:**
+
+| Code | Description |
+|------|-------------|
+| `0` | No image is missing, and none is a mismatch unless `--fail-on-mismatch=false` |
+| `1` | A flag could not be parsed, such as an unknown one |
+| `2` | An image is missing or a mismatch, **or** the input is invalid, such as a required flag not set, an unexpected argument, a file that cannot be read or parsed or is larger than 1 GiB, an image reference that is not valid, a mirror list with no images, or no container in any `--pods` file |
+| `5` | An input could not be read within 30 seconds |
+| `8` | The output could not be written |
+| `9` | The run was canceled |
+
+> **Note on CI gating:** A finding and invalid input both exit `2`. A finding prints at least one line on stdout, and invalid input prints none, so a script can tell them apart by whether stdout is empty.
+
+**Examples:**
+
+```shell
+# Check a cluster against the list its images were mirrored from
+aicr mirror list --recipe recipe.yaml --format json --output mirror.json
+kubectl get pods -A -o json > pods.json
+aicr mirror check --mirror-list mirror.json --pods pods.json
+
+# Check several exports, such as one per namespace
+aicr mirror check --mirror-list mirror.json --pods gpu.json --pods network.json
+
+# Fail only on an image the list does not name
+aicr mirror check --mirror-list mirror.json --pods pods.json --fail-on-mismatch=false
 ```
 
 ---
@@ -5191,6 +5420,8 @@ AICR respects standard environment variables:
 | `AICR_REQUESTS` | Default for `aicr snapshot --requests`. Comma-separated `name=quantity` pairs (e.g. `cpu=500m,memory=1Gi,ephemeral-storage=1Gi`). Unspecified resources keep the built-in privileged or restricted defaults. | unset |
 | `AICR_LIMITS` | Default for `aicr snapshot --limits`. Comma-separated `name=quantity` pairs (e.g. `cpu=1,memory=2Gi,ephemeral-storage=2Gi`). Unspecified resources keep the built-in defaults. With `--require-gpu` in privileged mode, the default `nvidia.com/gpu=1` is applied only when this list does not already contain that key. An explicit `nvidia.com/gpu=N` wins. | unset |
 | `AICR_CRITERIA_STRICT` | When set to `1` / `true` / `yes` / `on`, equivalent to `--criteria-strict` on every `aicr recipe` invocation: rejects criteria values not in the embedded OSS catalog regardless of `--data` contributions. Intended for OSS CI gates; `make qualify` exports it automatically for the unit-test step. | unset |
+| `AICR_HELM_REPOSITORY_HOST` | The one chart repository host, with its port if the URL has one, that `aicr bundle --vendor-charts` may send the two variables below to. See [Vendoring Charts for Air-Gap](#vendoring-charts-for-air-gap). | unset |
+| `HELM_REPOSITORY_USERNAME`, `HELM_REPOSITORY_PASSWORD` | Credential for a private HTTPS chart repository, for `aicr bundle --vendor-charts` | unset |
 | `AICR_REQUIRE_EVIDENCE` | When set to `1` / `true` / `yes` / `on`, equivalent to `--require-evidence` on `aicr recipe` and `aicr query`: reject a resolved recipe with no committed evidence pointer. Resolving with `--data` or `--with` fails the check, and `aicr query --recipe` is rejected. A false spelling (`0`, `false`, `no`, `off`) does not turn the check off when the flag or config already enables it, and an unrecognized value does not enable it. Does not affect `aicr bundle` or `aicr mirror`. The `aicrd` process honors the same variable on `/v1/recipe` and `/v1/query`. | unset |
 | `NO_COLOR` | Suppress ANSI color codes in CLI logger output (de-facto standard, see [no-color.org](https://no-color.org/)) | unset |
 
@@ -5365,6 +5596,7 @@ my-data/
 4. **Read once at startup**: Every command that resolves recipes, except `aicr recipe validate`, reads the directory once when it starts, so later edits are not seen. The capture takes at most 20,000 files and 128 MiB, VCS metadata such as `.git/` included, and only regular files it is permitted to read. Without an artifact inventory, a directory it refuses still loads until v2.0.0, read as files are needed, so later edits can reach the command; its recipes carry no `metadata.catalog`, and the command warns. The exception is [an unreadable base values file under an overlay values file](deprecations.md#a-base-values-file-that-cannot-be-read-under-an-overlay-values-file), which fails from v1.6.0. Without an active artifact inventory, an `--external-only` catalog on a case-insensitive filesystem, such as the macOS default, is also read as files are needed and records no `metadata.catalog`; this case is not deprecated and stays after v2.0.0. See [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes)
 5. **Outputs go elsewhere**: A file written under the directory joins the catalog and changes the identity recipes record. Writing a command's output there, such as `--output`, still works until v2.0.0 and logs a warning. See [Outputs written inside the `--data` directory](deprecations.md#outputs-written-inside-the---data-directory)
 6. **Saved recipes are compared with the directory**: A recipe records the catalog it was resolved from, and `--recipe` compares that record with the selected catalog. The record is the catalog mode and a digest of the catalog's file paths and contents, not the directory's location, so an unchanged copy of the directory elsewhere matches. A recipe resolved from the embedded catalog and loaded against an embedded catalog with different contents, as after an `aicr` upgrade, is not a mismatch: it loads with an info log, and that stays so after v2.0.0. Any other recipe resolved from a catalog with different contents or a different mode still loads until v2.0.0 and logs a warning; of these, the entry linked below lists one case that keeps loading after v2.0.0 and two whose outcome is not settled. A recipe resolved with an artifact inventory is still rejected first when its recorded inputs differ. See [Recipes loaded against a different catalog](deprecations.md#recipes-loaded-against-a-different-catalog)
+7. **No credentials in URLs**: `aicr bundle` copies every file of the directory into the bundle's `data/` folder. It refuses a directory with a chart repository, chart or Kustomize source URL that can carry a credential, even on a component the recipe does not use, or with a file that it reads as an [overlay or mixin and cannot decode](deprecations.md#unreadable-overlays-and-mixins-in-a-catalog-copied-into-a-bundle). It does not detect a secret anywhere else, such as in a values file. See [Credentials in URLs of a catalog copied into a bundle](deprecations.md#credentials-in-urls-of-a-catalog-copied-into-a-bundle)
 
 ### Merge Behavior
 

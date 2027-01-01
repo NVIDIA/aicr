@@ -1134,8 +1134,10 @@ A constructed Client reports what it serves:
   such a recipe reads, or when an overlay's own recipe does not resolve. A
   registry entry's health check (`healthCheck.assertFile`) is required too,
   whether or not any recipe uses the component. It logs other missing
-  references as warnings. It is
-  stricter than `aicr recipe validate`.
+  references as warnings, and also warns when `MakeBundle` would refuse to copy
+  the catalog, for example for
+  [a credential in a URL](../user/deprecations.md#credentials-in-urls-of-a-catalog-copied-into-a-bundle).
+  It is stricter than `aicr recipe validate`.
 
 `AllowLists` is a facade-owned struct whose `Accelerators`, `Services`,
 `Intents`, and `OSTypes` fields are plain `[]string` slices, so callers
@@ -1318,6 +1320,35 @@ are not in v0.22.0 or earlier; pin a later release to use them.
 data, not errors: `WriteUpgradeReportTable` renders the table the CLI prints,
 and `FailsRun` makes the CLI's `--fail-on-error` decision. A record that cannot
 be read or is malformed fails the call rather than reporting `unknown`.
+
+### Checking a mirror list against a cluster's pods
+
+`MirrorCheck` reports how a mirror list covers the images in exported pod lists.
+It is the SDK form of
+[`aicr mirror check`](../user/cli-reference.md#aicr-mirror-check):
+
+```go
+report, err := client.MirrorCheck(ctx, aicr.MirrorCheckRequest{
+	MirrorList: "mirror.json",         // written by aicr mirror list
+	Pods:       []string{"pods.json"}, // kubectl get pods -A -o json
+})
+if err != nil {
+	log.Fatalf("mirror check: %v", err)
+}
+for _, image := range report.Images {
+	if image.Coverage != aicr.MirrorCovered {
+		fmt.Println(image.Coverage, image.Image, image.Reason)
+	}
+}
+if report.FailsRun(true) { // false lets a mismatch pass
+	os.Exit(1)
+}
+```
+
+An uncovered image is data, not an error. `EmptyPods` names the pods files that
+hold no container, and `ListWarnings` the components whose discovery warned when
+the list was made. Neither fails the run, so check them where a gap matters.
+Not in v1.5.0 or earlier.
 
 ### Sweeping stale validation resources
 
@@ -1743,6 +1774,16 @@ leaves `Config` and `Split` unset. `Config` does NOT override `Attester`, `OIDCR
 caller-supplied regardless of `Config`, which is why the REST `/v1/bundle`
 handler can set `Config` and `OutputDir`/`Timeout` in the same struct
 literal and have all three take effect.
+
+The credential for vendoring from a private HTTPS chart repository is not an
+option either. `MakeBundle` reads it from the environment of the calling
+process, as the CLI does. See
+[Vendoring Charts for Air-Gap](../user/cli-reference.md#vendoring-charts-for-air-gap).
+
+`MakeBundle` copies a directory catalog into the bundle, and returns
+`ErrCodeInvalidRequest` for one with
+[a credential in a URL](../user/deprecations.md#credentials-in-urls-of-a-catalog-copied-into-a-bundle)
+or [an overlay or mixin that does not decode](../user/deprecations.md#unreadable-overlays-and-mixins-in-a-catalog-copied-into-a-bundle).
 
 `MakeBundle` renders into a private `.aicr-stage-*` directory, inside
 `OutputDir` when it exists and beside it when it does not, and moves the
@@ -2716,6 +2757,8 @@ Per-operation caps:
   `SnapshotOperationTimeout` below, which bounds deploying an agent Job.
 - `DiffSnapshots`: **no facade cap** — comparison is in memory and the caller's
   context governs unchanged.
+- `MirrorCheck`: `defaults.FileReadTimeout` for each file, with no cap on the
+  whole call.
 - `CollectSnapshot`: caller-controlled via `AgentConfig.Timeout` (falling
   back to `defaults.SnapshotOperationTimeout` when unset), plus
   `defaults.SnapshotOperationGrace`. The grace exists because
@@ -2832,8 +2875,8 @@ you get the deprecation channel for free with no AICR-specific tooling.
 
 A deprecated behavior has no identifier to mark, so it warns through `slog` at
 run time instead. `staticcheck` reports nothing for it, so keep `slog` warnings
-from the SDK visible. These fail from v2.0.0, the last with the exceptions its
-bullet names:
+from the SDK visible. These are some of them. They fail from v2.0.0, the last
+with the exceptions its bullet names:
 
 - `NewClient` and `NewClientContext` still load a `--data` directory the
   startup capture refuses. See

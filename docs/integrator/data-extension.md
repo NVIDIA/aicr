@@ -490,17 +490,24 @@ components:
 Component values are **not** auto-discovered by filename. For a Helm
 component, a values file under `components/<name>/` is consumed only when
 an overlay's `componentRef` names it via a
-`valuesFile:` path relative to the data directory (a `componentRef` — and thus
-`valuesFile` — lives on an overlay, not on the `registry.yaml` entry); the merge order is base
-values → `valuesFile` → inline `overrides`. For a Kustomize component, the
-deployable source is built from the registry entry's `defaultSource` /
-`defaultPath` / `defaultTag` (overridable per `componentRef`) — there is no
-implicit `kustomization.yaml` pickup. The source a component resolves to is
-rejected if it holds a `?` or an `@`, since either can carry a credential. One
-`@` that ends a plain ssh login, such as `git@host:org/repo`, is accepted. A
-`defaultSource` that no component in the recipe uses is not checked. Remove a
-credential from the catalog itself, since `aicr bundle --data` copies the
-catalog's files into the bundle's `data/` folder without this check.
+`valuesFile:` path relative to the data directory. A `componentRef`, and thus
+`valuesFile`, lives on an overlay, not on the `registry.yaml` entry. Base values
+are merged first, then `valuesFile`, then inline `overrides`. For a Kustomize
+component, the deployable source is built from the registry entry's
+`defaultSource` / `defaultPath` / `defaultTag` (overridable per
+`componentRef`). There is no implicit `kustomization.yaml` pickup. The source or chart a component, Helm
+or Kustomize, resolves to is rejected if it holds a `?` or an `@`, since either
+can carry a credential. One `@` that ends a plain ssh login, such as
+`git@host:org/repo`, is accepted.
+
+`aicr bundle --data` copies every file of the catalog into the bundle's `data/`
+folder. It first makes the same check on every registry entry and
+`componentRefs` entry in the catalog, including those of components the recipe
+does not use, and makes no bundle if one fails or if a file that it reads as an
+[overlay or mixin does not decode](../user/deprecations.md#unreadable-overlays-and-mixins-in-a-catalog-copied-into-a-bundle).
+A secret anywhere else in the catalog, such as in a values file, is not
+detected and is copied. See
+[Credentials in URLs of a catalog copied into a bundle](../user/deprecations.md#credentials-in-urls-of-a-catalog-copied-into-a-bundle).
 
 Reference the component from an overlay's `componentRefs:` to include it in
 recipes that match the overlay's criteria.
@@ -745,7 +752,7 @@ splitting the rest within tolerance of the declared weights.
 | Resource | Behavior |
 |---|---|
 | `registry.yaml` | **Merged**: embedded + external component lists. On name collision, external wins. |
-| `validators/catalog.yaml` | **Merged**: embedded + external validator lists, by validator name. A same-named external validator replaces the embedded one; new validators are appended. |
+| `validators/catalog.yaml` | **Merged**. The embedded and external validator lists are combined by validator name. A same-named external validator replaces the embedded one. New validators are appended. Only the [first YAML document](../user/deprecations.md#validator-catalogs-with-more-than-one-yaml-document) of the file is read. |
 | Files in `components/`, `mixins/`, `overlays/` | **Replaced**: any external file at the same relative path completely replaces the embedded equivalent. No partial-content merge. |
 | Profile-only file in `overlays/` | **Extended**. An external overlay that carries only a `spec.profile` adds its values to the embedded overlay at the same path and replaces nothing else (see below). |
 
@@ -929,29 +936,23 @@ shell completion kicks in.
 
 ## Reading from a stalled mount
 
-A `--data` directory on NFS, SMB or FUSE can stall. When a file read stalls,
-AICR stops waiting once the command's deadline passes or the operator cancels.
-It then fails with a timeout (exit 5) or a cancellation (exit 9), as listed in
-[Exit Codes](../user/cli-reference.md#exit-codes). The same applies to the
-file passed to `aicr recipe validate` and to an artifact inventory override.
-Opening the directory reads any overlay pair named for both spellings of a
-renamed accelerator. That read has its own 30-second limit and does not stop
-when the operator cancels. If it times out, `aicr` and the Go SDK's
-`NewClient` report a timeout rather than an invalid source.
+A `--data` directory on NFS, SMB or FUSE can stall. When opening a catalog,
+reading external files or enumerating directory entries, AICR stops waiting
+if the caller's deadline expires or the caller cancels the operation.
+External reads include the file passed to `aicr recipe validate` and an
+artifact inventory override.
+When opening a directory, AICR checks overlay pairs named for both spellings
+of a renamed accelerator. The caller's deadline and the 30-second limit on
+that check both apply, whichever comes first.
 
-Two limits remain:
+Go cannot interrupt a blocked filesystem call. The caller can return, but
+a goroutine remains until the mount responds or the process exits. Each
+retry in a long-lived Go SDK process can leave another goroutine waiting.
+Fix the mount before retrying. A validation input read from a pipe such as
+`/dev/stdin` keeps reading after a timeout, so do not retry on the same stream.
 
-- **The stalled read keeps running.** Go cannot interrupt a file read the
-  kernel is blocked on, so it stays on a background goroutine until the mount
-  returns. A CLI command exits and ends it. A long-lived Go SDK process keeps
-  one such goroutine per stalled read, so each retry against a mount that is
-  still stalled adds another. Fix the mount before retrying. A validation
-  input read from a pipe, such as `/dev/stdin`, keeps reading from the pipe
-  after a timeout, so do not retry on the same stream.
-- **Directory scans still block.** The scan that runs when the directory is
-  opened takes no context, so it neither stops on cancellation nor has a
-  deadline. The walk while the catalog loads checks for cancellation only
-  between entries. Either one, stuck on an entry, waits for the mount.
+The Go SDK runs directory walk callbacks synchronously. A callback already
+in progress must finish before `WalkDir` returns.
 
 ## Catalog identity in recipes
 
