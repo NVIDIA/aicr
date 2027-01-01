@@ -513,16 +513,23 @@ func TestVerifyRenderedPins(t *testing.T) {
 			name:       "default render with a YAML alias",
 			file:       renderedFixture(appItem),
 			images:     []string{"app"},
-			extra:      "kind: ConfigMap\ndata:\n  a: &a x\n  b: *a\n",
+			extra:      "kind: ConfigMap\ndata:\n  a: &a x\n  image: *a\n",
 			wantRender: 0,
 			wantMsgs: []string{"read image sites of the default render",
-				"image sites are not read from YAML with an alias", "give each item a blockedBy URL"},
+				"image sites are not read from a document with an image key and an alias", "give each item a blockedBy URL"},
+		},
+		{
+			name:       "YAML alias in an object with no image key",
+			file:       renderedFixture(appItem),
+			images:     []string{"app"},
+			extra:      "kind: ConfigMap\ndata:\n  a: &a x\n  b: *a\n",
+			wantRender: 1,
 		},
 		{
 			name:   "default render with a YAML alias and no pins",
 			file:   renderedFixture(blockedItem),
 			images: []string{"blocked"},
-			extra:  "kind: ConfigMap\ndata:\n  a: &a x\n  b: *a\n",
+			extra:  "kind: ConfigMap\ndata:\n  a: &a x\n  image: *a\n",
 		},
 		{
 			name: "one pinned and one blockedBy image of one repository found by index",
@@ -676,10 +683,10 @@ func TestVerifyRenderedPins(t *testing.T) {
 			name:       "probe render with a YAML alias",
 			file:       renderedFixture(appItem),
 			images:     []string{"app"},
-			probeOut:   "kind: ConfigMap\ndata:\n  a: &a x\n  b: *a\n",
+			probeOut:   "kind: ConfigMap\ndata:\n  a: &a x\n  image: *a\n",
 			wantRender: 1,
 			wantMsgs: []string{"read images of the render with probe digests",
-				"image sites are not read from YAML with an alias"},
+				"image sites are not read from a document with an image key and an alias"},
 		},
 		{
 			name:       "images a container passes in a flag and an env entry that change",
@@ -719,18 +726,17 @@ func TestVerifyRenderedPins(t *testing.T) {
 			wantMsgs: []string{`the chart renders image "example.com/op/bare", which the list does not name. ` +
 				`Add an item for "example.com/op/bare:latest"`},
 		},
-		// The check covers the images the BOM lists, and the BOM skips a
-		// reference with no tag, no digest and no registry host.
 		{
-			name:   "short name with no tag is not checked",
+			name:   "short name with no tag is checked",
 			file:   renderedFixture(blockedItem),
 			images: []string{"shortbare", "blocked"},
+			wantMsgs: []string{`the chart renders image "busybox", which the list does not name. ` +
+				`Add an item for "busybox:latest"`},
 		},
 		{
-			name:     "short name with no tag cannot have an item",
-			file:     renderedFixture(blockedItem, `{image: "busybox:latest", blockedBy: "https://example.com/1"}`),
-			images:   []string{"shortbare", "blocked"},
-			wantMsgs: []string{`image "busybox:latest" is listed but the chart does not render it`},
+			name:   "short name with no tag has an item at latest",
+			file:   renderedFixture(blockedItem, `{image: "busybox:latest", blockedBy: "https://example.com/1"}`),
+			images: []string{"shortbare", "blocked"},
 		},
 		{
 			name:   "short name tagged latest is checked",

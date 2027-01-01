@@ -498,10 +498,16 @@ component, the deployable source is built from the registry entry's
 `componentRef`). There is no implicit `kustomization.yaml` pickup. The source or chart a component, Helm
 or Kustomize, resolves to is rejected if it holds a `?` or an `@`, since either
 can carry a credential. One `@` that ends a plain ssh login, such as
-`git@host:org/repo`, is accepted. A `defaultSource` or `defaultRepository` that
-no component in the recipe uses is not checked. Remove a
-credential from the catalog itself, since `aicr bundle --data` copies the
-catalog's files into the bundle's `data/` folder without this check.
+`git@host:org/repo`, is accepted.
+
+`aicr bundle --data` copies every file of the catalog into the bundle's `data/`
+folder. It first makes the same check on every registry entry and
+`componentRefs` entry in the catalog, including those of components the recipe
+does not use, and makes no bundle if one fails or if a file that it reads as an
+[overlay or mixin does not decode](../user/deprecations.md#unreadable-overlays-and-mixins-in-a-catalog-copied-into-a-bundle).
+A secret anywhere else in the catalog, such as in a values file, is not
+detected and is copied. See
+[Credentials in URLs of a catalog copied into a bundle](../user/deprecations.md#credentials-in-urls-of-a-catalog-copied-into-a-bundle).
 
 Reference the component from an overlay's `componentRefs:` to include it in
 recipes that match the overlay's criteria.

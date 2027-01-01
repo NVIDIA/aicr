@@ -879,11 +879,9 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 		refPath  string // the manifest path the ref names, manifestPath when empty
 		readFail bool   // the read of manifestPath fails
 		want     []string
-		// wantBareUse holds the images with a manifest use that names no document.
-		wantBareUse []string
-		wantWarn    bool             // that its declared images are omitted
-		wantMsg     string           // substring of the error, none when empty
-		wantCode    errors.ErrorCode // of that error, ErrCodeInvalidRequest when empty
+		wantWarn bool             // that its declared images are omitted
+		wantMsg  string           // substring of the error, none when empty
+		wantCode errors.ErrorCode // of that error, ErrCodeInvalidRequest when empty
 	}{
 		{name: "entry for the operator the manifests run", manifest: deployment(operator1),
 			want: []string{"example.com/op/initc:1.0.0", operator1}},
@@ -902,9 +900,8 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 			want: []string{"example.com/op/initc:2.0.0", "example.com/op/operator:2.0.0",
 				"example.com/op/operator:9.0.0"}},
 		{name: "container image with no tag",
-			manifest:    deployment(operator1) + "      - name: sidecar\n        image: op/sidecar\n",
-			want:        []string{"example.com/op/initc:1.0.0", operator1, "op/sidecar"},
-			wantBareUse: []string{"op/sidecar"}},
+			manifest: deployment(operator1) + "      - name: sidecar\n        image: op/sidecar\n",
+			want:     []string{"example.com/op/initc:1.0.0", operator1, "op/sidecar"}},
 		{name: "manifests that run no container", manifest: configMap},
 		{name: "manifest path that is not clean", manifest: deployment(operator1),
 			refPath: "components/op/manifests/./operator.yaml", want: []string{"example.com/op/initc:1.0.0", operator1}},
@@ -983,8 +980,8 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 					}
 				}
 			}
-			if !slices.Equal(bareUse, tt.wantBareUse) {
-				t.Errorf("images with a manifest use that names no document = %v, want %v", bareUse, tt.wantBareUse)
+			if len(bareUse) > 0 {
+				t.Errorf("images with a manifest use that names no document = %v, want none", bareUse)
 			}
 		})
 	}

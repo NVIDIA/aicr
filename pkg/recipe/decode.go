@@ -48,6 +48,26 @@ func decodeOne(data []byte, strict bool, v any, source string) error {
 	return nil
 }
 
+// UnreadableCatalogDocument reports whether path is a catalog file that
+// LoadMetadataStoreFor reads as an overlay or a mixin and data does not decode
+// as one such document. Any other file is never reported, registry.yaml
+// included.
+func UnreadableCatalogDocument(path string, data []byte) bool {
+	switch catalogDocKind(path) {
+	case nodeKindMixin:
+		return decodeOne(data, true, new(RecipeMixin), path) != nil
+	case nodeKindBase, nodeKindOverlay:
+		var hdr RecipeMetadataHeader
+		if err := yaml.Unmarshal(data, &hdr); err != nil {
+			return true
+		}
+		strict := header.IsSupportedProfileAPIVersion(hdr.APIVersion)
+		return hdr.Kind == RecipeMetadataKind && decodeOne(data, strict, new(RecipeMetadata), path) != nil
+	default:
+		return false
+	}
+}
+
 const extraDocumentRemovedIn = "v2.0.0"
 
 // extraDocumentNotice announces that a recipe with more than one document is

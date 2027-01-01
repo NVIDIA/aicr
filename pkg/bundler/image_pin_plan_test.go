@@ -158,9 +158,11 @@ func TestPlanImagePins(t *testing.T) {
 				reason: "names no item"}},
 		},
 		{
-			name:   "a bare name with no tag and no registry host is in neither list",
-			items:  []bom.PinnableImage{planItem("busybox:latest")},
-			render: planRender("busybox"),
+			name:      "a bare name with no tag and no registry host is pinned by its item at latest",
+			items:     []bom.PinnableImage{planItem("busybox:latest")},
+			render:    planRender("busybox"),
+			wantPins:  []string{"busybox:latest"},
+			wantCalls: [][]string{{"busybox:latest"}},
 		},
 		{
 			name:  "a driver descriptor is in neither list",

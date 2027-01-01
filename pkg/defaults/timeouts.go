@@ -1333,7 +1333,7 @@ const (
 	// allocate the whole file into memory.
 	MaxBOMBytes int64 = 8 * 1024 * 1024 // 8 MiB
 
-	// MaxClusterExportBytes caps each file tools/mirror-coverage reads, an
+	// MaxClusterExportBytes caps each file `aicr mirror check` reads, an
 	// `aicr mirror list` document or a `kubectl get pods -o json` export. A
 	// pod export runs about 14 KiB per pod, so 1 GiB holds roughly 75,000
 	// pods while bounding a path such as /dev/zero before it exhausts memory.
@@ -1949,8 +1949,8 @@ const (
 // the presence of specific APIs (e.g., nvidia-dra-driver-gpu checking
 // for resource.k8s.io) fail at template time unless we declare them.
 //
-// This list covers APIs checked by charts in recipes/registry.yaml.
-// Update it when a new chart adds an APIVersion gate.
+// This list does not cover every API a chart in recipes/registry.yaml gates
+// on. Add an API when a chart fails to render or hides an image without it.
 var MirrorExtraAPIVersions = []string{
 	// Dynamic Resource Allocation (DRA) — checked by nvidia-dra-driver-gpu.
 	// v1beta1 shipped in K8s 1.32, v1 went GA in K8s 1.34.
@@ -1960,6 +1960,9 @@ var MirrorExtraAPIVersions = []string{
 	// group/version/kind string, so the group/version alone is not enough.
 	"monitoring.coreos.com/v1/ServiceMonitor",
 	"monitoring.coreos.com/v1/PodMonitor",
+	// CSI volume snapshots. The aws-ebs-csi-driver chart gates its snapshotter
+	// sidecar on this API.
+	"snapshot.storage.k8s.io/v1",
 }
 
 // Shared Helm template rendering timeout. Used as the default deadline

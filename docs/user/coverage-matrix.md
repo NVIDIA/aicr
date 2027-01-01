@@ -29,6 +29,7 @@ This is a **different axis** from the per-recipe **Coverage** column in the reci
 | `evidence publish` | chainsaw, demo | simulated / none | per-PR | covered | — |
 | `evidence sign` | — | — | — | not-yet-covered | — |
 | `evidence verify` | chainsaw, uat, demo | GPU (H100, real) | nightly | covered | — |
+| `mirror check` | — | — | — | not-yet-covered | — |
 | `mirror list` | — | — | — | not-yet-covered | — |
 | `query` | chainsaw, demo | simulated / none | per-PR | covered | — |
 | `recipe` | chainsaw, uat, demo | GPU (H100, real) | nightly | covered | — |

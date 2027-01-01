@@ -566,6 +566,8 @@ regenerated file in the **same PR** whenever you:
 - Change a `values.yaml` in a way that affects which images render
   (image-repo override, subchart enable/disable, etc.)
 - Change a component's `images.yaml`
+- Change `MirrorExtraAPIVersions` in `pkg/defaults`, the API versions every
+  chart is rendered with on top of Helm's own
 
 The BOM's version column and component set are gated at PR time
 (`TestCommittedBOMVersionsMatchRegistry` plus the `bom-freshness`
@@ -596,7 +598,7 @@ operator appends itself, one named without such a registry host
 (`nvidia/cuda:12.8.0`), one inside a shell command, or one tagged with a
 Kubernetes taint effect such as `NoSchedule`.
 
-`tools/mirror-coverage` prints each image a cluster's pods request that the
+`aicr mirror check` prints each image a cluster's pods request that the
 list does not name in the requested form. It compares the image of every
 regular, init and ephemeral container in the pod specs, injected ones such as
 `grove-initc` included. Pods absent at export time are not compared, such as
@@ -607,7 +609,7 @@ A declared image with no `template`, or whose template does not resolve, is
 listed at the reference its `images.yaml` names (see
 [Declared Images](#declared-images)). When a `--set` override changes the
 registry or tag the operator reads for such an image, the cluster pulls a
-reference the list does not name, so the tool prints it as missing.
+reference the list does not name, so the command prints it as missing.
 
 #### Running the comparison
 
@@ -622,28 +624,25 @@ Generate the mirror list to match the deployed bundle:
   `spec.bundle.deployment.set`, which `mirror list` does not read, and each
   install-time value for a `--dynamic` path.
 
-Then, from a clone of this repository:
+Then compare it with an export of the cluster's pods:
 
 ```shell
 OUT="$(mktemp -d)"
 aicr mirror list --recipe recipe.yaml --format json > "$OUT/mirror.json"
 kubectl get pods -A -o json > "$OUT/pods.json"
-go build -o "$OUT/mirror-coverage" ./tools/mirror-coverage
-"$OUT/mirror-coverage" -mirror-list "$OUT/mirror.json" -pods "$OUT/pods.json"
+aicr mirror check --mirror-list "$OUT/mirror.json" --pods "$OUT/pods.json"
 ```
 
 The export needs `list` on pods, which the built-in `view` ClusterRole grants
 when bound cluster-wide. The export holds pod specs, including inline
 environment values, so keep it out of the repository and remove `$OUT`
 afterward. To compare several exports, such as one per namespace, pass each
-with its own `-pods`. An input with no container, such as the export of a
+with its own `--pods`. An input with no container, such as the export of a
 mistyped namespace, is logged with "adds nothing to the comparison".
 
-The tool exits 1 when an image is missing, or when an image is a mismatch
-and `-strict` is set, and 0 otherwise. It exits 2 on an invalid argument, an
-input larger than 1 GiB or that it cannot read within 30 seconds, parse or
-compare, a mirror list with no images, or no container in any input. Build the
-binary, since `go run` exits 1 for both 1 and 2.
+The command fails when an image is missing or a mismatch. See
+[`aicr mirror check`](../user/cli-reference.md#aicr-mirror-check) for its flags
+and exit codes.
 
 #### How images match
 
@@ -674,17 +673,17 @@ in the nodes' container runtime instead.
 
 #### Reading the output
 
-The tool prints one tab-separated line per image that is not covered, sorted.
+The command prints one tab-separated line per image that is not covered, sorted.
 A line is `missing<TAB>reference` or `mismatch<TAB>reference<TAB>reason`. Each image
 prints once, by its normalized reference. Mirror a missing image by hand by
-that reference. A mismatch is also logged as a warning. Resolve it by
-mirroring the image in the requested form, or by confirming the mirror tool
-serves it that way. Pass `-strict` to make a mismatch fail the run.
+that reference. Resolve a mismatch by mirroring the image in the requested
+form, or by confirming the mirror tool serves it that way. Then pass
+`--fail-on-mismatch=false` so that a mismatch does not fail the run.
 
 The output also lists images no component deploys, such as a model server,
 the CNI, kube-proxy and a managed provider's add-ons. Images mounted as pod
 volumes are not compared, and neither is the container runtime's sandbox
-(pause) image, which no pod spec names. The tool logs each `mirror list`
+(pause) image, which no pod spec names. The command logs each `mirror list`
 discovery warning, since that component may be missing images.
 
 ## Declared Images
@@ -879,9 +878,13 @@ charts:
   order tells apart, such as images in list elements with one name or
   passed under one repeated flag or env name. Pin one, and give the
   others a `blockedBy` URL for the upstream issue asking the chart to
-  name those entries. A list with pins fails for a render with a YAML
+  name those entries. A list with pins fails when one YAML document of a
+  render has both an image key, `image` or `scalingPodImage`, and a YAML
   alias, a merge key or a mapping key that is not a scalar, since image
-  sites are not read from one. When the chart renders such YAML, or a
+  sites are not read from one. The image key can also be in YAML embedded
+  in a string of that document. Embedded YAML that itself has one of the
+  three fails the list when it has an image. A document with no image key
+  can have any of the three. When the chart renders one that fails, or a
   site that differs between the two renders, no pin in its list can be
   checked, so give every item a `blockedBy` URL for the upstream issue
   asking the chart to change that. The `reference` form and the `digest`
@@ -901,9 +904,9 @@ charts:
   `make bom-pinning-check` runs the BOM with `-skip-helm`, so it does not
   run this check, and neither does `make test`. The check covers the
   images the BOM lists. A reference with no tag, no digest and no registry
-  host, such as `busybox`, is not in the BOM, so the list cannot name it
-  yet. An item for it needs a tag, such as `busybox:latest`, and fails as
-  listed but not rendered. Nor does the check cover a driver descriptor,
+  host, such as `busybox`, is in the BOM only as a container's image, and
+  its item names it as `busybox:latest`. Elsewhere an item for it fails as
+  listed but not rendered. The check does not cover a driver descriptor,
   such as a ClusterPolicy `spec.driver`. Its operator completes the tag
   with the node OS, so no values path pins one image, and the list does not
   name it. The check never resolves a `launched` template with the pins

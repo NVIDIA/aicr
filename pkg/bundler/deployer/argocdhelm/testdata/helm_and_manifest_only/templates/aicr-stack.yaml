@@ -2,6 +2,10 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
+{{- if eq .Release.Name (.Values.appName | default "aicr-stack" | toString) }}
+  annotations:
+    argocd.argoproj.io/hook: Skip
+{{- end }}
   name: {{ .Values.appName | default "aicr-stack" | quote }}
   namespace: argocd
 spec:
