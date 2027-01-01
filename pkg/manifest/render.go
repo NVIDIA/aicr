@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strings"
 	"text/template"
+	"text/template/parse"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
@@ -96,9 +97,9 @@ type chartData struct {
 // and functions. Templates can use .Values, .Release, .Chart, and functions
 // like toYaml, nindent, toString, default, and fail. A template that calls
 // fail returns ErrCodeInvalidRequest, which IsFail tells apart from a template
-// that does not parse. Bounded to MaxSpecFileBytes as a defense-in-depth
-// check; callers reading from disk/network should already enforce the same
-// limit at the source.
+// that does not parse or exceeds its render budget. Input and rendered output
+// are each bounded to MaxSpecFileBytes, and template invocations and nesting
+// depth are bounded to MaxManifestRenderCalls and MaxManifestRenderDepth.
 func Render(content []byte, input RenderInput) ([]byte, error) {
 	if int64(len(content)) > defaults.MaxSpecFileBytes {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
@@ -111,19 +112,16 @@ func Render(content []byte, input RenderInput) ([]byte, error) {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse manifest template", err)
 	}
 
-	var buf strings.Builder
-	if err := tmpl.Execute(&buf, newTemplateData(input)); err != nil {
+	budget := newRenderBudget(0)
+	instrumentTemplates(tmpl, budget)
+
+	w := limitedWriter{limit: defaults.MaxSpecFileBytes}
+	if err := tmpl.Execute(&w, newTemplateData(input)); err != nil {
+		err = unwrapBudgetError(err)
 		return nil, errors.Wrap(executeErrorCode(err), "failed to execute manifest template", err)
 	}
-	return []byte(buf.String()), nil
+	return []byte(w.buf.String()), nil
 }
-
-// maxIncludeDepth bounds how often one template may be included within
-// itself, as Helm's engine does (recursionMaxNums), so a cycle of includes
-// fails the render as it fails in Helm. It does not bound the stack: each
-// include starts a fresh execution, so a chart that recurses through
-// template between includes can still exhaust it, as it does in Helm.
-const maxIncludeDepth = 1000
 
 // RenderChart renders a chart's manifests together, as Helm's engine renders a
 // chart's templates: every file, notes included, joins one template set in
@@ -132,6 +130,12 @@ const maxIncludeDepth = 1000
 // the files Helm deploys are executed (see IsHelmPartial and IsHelmNotes);
 // the result maps each of them to its output. Functions beyond Render's, such
 // as tpl or required, are not provided and fail the render.
+//
+// Each input file, each rendered file, and each include output is bounded to
+// MaxSpecFileBytes. A shared per-render budget caps total bytes written across
+// the chart to MaxManifestChartRenderBytes, total template and include calls to
+// MaxManifestRenderCalls, and combined template/include nesting depth to
+// MaxManifestRenderDepth.
 func RenderChart(files map[string][]byte, input RenderInput) (map[string][]byte, error) {
 	names := make([]string, 0, len(files))
 	for name, content := range files {
@@ -150,21 +154,19 @@ func RenderChart(files map[string][]byte, input RenderInput) (map[string][]byte,
 		return strings.Compare(b, a)
 	})
 
+	budget := newRenderBudget(defaults.MaxManifestChartRenderBytes)
 	funcs := helmFuncMap(input)
 	root := template.New("").Option(templateOption(input))
-	included := make(map[string]int)
 	funcs["include"] = func(name string, data any) (string, error) {
-		if included[name] > maxIncludeDepth {
-			return "", errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("template %s includes itself more than %d deep", name, maxIncludeDepth))
-		}
-		included[name]++
-		defer func() { included[name]-- }()
-		var buf strings.Builder
-		if err := root.ExecuteTemplate(&buf, name, data); err != nil {
+		if err := budget.enter(); err != nil {
 			return "", err
 		}
-		return buf.String(), nil
+		defer budget.leave()
+		w := limitedWriter{limit: defaults.MaxSpecFileBytes, budget: budget}
+		if err := root.ExecuteTemplate(&w, name, data); err != nil {
+			return "", err
+		}
+		return w.buf.String(), nil
 	}
 	root.Funcs(funcs)
 	for _, name := range names {
@@ -173,6 +175,7 @@ func RenderChart(files map[string][]byte, input RenderInput) (map[string][]byte,
 				fmt.Sprintf("failed to parse manifest template %s", name), err)
 		}
 	}
+	instrumentTemplates(root, budget)
 
 	data := newTemplateData(input)
 	rendered := make(map[string][]byte, len(names))
@@ -180,14 +183,209 @@ func RenderChart(files map[string][]byte, input RenderInput) (map[string][]byte,
 		if IsHelmPartial(name) || IsHelmNotes(name) {
 			continue
 		}
-		var buf strings.Builder
-		if err := root.ExecuteTemplate(&buf, name, data); err != nil {
+		w := limitedWriter{limit: defaults.MaxSpecFileBytes, budget: budget}
+		if err := root.ExecuteTemplate(&w, name, data); err != nil {
+			err = unwrapBudgetError(err)
 			return nil, errors.Wrap(executeErrorCode(err),
 				fmt.Sprintf("failed to execute manifest template %s", name), err)
 		}
-		rendered[name] = []byte(buf.String())
+		rendered[name] = []byte(w.buf.String())
 	}
 	return rendered, nil
+}
+
+// Internal function names registered on a template set only after all user
+// templates have been parsed, so user templates cannot invoke them directly.
+const (
+	budgetEnterFunc = "_aicrEnterTemplate"
+	budgetLeaveFunc = "_aicrLeaveTemplate"
+)
+
+// budgetError wraps a render-budget failure so Render and RenderChart surface
+// it cleanly without exposing internal guard function names or repeating
+// nested include frames.
+type budgetError struct {
+	err *errors.StructuredError
+}
+
+func (e *budgetError) Error() string { return e.err.Error() }
+
+func (e *budgetError) Unwrap() error { return e.err }
+
+func unwrapBudgetError(err error) error {
+	if be, ok := stderrors.AsType[*budgetError](err); ok {
+		return be.err
+	}
+	return err
+}
+
+// renderBudget bounds total template/include calls, combined nesting depth
+// across template and include invocations, and (when maxBytes > 0) total
+// output bytes across a chart render.
+type renderBudget struct {
+	calls        int
+	depth        int
+	bytesWritten int64
+	maxBytes     int64
+}
+
+func newRenderBudget(maxBytes int64) *renderBudget {
+	return &renderBudget{maxBytes: maxBytes}
+}
+
+func (b *renderBudget) enter() error {
+	if b.calls >= defaults.MaxManifestRenderCalls {
+		return &budgetError{errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("manifest render exceeds limit of %d template and include calls", defaults.MaxManifestRenderCalls))}
+	}
+	if b.depth >= defaults.MaxManifestRenderDepth {
+		return &budgetError{errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("manifest render exceeds nesting depth limit of %d", defaults.MaxManifestRenderDepth))}
+	}
+	b.calls++
+	b.depth++
+	return nil
+}
+
+func (b *renderBudget) leave() {
+	if b.depth > 0 {
+		b.depth--
+	}
+}
+
+func (b *renderBudget) enterTemplate() (string, error) {
+	if err := b.enter(); err != nil {
+		return "", err
+	}
+	return "", nil
+}
+
+func (b *renderBudget) leaveTemplate() string {
+	b.leave()
+	return ""
+}
+
+func (b *renderBudget) addOutput(n int64) error {
+	if b.maxBytes <= 0 {
+		return nil
+	}
+	if n > b.maxBytes-b.bytesWritten {
+		return &budgetError{errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("rendered chart output exceeds limit of %d bytes", b.maxBytes))}
+	}
+	b.bytesWritten += n
+	return nil
+}
+
+// limitedWriter caps output written to a single manifest or include buffer
+// and optionally charges a shared renderBudget for chart-wide totals.
+type limitedWriter struct {
+	buf    strings.Builder
+	limit  int64
+	budget *renderBudget
+}
+
+func (w *limitedWriter) Write(p []byte) (int, error) {
+	n := int64(len(p))
+	if n > w.limit-int64(w.buf.Len()) {
+		return 0, &budgetError{errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("rendered manifest output exceeds limit of %d bytes", w.limit))}
+	}
+	if w.budget != nil {
+		if err := w.budget.addOutput(n); err != nil {
+			return 0, err
+		}
+	}
+	return w.buf.Write(p)
+}
+
+// instrumentTemplates wraps every {{ template }} (and {{ block }}) call site
+// in root's parsed trees with budget enter/leave actions. The hook functions
+// are registered after parsing so user templates cannot reference them.
+func instrumentTemplates(root *template.Template, budget *renderBudget) {
+	root.Funcs(template.FuncMap{
+		budgetEnterFunc: budget.enterTemplate,
+		budgetLeaveFunc: budget.leaveTemplate,
+	})
+	seen := make(map[*parse.Tree]struct{})
+	for _, t := range root.Templates() {
+		if t.Tree == nil || t.Root == nil {
+			continue
+		}
+		if _, ok := seen[t.Tree]; ok {
+			continue
+		}
+		seen[t.Tree] = struct{}{}
+		instrumentList(t.Root)
+	}
+}
+
+func instrumentList(list *parse.ListNode) {
+	if list == nil {
+		return
+	}
+	hasTemplate := false
+	for _, node := range list.Nodes {
+		if _, ok := node.(*parse.TemplateNode); ok {
+			hasTemplate = true
+			break
+		}
+	}
+	if !hasTemplate {
+		for _, node := range list.Nodes {
+			instrumentNode(node)
+		}
+		return
+	}
+	out := make([]parse.Node, 0, len(list.Nodes)+2)
+	for _, node := range list.Nodes {
+		if tn, ok := node.(*parse.TemplateNode); ok {
+			out = append(out,
+				newCallAction(budgetEnterFunc, tn.Pos),
+				tn,
+				newCallAction(budgetLeaveFunc, tn.Pos),
+			)
+			continue
+		}
+		instrumentNode(node)
+		out = append(out, node)
+	}
+	list.Nodes = out
+}
+
+func instrumentNode(node parse.Node) {
+	switch n := node.(type) {
+	case *parse.ListNode:
+		instrumentList(n)
+	case *parse.IfNode:
+		instrumentList(n.List)
+		instrumentList(n.ElseList)
+	case *parse.RangeNode:
+		instrumentList(n.List)
+		instrumentList(n.ElseList)
+	case *parse.WithNode:
+		instrumentList(n.List)
+		instrumentList(n.ElseList)
+	}
+}
+
+func newCallAction(fnName string, pos parse.Pos) *parse.ActionNode {
+	ident := parse.NewIdentifier(fnName).SetPos(pos)
+	cmd := &parse.CommandNode{
+		NodeType: parse.NodeCommand,
+		Pos:      pos,
+		Args:     []parse.Node{ident},
+	}
+	pipe := &parse.PipeNode{
+		NodeType: parse.NodePipe,
+		Pos:      pos,
+		Cmds:     []*parse.CommandNode{cmd},
+	}
+	return &parse.ActionNode{
+		NodeType: parse.NodeAction,
+		Pos:      pos,
+		Pipe:     pipe,
+	}
 }
 
 // IsHelmPartial reports whether Helm treats the file as a partial (a base name
