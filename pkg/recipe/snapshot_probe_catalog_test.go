@@ -65,6 +65,23 @@ func withTruncatedGKENodes(snap *snapshotter.Snapshot) *snapshotter.Snapshot {
 	return snap
 }
 
+// withGKENodes adds a topology in which each GPU node carries the given label.
+// An empty gpuNodes describes a cluster whose GPU pool does not exist yet.
+func withGKENodes(snap *snapshotter.Snapshot, gpuNodes, labeled string) *snapshotter.Snapshot {
+	snap.Measurements[0].Subtypes = append(snap.Measurements[0].Subtypes,
+		measurement.NewSubtypeBuilder("node").SetString("provider", "gke").Build())
+	labels := measurement.NewSubtypeBuilder("label").SetString("kubernetes.io/os", "linux|cpu-a")
+	if gpuNodes != "" {
+		labels.SetString("cloud.google.com/gke-accelerator", "nvidia-h100-80gb|"+gpuNodes)
+	}
+	if labeled != "" {
+		labels.SetString("gke-no-default-nvidia-gpu-device-plugin", "true|"+labeled)
+	}
+	snap.Measurements = append(snap.Measurements,
+		measurement.NewMeasurement(measurement.TypeNodeTopology).WithSubtypeBuilder(labels).Build())
+	return snap
+}
+
 func buildAgainst(criteria recipe.Criteria, snap *snapshotter.Snapshot, profile string) error {
 	_, err := recipe.NewBuilder().BuildFromCriteriaWithEvaluatorAndProfile(context.Background(), &criteria,
 		func(c recipe.Constraint) recipe.ConstraintEvalResult {
@@ -104,6 +121,9 @@ func TestSnapshotExclusionMessage(t *testing.T) {
 	rhel := eksTraining
 	rhel.OS = recipe.CriteriaOSRHEL
 
+	gkeKubeflow := recipe.Criteria{Service: recipe.CriteriaServiceGKE, Accelerator: recipe.CriteriaAcceleratorH100,
+		Platform: recipe.CriteriaPlatformKubeflow}
+
 	const oldRelease = "OS.release.VERSION_ID (requires 24.04, snapshot has 22.04)"
 	const oldKernel = "OS.sysctl./proc/sys/kernel/osrelease (requires >= 6.8, snapshot has 5.15.0-1015-aws)"
 	ubuntu2204 := probeSnapshotFor("v1.35.0", "22.04", "5.15.0-1015-aws")
@@ -126,12 +146,22 @@ func TestSnapshotExclusionMessage(t *testing.T) {
 			[]string{"requires platform", "valid:"}},
 		{"overlay's own constraint fails", eksTraining, probeSnapshotFor("v1.30.0", "24.04", "6.8.0"),
 			[]string{excluded, "K8s.server.version (requires ", "snapshot has v1.30.0)"}, []string{"requires platform"}},
+		{"overlay and mixin constraints both fail", eksTraining, probeSnapshotFor("v1.30.0", "22.04", "5.15.0-1015-aws"),
+			[]string{excluded, "snapshot has v1.30.0)", oldRelease, oldKernel}, []string{"requires platform", ">= 1.35"}},
+		{"no GPU node", gkeKubeflow, withGKENodes(probeSnapshotFor("v1.35.0", "", ""), "", ""),
+			[]string{excluded, "NodeTopology.gpu-nodes.label (requires !gke-no-default-nvidia-gpu-device-plugin, " +
+				"GPU-node universe is empty. No node in the snapshot carries cloud.google.com/gke-accelerator"},
+			[]string{"NOT_FOUND", "snapshot has GPU-node"}},
+		{"GPU node with the wrong label", gkeKubeflow,
+			withGKENodes(probeSnapshotFor("v1.35.0", "", ""), "gpu-a,gpu-b", "gpu-a"),
+			[]string{excluded, "NodeTopology.gpu-nodes.label (requires !gke-no-default-nvidia-gpu-device-plugin, " +
+				"1 of 2 GPU node(s) do not match"}, []string{"snapshot has 1 of"}},
 		{"incomplete criteria with an excluded match", noIntent, ubuntu2204, []string{excluded, oldRelease},
 			[]string{"requires intent"}},
 		{"incomplete criteria without a match", noService, ubuntu2204, []string{excluded, oldRelease},
 			[]string{"requires additional criteria"}},
 		{"OS unstated and unreadable", gkeNoOS, noOSData,
-			[]string{excluded, "snapshot has no value)"}, []string{"requires os"}},
+			[]string{excluded, "snapshot carries no NodeTopology label readings"}, []string{"requires os"}},
 		// AKS declares a profile, whose loss is reported before coverage is.
 		{"wrong OS release, profile declared", aksTraining, ubuntu2204, []string{oldRelease, oldKernel}, nil},
 		{"no OS data, profile declared", aksTraining, noOSData,

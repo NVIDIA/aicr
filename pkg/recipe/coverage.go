@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/measurement"
 )
 
 // coverageDimension names one criteria dimension subject to the coverage
@@ -316,7 +317,8 @@ func (s *MetadataStore) verifyCriteriaCoverage(
 //
 // Dimensions whose providers the snapshot excluded share one leading clause
 // that names the failed constraints. Completions are suggested only when the
-// snapshot passes them, and not at all while some dimension has no way out.
+// snapshot passes them, and not at all while the snapshot or the selected
+// profile rules out every provider of some dimension.
 func (s *MetadataStore) uncoveredDimensionDetails(
 	criteria *Criteria,
 	uncovered []string,
@@ -348,6 +350,12 @@ func (s *MetadataStore) uncoveredDimensionDetails(
 		constraintExcluded := s.excludedOverlayProvides(dimName, want, excluded)
 		if constraintExcluded {
 			failed.warnings = s.warningsForDimension(dimName, want, warnings)
+			if probe != nil {
+				// Resolution stops at an overlay's own constraints, so it never
+				// evaluates the mixins of an overlay that fails them.
+				stated := probe.check(criteria, nil)
+				failed.warnings = append(failed.warnings, s.warningsForDimension(dimName, want, stated.warnings)...)
+			}
 		}
 		noneViable := len(tuples) == 0 && (constraintExcluded || inCatalog)
 		if constraintExcluded || noneViable {
@@ -399,10 +407,16 @@ func (s *MetadataStore) warningsForDimension(dimName, want string, warnings []Co
 const maxExclusionReasons = 5
 
 // failedConstraint names a failed constraint with the value it requires and the
-// value in the snapshot.
+// value in the snapshot. The GPU-node label constraint reads no single value, so
+// the evaluator's own text stands in for one.
 func failedConstraint(w ConstraintWarning) string {
 	observed := "snapshot has " + w.Actual
-	if w.Actual == "" {
+	switch {
+	case w.Constraint == measurement.PathGPUNodesLabel && w.Actual != "":
+		observed = w.Actual
+	case w.Constraint == measurement.PathGPUNodesLabel && w.Reason != "":
+		observed = strings.TrimPrefix(w.Reason, fmt.Sprintf("[%s] ", aicrerrors.ErrCodeNotFound))
+	case w.Actual == "":
 		observed = "snapshot has no value"
 	}
 	return fmt.Sprintf("%s (requires %s, %s)", w.Constraint, w.Expected, observed)
