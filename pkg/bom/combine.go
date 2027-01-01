@@ -144,17 +144,22 @@ func CombineDeclaredImages(base, user *DeclaredImages, c DeployedComponent,
 	if err != nil {
 		return out, err
 	}
-	out.Launched, out.Operators = baseEntry.Launched, operators
-	if baseErr != nil {
-		ofChart := slices.DeleteFunc(slices.Clone(base.Charts), func(e DeclaredChart) bool {
-			return path.Base(e.Chart) != path.Base(c.Chart)
-		})
-		out.Operators = append(out.Operators, unlistedOperators(ofChart, userEntry.Operators, rc)...)
-		// A launched list names no container to report.
-		if slices.ContainsFunc(ofChart, isFlat) {
-			return out, errors.Wrap(errors.ErrCodeInvalidRequest,
-				"AICR's launched list does not apply, and only a user's launched list replaces it", baseErr)
-		}
+	if baseErr == nil {
+		out.Launched, out.Operators = baseEntry.Launched, operators
+		return out, nil
+	}
+	ofChart := slices.DeleteFunc(slices.Clone(base.Charts), func(e DeclaredChart) bool {
+		return path.Base(e.Chart) != path.Base(c.Chart)
+	})
+	unlisted, err := unlistedOperators(d.Component, ofChart, userEntry.Operators, rc)
+	if err != nil {
+		return out, err
+	}
+	out.Operators = slices.Concat(operators, unlisted)
+	// A launched list names no container to report.
+	if slices.ContainsFunc(ofChart, isFlat) {
+		return out, errors.Wrap(errors.ErrCodeInvalidRequest,
+			"AICR's launched list does not apply, and only a user's launched list replaces it", baseErr)
 	}
 	return out, nil
 }
@@ -189,19 +194,30 @@ func combineOperators(component string, base, user []DeclaredOperator,
 			continue
 		}
 		seen.Insert(op.Container)
-		deployed := rc.Images(op.Container)
-		for _, image := range deployed {
-			if _, err := ParseNormalizedImageRef(image); err != nil {
-				return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
-					fmt.Sprintf("declared images of component %q: operator container %q runs image %q",
-						component, op.Container, image), stderrors.Unwrap(err))
-			}
+		deployed, err := deployedImages(component, op.Container, rc)
+		if err != nil {
+			return nil, err
 		}
 		other := func(o DeclaredOperator) bool { return o.Container != op.Container }
 		out = append(out, pickBlocks(slices.DeleteFunc(slices.Clone(base), other),
 			slices.DeleteFunc(slices.Clone(user), other), deployed)...)
 	}
 	return out, nil
+}
+
+// deployedImages returns the images rc has for container, or an
+// ErrCodeInvalidRequest error when one is not a valid reference. component is
+// for errors.
+func deployedImages(component, container string, rc *RenderedContainers) ([]string, error) {
+	images := rc.Images(container)
+	for _, image := range images {
+		if _, err := ParseNormalizedImageRef(image); err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("declared images of component %q: operator container %q runs image %q",
+					component, container, image), stderrors.Unwrap(err))
+		}
+	}
+	return images, nil
 }
 
 // pickBlocks returns the results for base and user, the blocks of one
@@ -256,8 +272,11 @@ func sameBuild(a, b string) bool {
 }
 
 // unlistedOperators returns an OperatorOtherBuild for each container rc has an
-// image for that an entry of base names and no block of user does.
-func unlistedOperators(base []DeclaredChart, user []DeclaredOperator, rc *RenderedContainers) []CombinedOperator {
+// image for that an entry of base names and no block of user does. component
+// is for errors.
+func unlistedOperators(component string, base []DeclaredChart, user []DeclaredOperator,
+	rc *RenderedContainers) ([]CombinedOperator, error) {
+
 	seen := sets.New[string]()
 	for _, op := range user {
 		seen.Insert(op.Container)
@@ -265,7 +284,10 @@ func unlistedOperators(base []DeclaredChart, user []DeclaredOperator, rc *Render
 	var out []CombinedOperator
 	for _, entry := range base {
 		for _, op := range entry.Operators {
-			deployed := rc.Images(op.Container)
+			deployed, err := deployedImages(component, op.Container, rc)
+			if err != nil {
+				return nil, err
+			}
 			if len(deployed) == 0 || seen.Has(op.Container) {
 				continue
 			}
@@ -274,7 +296,7 @@ func unlistedOperators(base []DeclaredChart, user []DeclaredOperator, rc *Render
 				Deployed: deployed, State: OperatorOtherBuild})
 		}
 	}
-	return out
+	return out, nil
 }
 
 // combineRendered returns the items of base that user has none for, by image
