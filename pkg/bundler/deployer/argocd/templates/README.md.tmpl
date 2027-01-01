@@ -45,7 +45,9 @@ git init
 git add .
 git commit -m "Add AICR manifests"
 git remote add origin YOUR_REPO_URL
-git push -u origin main
+{{ if .PushTag }}git push -u origin HEAD
+git tag {{ .PushTag }}
+git push origin tag {{ .PushTag }}{{ else if .PushBranch }}git push -u origin HEAD:{{ .PushBranch }}{{ else }}git push -u origin main{{ end }}
 ```
 
 ### 2. Update Repository URL

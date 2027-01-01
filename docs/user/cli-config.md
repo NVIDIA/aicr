@@ -161,6 +161,8 @@ spec:
     deployment:
       deployer: helmfile             # helm | helmfile | argocd | argocd-helm | flux | terraform | fleet
       repo: ""
+      repoBranch: ""                 # argocd / flux / fleet; default main. Not with repoTag
+      repoTag: ""                    # argocd / flux / fleet; in place of a branch
       set: []                        # value overrides, "key:path=value"
       dynamic: []
       vendorCharts: false
@@ -320,6 +322,7 @@ Inputs to `aicr bundle`.
 | `output.imageRefs` | string | Optional external image-reference output file for an OCI `output.target` only. Local output is rejected. Its parent must be an existing real directory, and the target must be outside and not aliased to the planned or completed bundle. The target, including that it can be written, is checked before the bundle is generated. |
 | `deployment.deployer` | string | Deployer choice (same values as `--deployer`) |
 | `deployment.repo` | string | GitOps repo for repo-shaped deployers. Same rules as `--repo` |
+| `deployment.repoBranch` / `.repoTag` | string | Git branch or tag the `argocd`, `flux`, or `fleet` bundle tracks; set at most one, here or on the command line. Same rules as `--repo-branch` and `--repo-tag`: `repoTag: ""` is rejected, while a field left out, or written with no value, tracks `main` |
 | `deployment.set` / `.dynamic` | []string | Value overrides, `key:path=value`. The `deployer:<key>` spelling is deprecated in favor of `deployment.argocd`; see [Deprecations](deprecations.md#argo-cd-options-as-deployer-value-overrides) |
 | `deployment.vendorCharts` | bool | Vendor charts into the bundle |
 | `deployment.appName` | string | Argo CD parent `Application` name override (multi-bundle installs sharing a namespace) |

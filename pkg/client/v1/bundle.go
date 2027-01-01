@@ -132,6 +132,11 @@ type BundleOptions struct {
 	// ssh://git@host/org/repo, is refused, since it can carry a credential.
 	Repo string
 
+	// RepoBranch and RepoTag pin the Git revision the argocd, flux and fleet
+	// deployers track. At most one may be set; with neither they track "main".
+	RepoBranch string
+	RepoTag    string
+
 	// ValueOverrides are parsed "component:path=value" Helm value overrides.
 	ValueOverrides []config.ComponentPath
 
@@ -293,6 +298,8 @@ func (o BundleOptions) bundlerConfig() *BundleConfig {
 
 	opts := []config.Option{
 		config.WithRepoURL(o.Repo),
+		config.WithRepoBranch(o.RepoBranch),
+		config.WithRepoTag(o.RepoTag),
 		config.WithValueOverridePaths(o.ValueOverrides),
 		config.WithDynamicValuePaths(o.DynamicValues),
 		config.WithSystemNodeSelector(o.SystemNodeSelector),
