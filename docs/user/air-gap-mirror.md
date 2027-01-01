@@ -682,8 +682,7 @@ with the digest each tag should be served at; it is a union, so it also lists
 base images the v1.0.15 profile replaces. Copying the `tcpxo-daemon` image into
 the mirror needs pull access to Google's auth-gated `us-docker.pkg.dev/gce-ai-infra`
 registry; the closure records its tag and digest but cannot fetch it for you.
-AICR's weekly image vulnerability scan cannot pull it either and lists it as not
-scanned, so scan your mirrored copy yourself. On a cluster running plugin v1.0.16
+Scan your mirrored copy yourself. On a cluster running plugin v1.0.16
 or v1.0.17, which that file does not cover, mirror by tag
 `nvcr.io/nvidia/pytorch:25.06-py3` (v1.0.16) or
 `nvcr.io/nvidia/pytorch:26.01-py3` (v1.0.17) for `nccl-cre-all-reduce-bw`,

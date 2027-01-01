@@ -157,8 +157,9 @@ expect "slack nothing scanned" "• Critical: 0
 • Incomplete: 1" \
   "$(echo "no image was scanned" | "${SUMMARY}" "${WORK_DIR}/empty")"
 
-# A leg on an auth-gated registry is listed as not scanned, neither clean nor
-# incomplete; any other "not scanned" wording is an unreadable line.
+# The auth-gated line, which no leg writes today, is listed as not scanned,
+# neither clean nor incomplete; any other "not scanned" wording is an unreadable
+# line.
 dir="${WORK_DIR}/gated"
 result "${dir}" aicr 0 0 0
 echo "daemon: not scanned (auth-gated)" > "${dir}/daemon.txt"

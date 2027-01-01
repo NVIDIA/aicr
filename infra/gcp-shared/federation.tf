@@ -51,11 +51,14 @@ resource "google_iam_workload_identity_pool" "github_pool" {
 resource "google_iam_workload_identity_pool_provider" "github_provider" {
   workload_identity_pool_id          = google_iam_workload_identity_pool.github_pool.workload_identity_pool_id
   workload_identity_pool_provider_id = "github-actions-provider"
+  # The weekly image scan runs a third-party scanner, so it gets its own
+  # repository value: only image-scan-read accepts it (image-scan.tf), and the
+  # accounts bound to the repository refuse it.
   attribute_mapping = {
     "google.subject"       = "assertion.sub"
     "attribute.aud"        = "assertion.aud"
     "attribute.actor"      = "assertion.actor"
-    "attribute.repository" = "assertion.repository"
+    "attribute.repository" = "assertion.workflow_ref.startsWith('${var.git_repo}/.github/workflows/vuln-scan-images.yaml@') ? 'image-scan' : assertion.repository"
   }
   attribute_condition = "assertion.repository == '${var.git_repo}' && (assertion.ref == 'refs/heads/main' || assertion.ref.startsWith('refs/tags/'))"
   oidc {
