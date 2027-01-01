@@ -117,7 +117,7 @@ from the component's registry default above.
 |-----------|-----------------|-------------|--------|
 | kubeflow-trainer | 2.2.1 | gb300-eks-ubuntu-training-kubeflow | 4 |
 | network-operator | 25.7.0 | b300-mk8s-ubuntu-inference-dynamo | 22 |
-| network-operator | 26.10.0 | gb200-nvke-ubuntu-training, vera-rubin-nvl72-nvke-ubuntu-training | 22 |
+| network-operator | 26.10.0 | gb200-nvke-ubuntu-training, l40s-nvke-ubuntu-inference, l40s-nvke-ubuntu-training, vera-rubin-nvl72-nvke-ubuntu-training | 22 |
 
 ## Images by component
 

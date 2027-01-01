@@ -1,0 +1,130 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# L40S on NVKE: x86 ThinkSystem SR675 V3 OVX hosts (8x L40S, four single-port
+# ConnectX-7 InfiniBand rails) provisioned by the LaunchLayer Cluster API
+# provider, Ubuntu 24.04 on the 6.8 -nvidia kernel. Modelled on
+# gb200-nvke-ubuntu-training, whose comments explain the settings repeated
+# here; this file notes only where L40S differs.
+#
+# NOT YET INSTALLED ON HARDWARE. The rails and host facts are from a snapshot
+# of a cluster with nothing deployed. See docs/integrator/nvke-l40s-setup.md.
+kind: RecipeMetadata
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: l40s-nvke-ubuntu-training
+
+spec:
+  base: nvke
+
+  criteria:
+    service: nvke
+    accelerator: l40s
+    os: ubuntu
+    intent: training
+
+  mixins:
+    - nvsentinel-nic-health-monitor
+    - os-ubuntu
+
+  constraints:
+    # Restated from nvke: snapshot resolution checks a leaf's own constraints.
+    - name: K8s.server.version
+      value: ">= 1.34"
+
+  componentRefs:
+    # No driver.rdma: the host has no OFED, and nvidia-peermem needs OFED
+    # symbols the inbox driver does not export.
+    # No kernel-module-params ConfigMap: NVreg_GrdmaPciTopoCheckOverride is a
+    # GB200 topology setting and nothing has measured dma-buf attach on this
+    # host.
+    - name: gpu-operator
+      type: Helm
+      dependencyRefs:
+        - nfd
+        - cert-manager
+        - prometheus-operator-crds
+        - rdma-modules
+      overrides:
+        gdrcopy:
+          enabled: true
+        driver:
+          enabled: true
+        toolkit:
+          enabled: true
+          env:
+            - name: RUNTIME_CONFIG_SOURCE
+              value: file
+            - name: ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED
+              value: "false"
+        devicePlugin:
+          enabled: true
+          env:
+            - name: DP_DISABLE_HEALTHCHECKS
+              value: "109"
+            - name: DEVICE_LIST_STRATEGY
+              value: cdi-cri,cdi-annotations,volume-mounts
+            - name: MOFED_ENABLED
+              value: "false"
+
+    - name: nfd
+      type: Helm
+      valuesFile: components/nfd/values-nvidia-nics.yaml
+      overrides:
+        topologyUpdater:
+          enable: true
+
+    # The GB200 NVKE values and NicClusterPolicy apply unchanged: inbox mlx5,
+    # no ofedDriver, thick multus (chart 26.10.0, #3482).
+    - name: network-operator
+      type: Helm
+      version: "26.10.0"
+      valuesFile: components/network-operator/values-nvke-gb200.yaml
+      manifestFiles:
+        - components/network-operator/manifests/nic-cluster-policy-nvke-gb200.yaml
+      dependencyRefs:
+        - nfd
+        - cert-manager
+        - rdma-modules
+
+    - name: sriov-ib-networks
+      type: Helm
+      manifestFiles:
+        - components/sriov-ib-networks/manifests/nvke-l40s.yaml
+      dependencyRefs:
+        - network-operator
+
+    # The reference host has mlx5_ib and ib_core loaded but not rdma_ucm,
+    # ib_umad or ib_ipoib.
+    - name: rdma-modules
+      type: Helm
+      manifestFiles:
+        - components/rdma-modules/manifests/rdma-ulp.yaml
+      dependencyRefs:
+        - nodewright-operator
+
+  # The deployment-phase floor comes from the l40s-any criteria-wildcard
+  # overlay. No performance block: nothing has measured NCCL on this
+  # coordinate.
+  validation:
+    deployment:
+      checks:
+        - secondary-network-attachment
+    conformance:
+      checks:
+        - platform-health
+        - gpu-operator-health
+        - dra-support
+        - accelerator-metrics
+        - ai-service-metrics

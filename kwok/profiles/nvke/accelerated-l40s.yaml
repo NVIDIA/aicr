@@ -1,0 +1,42 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# NVKE L40S host: CPU and GPU counts as observed on a reference NVKE tenant;
+# host memory is nominal. Driver matches the gpu-operator component default.
+apiVersion: aicr.run/v1beta1
+kind: KWOKNodeProfile
+metadata:
+  name: accelerated-l40s
+  labels:
+    provider: nvke
+    nodeType: accelerated
+    accelerator: l40s
+
+spec:
+  instanceType: l40s
+  arch: amd64
+  osImage: Ubuntu 24.04
+
+  resources:
+    cpu: "128"
+    memory: 1007Gi
+    storage: 800Gi
+
+  gpu:
+    product: NVIDIA-L40S
+    count: 8
+    memory: 46068  # MiB per GPU (48GB)
+    driver: "580.173.02"
+    driverMajor: "580"
+    driverMinor: "173"
