@@ -1364,7 +1364,7 @@ func (s *MetadataStore) BuildRecipeResultWithProfile(ctx context.Context, criter
 	// honored by the final applied set. Runs after mergeOverlayChains so
 	// ancestor-supplied coverage counts; mixins carry no criteria and cannot
 	// change coverage.
-	if coverageErr := s.verifyCriteriaCoverage(criteria, appliedOverlays, nil, nil); coverageErr != nil {
+	if coverageErr := s.verifyCriteriaCoverage(criteria, appliedOverlays, nil, nil, nil); coverageErr != nil {
 		return nil, coverageErr
 	}
 
@@ -1501,8 +1501,9 @@ func (s *MetadataStore) BuildRecipeResultWithEvaluatorAndProfile(
 	if err != nil {
 		return nil, err
 	}
+	probe := newSnapshotProbe(s, evaluator, selection)
 	_, uncoveredEntries := s.uncoveredDimensionDetails(
-		criteria, s.uncoveredDimensions(criteria, appliedOverlays), excludedOverlays,
+		criteria, s.uncoveredDimensions(criteria, appliedOverlays), excludedOverlays, constraintWarnings, probe,
 	)
 	if survivalErr := ensureProfileDeclarationSurvived(
 		effectiveProfile, survivingProfile, excludedOverlays, constraintWarnings, uncoveredEntries,
@@ -1514,7 +1515,7 @@ func (s *MetadataStore) BuildRecipeResultWithEvaluatorAndProfile(
 	// after per-overlay constraint exclusion AND the mixin-failure fallback
 	// rebuild — so a stated dimension whose only coverage was excluded
 	// fails loudly instead of shipping a silent partial (design 5.4).
-	if err = s.verifyCriteriaCoverage(criteria, appliedOverlays, excludedOverlays, constraintWarnings); err != nil {
+	if err = s.verifyCriteriaCoverage(criteria, appliedOverlays, excludedOverlays, constraintWarnings, probe); err != nil {
 		return nil, err
 	}
 
