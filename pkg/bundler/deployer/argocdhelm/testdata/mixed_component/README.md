@@ -62,7 +62,8 @@ helm install aicr-bundle . -n argocd \
 If you deployed the bundle with `helm install`, publish the new version,
 then run the install command from step 2 with `helm upgrade` in place of
 `helm install`. Set `--version` and `targetRevision` to the new version,
-and pass again every other value the release uses.
+and pass again every other value you set, which
+`helm get values aicr-bundle -n argocd` lists.
 
 With Helm 4, add `--server-side=false` to the first upgrade. Argo CD
 applies the child Applications too, and without the flag the upgrade

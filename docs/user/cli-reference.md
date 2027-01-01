@@ -3312,7 +3312,7 @@ The parent Application does not manage itself. When the parent renders the chart
 CHART_REPO="ghcr.io/my-org/charts"  # replace with your OCI registry and path
 CHART_VERSION="1.1.0"               # replace with the version you just pushed
 
-# Repeat every other value the release uses, such as appName and deployer.*.
+# Repeat every other value you set, such as appName and deployer.*.
 # "helm get values aicr-bundle -n argocd" lists them.
 helm upgrade aicr-bundle "oci://${CHART_REPO}/aicr-bundle" --version "${CHART_VERSION}" \
   -n argocd --server-side=false \
