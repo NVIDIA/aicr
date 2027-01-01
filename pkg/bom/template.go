@@ -359,7 +359,7 @@ func (i DeclaredImage) Resolve(rc *RenderedContainers) (string, error) {
 		return "", errors.Wrap(errors.ErrCodeInvalidRequest, "resolve template of "+i.Image, err)
 	}
 	ref := withDefaultTag(out.String())
-	if err := validImageRef(ref); err != nil {
+	if _, err := validImageRef(ref); err != nil {
 		return "", errors.Wrap(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("template of %s yields %q", i.Image, ref), err)
 	}

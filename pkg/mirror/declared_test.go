@@ -473,10 +473,32 @@ func TestDeclaredImages(t *testing.T) {
 			ref:  recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm},
 			file: `component: op
 values:
-  - {path: version, value: "1", operatorComponent: o, sourceVersion: "1", launched: [{image: "a:1", source: s}]}
+  - {path: version, value: "1", operatorComponent: o, sourceVersion: "1", operators: [{container: m, image: "op:1", launched: []}]}
 `,
 			wantCode: errors.ErrCodeInvalidRequest,
 			wantMsg:  `component "op" has values entries in images.yaml, which mirror list does not read yet`,
+		},
+		{
+			name: "operator blocks in an entry the ref does not deploy",
+			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file: renderedOnlyFixture + `  - repository: oci://example.com/charts
+    chart: op
+    sourceVersion: 1.1.0
+    operators: [{container: op, image: "registry.internal/op:custom", launched: []}]
+`,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg: `component "op" has operator blocks in images.yaml, which mirror list does not read yet, so it cannot ` +
+				`list the images they launch`,
+		},
+		{
+			name: "operator blocks on a ref with no external chart",
+			ref:  recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm},
+			file: `component: op
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", operators: [{container: m, image: "op:1", launched: []}]}
+`,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg:  `component "op" has operator blocks in images.yaml`,
 		},
 		{
 			name:    "enabledBy the values turn on resolves the template",

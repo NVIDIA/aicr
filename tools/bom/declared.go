@@ -54,9 +54,10 @@ var declaredRequiredComponents = sets.New(bom.LaunchingComponents()...)
 // no images.yaml. It returns:
 //   - an ErrCodeNotFound error when c is in declaredRequiredComponents and has
 //     no images.yaml;
-//   - an ErrCodeInvalidRequest error when the file is invalid, belongs to a
-//     Kustomize component, has a rendered image with enabledBy or a template
-//     on a manifests entry, or has no entry or several entries that apply;
+//   - an ErrCodeInvalidRequest error when the file is invalid, has operator
+//     blocks on a charts entry, belongs to a Kustomize component, has a
+//     rendered image with enabledBy or a template on a manifests entry, or has
+//     no entry or several entries that apply;
 //   - an ErrCodeInvalidRequest error when c's values.yaml sets the enabledBy
 //     of a returned image to a value bom.GateOn refuses;
 //   - an ErrCodeInternal error when the recipes directory cannot be opened;
@@ -76,6 +77,12 @@ func readDeclaredImages(repoRoot string, c component, version string,
 	}
 	if c.kind() == kindKustomize {
 		return d.LaunchedFor(bom.DeployedComponent{Type: kindKustomize})
+	}
+	if c.kind() == kindHelm && d.HasChartOperators() {
+		return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"component %q has operator blocks in recipes/components/%s/%s, which make bom-docs does not read yet, "+
+				"so it cannot list the images they launch", c.Name, c.Name, bom.DeclaredImagesFile),
+			map[string]any{componentContextKey: c.Name})
 	}
 	if err = renderedEnabledBy(c.Name, d); err != nil {
 		return nil, err
