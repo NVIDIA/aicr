@@ -39,8 +39,8 @@ func mirrorCheckCmd() *cli.Command {
 		DisableSliceFlagSeparator: true,
 		Usage:                     "Report images a cluster's pods request that a mirror list does not cover.",
 		Description: `Compares a file aicr mirror list wrote with one or more exported pod lists.
-It checks the image of every regular, init and ephemeral container in the
-exports, injected containers included. It reads only these files and contacts
+It checks images from regular, init and ephemeral containers, including
+injected containers, and image volumes. It reads only these files and contacts
 no cluster or registry.
 
 It prints one tab-separated line per image the list does not cover:
@@ -122,7 +122,7 @@ func runMirrorCheckCmd(ctx context.Context, cmd *cli.Command) error {
 		}
 	}
 	for _, p := range report.EmptyPods {
-		slog.Warn("input holds no container, so it adds nothing to the comparison", "pods", p)
+		slog.Warn("input holds no image references, so it adds nothing to the comparison", "pods", p)
 	}
 
 	var missing, mismatch []string

@@ -160,7 +160,7 @@ func TestMirrorCheckCmd(t *testing.T) {
 		if warned["component"] != "gpu-operator" || warned["warning"] != "helm template failed" {
 			t.Errorf("discovery record = %v, want the component and its warning", warned)
 		}
-		empty := loggingtest.FindRecord(t, logs.Bytes(), "input holds no container, so it adds nothing to the comparison")
+		empty := loggingtest.FindRecord(t, logs.Bytes(), "input holds no image references, so it adds nothing to the comparison")
 		if empty["pods"] != file("empty.json") {
 			t.Errorf("empty input record = %v, want pods %q", empty, file("empty.json"))
 		}

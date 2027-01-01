@@ -39,7 +39,7 @@ var mirrorToolAPIVersions = []string{haulerAPIVersion, zarfAPIVersion}
 // CoverageReport is the outcome of CompareFiles.
 type CoverageReport struct {
 	Images       []ImageCoverage   // how the list covers each requested image
-	EmptyInputs  []string          // pods files that hold no container, in argument order
+	EmptyInputs  []string          // pods files that hold no image references, in argument order
 	ListWarnings []ComponentImages // components whose mirror list discovery warned
 }
 
@@ -47,7 +47,7 @@ type CoverageReport struct {
 // file `aicr mirror list` wrote in its yaml or json format. Each of pods is a
 // file holding a `kubectl get pods -o json` list. It returns an error when a
 // required path is missing or empty, an input cannot be read, parsed or
-// compared, or no pods file holds a container.
+// compared, or no pods file holds an image reference.
 func CompareFiles(ctx context.Context, mirrorList string, pods []string) (CoverageReport, error) {
 	if mirrorList == "" || len(pods) == 0 || slices.Contains(pods, "") {
 		return CoverageReport{}, errors.New(errors.ErrCodeInvalidRequest,
@@ -78,7 +78,7 @@ func CompareFiles(ctx context.Context, mirrorList string, pods []string) (Covera
 	}
 	if len(requested) == 0 {
 		return CoverageReport{}, errors.New(errors.ErrCodeInvalidRequest,
-			"no pods file holds a container, so there is nothing to compare")
+			"no pods file holds an image reference, so there is nothing to compare")
 	}
 	images, err := CompareImages(listed, requested)
 	if err != nil {
@@ -159,8 +159,8 @@ func mirrorImages(data []byte) ([]string, []ComponentImages, error) {
 	return list.Images, warned, nil
 }
 
-// podImages returns the image of every regular, init and ephemeral container
-// in data, a `kubectl get pods -o json` list. It returns an
+// podImages returns the images of regular, init and ephemeral containers
+// and image volumes in data, a `kubectl get pods -o json` list. It returns an
 // ErrCodeInvalidRequest error when data is not a list of pods.
 func podImages(data []byte) ([]string, error) {
 	var list struct {
@@ -185,6 +185,11 @@ func podImages(data []byte) ([]string, error) {
 		}
 		for _, c := range p.Spec.EphemeralContainers {
 			images = append(images, c.Image)
+		}
+		for _, v := range p.Spec.Volumes {
+			if v.Image != nil {
+				images = append(images, v.Image.Reference)
+			}
 		}
 	}
 	return images, nil

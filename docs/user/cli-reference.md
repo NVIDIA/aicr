@@ -4377,6 +4377,8 @@ tag or digest and a registry host that contains a `.` or is `localhost`
 (optionally with a port), and its tag must not be a Kubernetes taint effect
 (see [Air-Gapped Mirroring](air-gap-mirror.md#overview) for what to mirror by
 hand).
+The list also includes images mounted as pod volumes
+(`volumes[].image.reference`).
 Recognized mapping-valued image descriptors with null, empty, or non-scalar
 members are rejected so the command cannot succeed with a known-incomplete
 image set. One that only a value makes invalid in a manifest, and a manifest image
@@ -4482,9 +4484,9 @@ aicr mirror list --recipe recipe.yaml --set-file gpuoperator:driver=driver.yaml
 
 Report the images a cluster's pods request that a mirror list does not cover.
 `aicr mirror check` compares a file `aicr mirror list` wrote with one or more
-exported pod lists. It checks the image of every regular, init and ephemeral
-container, injected ones included. It reads only those files and contacts no
-cluster or registry.
+exported pod lists. It checks images from regular, init and ephemeral
+containers, including injected containers, and image volumes. It reads only
+those files and contacts no cluster or registry.
 
 The pod export holds inline environment values, so treat it as sensitive. For how
 to generate a list that matches a deployed bundle and which pods to export, see
@@ -4499,7 +4501,7 @@ aicr mirror check --mirror-list <file> --pods <file> [--pods <file>...] [flags]
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
 | `--mirror-list` | | string | | File `aicr mirror list` wrote with `--format yaml` or `json`. Required. |
-| `--pods` | | string[] | | File holding a `kubectl get pods -o json` list. Required. Repeatable, and each value is taken whole, commas included. A file with no container, such as the export of a mistyped namespace, is logged as a warning and fails the run only when every file is like it. |
+| `--pods` | | string[] | | File holding a `kubectl get pods -o json` list. Required. Repeatable, and each value is taken whole, commas included. A file with no image references, such as the export of a mistyped namespace, is logged as a warning and fails the run only when every file is like it. |
 | `--fail-on-mismatch` | | bool | **true** | Exit non-zero when the list names an image only in a form a mirror may not serve as requested. A missing image fails either way. |
 
 **Output:** One tab-separated line on stdout per image the list does not cover,
@@ -4516,7 +4518,7 @@ mismatches first. A covered image prints nothing.
 |------|-------------|
 | `0` | No image is missing, and none is a mismatch unless `--fail-on-mismatch=false` |
 | `1` | A flag could not be parsed, such as an unknown one |
-| `2` | An image is missing or a mismatch, **or** the input is invalid, such as a required flag not set, an unexpected argument, a file that cannot be read or parsed or is larger than 1 GiB, an image reference that is not valid, a mirror list with no images, or no container in any `--pods` file |
+| `2` | An image is missing or a mismatch, **or** the input is invalid, such as a required flag not set, an unexpected argument, a file that cannot be read or parsed or is larger than 1 GiB, an image reference that is not valid, a mirror list with no images, or no image references in any `--pods` file |
 | `5` | An input could not be read within 30 seconds |
 | `8` | The output could not be written |
 | `9` | The run was canceled |

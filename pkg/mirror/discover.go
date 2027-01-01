@@ -617,10 +617,9 @@ func extractManifestImages(
 // written's slices. shown is those of the render.
 //
 // An image is replaced when the render shows another at every site that holds
-// it, each the image field of an object or list element that has a name. Any
-// other site can hold a different element in the render, as a repeated flag
-// does. A driver is never replaced, since its site does not name the object
-// that holds it.
+// it, each an image field or image volume reference identified by name.
+// Other sites can hold a different element in the render, as a repeated flag
+// does. A driver's site does not name the object that holds it.
 func leftOutImages(written, shown bom.ImageSet, content, rendered []byte) bom.ImageSet {
 	// An error leaves no sites, and so no replaced image.
 	before, _ := bom.ExtractImageSitesFromYAML(content)
@@ -630,7 +629,8 @@ func leftOutImages(written, shown bom.ImageSet, content, rendered []byte) bom.Im
 			if !slices.Contains(s.Images, img) {
 				continue
 			}
-			if _, ok := after[site]; !ok || len(s.Lists) > 0 || !strings.HasSuffix(site, ".image") {
+			imageField := strings.HasSuffix(site, ".image") || strings.HasSuffix(site, ".image.reference")
+			if _, ok := after[site]; !ok || len(s.Lists) > 0 || !imageField {
 				return false
 			}
 			found = true
