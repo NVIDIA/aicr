@@ -15,11 +15,17 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
+	"regexp"
 	"slices"
 	"time"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/yaml"
 
 	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/defaults"
@@ -78,6 +84,7 @@ type helmClient interface {
 	list(ctx context.Context) ([]helmRelease, error)
 	uninstall(ctx context.Context, rel helmRelease) error
 	values(ctx context.Context, rel helmRelease) (map[string]any, error)
+	manifest(ctx context.Context, rel helmRelease) ([]byte, error)
 }
 
 // runFunc has the signature of helm.Run.
@@ -134,4 +141,95 @@ func (h helmCLI) values(ctx context.Context, rel helmRelease) (map[string]any, e
 		return nil, errors.Wrap(errors.ErrCodeInternal, "decode helm values output", err)
 	}
 	return values, nil
+}
+
+// manifest returns the stored manifest of rel's newest revision, the one helm
+// uninstall deletes from. It can hold Secrets, so never log it.
+func (h helmCLI) manifest(ctx context.Context, rel helmRelease) ([]byte, error) {
+	return h.exec(ctx, defaults.K8sCleanupTimeout, "get", "manifest", rel.Name, "--namespace", rel.Namespace)
+}
+
+var (
+	serviceKind                  = schema.GroupKind{Kind: "Service"}
+	customResourceDefinitionKind = schema.GroupKind{Group: "apiextensions.k8s.io", Kind: "CustomResourceDefinition"}
+)
+
+// manifestObject identifies a Service or CRD in a release's stored manifest.
+// A CRD has no namespace.
+type manifestObject struct {
+	schema.GroupKind
+	namespace, name string
+}
+
+// helmDocumentSeparator splits a stored manifest into documents as Helm does.
+var helmDocumentSeparator = regexp.MustCompile(`(?m)^---[ \t]*`)
+
+// uninstallDeletes returns the Services and CRDs that helm uninstall deletes
+// for a release in releaseNamespace with this stored manifest: those in a
+// document whose own metadata has no helmResourcePolicyAnnotation. Helm does
+// not look at the annotation on a List's items or on the live object.
+func uninstallDeletes(manifest []byte, releaseNamespace string) (map[manifestObject]bool, error) {
+	deletes := map[manifestObject]bool{}
+	for _, doc := range helmDocumentSeparator.Split(string(manifest), -1) {
+		// Like Helm, decode into string values: unstructured drops every
+		// annotation when one of them is an unquoted number or bool.
+		var head struct {
+			Metadata struct {
+				Annotations map[string]string `json:"annotations"`
+			} `json:"metadata"`
+		}
+		if err := yaml.Unmarshal([]byte(doc), &head); err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal, "decode helm manifest", err)
+		}
+		if _, policy := head.Metadata.Annotations[helmResourcePolicyAnnotation]; policy {
+			continue
+		}
+		data, err := yaml.YAMLToJSON([]byte(doc))
+		if err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal, "decode helm manifest", err)
+		}
+		if string(data) == "null" { // blank, or only comments
+			continue
+		}
+		if err := addManifestObjects(deletes, data, releaseNamespace); err != nil {
+			return nil, err
+		}
+	}
+	return deletes, nil
+}
+
+// addManifestObjects adds the Service or CRD in data, a JSON object, to
+// objects, or each one in it when it is a list, nested lists included.
+func addManifestObjects(objects map[manifestObject]bool, data []byte, releaseNamespace string) error {
+	decoded, _, err := unstructured.UnstructuredJSONScheme.Decode(data, nil, nil)
+	if err != nil {
+		// The cause can quote the whole object, which may be a Secret.
+		return errors.New(errors.ErrCodeInternal, "helm manifest holds something that is not a Kubernetes object")
+	}
+	if list, ok := decoded.(*unstructured.UnstructuredList); ok {
+		for i := range list.Items {
+			item, err := json.Marshal(list.Items[i].Object)
+			if err != nil {
+				return errors.Wrap(errors.ErrCodeInternal, "encode an item of a list in the helm manifest", err)
+			}
+			if err := addManifestObjects(objects, item, releaseNamespace); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	obj, ok := decoded.(*unstructured.Unstructured)
+	if !ok {
+		return nil
+	}
+	key := manifestObject{GroupKind: obj.GroupVersionKind().GroupKind(), name: obj.GetName()}
+	switch key.GroupKind {
+	case customResourceDefinitionKind:
+	case serviceKind:
+		key.namespace = cmp.Or(obj.GetNamespace(), releaseNamespace)
+	default:
+		return nil
+	}
+	objects[key] = true
+	return nil
 }

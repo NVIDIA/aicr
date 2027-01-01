@@ -957,13 +957,17 @@ need as below.
 To keep a release, held or not, and the CRDs it uses, run with
 `--exclude-ns <namespace> --keep-crds`. `--keep-crds` does not stop
 `helm uninstall` from deleting a CRD, so also exclude the namespace of the
-release that installed each CRD it uses, unless the CRD has a
-`helm.sh/resource-policy` annotation. This prints that namespace, and nothing
-when helm did not template the CRD:
+release that installed each CRD it uses, unless that release's stored manifest
+gives the CRD a `helm.sh/resource-policy` annotation. This prints that
+namespace and the release, or `<none>` when helm did not template the CRD:
 
 ```shell
-kubectl get crd <name> -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-namespace}'
+kubectl get crd <name> -o custom-columns='NAMESPACE:.metadata.annotations.meta\.helm\.sh/release-namespace,RELEASE:.metadata.annotations.meta\.helm\.sh/release-name'
 ```
+
+Look for the annotation under the CRD in the output of
+`helm get manifest <release> -n <namespace>`. Helm does not read it from the
+live CRD, so one added there with `kubectl annotate` does not count.
 
 See [#4462](https://github.com/NVIDIA/aicr/issues/4462).
 
@@ -1013,22 +1017,25 @@ operator is reinstalled, so namespace deletion is skipped (see
 [When Cleanup Ends Incomplete](#when-cleanup-ends-incomplete)). Reinstall the
 operator before deleting namespaces, or run with `--keep-namespaces` as well.
 
-Cleanup also warns before the prompt about each kept CRD whose webhook
-Service carries the `meta.helm.sh/release-name` and
-`meta.helm.sh/release-namespace` annotations of a release phase 1 uninstalls,
-since that Service is gone once phase 1 runs, and deleting any namespace then
-hangs until its operator is reinstalled. It warns under `--keep-namespaces`
-too, since a namespace deleted after cleanup hangs just the same. A
-`--dry-run`, which uninstalls nothing, treats that Service as gone too, so it
-reports the dead webhook, and without `--keep-namespaces` the skipped
-namespace deletion, that the real run will have. A Service without those
-annotations, or with a `helm.sh/resource-policy` annotation of any value, is
-checked as it is found: `helm uninstall` deletes only an object whose
-manifest has no `helm.sh/resource-policy` annotation, so `keep`, `Keep`,
-`delete` and an empty value all leave it in place. No warning is given for a
-kept CRD that carries the annotations of a release phase 1 uninstalls and no
-`helm.sh/resource-policy` annotation, since such a CRD normally goes with its
-release. Its deletion can stall, though: the same uninstall deletes the
+Cleanup also warns before the prompt about each kept CRD whose webhook Service
+a `helm uninstall` in phase 1 will delete: the Service carries the
+`meta.helm.sh/release-name` and `meta.helm.sh/release-namespace` annotations of
+a release phase 1 uninstalls, and that release's stored manifest has it with no
+`helm.sh/resource-policy` annotation. That Service is gone once phase 1 runs,
+and deleting any namespace then hangs until its operator is reinstalled. It
+warns under `--keep-namespaces` too, since a namespace deleted after cleanup
+hangs just the same. A `--dry-run`, which uninstalls nothing, treats that
+Service as gone too, so it reports the dead webhook, and without
+`--keep-namespaces` the skipped namespace deletion, that the real run will
+have. Any other Service is checked as it is found. In the stored manifest, a
+`helm.sh/resource-policy` of `keep`, `Keep`, `delete` or an empty value all
+leave the object in place, while the annotation on the live object changes
+nothing. If a Service's live Helm label or annotations were changed after the
+install, Helm versions differ on whether they delete it, so the warning can be
+wrong. When cleanup cannot read a release's manifest, it warns that it cannot
+make this prediction. No warning is given for a kept CRD that phase 1 deletes
+in the same way, since such a CRD normally goes with its release. Its deletion
+can stall, though: the same uninstall deletes the
 operator and the Service, and the CRD stays `Terminating` while an instance
 keeps that operator's finalizer. Phase 1 then reports `helm uninstall failed`
 for that release: `helm uninstall --wait` waits for the CRD to be gone and

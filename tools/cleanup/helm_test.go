@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	stderrors "errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -77,6 +78,124 @@ func TestHelmCLIValues(t *testing.T) {
 	want := []helmCall{{defaults.K8sCleanupTimeout, "get values gpu-operator --namespace privileged-gpu-operator --all --output json"}}
 	if !slices.Equal(*calls, want) {
 		t.Errorf("helm calls = %v, want %v", *calls, want)
+	}
+}
+
+func TestHelmCLIManifest(t *testing.T) {
+	run, calls := recordingRun("kind: Service\n", nil)
+
+	got, err := helmCLI{run: run}.manifest(context.Background(), helmRelease{Name: "gpu-operator", Namespace: "privileged-gpu-operator"})
+	if err != nil {
+		t.Fatalf("manifest() error = %v", err)
+	}
+	if string(got) != "kind: Service\n" {
+		t.Errorf("manifest() = %q, want helm's output", got)
+	}
+	want := []helmCall{{defaults.K8sCleanupTimeout, "get manifest gpu-operator --namespace privileged-gpu-operator"}}
+	if !slices.Equal(*calls, want) {
+		t.Errorf("helm calls = %v, want %v", *calls, want)
+	}
+}
+
+// helm uninstall reads helm.sh/resource-policy from the head of each document,
+// so it deletes an item of a List whatever the item's own annotations say.
+func TestUninstallDeletes(t *testing.T) {
+	policy := ""
+	const crdVersion, crdKind = "apiextensions.k8s.io/v1", "CustomResourceDefinition"
+	service := func(namespace, name string) manifestObject {
+		return manifestObject{GroupKind: serviceKind, namespace: namespace, name: name}
+	}
+	crd := func(name string) manifestObject {
+		return manifestObject{GroupKind: customResourceDefinitionKind, name: name}
+	}
+	tests := []struct {
+		name     string
+		manifest string
+		want     map[manifestObject]bool
+		wantErr  bool
+	}{
+		{name: "empty", want: map[manifestObject]bool{}},
+		{
+			name: "no namespace is the release's", manifest: manifestDoc("v1", "Service", "op", nil),
+			want: map[manifestObject]bool{service("skyhook", "op"): true},
+		},
+		{
+			name:     "its own namespace",
+			manifest: "apiVersion: v1\nkind: Service\nmetadata: {name: op, namespace: other}\n",
+			want:     map[manifestObject]bool{service("other", "op"): true},
+		},
+		{
+			name: "CRDs are cluster-scoped, and other kinds are ignored",
+			manifest: manifestDoc(crdVersion, crdKind, "a.nvidia.com", nil) + manifestDoc("serving.knative.dev/v1", "Service", "op", nil) +
+				manifestDoc("v1", "ConfigMap", "op", nil),
+			want: map[manifestObject]bool{crd("a.nvidia.com"): true},
+		},
+		{
+			name:     "a policy of any value keeps an object",
+			manifest: manifestDoc(crdVersion, crdKind, "a.nvidia.com", &policy) + manifestDoc(crdVersion, crdKind, "b.nvidia.com", nil),
+			want:     map[manifestObject]bool{crd("b.nvidia.com"): true},
+		},
+		{
+			name:     "comment-only documents",
+			manifest: "---\n# Source: chart/templates/empty.yaml\n" + manifestDoc("v1", "Service", "op", nil) + "---\n",
+			want:     map[manifestObject]bool{service("skyhook", "op"): true},
+		},
+		{
+			name: "List items, by the List's own policy",
+			manifest: "apiVersion: v1\nkind: List\nitems:\n- apiVersion: v1\n  kind: Service\n  metadata:\n    name: op\n" +
+				"    annotations: {helm.sh/resource-policy: keep}\n",
+			want: map[manifestObject]bool{service("skyhook", "op"): true},
+		},
+		{
+			name: "List kept by its policy",
+			manifest: "apiVersion: v1\nkind: List\nmetadata:\n  annotations: {helm.sh/resource-policy: keep}\nitems:\n" +
+				"- apiVersion: v1\n  kind: Service\n  metadata: {name: op}\n",
+			want: map[manifestObject]bool{},
+		},
+		{
+			name: "List in a List",
+			manifest: "apiVersion: v1\nkind: List\nitems:\n- apiVersion: v1\n  kind: List\n  items:\n  - apiVersion: v1\n    kind: Service\n" +
+				"    metadata: {name: op}\n",
+			want: map[manifestObject]bool{service("skyhook", "op"): true},
+		},
+		{
+			name:     "typed list whose items omit their kind",
+			manifest: "apiVersion: v1\nkind: ServiceList\nitems:\n- metadata: {name: op}\n",
+			want:     map[manifestObject]bool{service("skyhook", "op"): true},
+		},
+		{
+			name: "policy beside annotations that are not strings",
+			manifest: "apiVersion: v1\nkind: Service\nmetadata:\n  name: op\n  annotations: {helm.sh/resource-policy: keep, wave: -1}\n---\n" +
+				"apiVersion: v1\nkind: Service\nmetadata:\n  name: op2\n  annotations: {helm.sh/resource-policy: keep, on: true}\n",
+			want: map[manifestObject]bool{},
+		},
+		{
+			name:     "separator glued to the document, as Helm accepts",
+			manifest: manifestDoc("v1", "Service", "op", nil) + "---apiVersion: v1\nkind: Service\nmetadata: {name: op2}\n",
+			want:     map[manifestObject]bool{service("skyhook", "op"): true, service("skyhook", "op2"): true},
+		},
+		{name: "malformed", manifest: "kind: [", wantErr: true},
+		{name: "annotations that are not a map", manifest: "kind: Service\nmetadata: {annotations: [a]}", wantErr: true},
+		{name: "no kind", manifest: "data: {password: hunter2}", wantErr: true},
+		{name: "no kind in a list", manifest: "apiVersion: v1\nkind: List\nitems:\n- {apiVersion: v1, data: {password: hunter2}}", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := uninstallDeletes([]byte(tt.manifest), "skyhook")
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+				if strings.Contains(err.Error(), "hunter2") {
+					t.Errorf("uninstallDeletes() error = %v, which quotes the manifest", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("uninstallDeletes() error = %v", err)
+			}
+			if !maps.Equal(got, tt.want) {
+				t.Errorf("uninstallDeletes() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 

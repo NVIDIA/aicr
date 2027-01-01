@@ -16,6 +16,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	stderrors "errors"
 	"fmt"
@@ -60,6 +61,10 @@ type fakeHelm struct {
 	onList        func() // called on each list, before it answers
 	vals          map[string]any
 	valsErr       error
+	manifests     map[string]string // by namespace/name
+	manifestErr   error
+	manifestCalls int
+	onManifest    func()           // called on each manifest read
 	uninstallErrs map[string]error // by namespace/name
 	// purgeOnFailure drops a release from later lists when its uninstall
 	// fails, as helm does when it fails after deleting the record.
@@ -96,6 +101,14 @@ func (f *fakeHelm) uninstall(_ context.Context, rel helmRelease) error {
 
 func (f *fakeHelm) values(context.Context, helmRelease) (map[string]any, error) {
 	return f.vals, f.valsErr
+}
+
+func (f *fakeHelm) manifest(_ context.Context, rel helmRelease) ([]byte, error) {
+	f.manifestCalls++
+	if f.onManifest != nil {
+		f.onManifest()
+	}
+	return []byte(f.manifests[rel.Namespace+"/"+rel.Name]), f.manifestErr
 }
 
 type fixture struct {
@@ -246,6 +259,16 @@ func clusterReleases() []helmRelease {
 		{Name: "team-app", Namespace: "nodewright"},
 		{Name: "unrelated", Namespace: "default"},
 	}
+}
+
+// manifestDoc is an object as a release's stored manifest holds it, with a
+// helm.sh/resource-policy annotation if policy is set.
+func manifestDoc(apiVersion, kind, name string, policy *string) string {
+	doc := fmt.Sprintf("---\n# Source: chart/templates/%s.yaml\napiVersion: %s\nkind: %s\nmetadata:\n  name: %s\n", name, apiVersion, kind, name)
+	if policy != nil {
+		doc += fmt.Sprintf("  annotations:\n    %s: %q\n", helmResourcePolicyAnnotation, *policy)
+	}
+	return doc
 }
 
 func confirmed(context.Context, string) bool { return true }
@@ -1391,9 +1414,10 @@ func TestRunProtectsNamespacesBehindWebhooksOfKeptCRDs(t *testing.T) {
 // that installed it. When phase 1 uninstalls that release, cleanup warns
 // before the prompt, under --keep-namespaces too, and a dry run, which
 // uninstalls nothing, treats the webhook as gone, so it shows the dead webhook
-// and the namespace deletion the real run skips. A Service phase 1 cannot be
-// shown to remove, such as one with a helm.sh/resource-policy of any value, is
-// checked live.
+// and the namespace deletion the real run skips. helm uninstall keeps what the
+// release's stored manifest marks with a helm.sh/resource-policy of any value,
+// whatever the live annotations say, so a Service kept that way is checked
+// live.
 func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
 	const (
 		predicted = `level=WARN msg="kept CRD converts through a webhook whose Service a release phase 1 uninstalls installed, ` +
@@ -1406,24 +1430,32 @@ func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
 		skipped        = `level=WARN msg="skipping namespace deletion, since a kept CRD converts through a webhook whose Service is gone"`
 		phase4         = `msg="phase 4: deleting AICR component and check namespaces"`
 		excluded       = "dynamographdeployments"
+		unreadable     = `level=WARN msg="could not read the manifest of a release phase 1 uninstalls, so cleanup cannot tell before phase 1 ` +
+			`whether it removes the conversion webhook of a kept CRD" dryRun=true release=skyhook/nodewright`
 	)
 	byNodewright := map[string]string{helmReleaseNameAnnotation: "nodewright", helmReleaseNamespaceAnnotation: "skyhook"}
-	// helm uninstall deletes only an object without helm.sh/resource-policy,
-	// whatever its value.
 	withPolicy := func(policy string) map[string]string {
 		return map[string]string{
 			helmReleaseNameAnnotation: "nodewright", helmReleaseNamespaceAnnotation: "skyhook", helmResourcePolicyAnnotation: policy,
 		}
 	}
+	svc := manifestDoc("v1", "Service", "op", nil)
+	svcPolicy := func(policy string) string { return manifestDoc("v1", "Service", "op", &policy) }
+	crdDoc := manifestDoc("apiextensions.k8s.io/v1", "CustomResourceDefinition", "dynamographdeployments.nvidia.com", nil)
+	keep := "keep"
+	keptCRDDoc := manifestDoc("apiextensions.k8s.io/v1", "CustomResourceDefinition", "dynamographdeployments.nvidia.com", &keep)
 	tests := []struct {
 		name        string
 		opts        options
 		annotations map[string]string
 		crdAnnots   map[string]string // annotations on the kept CRD
-		managed     bool              // a controller manages nodewright
-		failUninst  bool              // nodewright's uninstall fails
-		removeSvc   bool              // nodewright's uninstall removes the Service
+		manifest    string            // nodewright's stored manifest, svc if empty
+		manifestErr error
+		managed     bool // a controller manages nodewright
+		failUninst  bool // nodewright's uninstall fails
+		removeSvc   bool // nodewright's uninstall removes the Service
 		wantPredict bool
+		wantUnread  bool   // warned that nodewright's manifest is unreadable
 		wantErr     string // empty for success
 	}{
 		{name: "--keep-crds --dry-run", opts: options{keepCRDs: true, dryRun: true}, annotations: byNodewright, wantPredict: true},
@@ -1469,23 +1501,47 @@ func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
 		},
 		{name: "release a controller manages", opts: options{keepCRDs: true, dryRun: true}, annotations: byNodewright, managed: true},
 		{name: "no release annotations", opts: options{keepCRDs: true, dryRun: true}},
-		{name: "resource-policy keep", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("keep")},
-		{name: "resource-policy Keep", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("Keep")},
-		{name: "resource-policy delete", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("delete")},
-		{name: "resource-policy empty", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("")},
-		// A CRD the release templates without helm.sh/resource-policy
+		{name: "stored resource-policy keep", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("keep"), manifest: svcPolicy("keep")},
+		{name: "stored resource-policy Keep", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("Keep"), manifest: svcPolicy("Keep")},
+		{name: "stored resource-policy delete", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy("delete"), manifest: svcPolicy("delete")},
+		{name: "stored resource-policy empty", opts: options{keepCRDs: true, dryRun: true}, annotations: withPolicy(""), manifest: svcPolicy("")},
+		{
+			name: "stored resource-policy removed from the live Service", opts: options{keepCRDs: true, dryRun: true},
+			annotations: byNodewright, manifest: svcPolicy("keep"),
+		},
+		{
+			name: "resource-policy only on the live Service", opts: options{keepCRDs: true, dryRun: true},
+			annotations: withPolicy("keep"), wantPredict: true,
+		},
+		{
+			name: "Service the stored manifest no longer has", opts: options{keepCRDs: true, dryRun: true},
+			annotations: byNodewright, manifest: manifestDoc("v1", "Service", "other", nil),
+		},
+		{
+			name: "manifest read fails", opts: options{keepCRDs: true, dryRun: true},
+			annotations: byNodewright, crdAnnots: byNodewright, manifestErr: errors.New(errors.ErrCodeTimeout, "helm get manifest did not finish"), wantUnread: true,
+		},
+		{
+			name: "malformed manifest", opts: options{keepCRDs: true, dryRun: true},
+			annotations: byNodewright, manifest: "kind: [", wantUnread: true,
+		},
+		// A CRD the stored manifest has without helm.sh/resource-policy
 		// normally goes with the release, so it is left to the live check.
 		{
 			name: "CRD the uninstalled release templates", opts: options{keepCRDs: true, dryRun: true},
-			annotations: byNodewright, crdAnnots: byNodewright,
+			annotations: byNodewright, crdAnnots: byNodewright, manifest: svc + crdDoc,
 		},
 		{
 			name: "CRD the uninstalled release templates, --keep-namespaces", opts: options{keepCRDs: true, keepNamespaces: true, dryRun: true},
-			annotations: byNodewright, crdAnnots: byNodewright,
+			annotations: byNodewright, crdAnnots: byNodewright, manifest: svc + crdDoc,
 		},
 		{
-			name: "CRD the uninstalled release templates with resource-policy keep", opts: options{keepCRDs: true, dryRun: true},
-			annotations: byNodewright, crdAnnots: withPolicy("keep"), wantPredict: true,
+			name: "CRD with resource-policy only on the live object", opts: options{keepCRDs: true, dryRun: true},
+			annotations: byNodewright, crdAnnots: withPolicy("keep"), manifest: svc + crdDoc,
+		},
+		{
+			name: "CRD the stored manifest keeps", opts: options{keepCRDs: true, dryRun: true},
+			annotations: byNodewright, crdAnnots: byNodewright, manifest: svc + keptCRDDoc, wantPredict: true,
 		},
 		{
 			name: "CRD another release templates", opts: options{keepCRDs: true, dryRun: true},
@@ -1506,6 +1562,8 @@ func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
 				&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: "skyhook", Annotations: tt.annotations}},
 			}, webhook, crd("clusterpolicies.nvidia.com", "nvidia.com"))
 			f.helm.releases = clusterReleases()
+			f.helm.manifests = map[string]string{"skyhook/nodewright": cmp.Or(tt.manifest, svc)}
+			f.helm.manifestErr = tt.manifestErr
 			if tt.failUninst {
 				f.helm.uninstallErrs = map[string]error{"skyhook/nodewright": errors.New(errors.ErrCodeInternal, "helm uninstall failed")}
 			}
@@ -1555,6 +1613,16 @@ func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
 			if got := strings.Contains(beforePhase1, advice) && strings.Contains(beforePhase1, predictedAttrs); got != tt.wantPredict {
 				t.Errorf("warned before the prompt = %v, want %v\noutput:\n%s", got, tt.wantPredict, f.out.String())
 			}
+			if f.helm.manifestCalls > 1 {
+				t.Errorf("read the manifest of one release %d times, want at most once", f.helm.manifestCalls)
+			}
+			wantWarnings := 0
+			if tt.wantUnread {
+				wantWarnings = 1
+			}
+			if got := strings.Count(beforePhase1, unreadable); got != wantWarnings {
+				t.Errorf("warned of an unreadable manifest %d times, want %d\noutput:\n%s", got, wantWarnings, f.out.String())
+			}
 			if !tt.opts.dryRun {
 				return
 			}
@@ -1570,6 +1638,28 @@ func TestRunPredictsWebhooksPhase1Uninstalls(t *testing.T) {
 				t.Errorf("phase 4 ran = %v under %s\noutput:\n%s", ran, tt.name, f.out.String())
 			}
 		})
+	}
+}
+
+// A run interrupted while reading a release's manifest stops at the prompt and
+// does not blame the manifest.
+func TestRunInterruptedWhileReadingManifest(t *testing.T) {
+	byNodewright := map[string]string{helmReleaseNameAnnotation: "nodewright", helmReleaseNamespaceAnnotation: "skyhook"}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	kept := webhookCRD("dynamographdeployments.nvidia.com", "nvidia.com", "dynamographdeployments")
+	kept.SetAnnotations(byNodewright)
+	f := newFixture(clusterObjects(), kept)
+	f.helm.releases = clusterReleases()
+	f.helm.manifestErr = context.Canceled
+	f.helm.onManifest = cancel
+
+	err := f.cleaner(options{keepCRDs: true}).run(ctx, func(context.Context, string) bool { return false })
+
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+	f.wantUntouched(t)
+	if strings.Contains(f.out.String(), "could not read the manifest") {
+		t.Errorf("warned of an unreadable manifest after an interrupt\noutput:\n%s", f.out.String())
 	}
 }
 

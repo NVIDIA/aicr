@@ -15,7 +15,10 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"maps"
 	"reflect"
@@ -23,12 +26,14 @@ import (
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/header"
 	"aicr.run/pkg/inventory"
 )
 
@@ -285,6 +290,105 @@ func TestRunStopsForHeldRelease(t *testing.T) {
 			f.wantUntouched(t)
 			f.wantOutput(t, `level=WARN msg="holding helm release, which has records under both helm storage drivers and matches no component, `+
 				`so cleanup cannot tell whether AICR installed it" release=extras namespace=`+tt.ns)
+		})
+	}
+}
+
+// releaseRecord is revision 1 of the AICR-stamped release extras in namespace
+// nodewright, as Helm stores it: its metadata and its encoded payload.
+func releaseRecord(t *testing.T) (metav1.ObjectMeta, string) {
+	t.Helper()
+	release := fmt.Sprintf(`{"name":"extras","namespace":"nodewright","version":1,"info":{"status":"deployed"},`+
+		`"chart":{"metadata":{"name":"extras","version":"0.1.0","annotations":{%q:"v1.0.0",%q:"v0.23.0"}}}}`,
+		header.AnnotationComponentVersion, header.AnnotationGeneratedBy)
+	var buf bytes.Buffer
+	zip := gzip.NewWriter(&buf)
+	if _, err := zip.Write([]byte(release)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zip.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return metav1.ObjectMeta{
+		Name: "sh.helm.release.v1.extras.v1", Namespace: "nodewright",
+		Labels: map[string]string{"owner": "helm", "name": "extras", "status": "deployed", "version": "1"},
+	}, base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+// TestRunStopsForDualDriverRecords reads real Helm storage records through
+// inventory.ReadReleases, with and without helm: a stamped release no catalog
+// component names, with a record under each storage driver, stops cleanup
+// before the prompt (#4462). With one record the same release's stamp is read,
+// so the second record is what makes cleanup hold it.
+func TestRunStopsForDualDriverRecords(t *testing.T) {
+	tests := []struct {
+		name            string
+		dualDriver      bool
+		withoutHelm     bool
+		wantCode        errors.ErrorCode // empty for a run that completes
+		wantErr         string
+		wantUninstalled []string
+	}{
+		{
+			name: "both drivers, helm installed", dualDriver: true, wantCode: errors.ErrCodeConflict,
+			wantErr: "cannot tell whether AICR installed 1 helm releases with records under both storage drivers (nodewright/extras)",
+		},
+		{
+			name: "both drivers, no helm", dualDriver: true, withoutHelm: true, wantCode: errors.ErrCodeUnavailable,
+			wantErr: "1 helm releases with records under both storage drivers, which AICR may have installed (nodewright/extras)",
+		},
+		{name: "one driver, helm installed", wantUninstalled: []string{"nodewright/extras"}},
+		{
+			name: "one driver, no helm", withoutHelm: true, wantCode: errors.ErrCodeUnavailable,
+			wantErr: "the cluster holds 1 AICR helm releases (nodewright/extras)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			meta, payload := releaseRecord(t)
+			objs := append(clusterObjects(), &corev1.Secret{
+				ObjectMeta: meta, Type: "helm.sh/release.v1", Data: map[string][]byte{"release": []byte(payload)},
+			})
+			if tt.dualDriver {
+				objs = append(objs, &corev1.ConfigMap{ObjectMeta: meta, Data: map[string]string{"release": payload}})
+			}
+			f := newFixture(objs, clusterCRDs()...)
+			f.helm.releases = []helmRelease{{Name: "extras", Namespace: "nodewright"}}
+			c := f.cleaner(options{})
+			c.setScope(testNamespaces, nil)
+			c.components = []inventory.Component{{Name: "gpu-operator", Namespace: "gpu-operator"}}
+			read := func(ctx context.Context, opts inventory.Options) (inventory.Releases, error) {
+				if opts.Deployer == inventory.DeployerArgoCD {
+					return inventory.Releases{}, nil
+				}
+				opts.Client = f.kube
+				return inventory.ReadReleases(ctx, opts)
+			}
+			c.readReleases, c.readRecords = read, read
+			if tt.withoutHelm {
+				c.helm = nil
+			}
+			prompted := false
+
+			err := c.run(context.Background(), func(context.Context, string) bool {
+				prompted = true
+				return true
+			})
+
+			if prompted != (tt.wantCode == "") {
+				t.Errorf("prompted = %v, want %v", prompted, tt.wantCode == "")
+			}
+			if tt.wantCode != "" {
+				errorstest.WantError(t, err, tt.wantCode, tt.wantErr)
+				f.wantUntouched(t)
+				return
+			}
+			if err != nil {
+				t.Fatalf("run() error = %v", err)
+			}
+			if !slices.Equal(f.helm.uninstalled, tt.wantUninstalled) {
+				t.Errorf("uninstalled = %q, want %q", f.helm.uninstalled, tt.wantUninstalled)
+			}
 		})
 	}
 }

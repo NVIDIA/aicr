@@ -88,8 +88,9 @@ const (
 
 // Helm stamps every object it installs with the release-name and
 // release-namespace annotations. helm uninstall deletes only an object whose
-// manifest lacks helmResourcePolicyAnnotation: any value, keep or not, empty
-// included, leaves it in place.
+// entry in the release's stored manifest lacks helmResourcePolicyAnnotation:
+// any value, keep or not, empty included, leaves it in place. The annotation on
+// the live object does not count.
 const (
 	helmReleaseNameAnnotation      = "meta.helm.sh/release-name"
 	helmReleaseNamespaceAnnotation = "meta.helm.sh/release-namespace"
@@ -286,7 +287,7 @@ func (c *cleaner) keptCRDs(remaining []string) (func(name string) bool, bool) {
 // deleting any namespace hangs until its operator is reinstalled, so without
 // --keep-namespaces namespace deletion is skipped. It records each such
 // Service in c.uninstalledWebhooks, which a dry run, uninstalling nothing,
-// treats as gone. A Service phase 1 does not delete, by deletedBy, is left to
+// treats as gone. A Service phase1Deletes does not report is left to
 // the live check, and so is a CRD phase 1 deletes, since such a CRD normally
 // goes with its release. Neither this warning nor a dry run predicts a
 // stalled deletion of such a CRD, which checkConversionWebhooks reports after
@@ -301,10 +302,10 @@ func (c *cleaner) warnUninstalledWebhooks(ctx context.Context, releases []helmRe
 	if c.opts.keepNamespaces {
 		advice = "Reinstall the operator before deleting any namespace"
 	}
-	uninstalled := map[string]bool{}
+	phase1 := phase1Deletes{c: c, releases: map[string]helmRelease{}, objects: map[string]map[manifestObject]bool{}}
 	for _, rel := range releases {
 		if c.uninstalls(rel) {
-			uninstalled[rel.Namespace+"/"+rel.Name] = true
+			phase1.releases[rel.Namespace+"/"+rel.Name] = rel
 		}
 	}
 	crds, _ := c.listAICRCRDs(ctx)
@@ -316,7 +317,8 @@ func (c *cleaner) warnUninstalledWebhooks(ctx context.Context, releases []helmRe
 		if !ok || !kept(crd.GetName()) {
 			continue
 		}
-		if _, deleted := deletedBy(crd.GetAnnotations(), uninstalled); deleted {
+		crdObject := manifestObject{GroupKind: customResourceDefinitionKind, name: crd.GetName()}
+		if _, deleted := phase1.deletes(ctx, crd.GetAnnotations(), crdObject); deleted {
 			continue
 		}
 		getCtx, cancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
@@ -325,7 +327,7 @@ func (c *cleaner) warnUninstalledWebhooks(ctx context.Context, releases []helmRe
 		if err != nil {
 			continue
 		}
-		release, deleted := deletedBy(svc.Annotations, uninstalled)
+		release, deleted := phase1.deletes(ctx, svc.Annotations, manifestObject{GroupKind: serviceKind, namespace: svcNS, name: svcName})
 		if !deleted {
 			continue
 		}
@@ -339,16 +341,42 @@ func (c *cleaner) warnUninstalledWebhooks(ctx context.Context, releases []helmRe
 	}
 }
 
-// deletedBy returns the release, namespace/name, that the release annotations
-// Helm stamps name, and whether that release is in uninstalled and helm
-// uninstall deletes the object: it does only when the object has no
-// helmResourcePolicyAnnotation.
-func deletedBy(annotations map[string]string, uninstalled map[string]bool) (string, bool) {
-	release := annotations[helmReleaseNamespaceAnnotation] + "/" + annotations[helmReleaseNameAnnotation]
-	if _, policy := annotations[helmResourcePolicyAnnotation]; policy {
-		return release, false
+// phase1Deletes predicts which objects phase 1 deletes.
+type phase1Deletes struct {
+	c *cleaner
+	// releases holds each release phase 1 uninstalls, by namespace/name.
+	releases map[string]helmRelease
+	// objects caches what uninstallDeletes returned for each release asked
+	// about, nil when its manifest could not be read.
+	objects map[string]map[manifestObject]bool
+}
+
+// deletes returns the release, namespace/name, that the annotations Helm
+// stamps on the live object obj name, and whether phase 1 deletes obj: it
+// uninstalls that release, whose stored manifest holds obj for deletion. When
+// it cannot read that manifest, it warns once and reports false. An object
+// whose live Helm label or annotations were changed after the install is not
+// predicted exactly, since Helm versions differ on it: 4.3 and later skip it,
+// earlier ones delete it.
+func (p *phase1Deletes) deletes(ctx context.Context, annotations map[string]string, obj manifestObject) (string, bool) {
+	key := annotations[helmReleaseNamespaceAnnotation] + "/" + annotations[helmReleaseNameAnnotation]
+	rel, ok := p.releases[key]
+	if !ok {
+		return key, false
 	}
-	return release, uninstalled[release]
+	objects, read := p.objects[key]
+	if !read {
+		manifest, err := p.c.helm.manifest(ctx, rel)
+		if err == nil {
+			objects, err = uninstallDeletes(manifest, rel.Namespace)
+		}
+		if err != nil && ctx.Err() == nil {
+			p.c.log.Warn("could not read the manifest of a release phase 1 uninstalls, so cleanup cannot tell before phase 1 "+
+				"whether it removes the conversion webhook of a kept CRD", "release", key, "error", err)
+		}
+		p.objects[key] = objects
+	}
+	return key, objects[obj]
 }
 
 // incompleteSummary names the releases whose helm uninstall failed and the
