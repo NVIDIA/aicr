@@ -265,7 +265,7 @@ func TestVerifyCriteriaCoverage(t *testing.T) {
 	t.Run("covered returns nil", func(t *testing.T) {
 		err := store.verifyCriteriaCoverage(
 			&Criteria{Service: CriteriaServiceEKS},
-			[]string{baseRecipeName, "eks"}, nil, nil)
+			[]string{baseRecipeName, "eks"}, nil, nil, nil)
 		if err != nil {
 			t.Fatalf("expected nil, got %v", err)
 		}
@@ -275,7 +275,7 @@ func TestVerifyCriteriaCoverage(t *testing.T) {
 		err := store.verifyCriteriaCoverage(
 			&Criteria{Service: CriteriaServiceEKS, Accelerator: CriteriaAcceleratorH100,
 				Intent: CriteriaIntentTraining, Platform: CriteriaPlatformKubeflow},
-			[]string{baseRecipeName, "eks"}, nil, nil)
+			[]string{baseRecipeName, "eks"}, nil, nil, nil)
 		if err == nil {
 			t.Fatal("expected error")
 		}
@@ -293,7 +293,7 @@ func TestVerifyCriteriaCoverage(t *testing.T) {
 	t.Run("unsupported combination wording", func(t *testing.T) {
 		err := store.verifyCriteriaCoverage(
 			&Criteria{Service: CriteriaServiceEKS, Platform: CriteriaPlatformDynamo},
-			[]string{baseRecipeName, "eks"}, nil, nil)
+			[]string{baseRecipeName, "eks"}, nil, nil, nil)
 		if err == nil {
 			t.Fatal("expected error")
 		}
@@ -309,7 +309,7 @@ func TestVerifyCriteriaCoverage(t *testing.T) {
 			[]ExcludedOverlay{{Name: "h100-eks-ubuntu-training-kubeflow",
 				Reason: ExcludedOverlayReasonConstraintFailed}},
 			[]ConstraintWarning{{Overlay: "h100-eks-ubuntu-training-kubeflow",
-				Constraint: "OS.kernel.version", Expected: ">= 6.8", Actual: "6.5"}})
+				Constraint: "OS.kernel.version", Expected: ">= 6.8", Actual: "6.5"}}, nil)
 		var se *aicrerrors.StructuredError
 		if !stderrors.As(err, &se) {
 			t.Fatalf("expected StructuredError, got %v", err)
@@ -328,7 +328,7 @@ func TestVerifyCriteriaCoverage(t *testing.T) {
 		// This triggers the multi-field tuple branch.
 		err := store.verifyCriteriaCoverage(
 			&Criteria{Platform: CriteriaPlatformKubeflow},
-			[]string{baseRecipeName}, nil, nil)
+			[]string{baseRecipeName}, nil, nil, nil)
 		if err == nil {
 			t.Fatal("expected error")
 		}
@@ -352,13 +352,13 @@ func TestVerifyCriteriaCoverage(t *testing.T) {
 				Platform: CriteriaPlatformKubeflow},
 			[]string{baseRecipeName, "eks"},
 			[]ExcludedOverlay{{Name: "h100-eks-ubuntu-training-kubeflow",
-				Reason: ExcludedOverlayReasonConstraintFailed}}, nil)
+				Reason: ExcludedOverlayReasonConstraintFailed}}, nil, nil)
 		if err == nil {
 			t.Fatal("expected error")
 		}
 		msg := err.Error()
 		if !strings.Contains(msg, "platform 'kubeflow'") ||
-			!strings.Contains(msg, "is provided only by overlays excluded by failing constraints (see excludedOverlays)") {
+			!strings.Contains(msg, "are excluded by constraints the snapshot does not meet") {
 
 			t.Errorf("expected excluded-provider wording, got %q", msg)
 		}
@@ -378,7 +378,7 @@ func TestVerifyCriteriaCoverage(t *testing.T) {
 
 		err := multi.verifyCriteriaCoverage(
 			&Criteria{Platform: CriteriaPlatformKubeflow},
-			[]string{baseRecipeName}, nil, nil)
+			[]string{baseRecipeName}, nil, nil, nil)
 		if err == nil {
 			t.Fatal("expected error")
 		}
@@ -400,7 +400,7 @@ func TestVerifyCriteriaCoverage(t *testing.T) {
 
 		err := single.verifyCriteriaCoverage(
 			&Criteria{Service: CriteriaServiceEKS, Platform: CriteriaPlatformKubeflow},
-			[]string{baseRecipeName, "eks"}, nil, nil)
+			[]string{baseRecipeName, "eks"}, nil, nil, nil)
 		if err == nil {
 			t.Fatal("expected error")
 		}
@@ -448,7 +448,7 @@ func TestStrictGapGenericOSCarrier(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store := covStore(t, tt.overlays...)
-			err := store.verifyCriteriaCoverage(tt.criteria, tt.applied, nil, nil)
+			err := store.verifyCriteriaCoverage(tt.criteria, tt.applied, nil, nil, nil)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("error = %v, wantErr %v", err, tt.wantErr)
 			}
