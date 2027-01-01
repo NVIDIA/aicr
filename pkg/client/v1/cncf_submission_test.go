@@ -16,6 +16,7 @@ package aicr
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -24,12 +25,17 @@ import (
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/collector/topology"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/measurement"
 	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/ctrf"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 func testCNCFVendor() CNCFVendor {
@@ -370,3 +376,50 @@ func TestWriteCNCFSubmissionValidatorUnavailable(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestSnapshotNodeNamesDefaultLargeCluster(t *testing.T) {
+	t.Parallel()
+
+	const nodeCount = 70
+	objs := make([]runtime.Object, 0, nodeCount)
+	want := make([]string, 0, nodeCount)
+	for i := range nodeCount {
+		name := fmt.Sprintf("gpu-node-%03d", i)
+		want = append(want, name)
+		objs = append(objs, &corev1.Node{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: name,
+				Labels: map[string]string{
+					"kubernetes.io/hostname": name,
+					"kubernetes.io/os":       "linux",
+					"nvidia.com/gpu.present": "true",
+				},
+			},
+		})
+	}
+	collector := &topology.Collector{ClientSet: fake.NewClientset(objs...)}
+	m, err := collector.Collect(t.Context())
+	if err != nil {
+		t.Fatalf("Collect() error = %v", err)
+	}
+
+	got := snapshotNodeNames([]*measurement.Measurement{m})
+	if !slices.Equal(got, want) {
+		t.Fatalf("snapshotNodeNames() returned %d names, want all %d cluster names (got first 10: %v)", len(got), len(want), got[:min(10, len(got))])
+	}
+
+	// Legacy truncated label/taint data without a group subtype must also strip
+	// the " (+N more)" suffix from the last sampled node name.
+	legacyTrunc := measurement.NewMeasurement(measurement.TypeNodeTopology).
+		WithSubtype(measurement.Subtype{
+			Name: "label",
+			Data: map[string]measurement.Reading{
+				"kubernetes.io/os": measurement.Str("linux|n1,n2,n3,n4,n5 (+10 more)"),
+			},
+		}).Build()
+	gotLegacy := snapshotNodeNames([]*measurement.Measurement{legacyTrunc})
+	wantLegacy := []string{"n1", "n2", "n3", "n4", "n5"}
+	if !slices.Equal(gotLegacy, wantLegacy) {
+		t.Errorf("legacy truncated snapshotNodeNames() = %v, want %v", gotLegacy, wantLegacy)
+	}
+}

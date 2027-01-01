@@ -54,3 +54,11 @@ type Snapshot struct {
 	// Measurements contains the collected measurements from various collectors.
 	Measurements []*measurement.Measurement `json:"measurements" yaml:"measurements"`
 }
+
+// GetMeasurements returns the snapshot's measurements.
+func (s *Snapshot) GetMeasurements() []*measurement.Measurement {
+	if s == nil {
+		return nil
+	}
+	return s.Measurements
+}

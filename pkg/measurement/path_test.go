@@ -973,3 +973,38 @@ func TestPath_String(t *testing.T) {
 		})
 	}
 }
+
+func TestPath_ItemSelector(t *testing.T) {
+	t.Parallel()
+
+	var nilPath *Path
+	if idx, pk, pv, has := nilPath.ItemSelector(); idx != nil || pk != "" || pv != "" || has {
+		t.Errorf("nil Path.ItemSelector() = (%v, %q, %q, %v), want zero values", idx, pk, pv, has)
+	}
+
+	plain := &Path{Type: TypeNodeTopology, Subtype: "label", Key: "kubernetes.io/os"}
+	if idx, pk, pv, has := plain.ItemSelector(); idx != nil || pk != "" || pv != "" || has {
+		t.Errorf("plain Path.ItemSelector() = (%v, %q, %q, %v), want no selector", idx, pk, pv, has)
+	}
+
+	two := 2
+	byIndex := &Path{
+		Type:     TypeNodeTopology,
+		Subtype:  "label",
+		Key:      "node-count",
+		selector: &itemSelector{Raw: "2", Index: &two},
+	}
+	if idx, pk, pv, has := byIndex.ItemSelector(); !has || idx == nil || *idx != 2 || pk != "" || pv != "" {
+		t.Errorf("index Path.ItemSelector() = (%v, %q, %q, %v), want index=2", idx, pk, pv, has)
+	}
+
+	byPred := &Path{
+		Type:     TypeNodeTopology,
+		Subtype:  "label",
+		Key:      "node-count",
+		selector: &itemSelector{Raw: "key=kubernetes.io/hostname", Predicate: &itemPredicate{Key: "key", Value: "kubernetes.io/hostname"}},
+	}
+	if idx, pk, pv, has := byPred.ItemSelector(); !has || idx != nil || pk != "key" || pv != "kubernetes.io/hostname" {
+		t.Errorf("predicate Path.ItemSelector() = (%v, %q, %q, %v), want key=kubernetes.io/hostname", idx, pk, pv, has)
+	}
+}

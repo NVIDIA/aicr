@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 
 	"aicr.run/pkg/errors"
@@ -823,4 +824,334 @@ func TestHydrateItems(t *testing.T) {
 			t.Error("malformed items decoded without error")
 		}
 	})
+}
+
+func TestGroupReadingsValidation(t *testing.T) {
+	valid := &measurement.Subtype{
+		Name: "group",
+		Items: []measurement.ItemEntry{
+			{
+				Context: map[string]string{"id": "g-abcdef012345"},
+				Data: map[string]measurement.Reading{
+					"node-count":   measurement.Int(10),
+					"sample-nodes": measurement.Str("n1,n2"),
+				},
+			},
+		},
+	}
+	got, err := GroupReadings(valid)
+	if err != nil {
+		t.Fatalf("GroupReadings(valid) error = %v", err)
+	}
+	if len(got) != 1 || got[0].ID != "g-abcdef012345" || got[0].NodeCount != 10 || len(got[0].SampleNodes) != 2 {
+		t.Fatalf("GroupReadings(valid) = %+v", got)
+	}
+
+	invalidCases := []struct {
+		name  string
+		items []measurement.ItemEntry
+	}{
+		{
+			name: "duplicate group id",
+			items: []measurement.ItemEntry{
+				{Context: map[string]string{"id": "g-1"}, Data: map[string]measurement.Reading{"node-count": measurement.Int(1), "sample-nodes": measurement.Str("n1")}},
+				{Context: map[string]string{"id": "g-1"}, Data: map[string]measurement.Reading{"node-count": measurement.Int(1), "sample-nodes": measurement.Str("n2")}},
+			},
+		},
+		{
+			name: "samples exceed node-count",
+			items: []measurement.ItemEntry{
+				{Context: map[string]string{"id": "g-1"}, Data: map[string]measurement.Reading{"node-count": measurement.Int(1), "sample-nodes": measurement.Str("n1,n2")}},
+			},
+		},
+		{
+			name: "positive count with empty sample-nodes",
+			items: []measurement.ItemEntry{
+				{Context: map[string]string{"id": "g-1"}, Data: map[string]measurement.Reading{"node-count": measurement.Int(2), "sample-nodes": measurement.Str("")}},
+			},
+		},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := GroupReadings(&measurement.Subtype{Name: "group", Items: tc.items}); err == nil {
+				t.Errorf("expected error for %s, got nil", tc.name)
+			}
+		})
+	}
+}
+
+func TestCollapsedLabelReadingsValidation(t *testing.T) {
+	valid := &measurement.Subtype{
+		Name: "label",
+		Items: []measurement.ItemEntry{
+			{
+				Context: map[string]string{"key": "nvidia.com/gpu.clique"},
+				Data: map[string]measurement.Reading{
+					"collapsed":           measurement.Bool(true),
+					"node-count":          measurement.Int(2556),
+					"distinct-values":     measurement.Int(142),
+					"min-nodes-per-value": measurement.Int(18),
+					"max-nodes-per-value": measurement.Int(18),
+				},
+			},
+		},
+	}
+	got, err := LabelReadings(valid)
+	if err != nil {
+		t.Fatalf("LabelReadings(valid collapsed) error = %v", err)
+	}
+	if len(got) != 1 || !got[0].Collapsed || got[0].DistinctValues != 142 || got[0].NodeCount != 2556 {
+		t.Fatalf("got = %+v", got)
+	}
+
+	// HydrateItems preserves collapsed items unchanged.
+	hydrated, _, err := HydrateItems(valid)
+	if err != nil || len(hydrated) != 1 {
+		t.Fatalf("HydrateItems(collapsed) err=%v len=%d", err, len(hydrated))
+	}
+	if _, hasList := hydrated[0].Data["node-list"]; hasList {
+		t.Errorf("collapsed item should not gain node-list on hydration")
+	}
+
+	collapsedItem := func(count, distinct, minPer, maxPer int) *measurement.Subtype {
+		return &measurement.Subtype{
+			Name: "label",
+			Items: []measurement.ItemEntry{{
+				Context: map[string]string{"key": "k"},
+				Data: map[string]measurement.Reading{
+					"collapsed":           measurement.Bool(true),
+					"node-count":          measurement.Int(count),
+					"distinct-values":     measurement.Int(distinct),
+					"min-nodes-per-value": measurement.Int(minPer),
+					"max-nodes-per-value": measurement.Int(maxPer),
+				},
+			}},
+		}
+	}
+	for _, tc := range []struct {
+		name                        string
+		count, distinct, minP, maxP int
+	}{
+		// Each case is rejected by exactly one rule, so every rule is covered on its own.
+		{"zero distinct values", 0, 0, 0, 0},
+		{"min-nodes-per-value above max-nodes-per-value", 6, 2, 5, 1},
+		{"node-count above distinct*max", 11, 5, 1, 2},
+		{"node-count below distinct*min", 4, 5, 1, 2},
+	} {
+		_, err := LabelReadings(collapsedItem(tc.count, tc.distinct, tc.minP, tc.maxP))
+		if err == nil {
+			t.Errorf("%s: expected decode error, got nil", tc.name)
+			continue
+		}
+		// The min > max case is also outside [distinct*min, distinct*max], so check
+		// the message to prove the min > max rule itself rejects it.
+		if tc.minP > tc.maxP && !strings.Contains(err.Error(), "min-nodes-per-value") {
+			t.Errorf("%s: error = %v, want rejection by the min > max rule", tc.name, err)
+		}
+	}
+
+	// Invalid min > max must fail.
+	bad := &measurement.Subtype{
+		Name: "label",
+		Items: []measurement.ItemEntry{
+			{
+				Context: map[string]string{"key": "k"},
+				Data: map[string]measurement.Reading{
+					"collapsed":           measurement.Bool(true),
+					"node-count":          measurement.Int(10),
+					"distinct-values":     measurement.Int(5),
+					"min-nodes-per-value": measurement.Int(3),
+					"max-nodes-per-value": measurement.Int(2),
+				},
+			},
+		},
+	}
+	if _, err := LabelReadings(bad); err == nil {
+		t.Error("expected error when min-nodes-per-value > max-nodes-per-value")
+	} else if !strings.Contains(err.Error(), "min-nodes-per-value") {
+		t.Errorf("error = %v, want rejection by the min > max rule", err)
+	}
+}
+
+func TestExportedTopologyHelpers(t *testing.T) {
+	t.Parallel()
+
+	if HasGroups(nil) {
+		t.Error("HasGroups(nil) = true, want false")
+	}
+	if HasGroups(&measurement.Subtype{Name: "group"}) {
+		t.Error("HasGroups(empty) = true, want false")
+	}
+	groupSt := &measurement.Subtype{
+		Name:  "group",
+		Items: []measurement.ItemEntry{{Context: map[string]string{"id": "g-1"}}},
+	}
+	if !HasGroups(groupSt) {
+		t.Error("HasGroups(non-empty) = false, want true")
+	}
+
+	if got := CollapsedLabelKeys(nil); len(got) != 0 {
+		t.Errorf("CollapsedLabelKeys(nil) = %v, want empty", got)
+	}
+	st := &measurement.Subtype{
+		Name: "label",
+		Items: []measurement.ItemEntry{
+			{
+				Context: map[string]string{"key": "kubernetes.io/hostname"},
+				Data:    map[string]measurement.Reading{"collapsed": measurement.Bool(true)},
+			},
+			{
+				Context: map[string]string{"key": "kubernetes.io/os", "value": "linux"},
+				Data:    map[string]measurement.Reading{"collapsed": measurement.Bool(false)},
+			},
+		},
+	}
+	keys := CollapsedLabelKeys(st)
+	if !keys["kubernetes.io/hostname"] || keys["kubernetes.io/os"] || len(keys) != 1 {
+		t.Errorf("CollapsedLabelKeys() = %v, want only kubernetes.io/hostname", keys)
+	}
+
+	if IsCollapsedLabelItem(nil, 0) || IsCollapsedLabelItem(st, -1) || IsCollapsedLabelItem(st, 2) {
+		t.Error("IsCollapsedLabelItem out-of-bounds/nil returned true, want false")
+	}
+	if !IsCollapsedLabelItem(st, 0) {
+		t.Error("IsCollapsedLabelItem(st, 0) = false, want true")
+	}
+	if IsCollapsedLabelItem(st, 1) {
+		t.Error("IsCollapsedLabelItem(st, 1) = true, want false")
+	}
+}
+
+func TestDecoderRejections(t *testing.T) {
+	t.Parallel()
+
+	t.Run("GroupReadings missing sample-nodes", func(t *testing.T) {
+		t.Parallel()
+		st := &measurement.Subtype{
+			Name: "group",
+			Items: []measurement.ItemEntry{{
+				Context: map[string]string{"id": "g-1"},
+				Data:    map[string]measurement.Reading{"node-count": measurement.Int(1)},
+			}},
+		}
+		_, err := GroupReadings(st)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "missing required data field")
+	})
+
+	t.Run("GroupReadings non-string sample-nodes", func(t *testing.T) {
+		t.Parallel()
+		st := &measurement.Subtype{
+			Name: "group",
+			Items: []measurement.ItemEntry{{
+				Context: map[string]string{"id": "g-1"},
+				Data: map[string]measurement.Reading{
+					"node-count":   measurement.Int(1),
+					"sample-nodes": measurement.Int(42),
+				},
+			}},
+		}
+		_, err := GroupReadings(st)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "is not a string")
+	})
+
+	t.Run("LabelReadings non-string groups", func(t *testing.T) {
+		t.Parallel()
+		st := &measurement.Subtype{
+			Name: "label",
+			Items: []measurement.ItemEntry{{
+				Context: map[string]string{"key": "k", "value": "v"},
+				Data: map[string]measurement.Reading{
+					"node-count": measurement.Int(1),
+					"node-list":  measurement.Str("n1"),
+					"truncated":  measurement.Bool(false),
+					"groups":     measurement.Int(123),
+				},
+			}},
+		}
+		_, err := LabelReadings(st)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "is not a string")
+	})
+
+	t.Run("LabelReadings empty group id in groups", func(t *testing.T) {
+		t.Parallel()
+		st := &measurement.Subtype{
+			Name: "label",
+			Items: []measurement.ItemEntry{{
+				Context: map[string]string{"key": "k", "value": "v"},
+				Data: map[string]measurement.Reading{
+					"node-count": measurement.Int(1),
+					"node-list":  measurement.Str("n1"),
+					"truncated":  measurement.Bool(false),
+					"groups":     measurement.Str("g-1,,g-2"),
+				},
+			}},
+		}
+		_, err := LabelReadings(st)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "empty group id")
+	})
+
+	t.Run("LabelReadings non-bool collapsed", func(t *testing.T) {
+		t.Parallel()
+		st := &measurement.Subtype{
+			Name: "label",
+			Items: []measurement.ItemEntry{{
+				Context: map[string]string{"key": "k", "value": "v"},
+				Data: map[string]measurement.Reading{
+					"collapsed":  measurement.Str("yes"),
+					"node-count": measurement.Int(1),
+					"node-list":  measurement.Str("n1"),
+					"truncated":  measurement.Bool(false),
+				},
+			}},
+		}
+		_, err := LabelReadings(st)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "is not a boolean")
+	})
+}
+
+// TestLabelReadingsLiteralReadingOnCollapsedKeyName pins that a collapsed
+// summary is left out of the fold counts. A literal label named like the
+// collapsed key ("rack.zone") references its own data entry "rack.zone"; if
+// the collapsed item were counted as folding onto that name, the reference
+// would be rejected as shared.
+func TestLabelReadingsLiteralReadingOnCollapsedKeyName(t *testing.T) {
+	t.Parallel()
+
+	st := &measurement.Subtype{
+		Name: "label",
+		Data: map[string]measurement.Reading{
+			"rack.zone": measurement.Str("true|gpu-a,gpu-b"),
+		},
+		Items: []measurement.ItemEntry{
+			{
+				Context: map[string]string{"key": "rack.zone"},
+				Data: map[string]measurement.Reading{
+					"collapsed":           measurement.Bool(true),
+					"node-count":          measurement.Int(65),
+					"distinct-values":     measurement.Int(65),
+					"min-nodes-per-value": measurement.Int(1),
+					"max-nodes-per-value": measurement.Int(1),
+				},
+			},
+			{
+				Context: map[string]string{"key": "rack.zone", "value": "true"},
+				Data: map[string]measurement.Reading{
+					"node-count":    measurement.Int(2),
+					"node-list-ref": measurement.Str("rack.zone"),
+					"truncated":     measurement.Bool(false),
+				},
+			},
+		},
+	}
+	got, err := LabelReadings(st)
+	if err != nil {
+		t.Fatalf("LabelReadings() error = %v, want the literal reading to decode", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("len(readings) = %d, want 2", len(got))
+	}
+	lit := got[1]
+	if lit.Collapsed || lit.Key != "rack.zone" || lit.NodeCount != 2 || strings.Join(lit.Nodes, ",") != "gpu-a,gpu-b" {
+		t.Errorf("literal reading = %+v, want key rack.zone with nodes gpu-a,gpu-b", lit)
+	}
 }

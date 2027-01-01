@@ -16,6 +16,7 @@ package constraints
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -36,6 +37,10 @@ const (
 	optOutLabel = "gke-no-default-nvidia-gpu-device-plugin"
 	mofed       = "network.nvidia.com/operator.mofed.wait"
 )
+
+// recaptureRemedy is the remedy named by both truncated-reading errors
+// (the items path and the legacy Data path).
+const recaptureRemedy = "recapture the snapshot with a current aicr"
 
 // providerMeasurement builds the K8s "node" subtype the fingerprint reads to
 // resolve service. Every helper in this file includes it because the
@@ -105,13 +110,14 @@ func TestEvaluateGPUNodesLabel(t *testing.T) {
 	negated := "!" + optOutLabel
 
 	tests := []struct {
-		name       string
-		value      string
-		labels     map[string]string
-		lossless   bool // encode labels as items instead of legacy Data
-		wantPassed bool
-		wantCode   errors.ErrorCode // "" means no error expected
-		wantActual string           // substring match; "" skips the check
+		name        string
+		value       string
+		labels      map[string]string
+		lossless    bool // encode labels as items instead of legacy Data
+		wantPassed  bool
+		wantCode    errors.ErrorCode // "" means no error expected
+		wantActual  string           // substring match; "" skips the check
+		wantMessage string           // substring match on the error message; "" skips the check
 	}{
 		{
 			name:  "positive passes when every GPU node is labeled",
@@ -318,7 +324,8 @@ func TestEvaluateGPUNodesLabel(t *testing.T) {
 				"cloud.google.com/gke-accelerator": "nvidia-h100-80gb|gpu-a,gpu-b",
 				optOutLabel:                        "true|gpu-a (+1 more)",
 			},
-			wantCode: errors.ErrCodeInvalidRequest,
+			wantCode:    errors.ErrCodeInvalidRequest,
+			wantMessage: recaptureRemedy,
 		},
 		{
 			name:  "truncated target reading fails closed for the negated form",
@@ -608,6 +615,9 @@ func TestEvaluateGPUNodesLabel(t *testing.T) {
 				}
 				if errorstest.ReportedCode(result.Error) != tt.wantCode {
 					t.Fatalf("error code = %v, want %s", result.Error, tt.wantCode)
+				}
+				if tt.wantMessage != "" && !strings.Contains(result.Error.Error(), tt.wantMessage) {
+					t.Errorf("error message = %q, want substring %q", result.Error.Error(), tt.wantMessage)
 				}
 				return
 			}
@@ -1131,21 +1141,100 @@ func TestGPUNodesLabelRoundTripsCollectorEncoding(t *testing.T) {
 		}
 	})
 
-	t.Run("truncated shape fails closed in both directions", func(t *testing.T) {
+	t.Run("group-encoded truncated shape decides accurately and pre-group fails closed", func(t *testing.T) {
 		t.Parallel()
-		snap := collect(t, 1, // 2 nodes, cap 1 -> "(+1 more)" tail on every entry
+		snap := collect(t, 1, // 2 nodes, cap 1 -> "(+1 more)" tail on legacy data, exact groups in group subtype
 			node("gpu-a", gpuLabels("true")),
 			node("gpu-b", gpuLabels("true")))
+
+		// With node groups present, evaluation succeeds accurately despite capped data lists.
+		pos := eval(snap, optOutLabel+"=true")
+		if pos.Error != nil || !pos.Passed {
+			t.Errorf("eval(%q) with groups: passed=%v err=%v, want passed=true err=nil",
+				optOutLabel+"=true", pos.Passed, pos.Error)
+		}
+		neg := eval(snap, "!"+optOutLabel)
+		if neg.Error != nil || neg.Passed {
+			t.Errorf("eval(%q) with groups: passed=%v err=%v, want passed=false err=nil",
+				"!"+optOutLabel, neg.Passed, neg.Error)
+		}
+
+		// Stripping the group subtype simulates a pre-group snapshot: truncated lists still fail closed.
+		for _, m := range snap.Measurements {
+			if m.Type == measurement.TypeNodeTopology {
+				filtered := m.Subtypes[:0]
+				for _, st := range m.Subtypes {
+					if st.Name != "group" {
+						filtered = append(filtered, st)
+					}
+				}
+				m.Subtypes = filtered
+			}
+		}
 		for _, value := range []string{optOutLabel + "=true", "!" + optOutLabel} {
 			result := eval(snap, value)
 			if result.Error == nil {
-				t.Errorf("eval(%q) on truncated readings: error = nil, want fail-closed (passed=%v)",
+				t.Errorf("eval(%q) on pre-group truncated readings: error = nil, want fail-closed (passed=%v)",
 					value, result.Passed)
 				continue
 			}
 			if errorstest.ReportedCode(result.Error) != errors.ErrCodeInvalidRequest {
 				t.Errorf("eval(%q) error code = %v, want %s", value, result.Error, errors.ErrCodeInvalidRequest)
 			}
+			// Items path: the truncated item must name the recapture remedy.
+			if !strings.Contains(result.Error.Error(), recaptureRemedy) {
+				t.Errorf("eval(%q) error message = %q, want substring %q", value, result.Error.Error(), recaptureRemedy)
+			}
+		}
+	})
+
+	t.Run("collapsed key fails closed for both positive and negated selectors", func(t *testing.T) {
+		t.Parallel()
+		const count = 65
+		nodes := make([]*corev1.Node, 0, count)
+		for i := range count {
+			lbls := gpuLabels("true")
+			lbls["custom/high-card"] = fmt.Sprintf("val-%03d", i)
+			nodes = append(nodes, node(fmt.Sprintf("gpu-%03d", i), lbls))
+		}
+		snap := collect(t, 0, nodes...)
+		for _, sel := range []string{"custom/high-card=val-001", "!custom/high-card"} {
+			result := eval(snap, sel)
+			if result.Error == nil {
+				t.Errorf("eval(%q) on collapsed key: error = nil, want fail-closed (passed=%v)", sel, result.Passed)
+				continue
+			}
+			if errorstest.ReportedCode(result.Error) != errors.ErrCodeInvalidRequest {
+				t.Errorf("eval(%q) error code = %v, want %s", sel, result.Error, errors.ErrCodeInvalidRequest)
+			}
+			if !strings.Contains(result.Error.Error(), "collapsed") {
+				t.Errorf("eval(%q) error %q should mention collapsed", sel, result.Error.Error())
+			}
+		}
+	})
+
+	t.Run("large 300-node cluster evaluates accurately from groups", func(t *testing.T) {
+		t.Parallel()
+		nodes := make([]*corev1.Node, 0, 300)
+		for i := range 300 {
+			val := "true"
+			if i >= 295 {
+				val = "false"
+			}
+			lbls := gpuLabels(val)
+			lbls["kubernetes.io/hostname"] = fmt.Sprintf("gpu-%04d", i)
+			nodes = append(nodes, node(fmt.Sprintf("gpu-%04d", i), lbls))
+		}
+		snap := collect(t, 0, nodes...)
+		result := eval(snap, optOutLabel+"=true")
+		if result.Error != nil {
+			t.Fatalf("unexpected error on 300-node cluster: %v", result.Error)
+		}
+		if result.Passed {
+			t.Fatalf("Passed = true when 5 of 300 GPU nodes have %s=false", optOutLabel)
+		}
+		if !strings.Contains(result.Actual, "5 of 300 GPU node(s)") {
+			t.Errorf("Actual = %q, want 5 of 300 GPU node(s)", result.Actual)
 		}
 	})
 }
@@ -1459,5 +1548,207 @@ func TestGPUNodesLabelItemsFailClosed(t *testing.T) {
 				t.Errorf("error code = %v, want %s", result.Error, errors.ErrCodeInvalidRequest)
 			}
 		})
+	}
+}
+
+func TestEvaluateGPUNodesLabel_GroupFailClosedCases(t *testing.T) {
+	t.Parallel()
+
+	snapWith := func(provider string, labelItems, groupItems []measurement.ItemEntry) *snapshotter.Snapshot {
+		var ms []*measurement.Measurement
+		if provider != "" {
+			ms = append(ms, &measurement.Measurement{
+				Type: measurement.TypeK8s,
+				Subtypes: []measurement.Subtype{{
+					Name: "node",
+					Data: map[string]measurement.Reading{"provider": measurement.Str(provider)},
+				}},
+			})
+		}
+		ms = append(ms, &measurement.Measurement{
+			Type: measurement.TypeNodeTopology,
+			Subtypes: []measurement.Subtype{
+				{Name: "label", Items: labelItems},
+				{Name: "group", Items: groupItems},
+			},
+		})
+		return &snapshotter.Snapshot{Measurements: ms}
+	}
+
+	groupItem := func(id string, count int, samples string) measurement.ItemEntry {
+		return measurement.ItemEntry{
+			Context: map[string]string{"id": id},
+			Data: map[string]measurement.Reading{
+				"node-count":   measurement.Int(count),
+				"sample-nodes": measurement.Str(samples),
+			},
+		}
+	}
+
+	labelItemWithGroups := func(key, val string, count int, nodes string, groups string) measurement.ItemEntry {
+		d := map[string]measurement.Reading{
+			"node-count": measurement.Int(count),
+			"node-list":  measurement.Str(nodes),
+			"truncated":  measurement.Bool(false),
+		}
+		if groups != "" {
+			d["groups"] = measurement.Str(groups)
+		}
+		return measurement.ItemEntry{
+			Context: map[string]string{"key": key, "value": val},
+			Data:    d,
+		}
+	}
+
+	const accel = "cloud.google.com/gke-accelerator"
+	c := recipe.Constraint{Name: GPUNodesLabelConstraintName, Value: "nvidia.com/gpu.product=NVIDIA-H100"}
+
+	t.Run("empty GPU universe on group-encoded snapshot", func(t *testing.T) {
+		t.Parallel()
+		snapGKE := snapWith("gke",
+			[]measurement.ItemEntry{labelItemWithGroups("kubernetes.io/os", "linux", 2, "cpu-1,cpu-2", "g-cpu")},
+			[]measurement.ItemEntry{groupItem("g-cpu", 2, "cpu-1,cpu-2")},
+		)
+		res := Evaluate(c, snapGKE)
+		errorstest.WantError(t, res.Error, errors.ErrCodeNotFound, "GPU-node universe is empty")
+
+		snapGeneric := snapWith("",
+			[]measurement.ItemEntry{labelItemWithGroups("kubernetes.io/os", "linux", 2, "cpu-1,cpu-2", "g-cpu")},
+			[]measurement.ItemEntry{groupItem("g-cpu", 2, "cpu-1,cpu-2")},
+		)
+		resReady := EvaluateReadiness(c, snapGeneric)
+		errorstest.WantError(t, resReady.Error, errors.ErrCodeNotFound, "GPU Operator sets this label")
+	})
+
+	t.Run("reading with no group IDs in group-encoded snapshot", func(t *testing.T) {
+		t.Parallel()
+		snap := snapWith("gke",
+			[]measurement.ItemEntry{labelItemWithGroups(accel, "nvidia-h100-80gb", 1, "gpu-1", "")},
+			[]measurement.ItemEntry{groupItem("g-1", 1, "gpu-1")},
+		)
+		res := Evaluate(c, snap)
+		errorstest.WantError(t, res.Error, errors.ErrCodeInvalidRequest, "carries no group IDs")
+	})
+
+	t.Run("reading references unknown group ID", func(t *testing.T) {
+		t.Parallel()
+		snap := snapWith("gke",
+			[]measurement.ItemEntry{labelItemWithGroups(accel, "nvidia-h100-80gb", 1, "gpu-1", "g-missing")},
+			[]measurement.ItemEntry{groupItem("g-1", 1, "gpu-1")},
+		)
+		res := Evaluate(c, snap)
+		errorstest.WantError(t, res.Error, errors.ErrCodeInvalidRequest, "unknown group")
+	})
+
+	t.Run("group appears under two conflicting values for same key", func(t *testing.T) {
+		t.Parallel()
+		snap := snapWith("gke",
+			[]measurement.ItemEntry{
+				labelItemWithGroups(accel, "nvidia-h100-80gb", 1, "gpu-1", "g-1"),
+				labelItemWithGroups("nvidia.com/gpu.product", "NVIDIA-H100", 1, "gpu-1", "g-1"),
+				labelItemWithGroups("nvidia.com/gpu.product", "NVIDIA-B200", 1, "gpu-1", "g-1"),
+			},
+			[]measurement.ItemEntry{groupItem("g-1", 1, "gpu-1")},
+		)
+		res := Evaluate(c, snap)
+		errorstest.WantError(t, res.Error, errors.ErrCodeInvalidRequest, "inconsistent")
+	})
+
+	t.Run("referenced groups node counts do not sum to reading node-count", func(t *testing.T) {
+		t.Parallel()
+		snap := snapWith("gke",
+			[]measurement.ItemEntry{
+				labelItemWithGroups(accel, "nvidia-h100-80gb", 2, "gpu-1,gpu-2", "g-1"),
+				labelItemWithGroups("nvidia.com/gpu.product", "NVIDIA-H100", 2, "gpu-1,gpu-2", "g-1"),
+			},
+			[]measurement.ItemEntry{groupItem("g-1", 1, "gpu-1")},
+		)
+		res := Evaluate(c, snap)
+		errorstest.WantError(t, res.Error, errors.ErrCodeInvalidRequest, "referenced groups cover 1 nodes")
+	})
+
+	t.Run("group with malformed sample node names", func(t *testing.T) {
+		t.Parallel()
+		snap := snapWith("gke",
+			[]measurement.ItemEntry{labelItemWithGroups(accel, "nvidia-h100-80gb", 1, "gpu-1", "g-1")},
+			[]measurement.ItemEntry{groupItem("g-1", 1, "bad node name")},
+		)
+		res := Evaluate(c, snap)
+		errorstest.WantError(t, res.Error, errors.ErrCodeInvalidRequest, "malformed sample node names")
+	})
+
+	t.Run("legacy non-group path rejects collapsed label key", func(t *testing.T) {
+		t.Parallel()
+		snap := rawItemsSnapshot(
+			measurement.ItemEntry{
+				Context: map[string]string{"key": accel, "value": "nvidia-h100-80gb"},
+				Data: map[string]measurement.Reading{
+					"node-count": measurement.Int(1),
+					"node-list":  measurement.Str("gpu-1"),
+					"truncated":  measurement.Bool(false),
+				},
+			},
+			measurement.ItemEntry{
+				Context: map[string]string{"key": "nvidia.com/gpu.product"},
+				Data: map[string]measurement.Reading{
+					"collapsed":           measurement.Bool(true),
+					"node-count":          measurement.Int(100),
+					"distinct-values":     measurement.Int(70),
+					"min-nodes-per-value": measurement.Int(1),
+					"max-nodes-per-value": measurement.Int(2),
+				},
+			},
+		)
+		res := Evaluate(c, snap)
+		errorstest.WantError(t, res.Error, errors.ErrCodeInvalidRequest, "collapsed")
+	})
+}
+
+// TestEvaluateGPUNodesLabel_DuplicateGroupIDCountedOnce pins that a reading
+// listing the same group ID twice counts that group's nodes once. Counting it
+// twice would make the group sum disagree with the reading's node-count and
+// reject a snapshot whose membership is otherwise consistent.
+func TestEvaluateGPUNodesLabel_DuplicateGroupIDCountedOnce(t *testing.T) {
+	t.Parallel()
+
+	node := func(name string, labels map[string]string) *corev1.Node {
+		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}
+	}
+	objects := []runtime.Object{
+		node("gpu-a", map[string]string{"cloud.google.com/gke-accelerator": "nvidia-h100-80gb", optOutLabel: "true"}),
+		node("gpu-b", map[string]string{"cloud.google.com/gke-accelerator": "nvidia-h100-80gb", optOutLabel: "true"}),
+	}
+	m, err := (&topology.Collector{ClientSet: fake.NewClientset(objects...)}).Collect(context.Background())
+	if err != nil {
+		t.Fatalf("Collect() failed: %v", err)
+	}
+	snap := &snapshotter.Snapshot{Measurements: []*measurement.Measurement{providerMeasurement("gke"), m}}
+	c := recipe.Constraint{Name: GPUNodesLabelConstraintName, Value: optOutLabel + "=true"}
+	if res := Evaluate(c, snap); res.Error != nil || !res.Passed {
+		t.Fatalf("baseline evaluation: passed=%v err=%v", res.Passed, res.Error)
+	}
+
+	duplicated := 0
+	for i := range m.Subtypes {
+		st := &m.Subtypes[i]
+		if st.Name != "label" {
+			continue
+		}
+		for j := range st.Items {
+			if g, ok := st.Items[j].Data["groups"]; ok {
+				st.Items[j].Data["groups"] = measurement.Str(g.String() + "," + strings.Split(g.String(), ",")[0])
+				duplicated++
+			}
+		}
+	}
+	if duplicated == 0 {
+		t.Fatal("collector output has no groups field to duplicate")
+	}
+	res := Evaluate(c, snap)
+	if res.Error != nil {
+		t.Fatalf("duplicate group ID rejected: %v", res.Error)
+	}
+	if !res.Passed {
+		t.Errorf("Passed = false, want true (actual=%q)", res.Actual)
 	}
 }

@@ -154,20 +154,27 @@ From `OS.sysctl` (key tuning parameters):
 
 ### Step 5: Extract Node Topology
 
-From `NodeTopology.summary`: `node-count`, `taint-count`, `label-count`
+From `NodeTopology.summary`: `node-count`, `taint-count`, `label-count`, `group-count`
 
 From `NodeTopology.taint` and `NodeTopology.label`, read the `items` list — one
-entry per distinct reading, sorted by key/value (taints: key/effect/value):
+entry per distinct reading (or one collapsed summary entry for label keys with
+>64 distinct values), sorted by key/value (taints: key/effect/value):
 
 | Item Field | What It Holds |
 |------------|---------------|
 | `context.key` | Taint or label key, verbatim |
-| `context.value` | Taint or label value (may be empty) |
+| `context.value` | Taint or label value (may be empty; absent on collapsed items) |
 | `context.effect` | Taints only: `NoSchedule`, `PreferNoSchedule`, `NoExecute` |
 | `data.node-count` | True node total, including nodes dropped by truncation |
-| `data.node-list` | Comma-separated node names (one of `node-list` / `node-list-ref`) |
-| `data.node-list-ref` | Key into the subtype's `data` map whose entry holds the names (one of `node-list` / `node-list-ref`) |
-| `data.truncated` | `true` when the node list is capped and ends with `(+N more)` |
+| `data.node-list` | Comma-separated node names (non-collapsed; one of `node-list` / `node-list-ref`) |
+| `data.node-list-ref` | Key into the subtype's `data` map whose entry holds the names (non-collapsed; one of `node-list` / `node-list-ref`) |
+| `data.truncated` | `true` when the node list is capped and ends with `(+N more)` (non-collapsed) |
+| `data.groups` | Comma-separated stable group IDs (`g-<12hex>`, or `g-<64hex>` on collision) carrying this reading |
+| `data.collapsed` | `true` when a label key exceeded 64 distinct values; paired with `distinct-values`, `min-nodes-per-value`, `max-nodes-per-value` (no `node-list`/`node-list-ref`) |
+
+From `NodeTopology.group`, each item carries `context.id` (stable group hash),
+`data.node-count`, and `data.sample-nodes` (capped at 5 by default); `group.data.nodes`
+lists all sorted cluster node names once for CNCF redaction aliasing.
 
 Current snapshots also carry the older `data` map on both subtypes; `items` is
 authoritative. Take counts from `data.node-count` rather than splitting

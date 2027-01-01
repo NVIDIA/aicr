@@ -92,7 +92,7 @@ func (n *NodeSnapshotter) Measure(ctx context.Context) error {
 }
 
 // parseMaxNodesPerEntryEnv reads the AICR_MAX_NODES_PER_ENTRY env var set by the agent Job.
-// Returns 0 (no limit) when unset or invalid.
+// Returns 0 (use default cap of 5) when unset or invalid.
 func parseMaxNodesPerEntryEnv() int {
 	val := os.Getenv("AICR_MAX_NODES_PER_ENTRY")
 	if val == "" {
@@ -311,7 +311,7 @@ func (n *NodeSnapshotter) measure(ctx context.Context) error {
 
 	if err := n.Serializer.Serialize(ctx, snap); err != nil {
 		slog.Error("failed to serialize", slog.String("error", err.Error()))
-		return errors.Wrap(errors.ErrCodeInternal, "failed to serialize snapshot", err)
+		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to serialize snapshot")
 	}
 
 	return nil

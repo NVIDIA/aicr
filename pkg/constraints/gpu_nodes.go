@@ -43,7 +43,11 @@ import (
 //
 // Evaluation fails closed on:
 //   - an empty selector
-//   - a truncated node list, from a snapshot taken with --max-nodes-per-entry
+//   - a truncated node list, from a snapshot without a NodeTopology group
+//     subtype taken with --max-nodes-per-entry (snapshots with a group subtype
+//     are decided from node groups instead)
+//   - a collapsed participating label key, or missing or inconsistent group
+//     references, in a snapshot with a group subtype
 //   - an empty GPU-node universe
 //
 // The literal lives in pkg/measurement so the constraint-path catalog can
@@ -89,6 +93,7 @@ const (
 	ctxValue      = "value"
 	ctxConstraint = "constraint"
 	ctxReading    = "reading"
+	ctxGroup      = "group"
 	keyKey        = "key"
 )
 
@@ -111,19 +116,23 @@ func evaluateGPUNodesLabel(value string, snap *snapshotter.Snapshot, phase evalP
 		return EvalResult{Error: err}
 	}
 
-	labelSubtype := findLabelSubtype(snap)
+	labelSubtype, groupSubtype := findTopologySubtypes(snap)
 	if labelSubtype == nil {
 		return EvalResult{Error: errors.New(errors.ErrCodeNotFound,
 			"snapshot carries no NodeTopology label readings — re-capture with a current aicr build and verify the snapshot agent can list nodes")}
 	}
 
-	// Ordering is load-bearing: the resolution runs AFTER findLabelSubtype so
+	// Ordering is load-bearing: the resolution runs AFTER findTopologySubtypes so
 	// snapshots that carry no label subtype at all keep their existing
 	// ErrCodeNotFound diagnostic (nil snapshot, no NodeTopology, no label
 	// subtype) — the ordering pkg/recipe's fail-closed handling relies on.
 	universeReq, err := gpuNodeUniverseFor(snap, phase)
 	if err != nil {
 		return EvalResult{Error: err}
+	}
+
+	if topology.HasLosslessReadings(labelSubtype) && topology.HasGroups(groupSubtype) {
+		return evaluateGPUNodesLabelFromGroups(selector, labelSubtype, groupSubtype, universeReq)
 	}
 
 	universeEntries, err := decodeLabelEntries(labelSubtype, universeReq.Key())
@@ -252,19 +261,189 @@ func parseGPUNodesLabelValue(raw string) (labels.Selector, error) {
 	return selector, nil
 }
 
-// findLabelSubtype returns the NodeTopology label subtype, or nil when the
-// snapshot does not carry it.
-func findLabelSubtype(snap *snapshotter.Snapshot) *measurement.Subtype {
+// findTopologySubtypes returns the NodeTopology label and group subtypes, or
+// nils when the snapshot does not carry them.
+func findTopologySubtypes(snap *snapshotter.Snapshot) (label, group *measurement.Subtype) {
 	if snap == nil {
-		return nil
+		return nil, nil
 	}
 	for _, m := range snap.Measurements {
 		if m == nil || m.Type != measurement.TypeNodeTopology {
 			continue
 		}
-		return m.GetSubtype("label")
+		return m.GetSubtype("label"), m.GetSubtype("group")
 	}
-	return nil
+	return nil, nil
+}
+
+// evaluateGPUNodesLabelFromGroups decides NodeTopology.gpu-nodes.label directly
+// from stable node groups so evaluation stays exact at any cluster size even
+// when legacy data node lists are capped. Any collapsed key (positive or
+// negated) fails closed.
+func evaluateGPUNodesLabelFromGroups(
+	selector labels.Selector,
+	labelSubtype, groupSubtype *measurement.Subtype,
+	universeReq *labels.Requirement,
+) EvalResult {
+
+	groups, err := topology.GroupReadings(groupSubtype)
+	if err != nil {
+		return EvalResult{Error: errors.WrapWithContext(errors.ErrCodeInvalidRequest,
+			"failed to decode NodeTopology group readings", err,
+			map[string]any{ctxConstraint: GPUNodesLabelConstraintName})}
+	}
+	groupByID := make(map[string]topology.GroupReading, len(groups))
+	for _, g := range groups {
+		if !validNodeNames(g.SampleNodes) {
+			return EvalResult{Error: errors.NewWithContext(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("topology group %q carries malformed sample node names %v — regenerate the snapshot with a current aicr build",
+					g.ID, g.SampleNodes),
+				map[string]any{ctxConstraint: GPUNodesLabelConstraintName, ctxGroup: g.ID})}
+		}
+		groupByID[g.ID] = g
+	}
+
+	readings, err := topology.LabelReadings(labelSubtype)
+	if err != nil {
+		return EvalResult{Error: errors.WrapWithContext(errors.ErrCodeInvalidRequest,
+			"failed to decode NodeTopology label readings", err,
+			map[string]any{ctxConstraint: GPUNodesLabelConstraintName})}
+	}
+
+	universeMap, err := groupValuesForKey(readings, groupByID, universeReq.Key())
+	if err != nil {
+		return EvalResult{Error: err}
+	}
+
+	universeGroups := make(map[string]bool)
+	universeNodes := 0
+	for gid, val := range universeMap {
+		if !universeReq.Matches(labels.Set{universeReq.Key(): val}) {
+			continue
+		}
+		universeGroups[gid] = true
+		universeNodes += groupByID[gid].NodeCount
+	}
+	if universeNodes == 0 {
+		msg := fmt.Sprintf("GPU-node universe is empty. No node in the snapshot carries %s, so the "+
+			"constraint cannot be evaluated on a cluster without identifiable GPU nodes", universeReq)
+		if universeReq == readinessGPUNodeUniverse {
+			msg += ". The GPU Operator sets this label once it is running, " +
+				"so capture the snapshot after the bundle is deployed"
+		}
+		return EvalResult{Error: errors.NewWithContext(errors.ErrCodeNotFound, msg,
+			map[string]any{ctxConstraint: GPUNodesLabelConstraintName, "universe": universeReq.String()})}
+	}
+
+	reqs, _ := selector.Requirements()
+	groupLabels := make(map[string]labels.Set, len(universeGroups))
+	for _, r := range reqs {
+		vals, err := groupValuesForKey(readings, groupByID, r.Key())
+		if err != nil {
+			return EvalResult{Error: err}
+		}
+		for gid, val := range vals {
+			if !universeGroups[gid] {
+				continue
+			}
+			if groupLabels[gid] == nil {
+				groupLabels[gid] = labels.Set{}
+			}
+			groupLabels[gid][r.Key()] = val
+		}
+	}
+
+	failingNodes := 0
+	var failingSamples []string
+	for gid := range universeGroups {
+		if !selector.Matches(groupLabels[gid]) {
+			g := groupByID[gid]
+			failingNodes += g.NodeCount
+			failingSamples = append(failingSamples, g.SampleNodes...)
+		}
+	}
+	if failingNodes == 0 {
+		return EvalResult{
+			Passed: true,
+			Actual: fmt.Sprintf("all %d GPU node(s) match %s", universeNodes, selector),
+		}
+	}
+	sort.Strings(failingSamples)
+	return EvalResult{
+		Actual: fmt.Sprintf("%d of %d GPU node(s) do not match %s: %s",
+			failingNodes, universeNodes, selector, summarizeSampleNodes(failingSamples, failingNodes)),
+	}
+}
+
+// groupValuesForKey returns map[groupID]value for one label key, failing closed
+// on collapsed keys, missing group references, or conflicting values for a group.
+func groupValuesForKey(
+	readings []topology.LabelReading,
+	groupByID map[string]topology.GroupReading,
+	key string,
+) (map[string]string, error) {
+
+	out := make(map[string]string)
+	for _, r := range readings {
+		if r.Key != key {
+			continue
+		}
+		if r.Collapsed {
+			return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("label key %q was collapsed (%d distinct values across %d nodes) — "+
+					"node-set constraints cannot be evaluated on high-cardinality collapsed labels",
+					key, r.DistinctValues, r.NodeCount),
+				map[string]any{ctxConstraint: GPUNodesLabelConstraintName, keyKey: key})
+		}
+		if len(r.Groups) == 0 {
+			return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("label reading %q carries no group IDs in a group-encoded snapshot — "+
+					"regenerate the snapshot with a current aicr build", r.RawKey),
+				map[string]any{ctxConstraint: GPUNodesLabelConstraintName, ctxReading: r.RawKey})
+		}
+		groupNodeSum := 0
+		seenInReading := make(map[string]struct{}, len(r.Groups))
+		for _, gid := range r.Groups {
+			g, ok := groupByID[gid]
+			if !ok {
+				return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("label reading %q references unknown group %q — snapshot is corrupt or hand-edited",
+						r.RawKey, gid),
+					map[string]any{ctxConstraint: GPUNodesLabelConstraintName, ctxReading: r.RawKey, ctxGroup: gid})
+			}
+			if prev, dup := out[gid]; dup && prev != r.Value {
+				return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("label readings for %q are inconsistent: group %q appears under both value %q and "+
+						"value %q — regenerate the snapshot with a current aicr build", key, gid, prev, r.Value),
+					map[string]any{ctxConstraint: GPUNodesLabelConstraintName, keyKey: key, ctxGroup: gid})
+			}
+			if _, dup := seenInReading[gid]; !dup {
+				seenInReading[gid] = struct{}{}
+				groupNodeSum += g.NodeCount
+			}
+			out[gid] = r.Value
+		}
+		if groupNodeSum != r.NodeCount {
+			return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("label reading %q declares node-count %d but its referenced groups cover %d nodes — "+
+					"snapshot is corrupt or hand-edited", r.RawKey, r.NodeCount, groupNodeSum),
+				map[string]any{ctxConstraint: GPUNodesLabelConstraintName, ctxReading: r.RawKey})
+		}
+	}
+	return out, nil
+}
+
+// summarizeSampleNodes formats up to maxReportedNodes sample names alongside
+// the total failing node count.
+func summarizeSampleNodes(samples []string, total int) string {
+	shown := samples
+	if len(shown) > maxReportedNodes {
+		shown = shown[:maxReportedNodes]
+	}
+	if total <= len(shown) {
+		return strings.Join(shown, ", ")
+	}
+	return fmt.Sprintf("%s (+%d more)", strings.Join(shown, ", "), total-len(shown))
 }
 
 // decodeLabelEntries collects the decoded entries for one label key. The item
@@ -297,13 +476,20 @@ func decodeLabelEntriesFromItems(labels *measurement.Subtype, key string) ([]lab
 		if r.Key != key {
 			continue
 		}
+		if r.Collapsed {
+			return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("label key %q was collapsed (%d distinct values across %d nodes) — "+
+					"node-set constraints cannot be evaluated on high-cardinality collapsed labels",
+					key, r.DistinctValues, r.NodeCount),
+				map[string]any{ctxConstraint: GPUNodesLabelConstraintName, keyKey: key})
+		}
 		// Rejected outright rather than validated: a partial node list cannot
 		// support a node-set predicate, and its "(+N more)" tail is not a node
 		// name anyway.
 		if r.Truncated {
 			return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("label reading %q is truncated — node-set constraints cannot be evaluated on a partial "+
-					"node list; regenerate the snapshot without --max-nodes-per-entry", r.RawKey),
+					"node list; recapture the snapshot with a current aicr build, whose snapshots are decided from node groups", r.RawKey),
 				map[string]any{ctxConstraint: GPUNodesLabelConstraintName, ctxReading: r.RawKey})
 		}
 		if !validNodeNames(r.Nodes) {
@@ -451,7 +637,7 @@ func decodeLabelEntriesFromData(data map[string]measurement.Reading, key string)
 		if e.truncated {
 			return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("label reading %q is truncated — node-set constraints cannot be evaluated on a partial "+
-					"node list; regenerate the snapshot without --max-nodes-per-entry", e.raw),
+					"node list; recapture the snapshot with a current aicr build, whose snapshots are decided from node groups", e.raw),
 				map[string]any{ctxConstraint: GPUNodesLabelConstraintName, ctxReading: e.raw})
 		}
 	}

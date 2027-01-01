@@ -1188,3 +1188,34 @@ func TestCTRFRuntimeProvenancePathBounds(t *testing.T) {
 		t.Errorf("paths failing the key grammar must drop to nil, got %v", got.InheritedPaths)
 	}
 }
+
+func TestSnapshotDropsNodeTopologyGroupSubtypeAndKeepsGroupCount(t *testing.T) {
+	snap := &snapshotter.Snapshot{
+		Measurements: []*measurement.Measurement{
+			measurement.NewMeasurement(measurement.TypeNodeTopology).
+				WithSubtypeBuilder(measurement.NewSubtypeBuilder("summary").
+					SetInt("node-count", 100).
+					SetInt("group-count", 3)).
+				WithSubtype(measurement.Subtype{
+					Name: "group",
+					Items: []measurement.ItemEntry{{
+						Context: map[string]string{"id": "g-abcdef012345"},
+						Data: map[string]measurement.Reading{
+							"node-count":   measurement.Int(100),
+							"sample-nodes": measurement.Str("secret-node-01,secret-node-02"),
+						},
+					}},
+				}).
+				Build(),
+		},
+	}
+
+	out, _ := redact.Snapshot(snap)
+	summary := findSubtype(out, measurement.TypeNodeTopology, "summary")
+	if summary == nil || !summary.Has("group-count") {
+		t.Fatalf("NodeTopology.summary.group-count must be preserved")
+	}
+	if findSubtype(out, measurement.TypeNodeTopology, "group") != nil {
+		t.Errorf("NodeTopology.group subtype (carrying sample node names) must be dropped")
+	}
+}

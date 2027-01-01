@@ -238,6 +238,10 @@ func reconcileAccelerator(fp *Fingerprint, topo *measurement.Measurement) {
 // nvidia.com/gpu.product prefix can no longer be counted as a second value and
 // clear the accelerator with a spurious multi-gpu note.
 func reconcileAcceleratorFromItems(fp *Fingerprint, st *measurement.Subtype) {
+	if topology.CollapsedLabelKeys(st)[labelKeyGPUProduct] {
+		fp.Accelerator = Dimension{Source: sourceTopologyGPU, Note: noteMultiGPU}
+		return
+	}
 	values := distinctLabelValues(st, labelKeyGPUProduct)
 	if len(values) > 1 {
 		fp.Accelerator = Dimension{Source: sourceTopologyGPU, Note: noteMultiGPU}
@@ -270,6 +274,9 @@ func distinctLabelValues(st *measurement.Subtype, key string) []string {
 	for _, r := range readings {
 		if r.Key != key {
 			continue
+		}
+		if r.Collapsed {
+			return nil
 		}
 		if _, dup := seen[r.Value]; dup {
 			continue

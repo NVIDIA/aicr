@@ -52,7 +52,7 @@ Each subdirectory is one collector; one collector emits one
 | Kubernetes | `pkg/collector/k8s` | `TypeK8s` | Server version, image summary, workload image observations, GPU Operator ClusterPolicy, node-local info, secret-safe Slinky resource topology, official MariaDB Operator API conflict evidence, OKE legacy device-plugin conflict evidence, default StorageClass evidence, Percona Operator for MongoDB conflict evidence, and the kubelet Topology Manager policy and scope of the agent's node. Uses the explicit kubeconfig when set, otherwise default discovery through `pkg/k8s/client`. |
 | OS | `pkg/collector/os` | `TypeOS` | Subtypes for `release` (`/etc/os-release`), `grub`, `kmod`, `kmod-param` (allowlisted `/sys/module` parameters), `sysctl`. |
 | SystemD | `pkg/collector/systemd` | `TypeSystemD` | D-Bus probe of configured services. Routes to Talos via factory when `os: talos`. |
-| Topology | `pkg/collector/topology` | `TypeNodeTopology` | Cluster-wide taints and labels across all nodes, in two encodings — lossless `Items` plus the legacy folded `Data` map — see [Cross-cutting topology collector](#cross-cutting-topology-collector). |
+| Topology | `pkg/collector/topology` | `TypeNodeTopology` | Cluster-wide taints and labels across all nodes, in two encodings — identity-preserving `Items` plus the legacy folded `Data` map — see [Cross-cutting topology collector](#cross-cutting-topology-collector). |
 | Network | `pkg/collector/network` | `TypeNetworkTopology` | Ingests an l8k cluster-config (from disk via `ClusterConfigPath`, or live via `DiscoverNetwork`). **Inactive by default** — emits no measurement unless one option is set. `DiscoverNetwork` is read-only and requires a running Network Operator daemon (see note above). |
 | Talos | `pkg/collector/talos` | `TypeSystemD`, `TypeOS` | OS-specific override pair: a single shared config so one Node API fetch serves both collectors. |
 | File (helper) | `pkg/collector/file` | — | Not a registered collector. A reusable parser for delimited key=value config files (used by the OS subcollectors). |
@@ -330,11 +330,24 @@ them as a single `TypeNodeTopology` measurement. Bound by
 the factory (caps the per-entry node list to keep snapshot size
 sane).
 
-The `label` and `taint` subtypes carry **both** encodings. `Data` is the
-original folded map, kept byte-identical so older readers and snapshots keep
-working. `Items` is the lossless form — one `ItemEntry` per aggregated reading,
-shape documented in
+The `label` and `taint` subtypes carry **both** encodings, alongside a `group`
+subtype that partitions nodes with identical non-collapsed labels and taints
+into stable hash-based groups (and records all sorted cluster node names once in
+`group.Data["nodes"]` for CNCF redaction). `Data` keeps the folded map for
+non-collapsed readings, with node lists capped at 5 by default and high-cardinality
+label keys (>64 distinct values) omitted from `label.Data`. `Items` is the
+identity-preserving form — one `ItemEntry` per aggregated reading (or one collapsed summary
+item per high-cardinality key), shape documented in
 [NodeTopology shape](../integrator/measurement-api.md#nodetopology-shape).
+Older readers still load snapshots containing collapsed items, but their
+`LabelReadings` decoder rejects the whole `label` subtype for them. Only
+`NodeTopology.gpu-nodes.label` fails closed on that error; fingerprinting logs
+it at debug level and continues without label values, so upgrade every reader
+before capturing snapshots with this build. Older `aicr validate
+--cncf-submission` collects node names to alias only from `label` and `taint`
+`data`, so names past the capped `data` lists or under a collapsed
+`kubernetes.io/hostname` stay unredacted; older binaries must not build CNCF
+submissions from these snapshots.
 
 `Items` exists because a `Data` map key is not an identity. `encodeLabels`
 folds a multi-valued label's value into the key as `<key>.<value>`, colliding

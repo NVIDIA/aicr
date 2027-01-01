@@ -48,7 +48,8 @@ func WithSystemDServices(services []string) Option {
 }
 
 // WithMaxNodesPerEntry configures the maximum number of node names stored per
-// taint/label entry in the topology collector. 0 = no limit.
+// taint/label entry in the topology collector.
+// 0 = use the default cap of 5 (defaults.TopologyDefaultSampleNodes).
 func WithMaxNodesPerEntry(max int) Option {
 	return func(f *DefaultFactory) {
 		f.MaxNodesPerEntry = max

@@ -18,8 +18,13 @@ package constraints
 
 import (
 	stderrors "errors"
+	"fmt"
 
+	"strings"
+
+	"aicr.run/pkg/collector/topology"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/measurement"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/snapshotter"
 )
@@ -83,13 +88,25 @@ func evaluate(constraint recipe.Constraint, snap *snapshotter.Snapshot, phase ev
 	//
 	// Its placement is load-bearing: it MUST stay below the node-set dispatch
 	// above. evaluateGPUNodesLabel handles a nil snapshot itself, via
-	// findLabelSubtype, and reports ErrCodeNotFound; the scalar path reports
+	// findTopologySubtypes, and reports ErrCodeNotFound; the scalar path reports
 	// ErrCodeInvalidRequest. evaluateOverlayConstraints branches on exactly
 	// that distinction — NotFound is graceful exclusion, anything else fails
 	// resolution closed — so hoisting one guard to the top of Evaluate would
 	// silently turn an excluded overlay into a failed resolve.
 	if snap == nil {
 		result.Error = errors.New(errors.ErrCodeInvalidRequest, "snapshot is nil")
+		return result
+	}
+
+	// A collapsed NodeTopology label key (issue #3253) is present on the
+	// cluster but summarized, so it has no data entry and no per-value item.
+	// Reading it as NotFound would be graceful exclusion, which fails open;
+	// report it as an invalid request so resolution fails closed instead.
+	if key, collapsed := collapsedTopologyLabel(path, snap); collapsed {
+		result.Error = errors.NewWithContext(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("NodeTopology label key %q was collapsed because it has more distinct values than the collector's bound; "+
+				"constraints cannot be evaluated on a collapsed key", key),
+			map[string]any{"constraint": constraint.Name, "key": key})
 		return result
 	}
 
@@ -126,4 +143,55 @@ func evaluate(constraint recipe.Constraint, snap *snapshotter.Snapshot, phase ev
 
 	result.Passed = passed
 	return result
+}
+
+// collapsedTopologyLabel reports whether a scalar constraint path addresses a
+// collapsed NodeTopology label key, either directly (NodeTopology.label.<key>)
+// or through an item selector that names or indexes a collapsed item.
+func collapsedTopologyLabel(path *measurement.Path, snap *snapshotter.Snapshot) (string, bool) {
+	if path == nil || path.Type != measurement.TypeNodeTopology || path.Subtype != "label" {
+		return "", false
+	}
+	var st *measurement.Subtype
+	for _, m := range snap.Measurements {
+		if m != nil && m.Type == measurement.TypeNodeTopology {
+			st = m.GetSubtype("label")
+			break
+		}
+	}
+	collapsed := topology.CollapsedLabelKeys(st)
+	if len(collapsed) == 0 {
+		return "", false
+	}
+	if _, _, _, hasSelector := path.ItemSelector(); !hasSelector {
+		if collapsed[path.Key] {
+			return path.Key, true
+		}
+		// Legacy folded keys are "<key>.<value>"; a collapsed key has no data
+		// entry. Fail closed on "<key>." prefixes unless a literal label with
+		// that exact name has its own entry in st.Data.
+		if _, literalExists := st.Data[path.Key]; !literalExists {
+			best := ""
+			for k := range collapsed {
+				if strings.HasPrefix(path.Key, k+".") && len(k) > len(best) {
+					best = k
+				}
+			}
+			if best != "" {
+				return best, true
+			}
+		}
+		return "", false
+	}
+	index, predKey, predValue, _ := path.ItemSelector()
+	if index != nil {
+		if topology.IsCollapsedLabelItem(st, *index) {
+			return st.Items[*index].Context["key"], true
+		}
+		return "", false
+	}
+	if predKey == "key" && collapsed[predValue] {
+		return predValue, true
+	}
+	return "", false
 }

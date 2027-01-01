@@ -178,8 +178,8 @@ var snapshotAllowlist = map[measurement.Type]map[string]subtypePolicy{
 		// grub, sysctl, kmod, kmod-param intentionally absent → dropped (tuning/hardening posture)
 	},
 	measurement.TypeNodeTopology: {
-		"summary": keep("node-count", "taint-count", "label-count"), // counts, not identifiers
-		// label, taint intentionally absent → dropped (node names + custom labels)
+		"summary": keep("node-count", "taint-count", "label-count", "group-count"), // counts, not identifiers
+		// label, taint, group intentionally absent → dropped (node names, sample names, and custom labels)
 	},
 	// TypeSystemD intentionally absent → entire measurement dropped.
 }

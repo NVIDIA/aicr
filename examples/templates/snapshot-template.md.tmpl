@@ -168,7 +168,12 @@
 |-----------|-------|-------|
 {{- if $topoLabelItems }}
 {{- range $topoLabelItems }}
+{{- if index .Data "collapsed" }}
+{{- /* A collapsed high-cardinality key has no value and no node list. */}}
+| {{ index .Context "key" }} | (collapsed: {{ (index .Data "distinct-values").String }} distinct values) | {{ (index .Data "node-count").String }} nodes |
+{{- else }}
 | {{ index .Context "key" }} | {{ index .Context "value" }} | {{ template "nodeList" (list . $topoLabels) }} |
+{{- end }}
 {{- end }}
 {{- else }}
 {{- range $key, $reading := $topoLabels }}
