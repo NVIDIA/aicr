@@ -69,7 +69,7 @@ See the [Installation Guide](docs/user/installation.md) for manual installation,
 | **Snapshot Agent** | Kubernetes Job that captures live cluster state (GPU hardware, drivers, kernel, OS, operators, K8s config) into a ConfigMap for validation against recipes. |
 | **Multi-Deployer Bundles** | Render the same recipe into Helm, Argo CD (App of Apps or Helm chart variant), Flux, Helmfile, Terraform, or Rancher Fleet artifacts — pick whichever fits your GitOps pipeline. |
 | **Multi-Phase Validation** | Deployment, performance (training and inference), and conformance phases — run all or one at a time. |
-| **Drift Detection** | `aicr diff` compares two snapshots to surface configuration drift between clusters or over time. |
+| **Drift Detection** | `aicr diff` compares two snapshots to surface configuration drift between clusters or over time; optionally gate on selected fields while keeping the full report. |
 | **Supply Chain Security** | SLSA Build Level 3 image provenance, signed image SBOMs, image attestations (Cosign / Sigstore), and `aicr verify` for offline bundle verification. |
 
 ## Supported Components

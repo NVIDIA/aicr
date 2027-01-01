@@ -169,6 +169,50 @@ spec:
             check:
               ($error == null): true
 
+    - name: selective-drift-gate-preserves-report
+      description: An unchanged selected field passes even though other fields changed.
+      try:
+        - script:
+            content: |
+              AICR_BIN="${AICR_BIN:?Set AICR_BIN to the path of the aicr binary}"
+              WORK="/tmp/chainsaw-diff"
+              "${AICR_BIN}" diff -b "${WORK}/baseline.yaml" --target "${WORK}/target.yaml" \
+                --fail-on-drift --drift-path OS.release.ID --format json
+            check:
+              ($error == null): true
+              (parse_json($stdout).summary.total): 2
+
+    - name: selective-drift-gate-matches-change
+      description: Selected changed field exits 2 and still writes the full JSON report.
+      try:
+        - script:
+            content: |
+              AICR_BIN="${AICR_BIN:?Set AICR_BIN to the path of the aicr binary}"
+              WORK="/tmp/chainsaw-diff"
+              "${AICR_BIN}" diff -b "${WORK}/baseline.yaml" --target "${WORK}/target.yaml" \
+                --fail-on-drift --drift-path K8s.server.version --format json --output "${WORK}/selected.json"
+              code=$?
+              test "$code" -eq 2 || exit 1
+              cat "${WORK}/selected.json"
+            check:
+              ($error == null): true
+              (parse_json($stdout).summary.total): 2
+              (contains($stderr, '1 change(s) found')): true
+
+    - name: selective-drift-gate-rejects-unknown-path
+      description: A missing selected field is a failing invocation, not a clean gate.
+      try:
+        - script:
+            content: |
+              AICR_BIN="${AICR_BIN:?Set AICR_BIN to the path of the aicr binary}"
+              WORK="/tmp/chainsaw-diff"
+              "${AICR_BIN}" diff -b "${WORK}/baseline.yaml" --target "${WORK}/target.yaml" \
+                --fail-on-drift --drift-path K8s.server.typo --format json
+              echo "exit=$?"
+            check:
+              ($stdout): "exit=2\n"
+              (contains($stderr, 'K8s.server.typo')): true
+
     - name: missing-target-is-invalid-request
       description: --target is required alongside --baseline.
       try:

@@ -1331,3 +1331,213 @@ func TestWriteTable_PropagatesWriteErrors(t *testing.T) {
 		})
 	}
 }
+
+// The matcher observes fields in the same traversal as the diff, including
+// unchanged paths, structured fields, and fields on only one side.
+func TestSnapshotsMatchingPaths(t *testing.T) {
+	base := makeSnapshot(makeMeasurement(measurement.TypeK8s,
+		measurement.Subtype{Name: "policy", Data: map[string]measurement.Reading{
+			"driver.kernelModuleType": measurement.Str("open"),
+			"driver.enabled":          measurement.Bool(true),
+			"context.node":            measurement.Str("scalar-before"),
+			"removed":                 measurement.Str(""),
+		}, Context: map[string]string{"node": "same"},
+			Items: []measurement.ItemEntry{{Data: map[string]measurement.Reading{"mtu": measurement.Int(1500)}}}},
+		makeSubtype("workload-images", map[string]measurement.Reading{"coverage": measurement.Str("complete")})))
+	target := makeSnapshot(makeMeasurement(measurement.TypeK8s,
+		measurement.Subtype{Name: "policy", Data: map[string]measurement.Reading{
+			"driver.kernelModuleType": measurement.Str("proprietary"),
+			"driver.enabled":          measurement.Bool(true),
+			"context.node":            measurement.Str("scalar-after"),
+			"added":                   measurement.Str(""),
+		}, Context: map[string]string{"node": "same"},
+			Items: []measurement.ItemEntry{
+				{Data: map[string]measurement.Reading{"mtu": measurement.Int(9000)}},
+				{Context: map[string]string{"name": "new"}},
+			}},
+		makeSubtype("workload-images", map[string]measurement.Reading{"coverage": measurement.Str("complete")})))
+	full := Snapshots(base, target)
+	tests := []struct {
+		name    string
+		paths   []string
+		want    int
+		invalid bool
+	}{
+		{name: "unfiltered", want: full.Summary.Total},
+		{name: "exact unchanged", paths: []string{"K8s.policy.driver.enabled"}},
+		{name: "modified", paths: []string{"K8s.policy.driver.kernelModuleType"}, want: 1},
+		{name: "added and removed", paths: []string{"K8s.policy.added", "K8s.policy.removed"}, want: 2},
+		{name: "duplicates", paths: []string{"K8s.policy.added", "K8s.policy.added"}, want: 1},
+		{name: "quoted data distinct from context", paths: []string{`K8s.policy["context.node"]`}, want: 1},
+		{name: "context unchanged", paths: []string{"K8s.policy.context.node"}},
+		{name: "item leaves and length", paths: []string{"K8s.policy.items[0].data.mtu", "K8s.policy.items.length", "K8s.policy.items[1].context.name"}, want: 3},
+		{name: "not a prefix or glob", paths: []string{"K8s.policy.driver.*"}, invalid: true},
+		{name: "unknown alongside known", paths: []string{"K8s.policy.driver.enabled", "K8s.policy.typo"}, invalid: true},
+		{name: "excluded observation", paths: []string{"K8s.workload-images.coverage"}, invalid: true},
+		{name: "empty", paths: []string{""}, invalid: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, count, err := SnapshotsMatchingPaths(t.Context(), base, target, tt.paths)
+			if tt.invalid {
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+				if got != nil || count != 0 {
+					t.Fatalf("invalid result = %v, %d", got, count)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, full) || count != tt.want {
+				t.Fatalf("full report or count changed: got %+v, count %d, want %+v, count %d", got, count, full, tt.want)
+			}
+		})
+	}
+}
+
+func TestSnapshotsMatchingPathsTopology(t *testing.T) {
+	folded, items := collidingCluster()
+	base := topologySnap(folded, nil, false)
+	target := topologySnap(folded, items, true)
+	// The mixed-vintage comparison drops the item representation. A path
+	// that is present on disk but not in the comparison must not pass.
+	_, _, err := SnapshotsMatchingPaths(t.Context(), base, target, []string{"NodeTopology.label.items[0].context.key"})
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+}
+
+func TestSnapshotsMatchingPathsCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	snap := makeSnapshot(makeMeasurement(measurement.TypeK8s))
+	got, count, err := SnapshotsMatchingPaths(ctx, snap, snap, []string{"K8s.policy.driver.enabled"})
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+	if got != nil || count != 0 {
+		t.Fatalf("canceled result = %v, %d", got, count)
+	}
+}
+
+func TestSnapshotsMatchingPathsEmptyItemList(t *testing.T) {
+	absent := makeSnapshot(makeMeasurement(measurement.TypeK8s))
+	empty := makeSnapshot(makeMeasurement(measurement.TypeK8s,
+		measurement.Subtype{Name: "policy", Items: []measurement.ItemEntry{}}))
+	nonempty := makeSnapshot(makeMeasurement(measurement.TypeK8s,
+		measurement.Subtype{Name: "policy", Items: []measurement.ItemEntry{{Context: map[string]string{"name": "one"}}}}))
+	for _, tt := range []struct {
+		name         string
+		base, target *snapshotter.Snapshot
+		count        int
+		invalid      bool
+	}{
+		{name: "shared explicit empty", base: empty, target: empty},
+		{name: "empty subtype added", base: absent, target: empty, invalid: true},
+		{name: "empty subtype removed", base: empty, target: absent, invalid: true},
+		{name: "nonempty subtype added", base: absent, target: nonempty, count: 1},
+		{name: "nonempty subtype removed", base: nonempty, target: absent, count: 1},
+		{name: "shared count changes to empty", base: nonempty, target: empty, count: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, count, err := SnapshotsMatchingPaths(t.Context(), tt.base, tt.target, []string{"K8s.policy.items.length"})
+			if tt.invalid {
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+				if got != nil || count != 0 {
+					t.Fatalf("invalid result = %v, %d", got, count)
+				}
+				return
+			}
+			if err != nil || count != tt.count || !reflect.DeepEqual(got, Snapshots(tt.base, tt.target)) {
+				t.Fatalf("got %v, %d, %v; want full report and count %d", got, count, err, tt.count)
+			}
+		})
+	}
+}
+
+func TestSnapshotsMatchingPathsAmbiguous(t *testing.T) {
+	// Both subtype/key combinations render the same dotted report path.
+	// One field is unchanged, so inspecting just changes cannot detect this.
+	makeSide := func(value string) *snapshotter.Snapshot {
+		return makeSnapshot(makeMeasurement(measurement.TypeSystemD,
+			makeSubtype("svc", map[string]measurement.Reading{"service.ActiveState": measurement.Str(value)}),
+			makeSubtype("svc.service", map[string]measurement.Reading{"ActiveState": measurement.Str("active")})))
+	}
+	base, target := makeSide("before"), makeSide("after")
+	full := Snapshots(base, target)
+	if full.Summary.Total != 1 || full.Changes[0].Path != "SystemD.svc.service.ActiveState" {
+		t.Fatalf("unexpected unfiltered change: %+v", full)
+	}
+	got, count, err := SnapshotsMatchingPaths(t.Context(), base, target, []string{"SystemD.svc.service.ActiveState"})
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+	if !strings.Contains(err.Error(), "matches multiple compared fields") || got != nil || count != 0 {
+		t.Fatalf("ambiguous result = %v, %d, %v", got, count, err)
+	}
+}
+
+func TestSnapshotsMatchingPathsDuplicateNames(t *testing.T) {
+	svc := func(value string) measurement.Subtype {
+		return measurement.Subtype{
+			Name: "svc",
+			Data: map[string]measurement.Reading{
+				"ActiveState":  measurement.Str(value),
+				"context.node": measurement.Str(value),
+			},
+			Context: map[string]string{"unit": value},
+			Items:   []measurement.ItemEntry{{Data: map[string]measurement.Reading{"pid": measurement.Str(value)}}},
+		}
+	}
+	dotted := makeSubtype("svc.service", map[string]measurement.Reading{"ActiveState": measurement.Str("active")})
+	other := makeSubtype("svc2", map[string]measurement.Reading{"ActiveState": measurement.Str("active")})
+	systemd := func(subtypes ...measurement.Subtype) *measurement.Measurement {
+		return makeMeasurement(measurement.TypeSystemD, subtypes...)
+	}
+	k8s := makeMeasurement(measurement.TypeK8s,
+		makeSubtype("server", map[string]measurement.Reading{"version": measurement.Str("1.33")}))
+
+	single := makeSnapshot(k8s, systemd(svc("active"), dotted, other))
+	// The last copy matches single, so the comparison reports no change even
+	// though the first copy differs.
+	repeatedSubtype := makeSnapshot(k8s, systemd(svc("failed"), svc("active"), dotted, other))
+	repeatedType := makeSnapshot(k8s, systemd(svc("failed"), dotted, other), systemd(svc("active"), dotted, other))
+	noSystemD := makeSnapshot(k8s)
+	// The comparison excludes workload-images, so its repeated copies can't
+	// make a sibling's identical path ambiguous.
+	images := makeSubtype(measurement.SubtypeK8sWorkloadImages, map[string]measurement.Reading{"cache.state": measurement.Str("warm")})
+	repeatedImages := makeSnapshot(makeMeasurement(measurement.TypeK8s, images, images,
+		makeSubtype(measurement.SubtypeK8sWorkloadImages+".cache", map[string]measurement.Reading{"state": measurement.Str("warm")})))
+
+	tests := []struct {
+		name         string
+		base, target *snapshotter.Snapshot
+		path         string
+		invalid      bool
+	}{
+		{name: "subtype repeats in target", base: single, target: repeatedSubtype, path: "SystemD.svc.ActiveState", invalid: true},
+		{name: "subtype repeats in baseline", base: repeatedSubtype, target: single, path: "SystemD.svc.ActiveState", invalid: true},
+		{name: "subtype repeats in both", base: repeatedSubtype, target: repeatedSubtype, path: "SystemD.svc.ActiveState", invalid: true},
+		{name: "quoted key under repeated subtype", base: single, target: repeatedSubtype, path: `SystemD.svc["context.node"]`, invalid: true},
+		{name: "context under repeated subtype", base: single, target: repeatedSubtype, path: "SystemD.svc.context.unit", invalid: true},
+		{name: "item under repeated subtype", base: single, target: repeatedSubtype, path: "SystemD.svc.items[0].data.pid", invalid: true},
+		{name: "item count under repeated subtype", base: single, target: repeatedSubtype, path: "SystemD.svc.items.length", invalid: true},
+		{name: "subtype repeats in added measurement", base: noSystemD, target: repeatedSubtype, path: "SystemD.svc.ActiveState", invalid: true},
+		{name: "type repeats in target", base: single, target: repeatedType, path: "SystemD.svc.ActiveState", invalid: true},
+		{name: "type repeats in baseline", base: repeatedType, target: single, path: "SystemD.svc2.ActiveState", invalid: true},
+		{name: "sibling of repeated subtype", base: single, target: repeatedSubtype, path: "SystemD.svc2.ActiveState"},
+		{name: "dotted name that extends repeated subtype", base: single, target: repeatedSubtype, path: "SystemD.svc.service.ActiveState"},
+		{name: "sibling of repeated excluded subtype", base: repeatedImages, target: repeatedImages, path: "K8s.workload-images.cache.state"},
+		{name: "other type than repeated", base: single, target: repeatedType, path: "K8s.server.version"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, count, err := SnapshotsMatchingPaths(t.Context(), tt.base, tt.target, []string{tt.path})
+			if tt.invalid {
+				errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, "repeats within one snapshot")
+				if got != nil || count != 0 {
+					t.Fatalf("invalid result = %v, %d", got, count)
+				}
+				return
+			}
+			if err != nil || count != 0 || !reflect.DeepEqual(got, Snapshots(tt.base, tt.target)) {
+				t.Fatalf("got %v, %d, %v; want the full report and count 0", got, count, err)
+			}
+		})
+	}
+}

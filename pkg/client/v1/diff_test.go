@@ -466,3 +466,32 @@ func diffTestSnapshot(
 func diffTestString(value string) *string {
 	return &value
 }
+
+func TestDiffSnapshotsMatchingPaths(t *testing.T) {
+	client := newVerifyClient(t)
+	before := diffTestSnapshot(map[string]measurement.Reading{"version": measurement.Str("1.31"), "unchanged": measurement.Int(0)}, nil, nil)
+	after := diffTestSnapshot(map[string]measurement.Reading{"version": measurement.Str("1.32"), "unchanged": measurement.Int(0)}, nil, nil)
+	opts := aicr.SnapshotDiffOptions{BaselineSource: "before.yaml", TargetSource: "after.yaml"}
+	full, err := client.DiffSnapshots(t.Context(), before, after, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		path  string
+		count int
+	}{
+		{"K8s.server.version", 1}, {"K8s.server.unchanged", 0},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			got, count, matchErr := client.DiffSnapshotsMatchingPaths(t.Context(), before, after, opts, []string{tt.path})
+			if matchErr != nil || count != tt.count || !reflect.DeepEqual(got, full) {
+				t.Fatalf("got %+v, %d, %v; want full report and %d", got, count, matchErr, tt.count)
+			}
+		})
+	}
+	got, count, err := client.DiffSnapshotsMatchingPaths(t.Context(), before, after, opts, []string{"K8s.server.missing"})
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+	if got != nil || count != 0 {
+		t.Fatalf("invalid result = %v, %d", got, count)
+	}
+}

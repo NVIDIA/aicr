@@ -2061,6 +2061,7 @@ aicr diff --baseline <path|cm://...> --target <path|cm://...> [flags]
 | `--baseline` | `-b` | string | | Baseline snapshot (file path or ConfigMap URI). **Required.** |
 | `--target` | | string | | Target snapshot (file path or ConfigMap URI). **Required.** |
 | `--fail-on-drift` | | bool | false | Exit with non-zero status (`ErrCodeConflict`) if any drift is detected. Useful for CI/CD gating. |
+| `--drift-path` | | string (repeatable) | | With `--fail-on-drift`, gate only on changes at these exact report paths. Each must be present in at least one compared snapshot. |
 | `--output` | `-o` | string | stdout | Output destination: file path, ConfigMap URI (`cm://namespace/name`, JSON/YAML only), or stdout. **Note:** ConfigMap destinations are rejected for `--format table` (a structured format is required for ConfigMap storage). |
 | `--format` | `-t` | string | yaml | Output format: `json`, `yaml`, or `table`. |
 | `--kubeconfig` | `-k` | string | ~/.kube/config | Path to kubeconfig (used when `--baseline`, `--target`, or `--output` is a ConfigMap URI). |
@@ -2085,6 +2086,8 @@ aicr diff --baseline <path|cm://...> --target <path|cm://...> [flags]
 
 Items are ordered and compared by zero-based position. Reordering distinct records is drift. A list-length change emits `items.length` and field-level additions or removals. Ordinary existing Data paths remain unchanged for compatibility. Data keys equal to `context` or `items`, or beginning with `context.`, `items.`, or `items[`, use JSON-style bracket quoting so they cannot collide with structured paths; for example, subtype Data key `context.node` is emitted as `<type>.<subtype>["context.node"]`, and the same key in Item Data is emitted as `<type>.<subtype>.items[<index>].data["context.node"]`.
 
+With `--fail-on-drift`, repeat `--drift-path` once for each exact, case-sensitive report path to gate on. A field need not have changed to be a valid selection; a field present in only one snapshot counts when added or removed. A path absent from both compared snapshots is an invalid request, including paths excluded by the comparison. A path representing multiple distinct compared fields is also invalid rather than gating on an ambiguous selection. So is a path under a measurement type or subtype name that repeats within one snapshot, because the comparison keeps only the last copy and could miss a change in another. Item cardinality follows the existing comparison: for a shared subtype, at least one item list must be present; an added or removed subtype must have a nonempty item list to expose a cardinality path. The flag does not interpret prefixes or wildcards. Quote paths containing shell metacharacters. Repeating a path does not count a change twice. The complete output (including `summary.total`) is unchanged; only the drift verdict and the count in the conflict message are scoped. Without the filter, all reported changes still gate. Presence of a selected field is not a claim that its value is healthy or that the collector succeeded.
+
 **Examples:**
 
 ```shell
@@ -2097,6 +2100,12 @@ aicr diff -b before.yaml --target after.yaml --format table
 # CI/CD gate: non-zero exit on drift, JSON to a file
 aicr diff -b before.yaml --target after.yaml \
   --format json --output drift.json --fail-on-drift
+
+# Gate on GPU policy fields; retain unrelated host changes in the JSON report
+aicr diff -b before.yaml --target after.yaml \
+  --format json --output drift.json --fail-on-drift \
+  --drift-path K8s.policy.driver.kernelModuleType \
+  --drift-path K8s.policy.driver.enabled
 
 # Compare two ConfigMaps in the cluster
 aicr diff \
@@ -2111,10 +2120,10 @@ aicr diff --baseline ./golden.yaml --target cm://default/aicr-snapshot
 
 | Code | Description |
 |------|-------------|
-| `0` | Diff completed; no drift, or `--fail-on-drift` not set |
-| `2` | Invalid input (missing flags, bad format, ConfigMap output for `--format table`) **or** drift detected with `--fail-on-drift` (mapped from `ErrCodeConflict`) |
+| `0` | Diff completed; no matching drift (or no drift at all without a filter), or `--fail-on-drift` not set |
+| `2` | Invalid input (including an absent drift path) **or** matching drift detected with `--fail-on-drift` (mapped from `ErrCodeConflict`) |
 
-> **Note on CI gating:** A non-zero exit identifies *that* drift was detected, but doesn't by itself distinguish drift from malformed input — both map to exit `2`. To differentiate without relying on stderr format (text by default; JSON only with `--log-json`), inspect the diff payload directly: write the result with `--output drift.json --format json` and branch on the presence of the file plus its `summary.total` field. That signal is format-stable regardless of logging mode.
+> **Note on CI gating:** Exit `2` does not by itself distinguish detected drift from malformed input. To differentiate without relying on stderr format (text by default; JSON only with `--log-json`), inspect the diff payload directly: write the result with `--output drift.json --format json` and branch on the presence of the file plus its `summary.total` field. That signal is format-stable regardless of logging mode. When using `--drift-path`, the total remains unfiltered; count exact selected paths in `changes` instead. Use a fresh output path so a stale file cannot be mistaken for a successful report.
 
 ---
 

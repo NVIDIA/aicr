@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -29,6 +30,8 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/serializer"
 )
+
+const driftPathFlag = "drift-path"
 
 // diffCmd creates the "diff" CLI command.
 func diffCmd() *cli.Command {
@@ -49,10 +52,14 @@ Examples:
   # JSON output for CI/CD pipelines with non-zero exit on drift
   aicr diff --baseline before.yaml --target after.yaml --format json --fail-on-drift
 
+  # Gate only on a named field; keep the complete report
+  aicr diff --baseline before.yaml --target after.yaml --fail-on-drift --drift-path K8s.server.version
+
   # Compare snapshots from ConfigMaps
   aicr diff --baseline cm://default/baseline --target cm://default/current`,
-		Flags:  diffCmdFlags(),
-		Action: runDiffCmd,
+		DisableSliceFlagSeparator: true,
+		Flags:                     diffCmdFlags(),
+		Action:                    runDiffCmd,
 	}
 }
 
@@ -71,6 +78,10 @@ func diffCmdFlags() []cli.Flag {
 		&cli.BoolFlag{
 			Name:  "fail-on-drift",
 			Usage: "exit with non-zero status if drift is detected",
+		},
+		&cli.StringSliceFlag{
+			Name:  driftPathFlag,
+			Usage: "exact report path to count for --fail-on-drift (repeatable; full report unchanged)",
 		},
 		outputFlag(),
 		formatFlag(),
@@ -102,6 +113,14 @@ func runDiffCmd(ctx context.Context, cmd *cli.Command) error {
 		return errors.New(errors.ErrCodeInvalidRequest, "--target is required")
 	}
 
+	driftPaths := cmd.StringSlice(driftPathFlag)
+	if cmd.IsSet(driftPathFlag) && !cmd.Bool("fail-on-drift") {
+		return errors.New(errors.ErrCodeInvalidRequest, "--drift-path requires --fail-on-drift")
+	}
+	if cmd.IsSet(driftPathFlag) && (len(driftPaths) == 0 || slices.Contains(driftPaths, "")) {
+		return errors.New(errors.ErrCodeInvalidRequest, "--drift-path requires a non-empty report path")
+	}
+
 	kubeconfig := cmd.String("kubeconfig")
 
 	slog.Debug("snapshot diff", slog.String("baseline", baselinePath), slog.String("target", targetPath))
@@ -122,10 +141,10 @@ func runDiffCmd(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	result, err := client.DiffSnapshots(ctx, baseline, target, aicr.SnapshotDiffOptions{
+	result, matched, err := client.DiffSnapshotsMatchingPaths(ctx, baseline, target, aicr.SnapshotDiffOptions{
 		BaselineSource: baselinePath,
 		TargetSource:   targetPath,
-	})
+	}, driftPaths)
 	if err != nil {
 		return err
 	}
@@ -139,9 +158,9 @@ func runDiffCmd(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	if cmd.Bool("fail-on-drift") && result.HasDrift() {
+	if cmd.Bool("fail-on-drift") && matched > 0 {
 		return errors.New(errors.ErrCodeConflict,
-			fmt.Sprintf("drift detected: %d change(s) found", result.Summary.Total))
+			fmt.Sprintf("drift detected: %d change(s) found", matched))
 	}
 
 	return nil

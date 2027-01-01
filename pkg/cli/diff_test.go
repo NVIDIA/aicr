@@ -15,7 +15,9 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +26,8 @@ import (
 	"github.com/urfave/cli/v3"
 
 	aicr "aicr.run/pkg/client/v1"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/serializer"
 )
 
@@ -42,7 +46,7 @@ func TestDiffCmd_CommandStructure(t *testing.T) {
 func TestDiffCmd_Flags(t *testing.T) {
 	cmd := diffCmd()
 
-	expectedFlags := []string{"baseline", "target", "fail-on-drift", "output", "format", "kubeconfig"}
+	expectedFlags := []string{"baseline", "target", "fail-on-drift", "drift-path", "output", "format", "kubeconfig"}
 	for _, flagName := range expectedFlags {
 		found := false
 		for _, flag := range cmd.Flags {
@@ -437,4 +441,123 @@ measurements:
 		t.Fatalf("failed to write snapshot: %v", err)
 	}
 	return path
+}
+
+func TestDiffCmd_DriftPaths(t *testing.T) {
+	dir := t.TempDir()
+	// Synthetic reconstruction of the reporter's two controls, not a live
+	// Kind capture: volatile OS readings change; policy stays fixed or changes.
+	write := func(name, module string, files, inodes int) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		content := fmt.Sprintf(`kind: Snapshot
+apiVersion: aicr.run/v1
+metadata: {}
+measurements:
+  - type: K8s
+    subtypes:
+      - subtype: policy
+        data:
+          driver.kernelModuleType: %s
+          driver.enabled: "true"
+          "comma,key": stable
+  - type: OS
+    subtypes:
+      - subtype: sysctl
+        data:
+          /proc/sys/fs/file-nr: %d
+          /proc/sys/fs/inode-nr: %d
+`, module, files, inodes)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	base := write("base.yaml", "open", 100, 200)
+	volatile := write("volatile.yaml", "open", 101, 202)
+	policy := write("policy.yaml", "proprietary", 101, 202)
+	run := func(target, output string, args ...string) error {
+		app := &cli.Command{Name: "aicr", Commands: []*cli.Command{diffCmd()}}
+		return app.Run(t.Context(), append([]string{"aicr", "diff", "--baseline", base, "--target", target,
+			"--format", "json", "--output", output}, args...))
+	}
+	tests := []struct {
+		name, target string
+		args         []string
+		code         errors.ErrorCode
+		message      string
+	}{
+		{"legacy gate", volatile, []string{"--fail-on-drift"}, errors.ErrCodeConflict, "2 change(s)"},
+		{"volatile only", volatile, []string{"--fail-on-drift", "--drift-path", "K8s.policy.driver.kernelModuleType"}, "", ""},
+		{"policy change", policy, []string{"--fail-on-drift", "--drift-path", "K8s.policy.driver.kernelModuleType"}, errors.ErrCodeConflict, "1 change(s)"},
+		{"repeat paths", policy, []string{"--fail-on-drift", "--drift-path", "K8s.policy.driver.kernelModuleType", "--drift-path", "OS.sysctl./proc/sys/fs/file-nr", "--drift-path", "K8s.policy.driver.kernelModuleType"}, errors.ErrCodeConflict, "2 change(s)"},
+		{"literal comma", volatile, []string{"--fail-on-drift", "--drift-path", "K8s.policy.comma,key"}, "", ""},
+		{"typo with valid field", policy, []string{"--fail-on-drift", "--drift-path", "K8s.policy.driver.enabled", "--drift-path", "K8s.policy.typo"}, errors.ErrCodeInvalidRequest, "K8s.policy.typo"},
+		{"without gate", volatile, []string{"--drift-path", "K8s.policy.driver.enabled"}, errors.ErrCodeInvalidRequest, "requires --fail-on-drift"},
+		{"empty", volatile, []string{"--fail-on-drift", "--drift-path", ""}, errors.ErrCodeInvalidRequest, "non-empty report path"},
+		{"mixed empty", volatile, []string{"--fail-on-drift", "--drift-path", "K8s.policy.driver.enabled", "--drift-path", ""}, errors.ErrCodeInvalidRequest, "non-empty report path"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "result.json")
+			err := run(tt.target, output, tt.args...)
+			if tt.code == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				errorstest.WantReportedCode(t, err, tt.code)
+				if !strings.Contains(err.Error(), tt.message) {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			}
+			if tt.code == errors.ErrCodeInvalidRequest {
+				if _, statErr := os.Stat(output); !os.IsNotExist(statErr) {
+					t.Fatalf("invalid filter wrote a report: %v", statErr)
+				}
+				return
+			}
+			unfiltered := filepath.Join(t.TempDir(), "full.json")
+			if runErr := run(tt.target, unfiltered); runErr != nil {
+				t.Fatal(runErr)
+			}
+			got, err := os.ReadFile(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := os.ReadFile(unfiltered)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatal("filter changed report bytes")
+			}
+		})
+	}
+}
+
+// Empty selectors are invalid input even when the snapshots cannot be loaded.
+func TestDiffCmd_DriftPathsEmptyBeforeLoad(t *testing.T) {
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{"empty", []string{"--drift-path", ""}},
+		{"mixed empty", []string{"--drift-path", "K8s.policy.driver.enabled", "--drift-path", ""}},
+		{"empty first", []string{"--drift-path", "", "--drift-path", "K8s.policy.driver.enabled"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "result.json")
+			app := &cli.Command{Name: "aicr", Commands: []*cli.Command{diffCmd()}}
+			err := app.Run(t.Context(), append([]string{"aicr", "diff",
+				"--baseline", filepath.Join(dir, "missing-base.yaml"),
+				"--target", filepath.Join(dir, "missing-target.yaml"),
+				"--output", output, "--fail-on-drift"}, tt.args...))
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "non-empty report path")
+			if _, statErr := os.Stat(output); !os.IsNotExist(statErr) {
+				t.Fatalf("invalid filter wrote a report: %v", statErr)
+			}
+		})
+	}
 }

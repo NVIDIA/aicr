@@ -265,6 +265,13 @@ if result.HasDrift() {
 Drift is returned as data, not as an error. `SnapshotDiff.Changes` preserves
 added, removed, and modified values, while `Summary` provides aggregate counts.
 The source labels are optional output metadata and do not affect comparison.
+
+For a selective CI verdict, `Client.DiffSnapshotsMatchingPaths(ctx, baseline,
+target, opts, paths)` returns that same complete result plus a count of
+changes matching the exact report paths. A path present in neither compared
+snapshot is an invalid request, as is a path that represents multiple fields or
+that is under a measurement type or subtype name that repeats within one
+snapshot. An empty list counts all changes.
 Use `aicr.WriteSnapshotDiffTable` for the same human-readable table format as
 `aicr diff`; JSON and YAML serializers can consume the facade-owned result
 directly.
@@ -2755,8 +2762,8 @@ Per-operation caps:
   load whatever the source: a local file read, an HTTP(S) fetch, or a
   `cm://` ConfigMap read against the Kubernetes API. Distinct from
   `SnapshotOperationTimeout` below, which bounds deploying an agent Job.
-- `DiffSnapshots`: **no facade cap** — comparison is in memory and the caller's
-  context governs unchanged.
+- `DiffSnapshots` / `DiffSnapshotsMatchingPaths`: **no facade cap** — comparison
+  is in memory and the caller's context governs unchanged.
 - `MirrorCheck`: `defaults.FileReadTimeout` for each file, with no cap on the
   whole call.
 - `CollectSnapshot`: caller-controlled via `AgentConfig.Timeout` (falling
