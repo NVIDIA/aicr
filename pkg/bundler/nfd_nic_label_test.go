@@ -102,6 +102,13 @@ const (
 		"because the chart rule also labels the Ethernet VFs."
 	wantNFDNICWarningAKSClusterChartRule = aksChartRuleWithoutNFD + "the cluster's own NFD, with network-operator " +
 		"nfd.deployNodeFeatureRules: false, because the chart rule also labels the Ethernet VFs."
+	wantNFDNICWarningBundledUnknown = "Warning: network-operator is in this bundle and the standalone nfd component " +
+		"is not, but network-operator nfd.deployNodeFeatureRules or nfd.enabled cannot be evaluated. After " +
+		"nfd-worker starts nothing in this bundle labels feature.node.kubernetes.io/pci-15b3.present unless the " +
+		"chart rule is on and pci.device is published. Keep the standalone nfd component and select " +
+		"components/nfd/values-nvidia-nics.yaml, or set network-operator nfd.deployNodeFeatureRules: true so the " +
+		"chart rule can read pci.device. This is a warning, not an error, because those values cannot be evaluated, " +
+		"which this check does not evaluate."
 	wantNFDNICWarningBundledDynamic = "Warning: network-operator is in this bundle and deploys its bundled NFD " +
 		"(nfd.enabled), and a --dynamic path covers a label input under node-feature-discovery. " +
 		"network-operator's chart NodeFeatureRule labels the NVIDIA NIC nodes only while that NFD publishes " +
@@ -180,6 +187,11 @@ func TestCheckNFDNICLabelMismatch(t *testing.T) {
 		"name":   "my-nics",
 		"labels": map[string]any{"pci-15b3.present": "true"},
 	}}
+
+	bundledChartRule := func(values map[string]map[string]any) {
+		component.SetValueByPath(values[networkOperatorComponentName], "nfd.enabled", true)
+		component.SetValueByPath(values[networkOperatorComponentName], "nfd.deployNodeFeatureRules", true)
+	}
 
 	tests := []struct {
 		name         string
@@ -492,8 +504,8 @@ func TestCheckNFDNICLabelMismatch(t *testing.T) {
 		},
 		{
 			name:     "nfd absent: bundled NFD has the NIC rule and strips pci.device",
-			criteria: nfdNICTestMK8s,
-			mutate: []func(map[string]map[string]any){dropNFD,
+			criteria: nfdNICTestGeneric,
+			mutate: []func(map[string]map[string]any){dropNFD, bundledChartRule,
 				setNetOp(bundledStripPath, []any{"pci.*"}), setNetOp(bundledCustomPath, nicRule)},
 		},
 		{
@@ -505,35 +517,35 @@ func TestCheckNFDNICLabelMismatch(t *testing.T) {
 		},
 		{
 			name:     "nfd absent: bundled NFD strips pci.device",
-			criteria: nfdNICTestMK8s,
-			mutate: []func(map[string]map[string]any){dropNFD,
+			criteria: nfdNICTestGeneric,
+			mutate: []func(map[string]map[string]any){dropNFD, bundledChartRule,
 				setNetOp(bundledStripPath, []any{"pci.device"})},
 			wantErr: wantNFDNICErrorBundledStrip,
 		},
 		{
 			name:     "nfd absent: bundled NFD strips pci.device, --dynamic chart rule",
-			criteria: nfdNICTestMK8s,
-			mutate: []func(map[string]map[string]any){dropNFD,
+			criteria: nfdNICTestGeneric,
+			mutate: []func(map[string]map[string]any){dropNFD, bundledChartRule,
 				setNetOp(bundledStripPath, []any{"pci.device"})},
 			netOpDynamic: []string{"nfd.deployNodeFeatureRules"},
 			wantErr:      wantNFDNICErrorBundledStrip,
 		},
 		{
 			name:     "nfd absent: bundled NFD with an empty strip list stays silent",
-			criteria: nfdNICTestMK8s,
-			mutate: []func(map[string]map[string]any){dropNFD,
+			criteria: nfdNICTestGeneric,
+			mutate: []func(map[string]map[string]any){dropNFD, bundledChartRule,
 				setNetOp(bundledStripPath, []any{})},
 		},
 		{
 			name:     "nfd absent: disabled bundled NFD's strip list does not count",
-			criteria: nfdNICTestMK8s,
-			mutate: []func(map[string]map[string]any){dropNFD, setNetOp("nfd.enabled", false),
+			criteria: nfdNICTestGeneric,
+			mutate: []func(map[string]map[string]any){dropNFD, bundledChartRule, setNetOp("nfd.enabled", false),
 				setNetOp(bundledStripPath, []any{"pci.device"})},
 		},
 		{
 			name:     "nfd absent: bundled NFD strips pci.device, --dynamic strip list",
-			criteria: nfdNICTestMK8s,
-			mutate: []func(map[string]map[string]any){dropNFD,
+			criteria: nfdNICTestGeneric,
+			mutate: []func(map[string]map[string]any){dropNFD, bundledChartRule,
 				setNetOp(bundledStripPath, []any{"pci.device"})},
 			netOpDynamic: []string{bundledStripPath},
 			want:         "Warning: " + wantNFDNICErrorBundledStrip + bundledNFDUnverified,
@@ -586,17 +598,65 @@ func TestCheckNFDNICLabelMismatch(t *testing.T) {
 		},
 		{
 			name:         "nfd absent: chart rule on, --dynamic bundled strip list",
-			criteria:     nfdNICTestMK8s,
-			mutate:       []func(map[string]map[string]any){dropNFD},
+			criteria:     nfdNICTestGeneric,
+			mutate:       []func(map[string]map[string]any){dropNFD, bundledChartRule},
 			netOpDynamic: []string{bundledStripPath},
 			want:         wantNFDNICWarningBundledDynamic,
 		},
 		{
 			name:     "nfd absent: --dynamic strip list of a disabled bundled NFD does not count",
-			criteria: nfdNICTestMK8s,
-			mutate: []func(map[string]map[string]any){dropNFD,
+			criteria: nfdNICTestGeneric,
+			mutate: []func(map[string]map[string]any){dropNFD, bundledChartRule,
 				setNetOp("nfd.enabled", false)},
 			netOpDynamic: []string{bundledStripPath},
+		},
+		{
+			name:     "nfd absent: MK8s B300 worker ignores noPublishFeatures",
+			criteria: nfdNICTestMK8s,
+			mutate: []func(map[string]map[string]any){dropNFD,
+				setNetOp(bundledStripPath, []any{"pci.device"})},
+		},
+		{
+			name:         "nfd absent: MK8s B300 worker ignores a --dynamic strip list",
+			criteria:     nfdNICTestMK8s,
+			mutate:       []func(map[string]map[string]any){dropNFD},
+			netOpDynamic: []string{bundledStripPath},
+		},
+		{
+			name:     "nfd absent: bundled NFD strips pci.device and is --dynamic",
+			criteria: nfdNICTestGeneric,
+			mutate: []func(map[string]map[string]any){dropNFD, bundledChartRule,
+				setNetOp(bundledStripPath, []any{"pci.device"})},
+			netOpDynamic: []string{"nfd.enabled"},
+			want:         wantNFDNICWarningBundledUnknown,
+		},
+		{
+			name:     "nfd absent: bundled NFD off but --dynamic strips pci.device",
+			criteria: nfdNICTestGeneric,
+			mutate: []func(map[string]map[string]any){dropNFD, bundledChartRule, setNetOp("nfd.enabled", false),
+				setNetOp(bundledStripPath, []any{"pci.device"})},
+			netOpDynamic: []string{"nfd.enabled"},
+			want:         wantNFDNICWarningBundledUnknown,
+		},
+		{
+			name:         "nfd absent: bundled NFD and its strip list are both --dynamic",
+			criteria:     nfdNICTestGeneric,
+			mutate:       []func(map[string]map[string]any){dropNFD, bundledChartRule},
+			netOpDynamic: []string{"nfd.enabled", bundledStripPath},
+			want:         wantNFDNICWarningBundledUnknown,
+		},
+		{
+			name:     "nfd absent: --dynamic bundled NFD strips pci.device but has the NIC rule",
+			criteria: nfdNICTestGeneric,
+			mutate: []func(map[string]map[string]any){dropNFD, bundledChartRule,
+				setNetOp(bundledStripPath, []any{"pci.device"}), setNetOp(bundledCustomPath, nicRule)},
+			netOpDynamic: []string{"nfd.enabled"},
+		},
+		{
+			name:         "nfd absent: --dynamic bundled NFD with the chart rule on stays silent",
+			criteria:     nfdNICTestGeneric,
+			mutate:       []func(map[string]map[string]any){dropNFD, bundledChartRule},
+			netOpDynamic: []string{"nfd.enabled"},
 		},
 	}
 
@@ -656,6 +716,16 @@ func TestCheckNFDNICLabelMismatch(t *testing.T) {
 				wantRecordedWarnings(t, r, recordWant{code: warnNFDNICLabelRuleUnverified, component: nfdComponentName})
 			}
 		})
+	}
+}
+
+func TestBundledNFDStripsFeatures(t *testing.T) {
+	for version, want := range map[string]bool{
+		"25.7.0": false, "26.4.2": false, "26.7.0": true, "v26.7.1": true, "26.7.0-rc.1": true, "27.1.0": true, "": true,
+	} {
+		if got := bundledNFDStripsFeatures(version); got != want {
+			t.Errorf("bundledNFDStripsFeatures(%q) = %v, want %v", version, got, want)
+		}
 	}
 }
 

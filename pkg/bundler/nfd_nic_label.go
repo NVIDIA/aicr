@@ -23,6 +23,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/valuepath"
+	"github.com/Masterminds/semver/v3"
 )
 
 // The nfd component name, values paths, stripped feature key, and label
@@ -87,7 +88,7 @@ func (r *bundleRun) checkNFDNICLabelMismatch(recipeResult *recipe.RecipeResult, 
 	rawNetOpValues, networkOperator := componentValues[networkOperatorComponentName]
 	rawNFDValues, nfdPresent := componentValues[nfdComponentName]
 	if !nfdPresent {
-		return r.checkNFDNICLabelWithoutStandaloneNFD(aks, networkOperator, rawNetOpValues, dynamicValues)
+		return r.checkNFDNICLabelWithoutStandaloneNFD(recipeResult, aks, networkOperator, rawNetOpValues, dynamicValues)
 	}
 	nfdValues, normalized := nfdJSONShapedValues(rawNFDValues)
 	hasRule := nfdLabelsMellanoxNIC(nfdValues)
@@ -188,6 +189,19 @@ func aksRedundantChartRuleMessage(component, rulePath string) string {
 		component, nfdMellanoxNICLabel, rulePath)
 }
 
+// bundledNFDStripsFeatures reports whether the nfd-worker that network-operator
+// version bundles applies core.noPublishFeatures. The worker image of chart
+// 26.7.0 is the first to; older ones, such as the 25.7.0 that MK8s B300 pins,
+// ignore the key and publish every feature. A version that does not parse
+// counts as current.
+func bundledNFDStripsFeatures(version string) bool {
+	v, err := semver.NewVersion(version)
+	if err != nil {
+		return true
+	}
+	return v.Major() > 26 || (v.Major() == 26 && v.Minor() >= 7)
+}
+
 // bundledNFDValuePath returns the network-operator values path that sets path
 // on its bundled NFD.
 func bundledNFDValuePath(path string) string {
@@ -200,7 +214,7 @@ func bundledNFDValuePath(path string) string {
 // NIC rule of its own and the chart rule is off or cannot read pci.device. A
 // cluster-supplied NFD is a warning because this check cannot inspect it. A
 // component subset stays silent.
-func (r *bundleRun) checkNFDNICLabelWithoutStandaloneNFD(aks, networkOperator bool, rawNetOpValues map[string]any, dynamicValues map[string][]string) error {
+func (r *bundleRun) checkNFDNICLabelWithoutStandaloneNFD(recipeResult *recipe.RecipeResult, aks, networkOperator bool, rawNetOpValues map[string]any, dynamicValues map[string][]string) error {
 	if !networkOperator || len(r.Config.Bundlers()) > 0 {
 		return nil
 	}
@@ -218,19 +232,32 @@ func (r *bundleRun) checkNFDNICLabelWithoutStandaloneNFD(aks, networkOperator bo
 
 	bundledInUse := bundledOn && bundledKnown
 
+	// The bundled NFD's settings count unless it is known to be off: a value
+	// set at install time can still turn it on.
 	var bundledNFDValues map[string]any
-	if bundledInUse {
+	if bundledOn || !bundledKnown {
 		bundledNFDValues, _ = netOpValues[networkOperatorBundledNFDValuePath].(map[string]any)
 	}
-	hasRule := nfdLabelsMellanoxNIC(bundledNFDValues)
-	pciStripped := nfdStripsFeature(bundledNFDValues, nfdPCIDeviceFeature)
+	bundledRule := nfdLabelsMellanoxNIC(bundledNFDValues)
+	hasRule := bundledRule && bundledInUse
+	stripsFeatures := true
+	if recipeResult != nil {
+		if ref := recipeResult.GetComponentRef(networkOperatorComponentName); ref != nil {
+			stripsFeatures = bundledNFDStripsFeatures(ref.Version)
+		}
+	}
+	// If the bundled NFD may or may not run, its own rule covers the case where
+	// it does, so a strip then costs nothing.
+	pciStripped := stripsFeatures && nfdStripsFeature(bundledNFDValues, nfdPCIDeviceFeature) &&
+		(bundledInUse || !bundledRule)
 	dynamicLabelInput := dynamicPathCovers(dynamicValues[networkOperatorComponentName],
 		bundledNFDValuePath(nfdNoPublishFeaturesValuePath), bundledNFDValuePath(nfdCustomSourcesValuePath),
 		bundledNFDValuePath(nfdWorkerExtraArgsValuePath), bundledNFDValuePath(nfdPCISourceValuePath))
 	labelInputsUnverified := nfdHasUnreplayedLabelInputs(bundledNFDValues) || dynamicLabelInput
+	mayStripLater := stripsFeatures && dynamicLabelInput && !bundledRule && (bundledOn || !bundledKnown)
 
 	aksRuleTarget := "the cluster's own NFD"
-	if bundledInUse {
+	if bundledOn && bundledEvaluable {
 		aksRuleTarget = networkOperatorComponentName + " " + bundledNFDValuePath(nfdCustomSourcesValuePath)
 	}
 	aksRemedy := fmt.Sprintf("Put the nfd-worker rule from components/nfd/values-nvidia-nics-aks.yaml in %s, with "+
@@ -257,7 +284,7 @@ func (r *bundleRun) checkNFDNICLabelWithoutStandaloneNFD(aks, networkOperator bo
 		slog.Warn(warning, "network_operator_in_bundle", true, "nic_label_rule", hasRule)
 		r.appendWarning(warnNFDNICLabelRuleUnverified, nfdComponentName, warning)
 		return nil
-	case !hasRule && bundledInUse && chartRuleOn && chartRuleKnown && !pciStripped && dynamicLabelInput:
+	case bundledInUse && chartRuleOn && chartRuleKnown && !pciStripped && mayStripLater:
 		warning := fmt.Sprintf(
 			"%[1]s is in this bundle and deploys its bundled NFD (%[2]s), and a --dynamic path covers a label "+
 				"input under %[3]s. %[1]s's chart NodeFeatureRule labels the NVIDIA NIC nodes only while that "+
@@ -270,11 +297,11 @@ func (r *bundleRun) checkNFDNICLabelWithoutStandaloneNFD(aks, networkOperator bo
 		slog.Warn(warning, "network_operator_in_bundle", true, "nic_label_rule", false)
 		r.appendWarning(warnNFDNICLabelRuleUnverified, nfdComponentName, warning)
 		return nil
-	case hasRule, chartRuleOn && chartRuleKnown && !pciStripped:
+	case hasRule, chartRuleOn && chartRuleKnown && !pciStripped && !mayStripLater:
 		return nil
 	// A stripped pci.device cannot feed the chart rule, so chart-rule
 	// uncertainty does not matter in that case.
-	case pciStripped:
+	case pciStripped && bundledInUse:
 		stripRemedy := fmt.Sprintf("Add the nfd-worker rule from components/nfd/values-nvidia-nics.yaml to %s, "+
 			"or publish %s again and set %s: true",
 			bundledNFDValuePath(nfdCustomSourcesValuePath), nfdPCIDeviceFeature,
