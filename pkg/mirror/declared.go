@@ -87,11 +87,11 @@ func readDeclaredImages(ctx context.Context, dp recipe.DataProvider, name string
 // operator image is in manifestImages, the container images ref's rendered
 // manifests run. An operator image no entry names is the user's own, which
 // replaces a declared one. It is no error. It adds no launched image, and a
-// warning to ci because the images it launches are unknown. There is no
-// warning when it comes from another repository path and another declared
+// warning and a gap to ci because the images it launches are unknown. There is
+// neither when it comes from another repository path and another declared
 // operator still runs. A nil d declares nothing.
 //
-// The following declare nothing and add a warning to ci:
+// The following declare nothing and add a warning and a gap to ci:
 //   - readErr, the error of a read of the file that failed
 //   - a file with no charts entry for the deployed chart version, or one in
 //     which several entries from other repositories match, unless no entry
@@ -108,7 +108,7 @@ func declaredImages(ref recipe.ComponentRef, d *bom.DeclaredImages, readErr erro
 	values map[string]any, renders [][]byte, ci *ComponentImages) ([]string, error) {
 
 	if readErr != nil {
-		warn(ci, ref.Name, "declared images omitted", readErr)
+		warnGap(ci, "declared images omitted", readErr, false)
 		return nil, nil
 	}
 	if d == nil {
@@ -150,13 +150,13 @@ func declaredImages(ref recipe.ComponentRef, d *bom.DeclaredImages, readErr erro
 			}
 		}
 		if err != nil {
-			warn(ci, ref.Name, "declared images omitted", err)
+			warnGap(ci, "declared images omitted", err, false)
 		}
-		return resolveLaunched(ci, ref.Name, launched, nil), nil
+		return resolveLaunched(ci, launched, nil), nil
 	}
 	if !ref.HasExternalChart() {
-		warn(ci, ref.Name, "declared images omitted", errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("component %q declares images in %s but deploys no Helm chart", ref.Name, bom.DeclaredImagesFile)))
+		warnGap(ci, "declared images omitted", errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("component %q declares images in %s but deploys no Helm chart", ref.Name, bom.DeclaredImagesFile)), false)
 		return nil, nil
 	}
 	entry, err := d.ChartFor(ref.Source, ref.EffectiveChart(), ref.Version)
@@ -164,10 +164,10 @@ func declaredImages(ref recipe.ComponentRef, d *bom.DeclaredImages, readErr erro
 		if !slices.ContainsFunc(d.Charts, func(c bom.DeclaredChart) bool { return len(c.Launched) > 0 }) {
 			return nil, nil
 		}
-		warn(ci, ref.Name, "declared images omitted", err)
+		warnGap(ci, "declared images omitted", err, false)
 		return nil, nil
 	}
-	return resolveLaunched(ci, ref.Name, withoutGatedOff(ci, ref.Name, entry.Launched, values), renders), nil
+	return resolveLaunched(ci, withoutGatedOff(ci, ref.Name, entry.Launched, values), renders), nil
 }
 
 // withoutGatedOff returns the images in launched, those of the named
@@ -205,13 +205,13 @@ func deployedType(ref recipe.ComponentRef) string {
 }
 
 // resolveLaunched returns the reference bom.DeclaredImage.Resolve gives each
-// image in launched in renders, the rendered documents of the named
-// component. An image with no template is its Image. A templated image is its
-// Image, with a warning added to ci, when:
+// image in launched in renders, the rendered documents of ci's component. An
+// image with no template is its Image. A templated image is its Image, with a
+// warning and a gap added to ci, when:
 //   - its template does not resolve, one warning naming the image and any
 //     enabledBy it has
 //   - renders is empty or does not index, one warning for all such images
-func resolveLaunched(ci *ComponentImages, name string, launched []bom.DeclaredImage, renders [][]byte) []string {
+func resolveLaunched(ci *ComponentImages, launched []bom.DeclaredImage, renders [][]byte) []string {
 	var rc *bom.RenderedContainers
 	if slices.ContainsFunc(launched, func(i bom.DeclaredImage) bool { return i.Template != "" }) {
 		var err error
@@ -221,7 +221,7 @@ func resolveLaunched(ci *ComponentImages, name string, launched []bom.DeclaredIm
 			err = errors.Wrap(errors.ErrCodeInvalidRequest, "index the chart render", err)
 		}
 		if err != nil {
-			warn(ci, name, "declared images listed at their default references", err)
+			warnGap(ci, "declared images listed at their default references", err, false)
 		}
 	}
 	out := make([]string, 0, len(launched))
@@ -234,7 +234,7 @@ func resolveLaunched(ci *ComponentImages, name string, launched []bom.DeclaredIm
 				if i.EnabledBy != nil {
 					gate = ", which " + *i.EnabledBy + " turns on,"
 				}
-				warn(ci, name, "declared image "+i.Image+gate+" listed at its default reference", err)
+				warnGap(ci, "declared image "+i.Image+gate+" listed at its default reference", err, false)
 			} else {
 				ref = resolved
 			}
@@ -249,4 +249,11 @@ func resolveLaunched(ci *ComponentImages, name string, launched []bom.DeclaredIm
 func warn(ci *ComponentImages, name, msg string, err error) {
 	slog.Warn(msg, logKeyComponent, name, "error", err)
 	ci.Warnings = append(ci.Warnings, fmt.Sprintf("%s: %v", msg, err))
+}
+
+// warnGap logs msg and err for ci's component and adds them to ci as a warning
+// and a gap, one that fails aicr mirror list by default when enforced is set.
+func warnGap(ci *ComponentImages, msg string, err error, enforced bool) {
+	slog.Warn(msg, logKeyComponent, ci.Component, "error", err)
+	ci.addGap(msg, err, enforced)
 }

@@ -27,10 +27,26 @@ import (
 
 	"aicr.run/pkg/bundler/config"
 	aicr "aicr.run/pkg/client/v1"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/mirror"
 	"aicr.run/pkg/recipe"
 )
+
+const flagAllowIncomplete = "allow-incomplete"
+
+// incompleteListNotice announces that aicr mirror list stops writing a list with
+// a gap unless the caller accepts it.
+var incompleteListNotice = deprecation.Notice{
+	Subject:     "an incomplete image list from aicr mirror list without --allow-incomplete",
+	Replacement: "a recipe that lists with no such warning, or --allow-incomplete,",
+	RemovedIn:   "v2.0.0",
+	Anchor:      "incomplete-lists-from-aicr-mirror-list",
+}
+
+// warnDeprecated is deprecation.Warn, a variable so tests can observe each
+// notice.
+var warnDeprecated = deprecation.Warn
 
 func mirrorCmd() *cli.Command {
 	return &cli.Command{
@@ -68,6 +84,13 @@ template does not resolve, is listed at the reference its images.yaml names,
 the latter with a warning. A declared image with an enabledBy is left out when
 the chart value it names is false.
 
+A gap is a warning that the list may miss an image, or name one at a reference
+other than the one deployed. A manifest that cannot be read fails the command.
+Any other gap does from v2.0.0. Pass --allow-incomplete to write the list with
+its gaps, or --allow-incomplete=false to fail on every gap now. A failed command
+writes no list. An image in a manifest that is not valid is left out with a
+warning that is not a gap.
+
 Output formats:
   yaml    Machine-readable YAML (default)
   json    Machine-readable JSON
@@ -95,7 +118,10 @@ Override an object value, read from a file:
   aicr mirror list --recipe recipe.yaml --set-file gpuoperator:driver=driver.yaml
 
 Save to a file:
-  aicr mirror list --recipe recipe.yaml --format hauler --output manifest.yaml`,
+  aicr mirror list --recipe recipe.yaml --format hauler --output manifest.yaml
+
+Fail on any gap in the list:
+  aicr mirror list --recipe recipe.yaml --allow-incomplete=false`,
 		Flags:  mirrorListFlags(),
 		Action: runMirrorListCmd,
 	}
@@ -161,6 +187,12 @@ func mirrorListFlags() []cli.Flag {
 			Usage:    "output file path (default: stdout)",
 			Category: catOutput,
 		},
+		&cli.BoolFlag{
+			Name: flagAllowIncomplete,
+			Usage: `Write the list even when an image may be missing from it. Set to false to
+	fail on every gap. When not set, only some gaps fail the command until v2.0.0.`,
+			Category: catOutput,
+		},
 	)
 }
 
@@ -172,8 +204,13 @@ func flagMatchesName(f cli.Flag, name string) bool {
 //nolint:gocyclo // linear option resolution
 func runMirrorListCmd(ctx context.Context, cmd *cli.Command) (err error) {
 	if validErr := validateSingleValueFlags(cmd, "recipe", "service", "accelerator",
-		"intent", "os", "platform", flagProfile, flagGKETCPXOInterfaces, flagInheritFrom, flagInherit, "snapshot", "config", "format", "output"); validErr != nil {
+		"intent", "os", "platform", flagProfile, flagGKETCPXOInterfaces, flagInheritFrom, flagInherit, "snapshot", "config", "format", "output", flagAllowIncomplete); validErr != nil {
 		return validErr
+	}
+	// A bool value that follows a space is an argument, which leaves the flag true.
+	if cmd.IsSet(flagAllowIncomplete) && cmd.Args().Present() {
+		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"unexpected argument %q. Join a bool to its flag as in --%s=false", cmd.Args().First(), flagAllowIncomplete))
 	}
 
 	// Validate format early (fail-fast on pure input errors).
@@ -241,6 +278,10 @@ func runMirrorListCmd(ctx context.Context, cmd *cli.Command) (err error) {
 		"charts", len(inventory.Charts),
 		"components", len(inventory.Components))
 
+	if err = checkMirrorGaps(cmd, inventory); err != nil {
+		return err
+	}
+
 	// Rendering stays here on purpose: Hauler and Zarf are third-party schemas,
 	// and the SDK does not freeze them as contract.
 	result := mirrorListFromInventory(inventory)
@@ -259,6 +300,23 @@ func runMirrorListCmd(ctx context.Context, cmd *cli.Command) (err error) {
 	}()
 
 	return mirror.Render(w, result, format)
+}
+
+// checkMirrorGaps returns an ErrCodeInvalidRequest error when inventory has a gap
+// that --allow-incomplete does not accept. With the flag not set, a gap that is
+// not enforced is announced by incompleteListNotice and is no error.
+func checkMirrorGaps(cmd *cli.Command, inventory *aicr.MirrorInventory) error {
+	if cmd.Bool(flagAllowIncomplete) {
+		return nil
+	}
+	if err := inventory.IncompleteError(cmd.IsSet(flagAllowIncomplete)); err != nil {
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "no list written. Fix each cause, or pass --"+
+			flagAllowIncomplete+" to write the list with its gaps", err)
+	}
+	if inventory.IncompleteError(true) != nil {
+		warnDeprecated(incompleteListNotice)
+	}
+	return nil
 }
 
 // resolveRecipeForMirror loads a recipe from --recipe flag or builds one

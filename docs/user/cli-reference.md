@@ -3182,7 +3182,7 @@ The `--vendor-charts` flag pulls upstream Helm chart bytes into the bundle at bu
 
 `--vendor-charts` refuses a repository host that resolves to a private, loopback, link-local or cloud-metadata address, with or without a credential. For a chart repository on a private network, leave the flag off and give the credential to the deployer, or serve the chart from an OCI registry that the deployer is logged in to.
 
-These variables apply to `--vendor-charts` only. `aicr mirror list` and `aicr assess` render charts without them, so for a chart in a private HTTPS repository they report a warning and miss the images that only the chart names.
+These variables apply to `--vendor-charts` only. `aicr mirror list` and `aicr assess` render charts without them, so for a chart in a private HTTPS repository they report a warning and miss the images that only the chart names. From v2.0.0, `aicr mirror list` fails on such a chart unless you pass `--allow-incomplete`.
 
 **Digest pinning.** `--vendor-charts` compares the SHA-256 of each pulled chart archive with the digest pinned for it: the registry entry's `helm.defaultDigest` when the recipe keeps that entry's chart source, name and version, or else the recipe's own `componentRefs[].archiveDigest`. On a mismatch the bundle fails with a `CONFLICT` error (exit code 2) before the archive is written, so a chart substituted upstream under the same version never lands in the bundle. A recipe whose `archiveDigest` differs from the registry's digest for the same chart pin fails with the same error whenever the recipe is loaded, with or without `--vendor-charts`. A chart with neither digest is vendored unchecked, and that is most charts today: few embedded registry entries set `helm.defaultDigest` yet, and AICR does not write `archiveDigest` into recipes yet ([#3221](https://github.com/NVIDIA/aicr/issues/3221)). The registry's digest names its own pin, and overlays cannot set `archiveDigest`, so an overlay or mixin that pins another chart source, name or version leaves that component unchecked in every recipe that inherits the pin. To tell whether a component is checked, see whether its ref sets `archiveDigest`, or compare its `source`, `chart` and `version` in `aicr recipe` output with its registry entry and see whether the entry sets `helm.defaultDigest`. Bundles built without `--vendor-charts` fetch charts at deploy time, so their chart bytes are not checked. The digest is the `sha256` that `provenance.yaml` records for a vendored chart, prefixed with `sha256:`.
 
@@ -4423,6 +4423,24 @@ command. So do `manifests` entries on a component that deploys a chart or Kustom
 source, a `template` on an image of a `manifests` entry, and a malformed `images.yaml` (see
 [Declared Images](../contributor/component.md#declared-images)).
 
+A component that deploys a Kustomize source gets a warning, because the command
+does not build the source and lists none of the images in it.
+
+**Incomplete lists.** A gap is a problem that can leave an image out of the
+list, or name one at a reference other than the one deployed.
+`--allow-incomplete` decides which gaps fail the command:
+
+| Flag | A manifest that cannot be read | Any other gap |
+|------|------|------|
+| not set | Fails | Warning. Fails from v2.0.0 |
+| `--allow-incomplete` | Warning | Warning |
+| `--allow-incomplete=false` | Fails | Fails |
+
+[Air-Gapped Mirroring](air-gap-mirror.md#gaps-in-the-list) names the gaps. The
+flag does not cover a manifest image that is not valid, or any error named
+above. A command that fails on a gap exits `2` with an error that names each
+component and cause. It prints no list and does not create the `--output` file.
+
 For an end-to-end walkthrough covering Hauler and Zarf workflows, see
 [Air-Gapped Mirroring](air-gap-mirror.md).
 
@@ -4451,6 +4469,7 @@ aicr mirror list [flags]
 | `--with` | | string[] | | Compose catalogs by graph union. Repeat the flag to add a catalog; each value is taken whole, commas included. Each is `nvidia` or a catalog directory declaring `metadata.name`, and exactly one composed catalog supplies `overlays/base.yaml` (see [Composing catalogs](../integrator/data-extension.md#composing-catalogs)). Not with `--external-only` |
 | `--format` | `-f` | string | `yaml` | Output format: `yaml`, `json`, `hauler`, `zarf` |
 | `--output` | `-o` | string | stdout | Output file path |
+| `--allow-incomplete` | | bool | not set | Write the list even when it has a gap. `--allow-incomplete=false` fails on every gap. When not set, only some gaps fail the command until v2.0.0. Join the value with `=`. |
 
 The remaining `aicr recipe` resolution flags (`--snapshot`/`-s`, `--config`, `--nodes`, `--slurm-accounting-mode`, `--runtime-inventory`, `--gke-tcpxo-interfaces`, `--criteria-strict`, `--kubeconfig`/`-k`) are also accepted when resolving from criteria; see [`aicr recipe`](#aicr-recipe).
 
@@ -4474,6 +4493,9 @@ aicr mirror list --recipe recipe.yaml --set gpuoperator:driver.enabled=false
 
 # Override an object value, read from a file
 aicr mirror list --recipe recipe.yaml --set-file gpuoperator:driver=driver.yaml
+
+# Fail on any gap in the list
+aicr mirror list --recipe recipe.yaml --allow-incomplete=false
 ```
 
 ---
@@ -4629,8 +4651,9 @@ separate.
 - an image without a digest, unless it is node-provided
 - an image missing a required platform, or whose platforms were not checked
 - a component whose images could not all be discovered, such as a chart that
-  failed to render, or an operator image you put in place of a declared one whose
-  launched images no `images.yaml` declares (see [Air-Gapped Mirroring](air-gap-mirror.md))
+  failed to render, a Kustomize source, or an operator image you put in place of
+  a declared one whose launched images no `images.yaml` declares (see
+  [Air-Gapped Mirroring](air-gap-mirror.md))
 - with `--scan-results`, a required image platform that no scan covers
 
 A scan that matches no recipe image is listed under `unmatchedScans` and does

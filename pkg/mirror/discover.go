@@ -222,6 +222,14 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 // helm template, an unreadable manifest of a component with no manifests
 // entries) remain warnings on the affected ComponentImages. Deterministic
 // value-resolution failures do not.
+//
+// Discovery does not build a Kustomize source, so a component that deploys one
+// gets a warning.
+//
+// Each warning is also a Gap on its ComponentImages, except one about an
+// enabledBy that does not turn its image off and one about an image or a
+// structured image descriptor that is not valid. Only a manifest that cannot be
+// read is an enforced gap.
 func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*MirrorList, error) {
 	if rec == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "recipe is required")
@@ -398,10 +406,7 @@ func (l *Lister) DiscoverComponent(
 			if gctx.Err() != nil {
 				return nil, gctx.Err()
 			}
-			slog.Warn("helm template failed for component",
-				logKeyComponent, compRef.Name, "error", renderErr)
-			ci.Warnings = append(ci.Warnings,
-				fmt.Sprintf("helm template failed: %v", renderErr))
+			warnGap(&ci, "helm template failed", renderErr, false)
 		} else {
 			renders = append(renders, rendered)
 			set, extractErr := bom.ExtractImageSetFromYAML(rendered,
@@ -422,10 +427,7 @@ func (l *Lister) DiscoverComponent(
 						map[string]any{"component": compRef.Name},
 					)
 				}
-				slog.Warn("image extraction failed",
-					logKeyComponent, compRef.Name, "error", extractErr)
-				ci.Warnings = append(ci.Warnings,
-					fmt.Sprintf("image extraction failed: %v", extractErr))
+				warnGap(&ci, "image extraction failed", extractErr, false)
 			} else {
 				allImages = append(allImages, set.Images...)
 				ci.addUses(SourceChart, set.Images, set.Usage)
@@ -434,6 +436,11 @@ func (l *Lister) DiscoverComponent(
 				allImages = append(allImages, drivers...)
 			}
 		}
+	}
+
+	if deployedType(compRef) == bom.TypeKustomize {
+		warnGap(&ci, "images of the Kustomize source not listed", errors.New(errors.ErrCodeUnavailable,
+			"image discovery does not build a Kustomize source, so mirror them yourself"), false)
 	}
 
 	// Both types: scan ManifestFiles and PreManifestFiles. Use the
@@ -473,10 +480,7 @@ func (l *Lister) DiscoverComponent(
 						"component %q has manifests entries in %s, and its manifest %s does not read",
 						compRef.Name, bom.DeclaredImagesFile, mPath), readErr)
 				}
-				slog.Warn("failed to read manifest",
-					logKeyComponent, compRef.Name, "path", mPath, "error", readErr)
-				ci.Warnings = append(ci.Warnings,
-					fmt.Sprintf("manifest read failed %s: %v", mPath, readErr))
+				warnGap(&ci, "manifest read failed "+mPath, readErr, true)
 				continue
 			}
 			if keyed {
@@ -592,8 +596,7 @@ func extractManifestImages(
 		// The warning's record carries ctx, discovery's context.
 		slog.WarnContext(ctx, "manifest image extraction failed",
 			"component", ci.Component, "path", scanned, "error", parseErr)
-		ci.Warnings = append(ci.Warnings,
-			fmt.Sprintf("manifest image extraction failed %s: %v", scanned, parseErr))
+		ci.addGap("manifest image extraction failed "+scanned, parseErr, false)
 	}
 	for _, set := range found {
 		images := slices.DeleteFunc(set.Images, func(ref string) bool {

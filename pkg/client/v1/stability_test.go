@@ -147,6 +147,9 @@ func TestStability_RecipeResolution(t *testing.T) {
 	_ = component.Type
 	_ = component.Images
 	_ = component.Warnings
+	_ = component.Gaps
+	_ = aicr.MirrorGap{Err: nil, Enforced: false}
+	requireSignature[func(*aicr.MirrorInventory, bool) error]((*aicr.MirrorInventory).IncompleteError)
 
 	requireSignature[func(*aicr.Client, context.Context, aicr.MirrorCheckRequest) (*aicr.MirrorCheckReport, error)]((*aicr.Client).MirrorCheck)
 	requireSignature[func(*aicr.MirrorCheckReport, bool) bool]((*aicr.MirrorCheckReport).FailsRun)

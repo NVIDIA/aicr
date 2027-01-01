@@ -166,6 +166,7 @@ flag    aicr mirror check  --fail-on-mismatch  type=bool default=true required=f
 flag    aicr mirror check  --mirror-list  type=string default= required=false hidden=false env=
 flag    aicr mirror check  --pods  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --accelerator,--gpu  type=string default= required=false hidden=false env=
+flag    aicr mirror list  --allow-incomplete  type=bool default=false required=false hidden=false env=
 flag    aicr mirror list  --config  type=string default= required=false hidden=false env=
 flag    aicr mirror list  --criteria-strict  type=bool default=false required=false hidden=false env=
 flag    aicr mirror list  --data  type=string default= required=false hidden=false env=

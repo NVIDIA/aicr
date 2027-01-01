@@ -16,6 +16,7 @@ package aicr
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"slices"
 
@@ -66,6 +67,28 @@ type MirrorInventory struct {
 	Criteria string
 }
 
+// IncompleteError returns an ErrCodeInvalidRequest error that wraps the Err of
+// each gap in the inventory's components, or nil when there is none. It counts
+// every gap when strict is set, and only the enforced ones otherwise, as aicr
+// mirror list does by default. A nil inventory is an error.
+func (i *MirrorInventory) IncompleteError(strict bool) error {
+	if i == nil {
+		return errors.New(errors.ErrCodeInvalidRequest, "mirror inventory is nil")
+	}
+	var causes []error
+	for _, component := range i.Components {
+		for _, gap := range component.Gaps {
+			if strict || gap.Enforced {
+				causes = append(causes, gap.Err)
+			}
+		}
+	}
+	if len(causes) == 0 {
+		return nil
+	}
+	return errors.Wrap(errors.ErrCodeInvalidRequest, "the image list is incomplete", stderrors.Join(causes...))
+}
+
 // MirrorChart describes a Helm chart artifact a recipe needs.
 type MirrorChart struct {
 	Name       string
@@ -91,6 +114,22 @@ type MirrorComponent struct {
 	// manifest that is not valid. Discovery succeeded; these are reported rather
 	// than raised so one noisy chart does not fail an otherwise usable inventory.
 	Warnings []string
+
+	// Gaps holds the warnings that mean Images may lack an image or name one at
+	// a reference other than the one deployed, except those about a manifest
+	// image that is not valid. MirrorCheck leaves it empty.
+	Gaps []MirrorGap
+}
+
+// MirrorGap is one reason a component's images may be incomplete.
+type MirrorGap struct {
+	// Err is an ErrCodeInvalidRequest error that names the component and wraps
+	// the cause.
+	Err error
+
+	// Enforced reports whether the gap fails aicr mirror list by default. Any
+	// other gap is a warning by default until v2.0.0.
+	Enforced bool
 }
 
 // MirrorValueOverride sets one component value before discovery.
@@ -205,6 +244,11 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 // entries that have an image with a template or whose component deploys a chart
 // or Kustomize source, and on manifests of a component with manifests entries
 // that cannot be read or run a container image that is not a valid reference.
+//
+// A chart, manifest, declaration or Kustomize source whose images are not all
+// found is a MirrorGap on its component and no error. Call IncompleteError to
+// refuse an inventory with gaps. A manifest image that is not valid is left out
+// with a warning and no gap.
 //
 // This performs real work: it renders every component's chart. Callers should
 // pass a context with a deadline appropriate to the recipe's size.
@@ -374,11 +418,16 @@ func wrapMirrorList(list *mirror.MirrorList) *MirrorInventory {
 	}
 
 	for _, component := range list.Components {
+		var gaps []MirrorGap
+		for _, gap := range component.Gaps {
+			gaps = append(gaps, MirrorGap(gap))
+		}
 		inventory.Components = append(inventory.Components, MirrorComponent{
 			Component: component.Component,
 			Type:      component.Type,
 			Images:    append([]string(nil), component.Images...),
 			Warnings:  append([]string(nil), component.Warnings...),
+			Gaps:      gaps,
 		})
 	}
 	return inventory
