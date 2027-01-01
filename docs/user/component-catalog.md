@@ -186,13 +186,16 @@ helm uninstall nfd -n node-feature-discovery
 
 With `argocd` or `argocd-helm`, the hook needs Argo CD 3.4.1 or later, because earlier versions never finish deleting an Application whose post-delete hooks include cluster-scoped objects. On an earlier version, do not publish that revision. Run the commands below with the hook still disabled, then run the Helm prune that follows them.
 
-On Argo CD 3.4.1 or later, publish that revision the same way as the original and let the nfd Application sync. With `argocd-helm`, publish the chart under a new version and set the parent's `targetRevision` to it. Argo CD caches a chart by version, so republishing the same version leaves the nfd child on its old values. Before deleting the child, confirm `kubectl get application -n argocd "${CHILD}" -o jsonpath='{.spec.source.helm.values}'` shows `postDeleteCleanup: true`. The parent Application syncs every child with automated prune and self-heal, so it recreates a deleted nfd child. Generated children also carry no `resources-finalizer.argocd.argoproj.io` finalizer unless the bundle was built with `--argocd-cascade-delete`, so a plain delete leaves nfd running. Turn off the parent's auto-sync, then delete the child with cascade:
+On Argo CD 3.4.1 or later, publish that revision the same way as the original and let the nfd Application sync. With `argocd-helm`, publish the chart under a new version and set the parent's `targetRevision` to it. Argo CD caches a chart by version, so republishing the same version leaves the nfd child on its old values. Before deleting the child, confirm `kubectl get application -n argocd "${CHILD}" -o jsonpath='{.spec.source.helm.values}'` shows `postDeleteCleanup: true`. The parent Application syncs every child with automated prune and self-heal, so it recreates a deleted nfd child. Generated children also carry no `resources-finalizer.argocd.argoproj.io` finalizer unless the bundle was built with `--argocd-cascade-delete`, so a plain delete leaves nfd running. Turn off the parent's auto-sync. A sync of the parent that still runs can also recreate the child, so end it and wait until it has ended. Then delete the child with cascade:
 
 ```bash
 APP="nvidia-stack"  # replace with the parent Application: --app-name, default nvidia-stack (argocd) or aicr-stack (argocd-helm)
 CHILD="nfd"         # prepend the --argocd-name-prefix, if the bundle set one
 # With argocd-helm, Helm's --set appName=... or --set deployer.namePrefix=... at install time overrides both names.
 argocd app set "${APP}" --sync-policy none
+# Ends a sync of the parent that still runs. Ignore the error if it says that no operation is in progress.
+argocd app terminate-op "${APP}"
+argocd app wait "${APP}" --operation
 argocd app delete "${CHILD}" --cascade
 ```
 
@@ -2670,15 +2673,19 @@ CRDs underneath it.
    so the controller keeps running. The parent app-of-apps syncs with
    automated prune and self-heal. It recreates a child it still declares, and
    pruning a child it no longer declares is the same plain delete. Turn off
-   the parent's auto-sync, then delete the child with cascade. Argo CD deletes
-   everything the child rendered except its CRDs, which a cascading delete
-   never removes.
+   the parent's auto-sync. A sync of the parent that still runs can also
+   recreate the child, so end it and wait until it has ended. Then delete the
+   child with cascade. Argo CD deletes everything the child rendered except
+   its CRDs, which a cascading delete never removes.
 
    ```bash
    APP="nvidia-stack"  # the parent Application: --app-name, default nvidia-stack (argocd) or aicr-stack (argocd-helm)
    CHILD="k8s-aibom"   # prepend the deployer namePrefix, if the bundle set one
    # With argocd-helm, Helm's --set appName=... at install time renames APP, and --set deployer.namePrefix=... prefixes CHILD.
    argocd app set "${APP}" --sync-policy none
+   # Ends a sync of the parent that still runs. Ignore the error if it says that no operation is in progress.
+   argocd app terminate-op "${APP}"
+   argocd app wait "${APP}" --operation
    argocd app delete "${CHILD}" --cascade
    ```
 
@@ -4036,11 +4043,14 @@ helm uninstall gpu-operator-post --namespace gpu-operator
 
 **Helmfile** — the new bundle no longer references `gpu-operator-post`, so `helmfile apply` will not prune it on its own. Run the `helm uninstall` above first, then `helmfile apply`.
 
-**Argo CD.** If the parent Application's auto-sync is on, turn it off, because the parent recreates a deleted child Application that its source still declares. A sync of the parent that still runs can do the same, so end it with `argocd app terminate-op <parent>`, and wait until it has ended with `argocd app wait <parent> --operation`. Then delete the stale Application with cascade:
+**Argo CD.** If the parent Application's auto-sync is on, turn it off, because the parent recreates a deleted child Application that its source still declares. A sync of the parent that still runs can do the same, so end it and wait until it has ended. Then delete the stale Application with cascade:
 
 ```bash
 APP="nvidia-stack"  # replace with the parent Application. Its name is --app-name, by default nvidia-stack (argocd) or aicr-stack (argocd-helm)
 argocd app set "${APP}" --sync-policy none
+# Ends a sync of the parent that still runs. Ignore the error if it says that no operation is in progress.
+argocd app terminate-op "${APP}"
+argocd app wait "${APP}" --operation
 argocd app delete gpu-operator-post --cascade
 ```
 
