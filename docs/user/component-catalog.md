@@ -2679,10 +2679,7 @@ CRDs underneath it.
    its CRDs, which a cascading delete never removes.
 
    If you changed the parent's sync policy yourself, note it first with
-   `argocd app get <parent> -o yaml`. Where the steps below turn auto-sync back
-   on, use your policy in place of the default one. Edit `syncPolicy` in
-   `app-of-apps.yaml` before you apply it, or change the flags of
-   `argocd app set`.
+   `argocd app get <parent> -o yaml`.
 
    ```bash
    APP="nvidia-stack"  # the parent Application: --app-name, default nvidia-stack (argocd) or aicr-stack (argocd-helm)
@@ -2700,15 +2697,28 @@ CRDs underneath it.
    reads the new revision syncs the cached one, which still declares the
    child and reinstalls it.
 
-   If auto-sync was off before, leave it off. Point the parent at the new
-   bundle without `syncPolicy.automated`, and check what a sync would change
-   with `argocd app diff <parent> --refresh`. Then sync it with
-   `argocd app sync <parent>`.
+   The rest of this step turns auto-sync back on with the default policy. If
+   auto-sync was off before, keep it off with these changes:
+
+   - For `argocd` with a branch, do not apply `app-of-apps.yaml`. With a fixed
+     tag, remove `automated` from its `syncPolicy` before you apply it.
+   - For `argocd-helm`, skip the `argocd app set` command. `helm upgrade` can
+     turn auto-sync on by itself, because the chart declares it. If the last
+     command prints a policy, run `argocd app set "${APP}" --sync-policy none`.
+     For a bundle built with `--vendor-charts`, remove `automated` from the
+     rendered parent before `kubectl replace`.
+   - When `Sync Status` names the new revision, check what a sync would change
+     with `argocd app diff "${APP}" --refresh`. Then run
+     `argocd app sync "${APP}"`.
+
+   If you noted a policy of your own, use it instead of the default one, in
+   `app-of-apps.yaml`, in the rendered parent, or in the flags of
+   `argocd app set`.
 
    For `argocd`, when the parent's `targetRevision` is a branch, hard-refresh
    the parent and check that `Sync Status` names the revision you just
-   published. Only then turn the parent's auto-sync back on by re-applying it
-   with `kubectl apply -f app-of-apps.yaml`.
+   published. Only then, if auto-sync was on before, turn it back on by
+   re-applying the parent with `kubectl apply -f app-of-apps.yaml`.
 
    ```bash
    argocd app get "${APP}" --hard-refresh
@@ -2717,17 +2727,17 @@ CRDs underneath it.
    When it is a fixed tag, such as that of a bundle pushed with
    `--output oci://<registry>/<path>:<tag>`, publishing never moves it. Push
    the regenerated bundle under a new tag and `kubectl apply` its
-   `app-of-apps.yaml`. That points the parent at the new tag and turns
-   auto-sync back on together.
+   `app-of-apps.yaml`. That points the parent at the new tag and, unless you
+   removed `automated`, turns auto-sync back on together.
 
    For `argocd-helm`, the parent reads its chart version from the
    `targetRevision` Helm value, so publishing alone never moves it. Push the
    regenerated chart as a new version, `helm upgrade` the bundle release with
    `targetRevision` set to that version, and check that `Sync Status` names
-   it. Then turn auto-sync back on with `argocd app set`. `helm upgrade` may
-   not restore it, because Helm 3 patches a custom resource from its old
-   manifest to its new one, and both declare `syncPolicy.automated`. For a
-   bundle built with `--vendor-charts`, replace the parent Application as
+   it. Then, if auto-sync was on before, turn it back on with `argocd app set`.
+   `helm upgrade` may not restore it, because Helm 3 patches a custom resource
+   from its old manifest to its new one, and both declare
+   `syncPolicy.automated`. For a bundle built with `--vendor-charts`, replace the parent Application as
    [Installing a vendored argocd-helm bundle](cli-reference.md#installing-a-vendored-argocd-helm-bundle)
    shows, in place of the `helm upgrade` below.
 
@@ -2739,6 +2749,7 @@ CRDs underneath it.
      --set repoURL=oci://ghcr.io/myorg \
      --set targetRevision="${VERSION}"
    argocd app get "${APP}"
+   # Skip this command if auto-sync was off before.
    argocd app set "${APP}" --sync-policy automated --auto-prune --self-heal
    # Prints the automated policy. Empty output means auto-sync is still off.
    kubectl get application "${APP}" -n argocd -o jsonpath='{.spec.syncPolicy.automated}'
@@ -2749,9 +2760,9 @@ CRDs underneath it.
    `targetRevision`, publishing the regenerated bundle is enough. With a fixed
    tag, push it under a new tag and apply its `app-of-apps.yaml`. For
    `argocd-helm`, publish it and run the `helm upgrade` above, or replace the
-   parent Application if the bundle was built with `--vendor-charts`. If the
-   parent's auto-sync is off, sync it after that with
-   `argocd app sync <parent> --prune`. Without `--prune`, the child stays.
+   parent Application if the bundle was built with `--vendor-charts`. If
+   auto-sync was off before, make the changes above here too, but sync with
+   `argocd app sync "${APP}" --prune`. Without `--prune`, the child stays.
 
    For Fleet, do not `helm uninstall` the release. Fleet still declares it and
    reinstalls it on the next reconcile. Remove it from Fleet instead, and leave
@@ -4068,7 +4079,7 @@ argocd app wait "${APP}" --operation
 argocd app delete "${CHILD}" --cascade
 ```
 
-Go on only when that Application is gone. Publish the new bundle and turn auto-sync back on, as step 2 of the [k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) shows. That step skips auto-sync for a bundle built with `--argocd-cascade-delete`, but turn it back on here for such a bundle too. Argo CD then syncs the new bundle. If auto-sync was off before, leave it off. Point the parent at the new bundle without `syncPolicy.automated`, and check what a sync would change with `argocd app diff <parent> --refresh`. Then sync it with `argocd app sync <parent>`.
+Go on only when that Application is gone. Publish the new bundle and turn auto-sync back on, as step 2 of the [k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) shows. That step skips auto-sync for a bundle built with `--argocd-cascade-delete`, but turn it back on here for such a bundle too. Argo CD then syncs the new bundle. If auto-sync was off before, leave it off and sync the parent by hand, as that step also shows.
 
 If the `gpu-operator` Application does not become `Synced` after that, sync it with `argocd app sync` and its name. Argo CD does not retry a failed sync of the same revision on its own.
 
