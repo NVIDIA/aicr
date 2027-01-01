@@ -42,9 +42,12 @@ components reference paths relative to the repository root
 
 1. Push this bundle as the repository content:
 
-{{ if .PushBranch }}   If `{{ .PushBranch }}` already exists on the remote, run
-   `git checkout {{ .PushBranch }}` in your clone first. Otherwise the push can be
-   rejected as not fast-forward.
+{{ if .PushBranch }}   If the branch in the push command already exists on the remote, check it out in
+   your clone first. Otherwise the push can be rejected as not fast-forward:
+
+   ```bash
+   git checkout {{ .PushBranch }}
+   ```
 
 {{ end }}   ```bash
    cd <your-gitops-repo>

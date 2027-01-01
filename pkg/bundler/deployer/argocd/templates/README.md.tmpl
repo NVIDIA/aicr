@@ -52,7 +52,8 @@ git push origin tag {{ .PushTag }}{{ else if .PushBranch }}git push -u origin HE
 {{ if .PushTag }}
 `git push -u origin HEAD` is rejected when that branch in the repository has
 commits yours does not. Continue with the next two commands: the tag push publishes this
-bundle, and Argo CD reads the tag.
+bundle, and Argo CD reads the tag. Use a tag name that no branch of the repository has:
+Argo CD gets the bare name and cannot tell the two apart.
 {{ end }}
 ### 2. Update Repository URL
 
