@@ -938,7 +938,8 @@ When a manifest file the recipe names cannot be read, such as one that is
 missing from the `--data` directory, `aicr mirror list` exited 0 with a warning
 and without the images of that manifest. From v1.6.0 it exits 2 with an
 `INVALID_REQUEST` error that names the component and the file, and writes no
-list.
+list. This does not apply to a component whose `images.yaml` has `manifests`
+entries, which never exited 0.
 
 `aicr bundle` already rejects the same recipe with every deployer, so under
 [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
@@ -946,10 +947,10 @@ this aligns the permissive path with the strict one and has no notice window.
 `Client.MirrorInventory` in the Go SDK still returns the list, with the problem
 in `MirrorComponent.Gaps`.
 
-A component with no chart or Kustomize source whose `images.yaml` has `manifests`
-entries is stricter. When one of its manifests cannot be read, both the command
-and `Client.MirrorInventory` return an error, and `--allow-incomplete` does not
-change that.
+v1.5 rejects every component whose `images.yaml` has `manifests` entries. From
+v1.6.0 one that deploys no chart or Kustomize source is listed. When one of its
+manifests cannot be read, both the command and `Client.MirrorInventory` return an
+error, and `--allow-incomplete` does not change that.
 
 **What to do.** Add the file the error names, or pass the `--data` directory that
 holds it. For any other component, pass `--allow-incomplete` to get the list
