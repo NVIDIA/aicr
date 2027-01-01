@@ -676,7 +676,17 @@ paths, against the *final* applied set:
 The error's `uncovered` context entries (`dimension`, `requestedValue`,
 `validCompletions`) are computed from the maximal set of overlays that carry
 the requested value without conflicting with any other stated dimension —
-see `completionTuplesFor` / `minimalTuples`. `nodes` is deliberately excluded
+see `completionTuplesFor` / `minimalTuples`.
+
+On the evaluator path, `snapshotProbe` (`pkg/recipe/snapshot_probe.go`) first
+drops the candidates that the snapshot's constraints or the selected profile
+rule out, and only then minimizes the rest. A larger completion can therefore be
+suggested where its subset fails. When no candidate is left, the message gives
+the reason instead of asking for more criteria: the failed constraints with
+their required and observed values, a constraint that could not be evaluated, or
+a profile value that no candidate offers.
+
+`nodes` is deliberately excluded
 from `coverageDimensions`: no overlay in the embedded catalog gates on
 node count, so covering it would reject every `--nodes` query. It does
 not participate in `Criteria.Matches()` (removed in #1781), but is
