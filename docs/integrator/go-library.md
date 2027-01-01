@@ -1319,6 +1319,35 @@ data, not errors: `WriteUpgradeReportTable` renders the table the CLI prints,
 and `FailsRun` makes the CLI's `--fail-on-error` decision. A record that cannot
 be read or is malformed fails the call rather than reporting `unknown`.
 
+### Checking a mirror list against a cluster's pods
+
+`MirrorCheck` reports how a mirror list covers the images in exported pod lists.
+It is the SDK form of
+[`aicr mirror check`](../user/cli-reference.md#aicr-mirror-check):
+
+```go
+report, err := client.MirrorCheck(ctx, aicr.MirrorCheckRequest{
+	MirrorList: "mirror.json",         // written by aicr mirror list
+	Pods:       []string{"pods.json"}, // kubectl get pods -A -o json
+})
+if err != nil {
+	log.Fatalf("mirror check: %v", err)
+}
+for _, image := range report.Images {
+	if image.Coverage != aicr.MirrorCovered {
+		fmt.Println(image.Coverage, image.Image, image.Reason)
+	}
+}
+if report.FailsRun(true) { // false lets a mismatch pass
+	os.Exit(1)
+}
+```
+
+An uncovered image is data, not an error. `EmptyPods` names the pods files that
+hold no container, and `ListWarnings` the components whose discovery warned when
+the list was made. Neither fails the run, so check them where a gap matters.
+Not in v1.5.0 or earlier.
+
 ### Sweeping stale validation resources
 
 `PlanValidationSweep` and `ApplyValidationSweep` are the SDK form of
@@ -2721,6 +2750,8 @@ Per-operation caps:
   `SnapshotOperationTimeout` below, which bounds deploying an agent Job.
 - `DiffSnapshots`: **no facade cap** — comparison is in memory and the caller's
   context governs unchanged.
+- `MirrorCheck`: `defaults.FileReadTimeout` for each file, with no cap on the
+  whole call.
 - `CollectSnapshot`: caller-controlled via `AgentConfig.Timeout` (falling
   back to `defaults.SnapshotOperationTimeout` when unset), plus
   `defaults.SnapshotOperationGrace`. The grace exists because

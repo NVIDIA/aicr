@@ -12,8 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Images this component deploys that no rendered `image:` field names. See
-# "Declared Images" in docs/contributor/component.md.
+# Images this component deploys that no rendered `image:` field names, and the
+# values paths that pin the images its chart renders. See "Declared Images" in
+# docs/contributor/component.md.
 component: runai-cluster
 charts:
   - repository: https://helm.ngc.nvidia.com/nvidia/runai-oss
@@ -128,3 +129,42 @@ charts:
       - image: ghcr.io/kai-scheduler/gpu-fractioning/mpsd:v0.1.9
         template: '{{env "MPSD_IMAGE_REPOSITORY"}}:{{env "MPSD_IMAGE_TAG"}}'
         source: Operand of the bundled gpu-fractioning operator, from the MPSD_IMAGE_* env.
+    rendered:
+      # runai-operator.image.tag also sets IMG_DEFAULT_VERSION, the default tag
+      # of the images this operator launches, so a digest there breaks them.
+      - image: nvcr.io/nvidia/runai-oss/go-operator:3.0.26
+        blockedBy: https://github.com/dsx-ai-factory/run-ai/issues/4367
+      - image: nvcr.io/nvidia/runai-oss/helm-hooks-handler:3.0.26
+        pins:
+          - tag: helmHooksHandler.image.tag
+      - image: nvcr.io/nvidia/runai-oss/runai-crd-upgrader:3.0.26
+        pins:
+          - tag: crdUpgrader.image.tag
+      - image: nvcr.io/nvidia/runai-oss/karta-migrate:3.0.26
+        pins:
+          - tag: kartaMigrate.image.tag
+      - image: ghcr.io/dsx-ai-factory/workload-map/karta-operator:0.2.6
+        pins:
+          - tag: karta.image.tag
+      # kai-resource-management.krmOperator.image.tag also sets MS_TAG, the
+      # default tag of the images this operator launches, so a digest there
+      # breaks them.
+      - image: ghcr.io/kai-scheduler/kai-resource-management/krm-operator:v0.18.8
+        blockedBy: https://github.com/dsx-ai-factory/run-ai/issues/4367
+      - image: ghcr.io/kai-scheduler/kai-resource-management/helm-hooks:v0.18.8
+        pins:
+          - tag: kai-resource-management.crdUpgrader.image.tag
+          - tag: kai-resource-management.postCleanup.image.tag
+      # kai-resource-management.kai-scheduler.operator.image.tag also sets
+      # MS_TAG, the default tag of the images this operator launches, so a
+      # digest there breaks them.
+      - image: ghcr.io/kai-scheduler/kai-scheduler/operator:v0.18.8
+        blockedBy: https://github.com/kai-scheduler/KAI-Scheduler/issues/2592
+      - image: ghcr.io/kai-scheduler/kai-scheduler/helm-hooks:v0.18.8
+        pins:
+          - tag: kai-resource-management.kai-scheduler.crdupgrader.image.tag
+          - tag: kai-resource-management.kai-scheduler.topologyMigration.image.tag
+          - tag: kai-resource-management.kai-scheduler.postCleanup.image.tag
+      - image: ghcr.io/kai-scheduler/gpu-fractioning/operator:v0.1.9
+        pins:
+          - tag: kai-resource-management.kai-scheduler.gpu-fractioning.images.operator.tag

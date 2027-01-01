@@ -725,25 +725,6 @@ func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, erro
 		d.Component, c.Type, TypeHelm, TypeKustomize, TypeManifest))
 }
 
-// GatedImage returns the first image of a charts entry whose EnabledBy is
-// non-nil, taking entries in file order and an entry's launched images before
-// its rendered ones. ok is false when no image has one.
-func (d *DeclaredImages) GatedImage() (image string, ok bool) {
-	for _, c := range d.Charts {
-		for _, i := range c.Launched {
-			if i.EnabledBy != nil {
-				return i.Image, true
-			}
-		}
-		for _, i := range c.Rendered {
-			if i.EnabledBy != nil {
-				return i.Image, true
-			}
-		}
-	}
-	return "", false
-}
-
 // TemplatedManifestImage returns the first launched image of a manifests
 // entry that has a template, taking entries in file order, and the operator
 // image of its entry. ok is false when none has one. A template resolves only

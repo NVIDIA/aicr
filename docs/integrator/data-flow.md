@@ -578,7 +578,7 @@ deployer sections below.
 
 ### Deployment Order Flow
 
-Ordering follows each component's declared `dependencyRefs`, not its linear position. The flat `deploymentOrder` (one topological serialization) numbers the `NNN-<name>/` folders and drives the serial helm `deploy.sh`. The concurrent deployers derive ordering from the dependency graph so independent components roll out together, but differ in how faithfully: **argocd**, **argocd-helm**, and **helmfile** approximate it as depth **tiers** (a component waits for its whole prior tier), while **flux** and **terraform** project the exact `dependencyRefs` DAG onto `dependsOn` / `depends_on` (a component waits for only its actual dependencies). Each deployer expresses this differently:
+Ordering follows each component's declared `dependencyRefs`, not its linear position. The flat `deploymentOrder` (one topological serialization) numbers the `NNN-<name>/` folders and drives the serial helm `deploy.sh`. The concurrent deployers derive ordering from the dependency graph so independent components roll out together, but differ in how faithfully: **argocd**, **argocd-helm**, and **helmfile** approximate it as depth **tiers** (a component waits for its whole prior tier), while **flux** and **terraform** project the exact `dependencyRefs` DAG onto `dependsOn` / `depends_on` (a component waits for only its actual dependencies). On Argo CD a tier waits for the health of the prior tier only under [two conditions](../user/cli-reference.md#sync-waves-and-child-health). Each deployer expresses this differently:
 
 ```
 ┌─────────────────────────────────────────────────────────┐

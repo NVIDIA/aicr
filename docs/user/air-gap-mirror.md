@@ -31,6 +31,10 @@ contain a `.` or be `localhost`, optionally with a port. A chart passes an
 operator an image it launches at run time as such an argument or environment
 value.
 
+By default, the `aws-ebs-csi-driver` chart deploys its snapshotter sidecar only
+on a cluster that serves a `snapshot.storage.k8s.io` API. The list names the
+sidecar's image either way.
+
 An image in a manifest is listed as the recipe's values and any value override
 render it. An image written in a manifest that those values replace is not
 listed, and its replacement is. One that they leave out stays listed. So the
@@ -133,9 +137,12 @@ operator. A component lists those in `recipes/components/<name>/images.yaml`,
 one entry per chart version, and `mirror list` adds the entry for the chart
 version the recipe deploys. With `--data`, `components/<name>/images.yaml` in
 the data directory replaces the embedded one. A declared image is listed at the
-reference the file names, whatever the override, unless it has a `template`.
-Whether an image has one is in its entry in the component's `images.yaml`. An
-image with a template is listed at the reference the template resolves to in the chart
+reference the file names, whatever the override, unless it has a `template` or
+an `enabledBy`. Whether an image has one is in its entry in the component's
+`images.yaml`. An image with an `enabledBy` is left out when the chart value it
+names is `false` (see
+[Overriding Component Values](#overriding-component-values)). An image with a
+template is listed at the reference the template resolves to in the chart
 render, so it follows a `--set` override of the registry or tag the operator
 reads. A template that does not resolve, including when the chart does not
 render, lists its image at the reference the file names with a warning. When
@@ -170,9 +177,8 @@ image with a digest added, or spelled another way, counts as replaced.
 Manifests that cannot be read or run a container image that is
 not a valid reference fail the command when the component's `images.yaml` has
 `manifests` entries. So do `manifests` entries on a component that deploys a
-chart or Kustomize source, a `template` on an image of a `manifests` entry, a
-malformed `images.yaml`, and one with an `enabledBy` that has a value, which
-`mirror list` does not read yet. See
+chart or Kustomize source, a `template` on an image of a `manifests` entry, and
+a malformed `images.yaml`. See
 [Declared Images](../contributor/component.md#declared-images).
 
 **Enforcing signatures on the mirror:** to admit only images you have signed,
@@ -444,13 +450,70 @@ overrides choose. Before you copy the images, check that the listed operator
 image is the one your deployment runs. When it is not, add the operator image it
 runs and the `launched` images of that image's entry in
 `images.yaml` yourself. Apart from that, an override changes a declared image
-only when the image's entry in `images.yaml` has a `template`. An image with a
-template is listed at the reference the template resolves to in the chart
+only when the image's entry in `images.yaml` has a `template` or an `enabledBy`.
+An image with a template is listed at the reference the template resolves to in the chart
 render, so it follows an override that points the operator at another registry
 or tag. An image with no template is listed at the reference the file names
 whatever the override, and so is an image whose template does not resolve, with
-a warning. An override that turns off what the operator launches does not remove
-its declared images. Edit those entries in the list yourself.
+a warning.
+
+An image whose entry has an `enabledBy` is left out when the recipe's values or
+your overrides set the chart value it names to `false`. It is listed when they
+do not set that value, since the chart may turn it on by default, and, with a
+warning, when they set it to something other than `true` or `false` or set a
+value on its path that is not a map. When you leave that value to install time
+with `--dynamic`, run `mirror list` with `--set <component>:<path>=true` to list
+the image. An override that turns off what launches an image with no `enabledBy`
+does not remove the image. Remove it from the list yourself.
+
+## Checking a Cluster Against the List
+
+After you deploy, `aicr mirror check` reports each image the cluster's pods
+request that the list does not cover, such as one an operator launches that no
+`images.yaml` declares. Run it where the images can still be pulled, such as a
+connected staging cluster, to find a gap before the air-gapped install meets
+it.
+
+```shell
+aicr mirror list --recipe recipe.yaml --format json --output mirror.json
+kubectl get pods -A -o json > pods.json
+aicr mirror check --mirror-list mirror.json --pods pods.json
+```
+
+The export needs `kubectl` and permission to list pods in the namespaces it
+covers.
+
+Generate the list with the `aicr` release, `--data` directory and overrides you
+bundled with. An image you overrode in the bundle and not in the list prints as
+missing. See
+[Running the comparison](../contributor/component.md#running-the-comparison)
+for every input that has to match.
+
+The check covers every pod in the export. With `-A`, that includes pods AICR
+did not deploy, such as the CNI and `kube-proxy`, whose images print as missing.
+To leave other namespaces out, export the ones you need one at a time and pass
+each file with its own `--pods`. A narrower export checks less:
+
+- Some components install into `kube-system`. The list's `charts` entries name
+  each chart's namespace. A component deployed from manifests alone has none.
+- Operators inject containers into workload pods, which run in namespaces of
+  their own.
+- A file with no container, which `kubectl` also writes for a mistyped
+  namespace, is logged as a warning and does not fail the run when another file
+  has one.
+
+A pod that is absent at export time is not checked, such as one of a Deployment
+or GPU node pool scaled to zero, or of a Helm hook Job deleted after it
+succeeds. The export holds pod specs, including inline environment values, so
+delete it afterward.
+
+Compare pods that name the upstream references. If an admission webhook such as
+Zarf's agent rewrites them, the check reports nearly every image. See
+[How images match](../contributor/component.md#how-images-match).
+
+The command prints nothing and exits 0 when the list covers every image. See
+[`aicr mirror check`](cli-reference.md#aicr-mirror-check) for the output and
+exit codes.
 
 ## Relationship to Container Image Inventory
 
@@ -494,19 +557,19 @@ generate the deployment-specific manifest for a specific deployment.
 > mapping-valued `image` or `scalingPodImage` descriptor of a chart render or of
 > a manifest file as written, a YAML alias inside the node it refers to in a
 > manifest file or in YAML embedded in a string value, a malformed
-> `images.yaml`, an `images.yaml` with an `enabledBy` that has a value,
-> `manifests` entries on a component that deploys a chart or Kustomize source, a
-> `template` on an image of a `manifests` entry, a manifest that does not
-> render, manifests that cannot be read or run a container image that is not a
-> valid reference on a component with `manifests` entries, component values that
-> do not load, a value override that does not apply, and an `images.yaml` read
-> that times out or is canceled, are the exception.
+> `images.yaml`, `manifests` entries on a component that deploys a chart or
+> Kustomize source, a `template` on an image of a `manifests` entry, a
+> manifest that does not render, manifests that cannot be read or run a
+> container image that is not a valid reference on a component with
+> `manifests` entries, component values that do not load, a value override
+> that does not apply, and an `images.yaml` read that times out or is
+> canceled, are the exception.
 > For these, `mirror list` exits nonzero instead of emitting a known-incomplete
 > image set. In a chart template, such an alias fails
 > `helm template`, which is a warning like any failed render. To find images a
 > running cluster uses that the list misses, such as ones an operator launches
 > that no `images.yaml` declares, see
-> [Checking a cluster's running images](../contributor/component.md#checking-a-clusters-running-images).
+> [Checking a Cluster Against the List](#checking-a-cluster-against-the-list).
 
 > **Run:ai recipes need steps that `mirror list` does not cover.** A run with
 > no warnings is still incomplete for a `--platform runai --intent inference`
@@ -530,6 +593,18 @@ generate the deployment-specific manifest for a specific deployment.
 > repository path and tag. Otherwise PyTorch workers wait in
 > `Init:ImagePullBackOff`. See
 > [Explicit vs. implicit images](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md#explicit-vs-implicit-images).
+> On the inference and the training recipes, Run:ai creates a Prometheus that
+> names no image, so the Prometheus operator starts it from its own default
+> image. `mirror list` lists that image as
+> `recipes/components/kube-prometheus-stack/images.yaml` names it. The stack's
+> `global.imageRegistry` alone does not relocate it. Redirect its registry on
+> the nodes in the same way, or bundle with both
+> `--set kubeprometheusstack:prometheusOperator.prometheusDefaultBaseImageRegistry=<registry>`
+> and
+> `--set kubeprometheusstack:prometheusOperator.prometheusDefaultBaseImage=<repository path>`.
+> Give the path without a tag, since the operator adds its own. If
+> `global.imageRegistry` is set too, the chart uses that registry in place of
+> `prometheusDefaultBaseImageRegistry`, so mirror the image there.
 
 > **Runtime validation image:** `slinky-slurm-health` launches
 > `docker.io/library/alpine:3.23.3` dynamically through `srun` on GPU-backed

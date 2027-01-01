@@ -39,6 +39,7 @@ func mirrorCmd() *cli.Command {
 		Usage:    "Discover container images and Helm charts for air-gapped mirroring.",
 		Commands: []*cli.Command{
 			mirrorListCmd(),
+			mirrorCheckCmd(),
 		},
 	}
 }
@@ -64,7 +65,8 @@ override of a component that is not listed is an error, as it is for bundle. A
 declared image with a template is listed at the reference the template resolves
 to in the chart render, so it follows them. One with no template, or whose
 template does not resolve, is listed at the reference its images.yaml names,
-the latter with a warning.
+the latter with a warning. A declared image with an enabledBy is left out when
+the chart value it names is false.
 
 Output formats:
   yaml    Machine-readable YAML (default)

@@ -462,9 +462,10 @@ differs is how faithfully a deployer's native mechanism can express
 that dependency graph. For the concurrent deployers, components with no
 path between them are independent and roll out **concurrently**, while a
 real dependency **gates** (the dependent waits for its dependency to be
-healthy). The `NNN-<name>/` folder numbers reflect `DeploymentOrder`
+healthy, on Argo CD only under [two
+conditions](../user/cli-reference.md#sync-waves-and-child-health)). The `NNN-<name>/` folder numbers reflect `DeploymentOrder`
 (a topological serialization) for readability, and drive the two
-deliberately linear paths — the helm `deploy.sh` and `--serial` mode —
+deliberately linear paths, the helm `deploy.sh` and `--serial` mode,
 which install strictly in that order regardless of tiers.
 
 `pkg/recipe` exposes the graph two ways, and deployers pick whichever
@@ -503,18 +504,22 @@ up. The gate Job is a helm hook, so the release blocks on it without
 `wait_for_jobs`, and its `timeout` is the gate's own deadline plus the
 buffer `deploy.sh` adds, not `var.timeout`.
 
-**argocd / argocd-helm — tiers as sync-wave bands.** Argo CD's
+**argocd / argocd-helm, tiers as sync-wave bands.** Argo CD's
 `sync-wave` is a single integer per Application. Applications sharing a
-wave sync together, and Argo advances to a higher wave only once the
-current one is healthy — ordered *bands*, a partial order rather than a
-total one. Because a component gets one integer, it cannot express "wait
-for A but not B" when A and B sit at the same depth, so the DAG is
-**approximated** by tiers: `wave = tier*4 + phase`, where the
-per-component phase orders `-pre` → primary → `-post` → `-readiness`.
-The stride-4 band width keeps consecutive tiers disjoint, so a tier's
-readiness gate still blocks the next tier. The cost of the coarser
-banding is mild over-constraint (a component waits for its whole prior
-tier, not just its own dependencies). See `waveForFolder`.
+wave sync together, in ordered *bands*, a partial order rather than a
+total one. By default a child Application counts as done once it exists.
+Argo CD waits for the current wave to be healthy only with a health check
+for `Application` objects. `helm install` of an `argocd-helm` bundle creates
+every child at once, so the bands order nothing there. See [Sync Waves and
+Child Health](../user/cli-reference.md#sync-waves-and-child-health). Because a
+component gets one integer, it cannot express "wait for A but not B"
+when A and B sit at the same depth, so the DAG is **approximated** by
+tiers: `wave = tier*4 + phase`, where the per-component phase orders
+`-pre`, primary, `-post`, then `-readiness`. The stride-4 band width keeps
+consecutive tiers disjoint, so when Argo CD waits, a tier's readiness gate
+blocks the next tier. The cost of the coarser banding is mild
+over-constraint (a component waits for its whole prior tier, not just
+its own dependencies). See `waveForFolder`.
 
 **helmfile — tiers as sequential sub-helmfiles.** Emits one
 `level-N.yaml` sub-helmfile per tier, processed in sequence so each
@@ -536,7 +541,8 @@ possible shell. The readiness gates already sequence it correctly.
 strictly one at a time in `DeploymentOrder`, an escape hatch for
 reproducing the pre-parallelism ordering or bisecting a misbehaving
 rollout. It affects the five concurrent deployers: argocd and
-argocd-helm fall back to a linear sync-wave per folder, flux chains each
+argocd-helm fall back to a linear sync-wave per folder (Argo CD waits
+for each one only under the same two conditions), flux chains each
 `HelmRelease` `dependsOn` to the previous component instead of
 projecting the DAG, helmfile chains every release to its predecessor
 via `needs:` (one linear apply chain) instead of only within a
@@ -560,6 +566,8 @@ regenerated file in the **same PR** whenever you:
 - Change a `values.yaml` in a way that affects which images render
   (image-repo override, subchart enable/disable, etc.)
 - Change a component's `images.yaml`
+- Change `MirrorExtraAPIVersions` in `pkg/defaults`, the API versions every
+  chart is rendered with on top of Helm's own
 
 The BOM's version column and component set are gated at PR time
 (`TestCommittedBOMVersionsMatchRegistry` plus the `bom-freshness`
@@ -590,7 +598,7 @@ operator appends itself, one named without such a registry host
 (`nvidia/cuda:12.8.0`), one inside a shell command, or one tagged with a
 Kubernetes taint effect such as `NoSchedule`.
 
-`tools/mirror-coverage` prints each image a cluster's pods request that the
+`aicr mirror check` prints each image a cluster's pods request that the
 list does not name in the requested form. It compares the image of every
 regular, init and ephemeral container in the pod specs, injected ones such as
 `grove-initc` included. Pods absent at export time are not compared, such as
@@ -601,7 +609,7 @@ A declared image with no `template`, or whose template does not resolve, is
 listed at the reference its `images.yaml` names (see
 [Declared Images](#declared-images)). When a `--set` override changes the
 registry or tag the operator reads for such an image, the cluster pulls a
-reference the list does not name, so the tool prints it as missing.
+reference the list does not name, so the command prints it as missing.
 
 #### Running the comparison
 
@@ -616,28 +624,25 @@ Generate the mirror list to match the deployed bundle:
   `spec.bundle.deployment.set`, which `mirror list` does not read, and each
   install-time value for a `--dynamic` path.
 
-Then, from a clone of this repository:
+Then compare it with an export of the cluster's pods:
 
 ```shell
 OUT="$(mktemp -d)"
 aicr mirror list --recipe recipe.yaml --format json > "$OUT/mirror.json"
 kubectl get pods -A -o json > "$OUT/pods.json"
-go build -o "$OUT/mirror-coverage" ./tools/mirror-coverage
-"$OUT/mirror-coverage" -mirror-list "$OUT/mirror.json" -pods "$OUT/pods.json"
+aicr mirror check --mirror-list "$OUT/mirror.json" --pods "$OUT/pods.json"
 ```
 
 The export needs `list` on pods, which the built-in `view` ClusterRole grants
 when bound cluster-wide. The export holds pod specs, including inline
 environment values, so keep it out of the repository and remove `$OUT`
 afterward. To compare several exports, such as one per namespace, pass each
-with its own `-pods`. An input with no container, such as the export of a
+with its own `--pods`. An input with no container, such as the export of a
 mistyped namespace, is logged with "adds nothing to the comparison".
 
-The tool exits 1 when an image is missing, or when an image is a mismatch
-and `-strict` is set, and 0 otherwise. It exits 2 on an invalid argument, an
-input larger than 1 GiB or that it cannot read within 30 seconds, parse or
-compare, a mirror list with no images, or no container in any input. Build the
-binary, since `go run` exits 1 for both 1 and 2.
+The command fails when an image is missing or a mismatch. See
+[`aicr mirror check`](../user/cli-reference.md#aicr-mirror-check) for its flags
+and exit codes.
 
 #### How images match
 
@@ -668,17 +673,17 @@ in the nodes' container runtime instead.
 
 #### Reading the output
 
-The tool prints one tab-separated line per image that is not covered, sorted.
+The command prints one tab-separated line per image that is not covered, sorted.
 A line is `missing<TAB>reference` or `mismatch<TAB>reference<TAB>reason`. Each image
 prints once, by its normalized reference. Mirror a missing image by hand by
-that reference. A mismatch is also logged as a warning. Resolve it by
-mirroring the image in the requested form, or by confirming the mirror tool
-serves it that way. Pass `-strict` to make a mismatch fail the run.
+that reference. Resolve a mismatch by mirroring the image in the requested
+form, or by confirming the mirror tool serves it that way. Then pass
+`--fail-on-mismatch=false` so that a mismatch does not fail the run.
 
 The output also lists images no component deploys, such as a model server,
 the CNI, kube-proxy and a managed provider's add-ons. Images mounted as pod
 volumes are not compared, and neither is the container runtime's sandbox
-(pause) image, which no pod spec names. The tool logs each `mirror list`
+(pause) image, which no pod spec names. The command logs each `mirror list`
 discovery warning, since that component may be missing images.
 
 ## Declared Images
@@ -872,9 +877,13 @@ charts:
   order tells apart, such as images in list elements with one name or
   passed under one repeated flag or env name. Pin one, and give the
   others a `blockedBy` URL for the upstream issue asking the chart to
-  name those entries. A list with pins fails for a render with a YAML
+  name those entries. A list with pins fails when one YAML document of a
+  render has both an image key, `image` or `scalingPodImage`, and a YAML
   alias, a merge key or a mapping key that is not a scalar, since image
-  sites are not read from one. When the chart renders such YAML, or a
+  sites are not read from one. The image key can also be in YAML embedded
+  in a string of that document. Embedded YAML that itself has one of the
+  three fails the list when it has an image. A document with no image key
+  can have any of the three. When the chart renders one that fails, or a
   site that differs between the two renders, no pin in its list can be
   checked, so give every item a `blockedBy` URL for the upstream issue
   asking the chart to change that. The `reference` form and the `digest`
@@ -911,10 +920,10 @@ charts:
   `charts` entry, not on an item of a `manifests` entry. Its value names
   that chart value as a dot-separated path of map keys into the chart's
   values, with the same rules as a pin path. That chart value must be a
-  bool. It is on at `true` and off at `false` or when the values do not
-  set it, so the component's values must set it unless the chart
-  defaults it to `false`. The item's `image`,
-  `template` and `pins` then describe the chart rendered at the
+  bool. It is on at `true` and off at `false`. Set it in the component's
+  `values.yaml`, also when the chart defaults it to `false`, since
+  `aicr mirror list` lists the image when the recipe leaves it unset. The
+  item's `image`, `template` and `pins` describe the chart rendered at the
   component's values with that value on. An item without the key, or with
   `enabledBy:` and no value, describes the chart rendered at the
   component's values. The path cannot equal, contain or lie under a path
@@ -959,12 +968,17 @@ charts:
   the workload of a subchart that `values.yaml` turns off, is not added to
   the BOM.
   `make bom-docs` still fails on a `rendered` item whose `enabledBy` has a
-  value, since its rendered pin check does not read the key yet, and
-  `aicr mirror list` fails on any item whose `enabledBy` has a value, so
+  value, since its rendered pin check does not read the key yet, so
   `TestDeclaredImagesAnchored` reports a file that has one. Reading the
-  key in `aicr mirror list` follows in
-  [#3659](https://github.com/NVIDIA/aicr/issues/3659), and in the rendered
-  pin check in [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+  key in the rendered pin check follows in
+  [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+
+  `aicr mirror list` reads the key of a `launched` item from the values it
+  renders the chart with, overrides included. It leaves the image out only
+  when they set the value to `false`. When they do not set it, the chart's
+  own default may be on, so the image is listed, with a warning when its
+  `template` does not resolve. A value that is not a bool, or one on its
+  path that is not a map, lists the image with a warning.
 - A component that deploys vendored manifests and neither a Helm chart nor
   a Kustomize source keys its entries on its operator image instead, in a
   top-level `manifests` list. Each entry names `operatorImage`, the
@@ -1077,13 +1091,13 @@ charts:
   `enabledBy` of the same entry, and an `enabledBy` with a value on an
   image of a `manifests` entry.
 - `launchingComponents` in `pkg/bom/declared.go` names the components
-  whose operators launch images. Every entry of such a component must list
-  `launched` images, so an entry of one that lists only `rendered` images
-  makes the file invalid. The parser enforces this, so every reader fails
-  on it: `make bom-docs`, `make lint` (through `bom-pinning-check`),
-  `TestDeclaredImagesAnchored`, `aicr mirror list`, and `aicr bundle` under
-  `flux` with a `--dynamic` path on a manifest-only component. Add a component
-  there only if every entry must list launched images.
+  whose every entry must list `launched` images. An entry of one that lists
+  only `rendered` images makes the file invalid. The parser enforces this,
+  so every reader fails on it: `make bom-docs`, `make lint` (through
+  `bom-pinning-check`), `TestDeclaredImagesAnchored`, `aicr mirror list`,
+  and `aicr bundle` under `flux` with a `--dynamic` path on a manifest-only
+  component. Add a component there only if every entry must list launched
+  images.
 
 **Lookup.** The BOM lists each entry's `launched` images under the chart
 version it surveys, both the registry pin and every overlay or mixin
@@ -1239,8 +1253,8 @@ post-render or decode that way, when a rendered manifest does not read as
 or names no kind, which Helm rejects, or a line that starts with `---` and
 goes on with anything but blanks or a comment, which kubectl's decoder
 rejects though Helm splits there,
-when the file is invalid, when an item has an `enabledBy` with a value,
-which `aicr mirror list` does not read yet, when a manifest component deploys a
+when the file is invalid, when a `rendered` item has an `enabledBy` with a
+value, which `make bom-docs` does not read yet, when a manifest component deploys a
 manifest that is not a `.yaml` or `.yml` file in its own `manifests`
 directory, when a deployment of one
 names no namespace, or when a component in `launchingComponents` has no
@@ -1294,8 +1308,9 @@ pin bump that touches only `recipes/` runs it.
 
 **`aicr mirror list`.** For each component a recipe deploys, `mirror list`
 adds the `launched` images of the entry for the chart repository, chart
-and version the recipe deploys, matched the same way as for the BOM. It
-reads the file through the recipe's data, so `components/<name>/images.yaml`
+and version the recipe deploys, matched the same way as for the BOM, less
+those whose `enabledBy` value is `false`, as described above. It reads the
+file through the recipe's data, so `components/<name>/images.yaml`
 in a `--data` directory replaces the embedded one. An image with a
 `template` is listed at the reference the template resolves to in the chart
 render, which uses the recipe's values and any value override, so it

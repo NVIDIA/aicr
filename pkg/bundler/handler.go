@@ -480,8 +480,8 @@ func parseQueryParams(r *http.Request) (*bundleParams, error) {
 		params.vendorCharts = v
 	}
 
-	// Parse serial (deploy components one at a time instead of parallelizing
-	// independent ones; the API counterpart of the --serial CLI flag).
+	// Parse serial (put components in one linear chain instead of parallelizing
+	// independent ones). It is the API counterpart of the --serial CLI flag.
 	if v, set, parseErr := parseBoolQuery(query, bundleQuerySerial); parseErr != nil {
 		return nil, parseErr
 	} else if set {
