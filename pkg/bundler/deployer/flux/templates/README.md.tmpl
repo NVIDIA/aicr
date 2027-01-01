@@ -45,7 +45,7 @@ components reference paths relative to the repository root
    ```bash
    cd <your-gitops-repo>
    cp -r /path/to/flux-bundle/* .
-   git add . && git commit -m "Add AICR Flux bundle" && {{ if .PushTag }}git push && git tag {{ .PushTag }} && git push origin tag {{ .PushTag }}{{ else if .PushBranch }}git push origin HEAD:{{ .PushBranch }}{{ else }}git push{{ end }}
+   git add . && git commit -m "Add AICR Flux bundle" && {{ if .PushTag }}git push -u origin HEAD && git tag {{ .PushTag }} && git push origin tag {{ .PushTag }}{{ else if .PushBranch }}git push origin HEAD:{{ .PushBranch }}{{ else }}git push{{ end }}
    ```
 
 2. Apply the entry-point `GitRepository` and `Kustomization` to your cluster:

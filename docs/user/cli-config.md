@@ -161,8 +161,8 @@ spec:
     deployment:
       deployer: helmfile             # helm | helmfile | argocd | argocd-helm | flux | terraform | fleet
       repo: ""
-      repoBranch: ""                 # argocd / flux / fleet; default main. Not with repoTag
-      repoTag: ""                    # argocd / flux / fleet; in place of a branch
+      # repoBranch: release-1.10     # argocd / flux / fleet only (rejected with helmfile above); omitted key = main
+      # repoTag: v1.10.0             # same deployers; in place of repoBranch
       set: []                        # value overrides, "key:path=value"
       dynamic: []
       vendorCharts: false

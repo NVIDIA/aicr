@@ -190,7 +190,7 @@ func TestBundleCommandRepoRevisionReadme(t *testing.T) {
 		{"argocd", []string{"--repo-tag", `v'1`}, []string{`git push origin tag 'v'\''1'`}},
 		{"flux", nil, []string{"       branch: main\n", "bundle\" && git push\n"}},
 		{"flux", []string{"--repo-branch", "release"}, []string{"       branch: release\n", "git push origin HEAD:release\n"}},
-		{"flux", []string{"--repo-tag", "1.10"}, []string{"       tag: \"1.10\"\n", "git tag 1.10 && git push origin tag 1.10\n"}},
+		{"flux", []string{"--repo-tag", "1.10"}, []string{"       tag: \"1.10\"\n", "&& git push -u origin HEAD && git tag 1.10 && git push origin tag 1.10\n"}},
 		// A value with shell syntax stays one word in every command.
 		{"argocd", []string{"--repo-branch", "x$(id)"}, []string{"git push -u origin HEAD:'x$(id)'\n"}},
 		{"argocd", []string{"--repo-tag", "x$(id)"}, []string{"git tag 'x$(id)'\ngit push origin tag 'x$(id)'\n"}},
