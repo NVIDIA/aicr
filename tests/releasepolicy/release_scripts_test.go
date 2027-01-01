@@ -28,6 +28,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -2078,9 +2079,15 @@ func readJSONMap(t *testing.T, path string) map[string]any {
 	return value
 }
 
+// writeExecutable writes an executable a test can run at once. A child forked
+// while the file is open for writing would inherit that descriptor, and running
+// the file could then fail with ETXTBSY, so no fork may overlap the write.
 func writeExecutable(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(path, []byte(content), 0o700) //nolint:gosec // test stub must be executable
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatalf("write executable %s: %v", path, err)
 	}
 }
