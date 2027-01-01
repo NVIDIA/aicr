@@ -458,7 +458,7 @@ before rendering it as HTML or Markdown.
 | `NVSENTINEL_FILE_SERVER_STORAGE_CLASS_UNVERIFIED` | the validated component | The storage class for NVSentinel's file server cannot be verified at bundle time. | v1.6.0 |
 | `NVSENTINEL_NODE_VALIDATION_INCOMPLETE` | the validated component | NVSentinel lifecycle-manager or its new-node validation is missing a prerequisite, such as a cert-manager for its webhook certificate when this bundle deploys none (check whether the cluster already runs one), or `global.dryRun` is true while new-node validation is active although lifecycle-manager ignores it: it runs the configured validation tests and uncordons nodes that pass. | v1.6.0 |
 | `NVSENTINEL_POST_REMEDIATION_TEMPLATE_UNVERIFIED` | the validated component | NVSentinel's post-remediation validation template cannot be verified at bundle time. | v1.6.0 |
-| `PEERMEM_READINESS_GATE_DISABLED` | the GPU Operator | The GPUDirect RDMA driver installs without readiness gating, so nothing waits for the network operator; use `--readiness-hooks` with Helm, Argo CD or Terraform, or an external barrier that waits for the network operator's `NicClusterPolicy` to report `ready`. | v1.6.0 |
+| `PEERMEM_READINESS_GATE_DISABLED` | the GPU Operator | The GPUDirect RDMA driver installs without readiness gating, so nothing waits for the network operator. Use `--readiness-hooks` with Helm, Argo CD (only under [two conditions](cli-reference.md#sync-waves-and-child-health)) or Terraform, or an external barrier that waits for the network operator's `NicClusterPolicy` to report `ready`. | v1.6.0 |
 | `PROMQL_SERIES_EMPTY` | the PromQL server component | A PromQL server is enabled, but no enabled component declares series for it and the bundle sets no `runtimeMetrics.series`, so its Prometheus keeps none; set one of them. | v1.6.0 |
 | `RDMA_NAMESPACE_MODE_MISMATCH` | the validated component | The RDMA namespace mode does not match the bundle's network configuration. | v1.6.0 |
 | `SLURM_ACCOUNTING_OVERRIDE_DEPRECATED` | `slinky-slurm` | A bundle-time `accounting.enabled` override on a legacy recipe; regenerate the recipe with `--slurm-accounting-mode`. | v1.6.0 |
@@ -1354,7 +1354,9 @@ explicit `kubectl delete` is covered by neither.
 that ships a readiness test, run as a post-component Job so the deployer blocks
 on component-specific signals (e.g. GPU Operator `ClusterPolicy` state) that
 Helm and Argo CD cannot assess natively. Supported with `--deployer helm`,
-`argocd`, `argocd-helm`, and `terraform`; off by default.
+`argocd`, `argocd-helm`, and `terraform`. Off by default. With the Argo CD
+deployers the gate holds later components only under
+[two conditions](cli-reference.md#sync-waves-and-child-health).
 
 ```bash
 aicr bundle --recipe recipe.yaml --readiness-hooks --output ./bundles

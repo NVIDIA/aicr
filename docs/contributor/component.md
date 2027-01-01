@@ -462,9 +462,10 @@ differs is how faithfully a deployer's native mechanism can express
 that dependency graph. For the concurrent deployers, components with no
 path between them are independent and roll out **concurrently**, while a
 real dependency **gates** (the dependent waits for its dependency to be
-healthy). The `NNN-<name>/` folder numbers reflect `DeploymentOrder`
+healthy, on Argo CD only under [two
+conditions](../user/cli-reference.md#sync-waves-and-child-health)). The `NNN-<name>/` folder numbers reflect `DeploymentOrder`
 (a topological serialization) for readability, and drive the two
-deliberately linear paths — the helm `deploy.sh` and `--serial` mode —
+deliberately linear paths, the helm `deploy.sh` and `--serial` mode,
 which install strictly in that order regardless of tiers.
 
 `pkg/recipe` exposes the graph two ways, and deployers pick whichever
@@ -503,18 +504,22 @@ up. The gate Job is a helm hook, so the release blocks on it without
 `wait_for_jobs`, and its `timeout` is the gate's own deadline plus the
 buffer `deploy.sh` adds, not `var.timeout`.
 
-**argocd / argocd-helm — tiers as sync-wave bands.** Argo CD's
+**argocd / argocd-helm, tiers as sync-wave bands.** Argo CD's
 `sync-wave` is a single integer per Application. Applications sharing a
-wave sync together, and Argo advances to a higher wave only once the
-current one is healthy — ordered *bands*, a partial order rather than a
-total one. Because a component gets one integer, it cannot express "wait
-for A but not B" when A and B sit at the same depth, so the DAG is
-**approximated** by tiers: `wave = tier*4 + phase`, where the
-per-component phase orders `-pre` → primary → `-post` → `-readiness`.
-The stride-4 band width keeps consecutive tiers disjoint, so a tier's
-readiness gate still blocks the next tier. The cost of the coarser
-banding is mild over-constraint (a component waits for its whole prior
-tier, not just its own dependencies). See `waveForFolder`.
+wave sync together, in ordered *bands*, a partial order rather than a
+total one. By default a child Application counts as done once it exists.
+Argo CD waits for the current wave to be healthy only with a health check
+for `Application` objects. `helm install` of an `argocd-helm` bundle creates
+every child at once, so the bands order nothing there. See [Sync Waves and
+Child Health](../user/cli-reference.md#sync-waves-and-child-health). Because a
+component gets one integer, it cannot express "wait for A but not B"
+when A and B sit at the same depth, so the DAG is **approximated** by
+tiers: `wave = tier*4 + phase`, where the per-component phase orders
+`-pre`, primary, `-post`, then `-readiness`. The stride-4 band width keeps
+consecutive tiers disjoint, so when Argo CD waits, a tier's readiness gate
+blocks the next tier. The cost of the coarser banding is mild
+over-constraint (a component waits for its whole prior tier, not just
+its own dependencies). See `waveForFolder`.
 
 **helmfile — tiers as sequential sub-helmfiles.** Emits one
 `level-N.yaml` sub-helmfile per tier, processed in sequence so each
@@ -536,7 +541,8 @@ possible shell. The readiness gates already sequence it correctly.
 strictly one at a time in `DeploymentOrder`, an escape hatch for
 reproducing the pre-parallelism ordering or bisecting a misbehaving
 rollout. It affects the five concurrent deployers: argocd and
-argocd-helm fall back to a linear sync-wave per folder, flux chains each
+argocd-helm fall back to a linear sync-wave per folder (Argo CD waits
+for each one only under the same two conditions), flux chains each
 `HelmRelease` `dependsOn` to the previous component instead of
 projecting the DAG, helmfile chains every release to its predecessor
 via `needs:` (one linear apply chain) instead of only within a
@@ -560,6 +566,8 @@ regenerated file in the **same PR** whenever you:
 - Change a `values.yaml` in a way that affects which images render
   (image-repo override, subchart enable/disable, etc.)
 - Change a component's `images.yaml`
+- Change `MirrorExtraAPIVersions` in `pkg/defaults`, the API versions every
+  chart is rendered with on top of Helm's own
 
 The BOM's version column and component set are gated at PR time
 (`TestCommittedBOMVersionsMatchRegistry` plus the `bom-freshness`
@@ -872,9 +880,13 @@ charts:
   order tells apart, such as images in list elements with one name or
   passed under one repeated flag or env name. Pin one, and give the
   others a `blockedBy` URL for the upstream issue asking the chart to
-  name those entries. A list with pins fails for a render with a YAML
+  name those entries. A list with pins fails when one YAML document of a
+  render has both an image key, `image` or `scalingPodImage`, and a YAML
   alias, a merge key or a mapping key that is not a scalar, since image
-  sites are not read from one. When the chart renders such YAML, or a
+  sites are not read from one. The image key can also be in YAML embedded
+  in a string of that document. Embedded YAML that itself has one of the
+  three fails the list when it has an image. A document with no image key
+  can have any of the three. When the chart renders one that fails, or a
   site that differs between the two renders, no pin in its list can be
   checked, so give every item a `blockedBy` URL for the upstream issue
   asking the chart to change that. The `reference` form and the `digest`
@@ -1082,13 +1094,13 @@ charts:
   `enabledBy` of the same entry, and an `enabledBy` with a value on an
   image of a `manifests` entry.
 - `launchingComponents` in `pkg/bom/declared.go` names the components
-  whose operators launch images. Every entry of such a component must list
-  `launched` images, so an entry of one that lists only `rendered` images
-  makes the file invalid. The parser enforces this, so every reader fails
-  on it: `make bom-docs`, `make lint` (through `bom-pinning-check`),
-  `TestDeclaredImagesAnchored`, `aicr mirror list`, and `aicr bundle` under
-  `flux` with a `--dynamic` path on a manifest-only component. Add a component
-  there only if every entry must list launched images.
+  whose every entry must list `launched` images. An entry of one that lists
+  only `rendered` images makes the file invalid. The parser enforces this,
+  so every reader fails on it: `make bom-docs`, `make lint` (through
+  `bom-pinning-check`), `TestDeclaredImagesAnchored`, `aicr mirror list`,
+  and `aicr bundle` under `flux` with a `--dynamic` path on a manifest-only
+  component. Add a component there only if every entry must list launched
+  images.
 
 **Lookup.** The BOM lists each entry's `launched` images under the chart
 version it surveys, both the registry pin and every overlay or mixin

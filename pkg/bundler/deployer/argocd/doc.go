@@ -30,7 +30,9 @@ The package supports the App of Apps pattern, generating:
 
 Components are deployed in order using Argo CD sync-waves. The deployment order
 is determined by the recipe's DeploymentOrder field. Components are assigned
-sync-wave annotations starting from 0.
+sync-wave annotations starting from 0. A wave waits for the previous one to
+become healthy only when argocd-cm holds a health check for Application
+objects, which Argo CD does not ship.
 
 # Usage
 

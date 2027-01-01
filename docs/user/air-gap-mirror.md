@@ -31,6 +31,10 @@ contain a `.` or be `localhost`, optionally with a port. A chart passes an
 operator an image it launches at run time as such an argument or environment
 value.
 
+By default, the `aws-ebs-csi-driver` chart deploys its snapshotter sidecar only
+on a cluster that serves a `snapshot.storage.k8s.io` API. The list names the
+sidecar's image either way.
+
 An image in a manifest is listed as the recipe's values and any value override
 render it. An image written in a manifest that those values replace is not
 listed, and its replacement is. One that they leave out stays listed. So the
@@ -540,6 +544,18 @@ generate the deployment-specific manifest for a specific deployment.
 > repository path and tag. Otherwise PyTorch workers wait in
 > `Init:ImagePullBackOff`. See
 > [Explicit vs. implicit images](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md#explicit-vs-implicit-images).
+> On the inference and the training recipes, Run:ai creates a Prometheus that
+> names no image, so the Prometheus operator starts it from its own default
+> image. `mirror list` lists that image as
+> `recipes/components/kube-prometheus-stack/images.yaml` names it. The stack's
+> `global.imageRegistry` alone does not relocate it. Redirect its registry on
+> the nodes in the same way, or bundle with both
+> `--set kubeprometheusstack:prometheusOperator.prometheusDefaultBaseImageRegistry=<registry>`
+> and
+> `--set kubeprometheusstack:prometheusOperator.prometheusDefaultBaseImage=<repository path>`.
+> Give the path without a tag, since the operator adds its own. If
+> `global.imageRegistry` is set too, the chart uses that registry in place of
+> `prometheusDefaultBaseImageRegistry`, so mirror the image there.
 
 > **Runtime validation image:** `slinky-slurm-health` launches
 > `docker.io/library/alpine:3.23.3` dynamically through `srun` on GPU-backed

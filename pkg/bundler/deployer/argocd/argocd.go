@@ -221,11 +221,11 @@ const ResourcesFinalizer = "resources-finalizer.argocd.argoproj.io"
 // syncWaveStride is the number of Argo CD sync-wave slots reserved per
 // dependency level. Each component contributes up to four ordered folders
 // within its level's band (-pre, primary, -post, -readiness), so reserving a
-// fixed stride of that width keeps every level's band disjoint: level N+1's
+// fixed stride of that width keeps every level's band disjoint. Level N+1's
 // first wave is strictly greater than level N's last (its readiness gate).
 // Components that share a level share a band and therefore deploy in
-// parallel, while dependents in a later level still wait for the whole prior
-// level — including its gate Jobs — to go Healthy. See waveForFolder.
+// parallel, while dependents land in a later wave than the whole prior level,
+// gate Jobs included. See waveForFolder.
 const syncWaveStride = 4
 
 // ReadmeData contains data for rendering the README.
@@ -284,16 +284,14 @@ type Generator struct {
 	// appear in the map.
 	ComponentPostManifests map[string]map[string][]byte
 
-	// ComponentReadiness maps component name → manifest path → rendered bytes
+	// ComponentReadiness maps component name to manifest path to rendered bytes
 	// for the per-component readiness gate (a local Helm chart wrapping the
 	// gate Job + RBAC + ConfigMap). localformat.Write emits it as a folder
 	// immediately after the component's primary (and any -post) folder, so the
-	// generated Argo CD Application inherits the next sync-wave index. Argo CD
-	// blocks that wave on the gate Job via its built-in batch/Job health —
-	// Progressing until the Job completes, Healthy on success, Degraded on
-	// failure — the analog of helm --wait-for-jobs. No custom health Lua is
-	// required. Populated by the bundler from readiness.yaml only when
-	// --readiness-hooks is set; empty otherwise. See #904.
+	// generated Argo CD Application inherits the next sync-wave index. That
+	// Application takes its health from the gate Job. Populated by the bundler
+	// from readiness.yaml only when --readiness-hooks is set, and empty
+	// otherwise.
 	ComponentReadiness map[string]map[string][]byte
 
 	// DynamicValues maps component names to their dynamic value paths. The
@@ -329,9 +327,9 @@ type Generator struct {
 
 	// Serial assigns each folder a strictly increasing sync-wave equal to its
 	// linear position instead of the dependency-depth band (waveForFolder),
-	// so components deploy one at a time in deployment order. Off by default
-	// (parallel). Operator escape hatch wired from --serial; see
-	// config.Serial. argocdhelm forwards its own Serial here.
+	// so no two components share a wave. Off by default (parallel). Operator
+	// escape hatch wired from --serial, see config.Serial. argocdhelm forwards
+	// its own Serial here.
 	Serial bool
 
 	// AppName overrides the parent App-of-Apps `metadata.name`. Empty
@@ -684,11 +682,11 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	// turns (level, folder phase) into the concrete sync-wave.
 	//
 	// Computed unconditionally so cycle / undeclared-dependency validation
-	// runs on both paths — Generate is exported, and a direct caller could
+	// runs on both paths. Generate is exported, and a direct caller could
 	// otherwise hand-build a RecipeResult with a bad graph and skip the check
-	// in --serial mode. levelOf is only populated for the parallel path; in
+	// in --serial mode. levelOf is only populated for the parallel path. In
 	// --serial mode it stays empty and the folder loop uses each folder's
-	// linear index as the sync-wave (one component at a time).
+	// linear index as the sync-wave.
 	levels, levelErr := recipe.ComponentRefsTopologicalLevels(components)
 	if levelErr != nil {
 		return nil, errors.PropagateOrWrap(levelErr, errors.ErrCodeInternal,
@@ -931,14 +929,11 @@ func findComponentRef(refs []recipe.ComponentRef, parent string) *recipe.Compone
 //	-pre        base + 0   (namespaces / PSS prereqs, before the chart)
 //	primary     base + 1   (the component's chart or manifests)
 //	-post       base + 2   (raw manifests applied after the chart's CRDs)
-//	-readiness  base + 3   (gate Job; its wave blocks the next level)
+//	-readiness  base + 3   (gate Job)
 //
 // where base = level*syncWaveStride. Because the band width equals the phase
 // count, level N+1's first wave ((level+1)*syncWaveStride) is strictly greater
-// than level N's readiness wave, so Argo CD holds the next tier until every
-// resource in the prior level — the gate Job included — is Healthy. That is
-// the same barrier the linear scheme provided, now applied per dependency
-// level rather than per component.
+// than level N's readiness wave.
 //
 // The phase is derived from the folder name relative to its parent component
 // (a primary folder has Name == Parent). A component literally named
