@@ -249,7 +249,7 @@ func foldPathKey(value string) string {
 
 func contextErr(ctx context.Context, message string) error {
 	if err := ctx.Err(); err != nil {
-		return errors.Wrap(errors.ErrCodeTimeout, message, err)
+		return errors.WrapCtxErr(err, errors.ErrCodeTimeout, message)
 	}
 	return nil
 }

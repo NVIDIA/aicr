@@ -443,8 +443,8 @@ func TestGenerate_ContextCanceled(t *testing.T) {
 	if err == nil {
 		t.Fatalf("Generate() with canceled context expected error, got nil")
 	}
-	if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-		t.Errorf("Generate() error code = %v, want ErrCodeTimeout", err)
+	if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+		t.Errorf("Generate() error code = %v, want ErrCodeCanceled", err)
 	}
 }
 

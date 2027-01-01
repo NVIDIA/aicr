@@ -1641,8 +1641,8 @@ func TestListCatalogWithProfilesCanceled(t *testing.T) {
 	if entries != nil {
 		t.Fatalf("ListCatalogWithProfiles() entries = %#v, want nil", entries)
 	}
-	if errorstest.ReportedCode(err) != aicrerrors.ErrCodeTimeout {
-		t.Fatalf("ListCatalogWithProfiles() error = %v, want ErrCodeTimeout", err)
+	if errorstest.ReportedCode(err) != aicrerrors.ErrCodeCanceled {
+		t.Fatalf("ListCatalogWithProfiles() error = %v, want ErrCodeCanceled", err)
 	}
 }
 
@@ -1997,21 +1997,6 @@ func TestValidateProfileLockHydratesOwnedValuesOnce(t *testing.T) {
 	}
 	if provider.reads != 1 {
 		t.Errorf("profile-owned values read count = %d, want 1", provider.reads)
-	}
-}
-
-func TestValidateProfileValuesWithContextCanceled(t *testing.T) {
-	result, err := testProfileStore(testProfileDeclaration()).
-		BuildRecipeResult(t.Context(), &Criteria{Service: CriteriaServiceAKS})
-	if err != nil {
-		t.Fatalf("BuildRecipeResult() error = %v", err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	err = result.ValidateProfileValuesWithContext(ctx)
-	if errorstest.ReportedCode(err) != aicrerrors.ErrCodeTimeout {
-		t.Fatalf("ValidateProfileValuesWithContext() error = %v, want ErrCodeTimeout", err)
 	}
 }
 

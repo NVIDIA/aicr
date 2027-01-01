@@ -121,21 +121,27 @@ const constraintContextKey = "constraint"
 //
 // Note: only the first caller's ctx governs the build. Subsequent callers that
 // arrive while the build is in flight block on the same sync.Once and do not
-// observe their own ctx until the first caller's build returns. Callers that
-// need strict per-request deadline enforcement (e.g., HTTP handlers bound by
-// ServerHandlerTimeout running alongside a slower CLI loader) should invoke
-// LoadMetadataStoreFor in a goroutine and select on their own ctx.Done() and
-// the result channel.
+// observe their own ctx until the first caller's build returns. If the first
+// caller's ctx was canceled, a waiting caller loads again with its own.
+// Callers that need strict per-request deadline enforcement (e.g., HTTP
+// handlers bound by ServerHandlerTimeout running alongside a slower CLI loader)
+// should invoke LoadMetadataStoreFor in a goroutine and select on their own
+// ctx.Done() and the result channel.
 func LoadMetadataStoreFor(ctx context.Context, dp DataProvider) (*MetadataStore, error) {
 	if dp == nil {
 		dp = defaultEmbeddedProvider
 	}
-	e, _ := storeCache.LoadOrStore(dp, &storeCacheEntry{})
-	entry := e.(*storeCacheEntry)
-	entry.once.Do(func() {
-		entry.store, entry.err = buildMetadataStore(ctx, dp)
-	})
-	if entry.err != nil && isTransientLoadError(entry.err) {
+	for {
+		e, _ := storeCache.LoadOrStore(dp, &storeCacheEntry{})
+		entry := e.(*storeCacheEntry)
+		built := false
+		entry.once.Do(func() {
+			built = true
+			entry.store, entry.err = buildMetadataStore(ctx, dp)
+		})
+		if !isTransientLoadError(entry.err) {
+			return entry.store, entry.err
+		}
 		// Don't permanently cache a transient ctx cancellation. With
 		// sync.Once semantics the first caller's cancellation would
 		// poison every later caller for this dp, even those whose
@@ -146,8 +152,13 @@ func LoadMetadataStoreFor(ctx context.Context, dp DataProvider) (*MetadataStore,
 		// this *storeCacheEntry — a concurrent retry that already
 		// stored a fresh entry is left undisturbed.
 		storeCache.CompareAndDelete(dp, e)
+		// A cancellation belongs to the caller that built. A timeout is
+		// returned to every waiter, so that a hung read is not repeated for
+		// each of them in turn.
+		if built || !stderrors.Is(entry.err, context.Canceled) {
+			return nil, entry.err
+		}
 	}
-	return entry.store, entry.err
 }
 
 // isTransientLoadError reports whether err is a context cancellation
@@ -489,9 +500,9 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 		// (the in-flight cancellation guard inside DataProvider.WalkDir).
 		// LoadMetadataStoreFor keys its transient-eviction logic on
 		// stderrors.Is(err, context.Canceled) and downstream callers depend
-		// on the ErrCodeTimeout shape; wrap so both invariants hold.
+		// on a structured code. WrapCtxErr keeps both.
 		if stderrors.Is(walkErr, context.Canceled) || stderrors.Is(walkErr, context.DeadlineExceeded) {
-			return nil, aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, "context canceled during metadata load", walkErr)
+			return nil, aicrerrors.WrapCtxErr(walkErr, aicrerrors.ErrCodeTimeout, "context canceled during metadata load")
 		}
 		return nil, walkErr
 	}
@@ -1326,12 +1337,8 @@ func (s *MetadataStore) BuildRecipeResultWithProfile(ctx context.Context, criter
 	criteria = currentCriteria(criteria)
 	select {
 	case <-ctx.Done():
-		return nil, aicrerrors.WrapWithContext(
-			aicrerrors.ErrCodeTimeout,
-			"build recipe result context cancelled during initialization",
-			ctx.Err(),
-			map[string]any{keyStage: stageInitialization},
-		)
+		return nil, aicrerrors.WrapCtxErrWithContext(ctx.Err(), aicrerrors.ErrCodeTimeout,
+			"build recipe result context cancelled during initialization", map[string]any{keyStage: stageInitialization})
 	default:
 	}
 
@@ -1416,12 +1423,8 @@ func (s *MetadataStore) BuildRecipeResultWithEvaluatorAndProfile(
 
 	select {
 	case <-ctx.Done():
-		return nil, aicrerrors.WrapWithContext(
-			aicrerrors.ErrCodeTimeout,
-			"build recipe result context cancelled during initialization",
-			ctx.Err(),
-			map[string]any{keyStage: stageInitialization},
-		)
+		return nil, aicrerrors.WrapCtxErrWithContext(ctx.Err(), aicrerrors.ErrCodeTimeout,
+			"build recipe result context cancelled during initialization", map[string]any{keyStage: stageInitialization})
 	default:
 	}
 

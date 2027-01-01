@@ -102,7 +102,7 @@ func generateChecksumsWithDependencies(
 
 	deps = normalizeChecksumGenerationDependencies(deps)
 	if err := ctx.Err(); err != nil {
-		return errors.Wrap(errors.ErrCodeTimeout, "context canceled before checksum generation", err)
+		return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context canceled before checksum generation")
 	}
 	if len(files) == 0 {
 		return errors.New(errors.ErrCodeInvalidRequest, "at least one checksum input file is required")

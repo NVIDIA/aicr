@@ -80,7 +80,7 @@ func httpStatusFromCode(code aicrerrors.ErrorCode) int {
 	case aicrerrors.ErrCodeCanceled:
 		// Client-closed-request semantics; 499 is non-standard, so the
 		// closest standard code for "the request was abandoned" is used.
-		// This code originates in CLI paths and should not reach a handler.
+		// The client is gone by then, so only logs and metrics see the status.
 		return http.StatusRequestTimeout
 	case aicrerrors.ErrCodeInternal:
 		fallthrough

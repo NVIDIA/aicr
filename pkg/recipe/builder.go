@@ -197,14 +197,10 @@ func (b *Builder) buildWithStore(ctx context.Context, c *Criteria, opts []BuildO
 	defer cancel()
 
 	if ctxErr := buildCtx.Err(); ctxErr != nil {
-		return nil, aicrerrors.WrapWithContext(
-			aicrerrors.ErrCodeTimeout,
-			"recipe build context cancelled during initialization",
-			ctxErr,
-			map[string]any{
+		return nil, aicrerrors.WrapCtxErrWithContext(ctxErr, aicrerrors.ErrCodeTimeout,
+			"recipe build context cancelled during initialization", map[string]any{
 				keyStage: stageInitialization,
-			},
-		)
+			})
 	}
 
 	start := time.Now()
@@ -214,12 +210,9 @@ func (b *Builder) buildWithStore(ctx context.Context, c *Criteria, opts []BuildO
 
 	store, err := LoadMetadataStoreFor(buildCtx, b.dp)
 	if err != nil {
-		// PropagateOrWrap preserves an already-structured error
-		// (e.g., the ErrCodeTimeout buildMetadataStore returns when
-		// ctx is canceled mid-walk). Without this, a transient
-		// context cancellation surfaced as ErrCodeInternal — losing
-		// the timeout signal that callers (and the new transient-
-		// error-eviction in LoadMetadataStoreFor) rely on.
+		// PropagateOrWrap preserves an already-structured error, such as
+		// the ErrCodeCanceled or ErrCodeTimeout buildMetadataStore returns
+		// when ctx ends mid-walk.
 		return nil, aicrerrors.PropagateOrWrap(err,
 			aicrerrors.ErrCodeInternal, "failed to load metadata store")
 	}

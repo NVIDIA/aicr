@@ -301,8 +301,8 @@ func TestGenerateChecksums_PostPublishVerificationFailureRollsBack(t *testing.T)
 				prior:        tt.priorManifest,
 			}
 			err := GenerateChecksums(ctx, dir, []string{payload})
-			if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-				t.Fatalf("GenerateChecksums() error = %v, want ErrCodeTimeout", err)
+			if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+				t.Fatalf("GenerateChecksums() error = %v, want ErrCodeCanceled", err)
 			}
 
 			got, readErr := os.ReadFile(checksumPath)
@@ -587,8 +587,8 @@ func TestSHA256RawContext(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		_, err := SHA256RawContext(ctx, path)
-		if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-			t.Errorf("SHA256RawContext() error = %v, want ErrCodeTimeout", err)
+		if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+			t.Errorf("SHA256RawContext() error = %v, want ErrCodeCanceled", err)
 		}
 	})
 

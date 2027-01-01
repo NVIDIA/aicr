@@ -348,7 +348,7 @@ func copyZipEntryContext(ctx context.Context, destination io.Writer, source io.R
 
 func zipContextError(ctx context.Context, message string) error {
 	if err := ctx.Err(); err != nil {
-		return aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, message, err)
+		return aicrerrors.WrapCtxErr(err, aicrerrors.ErrCodeTimeout, message)
 	}
 	return nil
 }

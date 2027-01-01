@@ -97,8 +97,8 @@ func TestComputeFileDigestContext_Cancelled(t *testing.T) {
 	cancel()
 
 	_, err := ComputeFileDigestContext(ctx, path)
-	if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-		t.Errorf("ComputeFileDigestContext() error = %v, want ErrCodeTimeout", err)
+	if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+		t.Errorf("ComputeFileDigestContext() error = %v, want ErrCodeCanceled", err)
 	}
 }
 

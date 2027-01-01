@@ -203,8 +203,8 @@ func (r *RecipeResult) GetValuesForComponentWithContext(ctx context.Context, nam
 	// leak those mutations into the snapshot and into every later reader.
 	if values, pinned := r.resolvedValues[name]; pinned {
 		if err := ctx.Err(); err != nil {
-			return nil, errors.Wrap(errors.ErrCodeTimeout,
-				fmt.Sprintf("context canceled before reading values for %q", name), err)
+			return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
+				fmt.Sprintf("context canceled before reading values for %q", name))
 		}
 		return serializer.DeepCopyAnyMap(values), nil
 	}

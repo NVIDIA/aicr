@@ -354,8 +354,8 @@ func TestRunDeployer_ClosedWorld(t *testing.T) {
 		dir := t.TempDir()
 		_, _, err := newRun(t).runDeployer(
 			ctx, closedWorldTestDeployer{}, closedWorldRecipeResult(), &bundleStage{dir: dir, path: dir}, nil, nil, time.Now())
-		if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-			t.Errorf("runDeployer() error = %v, want ErrCodeTimeout", err)
+		if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+			t.Errorf("runDeployer() error = %v, want ErrCodeCanceled", err)
 		}
 	})
 }
@@ -386,8 +386,8 @@ func TestAttestBundle_PropagatesCancellation(t *testing.T) {
 		cancel()
 		attester := &closedWorldTestAttester{}
 		files, err := newBundler(attester).attestBundleAt(ctx, dir, dir, nil, closedWorldRecipeResult())
-		if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-			t.Fatalf("attestBundle() error = %v, want ErrCodeTimeout", err)
+		if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+			t.Fatalf("attestBundle() error = %v, want ErrCodeCanceled", err)
 		}
 		if len(files) != 0 {
 			t.Errorf("attestBundle() files = %v, want none", files)
@@ -6291,7 +6291,7 @@ func TestMake_PreservesInnerErrorCode(t *testing.T) {
 	}
 }
 
-func TestMake_PreservesTimeoutFromExtractValues(t *testing.T) {
+func TestMake_PreservesCancellationFromExtractValues(t *testing.T) {
 	bundler, err := New()
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
@@ -6320,9 +6320,9 @@ func TestMake_PreservesTimeoutFromExtractValues(t *testing.T) {
 		t.Fatalf("expected *errors.StructuredError, got %T: %v", err, err)
 	}
 
-	if se.Code != errors.ErrCodeTimeout {
+	if se.Code != errors.ErrCodeCanceled {
 		t.Errorf("expected error code %s, got %s (error: %v)",
-			errors.ErrCodeTimeout, se.Code, err)
+			errors.ErrCodeCanceled, se.Code, err)
 	}
 }
 

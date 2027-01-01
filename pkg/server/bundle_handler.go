@@ -552,7 +552,10 @@ func (h *bundleHandler) writeZipResponse(
 
 		publicErr := aicrerrors.New(
 			aicrerrors.ErrCodeInternal, "Failed to archive generated bundle")
-		if stderrors.Is(err, aicrerrors.New(aicrerrors.ErrCodeTimeout, "")) {
+		switch {
+		case stderrors.Is(err, aicrerrors.New(aicrerrors.ErrCodeCanceled, "")):
+			publicErr = aicrerrors.New(aicrerrors.ErrCodeCanceled, "Bundle archive canceled")
+		case stderrors.Is(err, aicrerrors.New(aicrerrors.ErrCodeTimeout, "")):
 			publicErr = aicrerrors.New(aicrerrors.ErrCodeTimeout, "Bundle archive timed out")
 		}
 		WriteErrorFromErr(w, r, publicErr, "Failed to archive generated bundle", nil)

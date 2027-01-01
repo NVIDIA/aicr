@@ -241,7 +241,7 @@ func filterEmptyPreManifests(
 		kept := make(map[string][]byte, len(manifests))
 		for _, path := range paths {
 			if err := ctx.Err(); err != nil {
-				return nil, errors.Wrap(errors.ErrCodeTimeout, "context cancelled", err)
+				return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled")
 			}
 			rendered, err := manifest.Render(manifests[path], renderInputFor(component))
 			if err != nil {
@@ -364,7 +364,7 @@ func (opts *Options) injectAuxiliaryFolder(idx int, c Component, phase injection
 func Write(ctx context.Context, opts Options) (WriteResult, error) {
 	// Honor cancellation before any filesystem mutation.
 	if err := ctx.Err(); err != nil {
-		return WriteResult{}, errors.Wrap(errors.ErrCodeTimeout, "context cancelled", err)
+		return WriteResult{}, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled")
 	}
 	filteredPreManifests, err := filterEmptyPreManifests(ctx, opts.Components, opts.ComponentPreManifests)
 	if err != nil {
@@ -487,7 +487,7 @@ func Write(ctx context.Context, opts Options) (WriteResult, error) {
 	idx := 1
 	for i, c := range opts.Components {
 		if err := ctx.Err(); err != nil {
-			return WriteResult{}, errors.Wrap(errors.ErrCodeTimeout, "context cancelled", err)
+			return WriteResult{}, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled")
 		}
 		if !deployer.IsSafePathComponent(c.Name) {
 			return WriteResult{}, errors.New(errors.ErrCodeInvalidRequest,

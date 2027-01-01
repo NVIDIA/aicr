@@ -101,5 +101,5 @@ func TestResolveRequiredDynamicPaths_ContextCancelled(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error from a cancelled context")
 	}
-	errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 }

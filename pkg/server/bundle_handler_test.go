@@ -1210,6 +1210,12 @@ func TestBundleHandler_StreamZipFailureBeforeCommit(t *testing.T) {
 			wantCode:   aicrerrors.ErrCodeInternal,
 		},
 		{
+			name:       "cancellation remains cancellation",
+			streamErr:  aicrerrors.New(aicrerrors.ErrCodeCanceled, "private archive cancellation detail"),
+			wantStatus: http.StatusRequestTimeout,
+			wantCode:   aicrerrors.ErrCodeCanceled,
+		},
+		{
 			name:       "timeout remains timeout",
 			streamErr:  aicrerrors.New(aicrerrors.ErrCodeTimeout, "private archive deadline detail"),
 			wantStatus: http.StatusGatewayTimeout,

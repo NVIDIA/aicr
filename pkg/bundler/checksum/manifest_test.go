@@ -228,8 +228,8 @@ func TestParseManifestContextCanceled(t *testing.T) {
 	if err == nil {
 		t.Fatal("ParseManifest() expected error, got nil")
 	}
-	if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-		t.Errorf("ParseManifest() code = %v, want ErrCodeTimeout", err)
+	if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+		t.Errorf("ParseManifest() code = %v, want ErrCodeCanceled", err)
 	}
 }
 

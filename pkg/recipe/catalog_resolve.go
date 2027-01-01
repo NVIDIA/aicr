@@ -104,15 +104,15 @@ func ResolveLeaves(ctx context.Context, opts ResolveLeavesOptions) ([]ResolvedLe
 	// entries; the in-loop check below never runs in that case, so without this
 	// a canceled context could return an empty slice with a nil error.
 	if cerr := ctx.Err(); cerr != nil {
-		return nil, errors.Wrap(errors.ErrCodeTimeout,
-			"catalog resolution canceled before enumerating the catalog", cerr)
+		return nil, errors.WrapCtxErr(cerr, errors.ErrCodeTimeout,
+			"catalog resolution canceled before enumerating the catalog")
 	}
 
 	var leaves []ResolvedLeaf
 	for _, entry := range store.ListCatalog(opts.Filter) {
 		if cerr := ctx.Err(); cerr != nil {
-			return nil, errors.Wrap(errors.ErrCodeTimeout,
-				"catalog resolution canceled before completing the catalog", cerr)
+			return nil, errors.WrapCtxErr(cerr, errors.ErrCodeTimeout,
+				"catalog resolution canceled before completing the catalog")
 		}
 		if !entry.IsLeaf && (opts.RetainNonLeaf == nil || !opts.RetainNonLeaf(entry)) {
 			continue

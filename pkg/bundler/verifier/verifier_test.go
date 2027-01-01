@@ -315,8 +315,8 @@ func TestExtractToolVersionContext_CancellationPropagates(t *testing.T) {
 	if version != "" {
 		t.Errorf("extractToolVersionContext() version = %q, want empty", version)
 	}
-	if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-		t.Fatalf("extractToolVersionContext() error = %v, want ErrCodeTimeout", err)
+	if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+		t.Fatalf("extractToolVersionContext() error = %v, want ErrCodeCanceled", err)
 	}
 }
 
@@ -508,7 +508,7 @@ func TestVerifyBinaryAttestation_ReadCancellationIsBounded(t *testing.T) {
 	if err := unix.Mkfifo(fifo, 0600); err != nil {
 		t.Skipf("FIFO unsupported: %v", err)
 	}
-	ctx := &cancelAfterVerifierErrContext{Context: context.Background(), cancelAfter: 1}
+	ctx := &endAfterVerifierErrContext{Context: context.Background(), end: context.Canceled, endAfter: 1}
 	result := make(chan error, 1)
 	go func() {
 		_, err := VerifyBinaryAttestation(ctx, fifo, TrustedRepositoryPattern, make([]byte, 32))
@@ -517,8 +517,8 @@ func TestVerifyBinaryAttestation_ReadCancellationIsBounded(t *testing.T) {
 
 	select {
 	case err := <-result:
-		if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-			t.Errorf("VerifyBinaryAttestation() error = %v, want ErrCodeTimeout", err)
+		if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+			t.Errorf("VerifyBinaryAttestation() error = %v, want ErrCodeCanceled", err)
 		}
 	case <-time.After(time.Second):
 		t.Error("VerifyBinaryAttestation() remained blocked after read cancellation")
@@ -530,15 +530,16 @@ func TestVerifyBinaryAttestation_ReadCancellationIsBounded(t *testing.T) {
 	}
 }
 
-type cancelAfterVerifierErrContext struct {
+type endAfterVerifierErrContext struct {
 	context.Context
-	cancelAfter int64
-	calls       atomic.Int64
+	end      error
+	endAfter int64
+	calls    atomic.Int64
 }
 
-func (c *cancelAfterVerifierErrContext) Err() error {
-	if c.calls.Add(1) > c.cancelAfter {
-		return context.Canceled
+func (c *endAfterVerifierErrContext) Err() error {
+	if c.calls.Add(1) > c.endAfter {
+		return c.end
 	}
 	return nil
 }
@@ -740,14 +741,17 @@ func TestVerifyChecksumStep_ContextCancelled(t *testing.T) {
 
 	result := &VerifyResult{}
 	snapshot, done, err := verifyChecksumStep(ctx, dir, result)
-	if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-		t.Fatalf("verifyChecksumStep() error = %v, want ErrCodeTimeout", err)
+	if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+		t.Fatalf("verifyChecksumStep() error = %v, want ErrCodeCanceled", err)
 	}
 	if snapshot != nil {
 		t.Error("verifyChecksumStep() returned data after cancellation")
 	}
 	if done {
-		t.Error("verifyChecksumStep() done = true, want false for propagated timeout")
+		t.Error("verifyChecksumStep() done = true, want false for a cancellation")
+	}
+	if result.TrustLevel != "" || len(result.Errors) != 0 {
+		t.Errorf("result = %+v, want no verdict", result)
 	}
 }
 
@@ -1076,8 +1080,8 @@ func TestVerifySigstoreBundle_ContextCancelled(t *testing.T) {
 	cancel()
 
 	_, err := verifySigstoreBundle(ctx, "unused", make([]byte, 32), attestation.PublicGoodTrustedRoot)
-	if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-		t.Fatalf("verifySigstoreBundle() error = %v, want ErrCodeTimeout", err)
+	if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+		t.Fatalf("verifySigstoreBundle() error = %v, want ErrCodeCanceled", err)
 	}
 }
 
@@ -1101,8 +1105,8 @@ func TestVerify_ContextCancelled(t *testing.T) {
 	if err == nil {
 		t.Fatal("Verify() with cancelled context should return error")
 	}
-	if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-		t.Errorf("Verify() error = %v, want ErrCodeTimeout", err)
+	if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+		t.Errorf("Verify() error = %v, want ErrCodeCanceled", err)
 	}
 }
 
@@ -1586,7 +1590,7 @@ func TestVerifyBinaryStep_FailedVerifyMaxStaysVerified(t *testing.T) {
 	}
 }
 
-func TestVerifyBinaryStep_PropagatesTimeout(t *testing.T) {
+func TestVerifyBinaryStep_PropagatesCancellation(t *testing.T) {
 	dir := t.TempDir()
 	writeFakeBinaryAttestation(t, dir)
 	bundleAttestPath := writeBundleWithStatement(t,
@@ -1596,14 +1600,14 @@ func TestVerifyBinaryStep_PropagatesTimeout(t *testing.T) {
 
 	result := &VerifyResult{ChecksumsPassed: true, BundleAttested: true}
 	done, err := verifyBinaryStep(ctx, dir, bundleAttestPath, TrustedRepositoryPattern, result)
-	if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-		t.Fatalf("verifyBinaryStep() error = %v, want ErrCodeTimeout", err)
+	if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+		t.Fatalf("verifyBinaryStep() error = %v, want ErrCodeCanceled", err)
 	}
 	if done {
-		t.Error("verifyBinaryStep() done = true, want false for propagated timeout")
+		t.Error("verifyBinaryStep() done = true, want false for a cancellation")
 	}
 	if result.TrustLevel != "" {
-		t.Errorf("TrustLevel = %s, want unset for propagated timeout", result.TrustLevel)
+		t.Errorf("TrustLevel = %s, want unset for a cancellation", result.TrustLevel)
 	}
 }
 
@@ -1648,7 +1652,7 @@ func TestReadBinaryAttestation(t *testing.T) {
 }
 
 // TestReadBinaryAttestation_CanceledContext covers a context that is already
-// canceled: the read fails with ErrCodeTimeout and returns no bytes, so nothing
+// canceled. The read fails with ErrCodeCanceled and returns no bytes, so nothing
 // unverified can reach the bundle.
 func TestReadBinaryAttestation_CanceledContext(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "binary.sigstore.json")
@@ -1659,7 +1663,7 @@ func TestReadBinaryAttestation_CanceledContext(t *testing.T) {
 	cancel()
 
 	data, err := ReadBinaryAttestation(ctx, path)
-	errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 	if data != nil {
 		t.Errorf("ReadBinaryAttestation(canceled) returned %d bytes, want none", len(data))
 	}

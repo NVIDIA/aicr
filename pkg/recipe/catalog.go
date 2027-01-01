@@ -115,15 +115,15 @@ func (s *MetadataStore) ListCatalogWithProfiles(
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "context is required")
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, errors.Wrap(
-			errors.ErrCodeTimeout, "catalog profile projection canceled before enumeration", ctxErr)
+		return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout,
+			"catalog profile projection canceled before enumeration")
 	}
 	entries := s.ListCatalog(filter)
 	resolvedByCriteria := make(map[Criteria]*effectiveProfileDeclaration)
 	for i := range entries {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, errors.Wrap(
-				errors.ErrCodeTimeout, "catalog profile projection canceled before completion", ctxErr)
+			return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout,
+				"catalog profile projection canceled before completion")
 		}
 		key := *entries[i].Criteria
 		effective, resolved := resolvedByCriteria[key]
@@ -140,8 +140,8 @@ func (s *MetadataStore) ListCatalogWithProfiles(
 		}
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, errors.Wrap(
-			errors.ErrCodeTimeout, "catalog profile projection canceled before completion", ctxErr)
+		return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout,
+			"catalog profile projection canceled before completion")
 	}
 	return entries, nil
 }

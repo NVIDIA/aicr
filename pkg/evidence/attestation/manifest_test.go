@@ -168,8 +168,8 @@ func TestHashFileSHA256Context_Cancelled(t *testing.T) {
 	cancel()
 
 	_, err := HashFileSHA256Context(ctx, path)
-	if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-		t.Errorf("HashFileSHA256Context() error = %v, want ErrCodeTimeout", err)
+	if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+		t.Errorf("HashFileSHA256Context() error = %v, want ErrCodeCanceled", err)
 	}
 }
 

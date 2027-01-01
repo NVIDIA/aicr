@@ -57,8 +57,8 @@ func ResolveCRDPolicy(
 ) (map[string]bool, map[string][]string, error) {
 
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, nil, errors.Wrap(errors.ErrCodeTimeout,
-			"context cancelled before resolving CRD upgrade policy", ctxErr)
+		return nil, nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout,
+			"context cancelled before resolving CRD upgrade policy")
 	}
 	registry, regErr := recipe.GetComponentRegistryFor(dp)
 	if regErr != nil {
@@ -68,8 +68,8 @@ func ResolveCRDPolicy(
 	owners := make(map[string]bool, len(refs))
 	for _, ref := range refs {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, nil, errors.Wrap(errors.ErrCodeTimeout,
-				"context cancelled while resolving CRD upgrade policy", ctxErr)
+			return nil, nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout,
+				"context cancelled while resolving CRD upgrade policy")
 		}
 		cfg := registry.Get(ref.Name)
 		if cfg == nil || !cfg.OwnsCRDs || !UsesRegistryChart(ref, cfg) {

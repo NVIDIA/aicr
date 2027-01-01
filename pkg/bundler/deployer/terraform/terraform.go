@@ -192,7 +192,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "recipe result is required")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, errors.Wrap(errors.ErrCodeTimeout, "context cancelled before generation", err)
+		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled before generation")
 	}
 
 	output := &deployer.Output{Files: make([]string, 0)}

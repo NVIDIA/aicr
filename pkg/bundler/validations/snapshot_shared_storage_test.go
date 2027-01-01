@@ -106,7 +106,7 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 			Name: snapshot, ValuesFile: "components/snapshot/does-not-exist.yaml"}}},
 			wantErr: "components/snapshot/does-not-exist.yaml", wantCode: aicrerrors.ErrCodeInternal},
 		{name: "a cancelled bundle", rr: pinned(map[string]any{}), cancelled: true,
-			wantErr: "context canceled", wantCode: aicrerrors.ErrCodeTimeout},
+			wantErr: "context canceled", wantCode: aicrerrors.ErrCodeCanceled},
 		{name: "--dynamic does not hide unresolvable values", rr: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
 			Name: snapshot, ValuesFile: "components/snapshot/does-not-exist.yaml"}}},
 			opts: []config.Option{dynamic(snapshotPVCClassPath)}, wantErr: "components/snapshot/does-not-exist.yaml"},

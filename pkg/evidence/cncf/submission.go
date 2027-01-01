@@ -381,7 +381,7 @@ func validatorFailureState(err error) validationState {
 	switch {
 	case stderrors.Is(err, errors.New(errors.ErrCodeUnavailable, "")):
 		return validationState{Outcome: validationNotRun, Detail: "the validator could not start (" + err.Error() + ")" + tail}
-	case stderrors.Is(err, errors.New(errors.ErrCodeCanceled, "")), stderrors.Is(err, errors.New(errors.ErrCodeTimeout, "")):
+	case errors.IsContextEnded(err):
 		return validationState{Outcome: validationNotRun, Detail: "the validator was interrupted before it reached a verdict (" + err.Error() + ")" + tail}
 	}
 	return validationState{Outcome: validationRejected, Detail: "its report is in the run log" + tail}

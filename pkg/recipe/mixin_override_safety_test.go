@@ -1036,7 +1036,7 @@ func TestMergeMixins_PropagatesTransientBaseValuesReadError(t *testing.T) {
 
 // TestMergeMixins_PreservesStructuredErrorCodeFromValuesRead covers a
 // structured error (e.g. ErrCodeTimeout, as EmbeddedDataProvider.ReadFile
-// returns on a canceled context) surfacing from a values-file read during
+// returns past a deadline) surfacing from a values-file read during
 // collision-layer construction. It must reach the caller with its original
 // code intact, not be flattened to ErrCodeInternal, so SDK/HTTP callers can
 // distinguish a retryable timeout from a genuine internal failure.
@@ -1046,7 +1046,7 @@ func TestMergeMixins_PreservesStructuredErrorCodeFromValuesRead(t *testing.T) {
 		provider: &pathErrorProvider{
 			delegate: base.provider,
 			failPath: "values/overlay.yaml",
-			failErr:  aicrerrors.New(aicrerrors.ErrCodeTimeout, "context canceled before reading"),
+			failErr:  aicrerrors.New(aicrerrors.ErrCodeTimeout, "context ended before reading"),
 		},
 		Mixins: map[string]*RecipeMixin{},
 	}

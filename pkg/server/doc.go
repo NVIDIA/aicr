@@ -86,7 +86,7 @@
 //
 // Error codes are the canonical pkg/errors set: INVALID_REQUEST,
 // UNAUTHORIZED, NOT_FOUND, METHOD_NOT_ALLOWED, CONFLICT, RATE_LIMIT_EXCEEDED,
-// INTERNAL, TIMEOUT, SERVICE_UNAVAILABLE.
+// INTERNAL, TIMEOUT, SERVICE_UNAVAILABLE, CANCELED.
 //
 // 5xx responses do NOT leak the underlying cause to clients (logged
 // server-side); 4xx responses include the cause in details["error"] because
