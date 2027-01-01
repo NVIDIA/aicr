@@ -1232,6 +1232,131 @@ spec:
 	}
 }
 
+// TestExtractImagesFromYAML_MergedImageMapping checks that an image mapping is
+// read after its merge keys apply, and that one without a merge key is read as
+// written. x and y are the mappings merged into it.
+func TestExtractImagesFromYAML_MergedImageMapping(t *testing.T) {
+	const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	tests := []struct {
+		name    string
+		x, y    string
+		image   string
+		want    string // empty when no image is found
+		wantErr string // position text of the refusal, empty when the input is valid
+	}{
+		{name: "all parts merged", x: "{repository: example.com/app, tag: v1}", image: "{<<: *x}",
+			want: "example.com/app:v1"},
+		{name: "all parts merged through a list", x: "{repository: example.com/app, tag: v1}", image: "{<<: [*x]}",
+			want: "example.com/app:v1"},
+		{name: "repository merged", x: "{repository: example.com/app}", image: "{<<: *x, tag: v1}",
+			want: "example.com/app:v1"},
+		{name: "tag merged", x: "{tag: v1}", image: "{repository: example.com/app, <<: *x}",
+			want: "example.com/app:v1"},
+		{name: "digest merged", x: `{digest: "` + digest + `"}`, image: "{repository: example.com/app, tag: v1, <<: *x}",
+			want: "example.com/app:v1@" + digest},
+		{name: "name merged", x: "{name: app}", image: "{<<: *x, repository: example.com/team, tag: v1}",
+			want: "example.com/team/app:v1"},
+		{name: "merged mapping written inline", image: "{<<: {repository: example.com/app, tag: v1}}",
+			want: "example.com/app:v1"},
+		{name: "parts from two merged mappings", x: "{repository: example.com/app}", y: "{tag: v1}", image: "{<<: [*x, *y]}",
+			want: "example.com/app:v1"},
+		{name: "earlier merged mapping wins", x: "{repository: example.com/app}",
+			y: "{repository: example.com/old, tag: v1}", image: "{<<: [*x, *y]}", want: "example.com/app:v1"},
+		{name: "nested merge", x: "{repository: example.com/app, tag: v0}", y: "{<<: *x, tag: v1}", image: "{<<: *y}",
+			want: "example.com/app:v1"},
+		{name: "direct keys before the merge key win", x: "{name: old, repository: example.com/old, tag: v0}",
+			image: "{name: app, repository: example.com/team, tag: v1, <<: *x}", want: "example.com/team/app:v1"},
+		{name: "direct keys after the merge key win", x: "{name: old, repository: example.com/old, tag: v0}",
+			image: "{<<: *x, name: app, repository: example.com/team, tag: v1}", want: "example.com/team/app:v1"},
+		{name: "direct digest wins", x: "{digest: sha256:abc}",
+			image: `{<<: *x, repository: example.com/app, digest: "` + digest + `"}`, want: "example.com/app@" + digest},
+		{name: "direct null tag wins", x: "{repository: example.com/app, tag: v1}", image: "{<<: *x, tag: null}",
+			want: "example.com/app"},
+		{name: "direct repository wins over a merged null", x: "{repository: null, tag: v1}",
+			image: "{<<: *x, repository: example.com/app}", want: "example.com/app:v1"},
+		{name: "merged empty tag and digest are not set", x: `{tag: "", digest: null}`,
+			image: "{<<: *x, repository: example.com/app}", want: "example.com/app"},
+		{name: "quoted merge key is a string key", x: "{repository: example.com/app, tag: v1}", image: `{"<<": *x}`},
+		{name: "earlier of two merge keys wins", x: "{repository: example.com/app}", y: "{repository: example.com/old, tag: v1}",
+			image: "{<<: *x, <<: *y}", want: "example.com/app:v1"},
+		{name: "direct empty tag wins", x: "{repository: example.com/app, tag: v1}", image: `{<<: *x, tag: ""}`,
+			want: "example.com/app"},
+		{name: "direct empty digest wins", x: `{repository: example.com/app, tag: v1, digest: "` + digest + `"}`,
+			image: `{<<: *x, digest: ""}`, want: "example.com/app:v1"},
+		{name: "direct empty repository wins", x: "{repository: example.com/app, tag: v1}",
+			image: `{<<: *x, repository: ""}`, wantErr: `field "repository" at line 4, column`},
+		{name: "direct tag that is a mapping wins", x: "{repository: example.com/app, tag: v1}",
+			image: "{<<: *x, tag: {}}", wantErr: `field "tag" at line 4, column`},
+		{name: "direct tag set again to an empty one", x: "{repository: example.com/app, tag: v0}",
+			image: `{<<: *x, tag: v1, tag: ""}`, want: "example.com/app:v1"},
+		{name: "no merge key, key written as an alias is not read", x: "repository",
+			image: "{*x : example.com/app, tag: v1}"},
+		{name: "no merge key, tag set again to an empty one", image: `{repository: example.com/app, tag: v1, tag: ""}`,
+			want: "example.com/app:v1"},
+		{name: "no merge key, tag set again to null", image: "{repository: example.com/app, tag: v1, tag: null}",
+			want: "example.com/app:v1"},
+		{name: "no merge key, digest set again to an empty one",
+			image: `{repository: example.com/app, digest: "` + digest + `", digest: ""}`, want: "example.com/app@" + digest},
+		{name: "no merge key, null repository set again", image: "{repository: null, repository: example.com/app}",
+			wantErr: `field "repository" at line 4, column`},
+		{name: "no merge key, tag that is a list set again", image: "{repository: example.com/app, tag: [v0], tag: v1}",
+			wantErr: `field "tag" at line 4, column`},
+		{name: "registry merged", x: "{registry: example.com}", image: "{repository: team/app, tag: v1, <<: *x}",
+			wantErr: `field "registry" at line 1, column 8 is not combined`},
+		{name: "empty registry merged", x: `{registry: ""}`, image: "{<<: *x, repository: example.com/app}",
+			wantErr: `field "registry" at line 1, column 8 is not combined`},
+		{name: "null registry merged", x: "{registry: null}", image: "{<<: *x, repository: example.com/app}",
+			wantErr: `field "registry" at line 1, column 8 is not combined`},
+		{name: "empty name merged", x: `{name: ""}`, image: "{<<: *x, repository: example.com/app}",
+			wantErr: `field "name" at line 1, column 14 must be a non-null, non-empty scalar`},
+		{name: "null name merged", x: "{name: null}", image: "{<<: *x, repository: example.com/app}",
+			wantErr: `field "name" at line 1, column 14 must be a non-null, non-empty scalar`},
+		{name: "empty list as tag merged into a mapping with no name", x: "{tag: []}", image: "{<<: *x}",
+			wantErr: `field "tag" at line 1, column 13 must be a non-null, non-empty scalar`},
+		{name: "null repository merged", x: "{repository: null, tag: v1}", image: "{<<: *x}",
+			wantErr: `field "repository" at line 1, column 20 must be a non-null, non-empty scalar`},
+		{name: "tag that is a list merged", x: "{tag: [v1]}", image: "{<<: *x, repository: example.com/app}",
+			wantErr: `field "tag" at line 1, column 13 must be a non-null, non-empty scalar`},
+		{name: "truncated digest merged", x: "{digest: sha256:abc}", image: "{<<: *x, repository: example.com/app}",
+			wantErr: `field "digest" at line 1, column 16 must be a digest`},
+	}
+	for _, tt := range tests {
+		for _, key := range []string{imageKey, "scalingPodImage"} {
+			t.Run(tt.name+"/"+key, func(t *testing.T) {
+				in := "x: &x " + tt.x + "\ny: &y " + tt.y + "\nspec:\n  " + key + ": " + tt.image + "\n"
+				want := []string{}
+				if tt.want != "" {
+					want = append(want, tt.want)
+				}
+				images, err := ExtractImagesFromYAML([]byte(in))
+				set, setErr := ExtractImageSetFromYAML([]byte(in))
+				if tt.wantErr != "" {
+					errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
+					errorstest.WantError(t, setErr, errors.ErrCodeInvalidRequest, tt.wantErr)
+					if !IsInvalidStructuredImageDescriptor(err) {
+						t.Errorf("IsInvalidStructuredImageDescriptor(%v) = false, want true", err)
+					}
+					return
+				}
+				if err != nil || setErr != nil {
+					t.Fatalf("ExtractImagesFromYAML() error = %v, ExtractImageSetFromYAML() error = %v", err, setErr)
+				}
+				if !slices.Equal(images, want) || !slices.Equal(set.Images, want) {
+					t.Errorf("ExtractImagesFromYAML() = %v, ExtractImageSetFromYAML() images = %v, want %v",
+						images, set.Images, want)
+				}
+			})
+		}
+	}
+}
+
+func TestExtractImagesFromYAML_MergedRegistryInEmbeddedYAML(t *testing.T) {
+	in := "data:\n  values.yaml: |\n    x: &x {registry: example.com}\n    image: {<<: *x, repository: team/app, tag: v1}\n"
+	_, err := ExtractImagesFromYAML([]byte(in))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "YAML document embedded in the scalar at line 2")
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `field "registry" at line 1, column 8 is not combined`)
+}
+
 func TestContainerValueImagesScansEachMappingOnce(t *testing.T) {
 	var doc yaml.Node
 	in := "image: quay.io/team/operator:v1\nargs:\n  - --worker-image=quay.io/team/worker:v1\n"
@@ -1406,6 +1531,12 @@ func TestExtractImageSetFromYAML_AliasCycle(t *testing.T) {
 		{name: "env entry merges itself",
 			in:      "image: quay.io/team/operator:v1\nenv: [&e {name: A, value: quay.io/team/worker:v1, <<: *e}]\n",
 			wantErr: "alias *e at line 2, column 55"},
+		{name: "image mapping merges itself",
+			in:      "image: &i {repository: example.com/app, tag: v1, <<: *i}\n",
+			wantErr: "alias *i at line 1, column 54"},
+		{name: "image mapping merges one that merges it",
+			in:      "image: &i {<<: &j {<<: *i, tag: v1}, repository: example.com/app}\n",
+			wantErr: "alias *i at line 1, column 24"},
 		{name: "cycle inside embedded YAML",
 			in:      "kind: ConfigMap\ndata:\n  config.yaml: |\n    image: quay.io/team/operator:v1\n    a: &a [*a]\n",
 			wantErr: "embedded in the scalar at line 3: [INVALID_REQUEST] cyclic YAML alias: the alias *a at line 2, column 8"},
@@ -1468,6 +1599,16 @@ func aliasFanOut(levels int, indent string) string {
 	return strings.TrimSuffix(indent+strings.ReplaceAll(doc, "\n", "\n"+indent), indent)
 }
 
+// mergeFanOut returns an image mapping that gets its parts through levels
+// nesting levels, each of which merges the one below it twice.
+func mergeFanOut(levels int) string {
+	parts := "{repository: example.com/a, tag: \"1\"}"
+	for i := range levels {
+		parts = fmt.Sprintf("{<<: [&m%d %s, *m%d]}", i, parts, i)
+	}
+	return "image: " + parts + "\n"
+}
+
 // aliasList returns a mapping with an image and a sequence of n aliases to one
 // scalar, so the walk reaches exactly n nodes through aliases.
 func aliasList(n int, indent string) string {
@@ -1487,6 +1628,9 @@ func TestExtractImageSetFromYAML_AliasNodeLimit(t *testing.T) {
 		{name: "fan-out far over the limit", in: aliasFanOut(40, ""),
 			wantErr: "runaway YAML aliases: following YAML aliases reaches more than"},
 		{name: "fan-out under the limit", in: aliasFanOut(10, ""), want: []string{"example.com/a:1"}},
+		{name: "merge fan-out far over the limit", in: mergeFanOut(40),
+			wantErr: "runaway YAML aliases: following YAML aliases reaches more than"},
+		{name: "merge fan-out under the limit", in: mergeFanOut(10), want: []string{"example.com/a:1"}},
 		{name: "aliases reaching the limit", in: aliasList(limit, ""), want: []string{"example.com/a:1"}},
 		{name: "aliases reaching one node past the limit", in: aliasList(limit+1, ""),
 			wantErr: "runaway YAML aliases: following YAML aliases reaches more than",
@@ -2464,7 +2608,7 @@ func TestExtractImageSitesFromYAML_SharedNodes(t *testing.T) {
 		{"alias to an image mapping", "x: &i {repository: example.com/a, tag: \"1\"}\nimage: *i\n", "line 2" + refused,
 			[]string{a}},
 		{"image mapping whose parts are merged into it",
-			"x: &i {repository: example.com/a, tag: \"1\"}\nimage: {<<: *i}\n", "line 2" + refused, []string{}},
+			"x: &i {repository: example.com/a, tag: \"1\"}\nimage: {<<: *i}\n", "line 2" + refused, []string{a}},
 		{"alias as an image key", "x: &k scalingPodImage\nc: {*k : {name: a}}\n", "line 2" + refused, []string{}},
 		{"alias as a key whose anchor has the name of an image key", "x: &image foo\nc: {*image : example.com/a:1}\n",
 			"line 2" + refused, []string{a}},
