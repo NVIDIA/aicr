@@ -726,9 +726,7 @@ func TestWeeklyScanCleanupNamesPushedPackages(t *testing.T) {
 	}
 	work := t.TempDir()
 	log := filepath.Join(work, "gh.log")
-	if err := os.WriteFile(filepath.Join(work, "gh"), []byte("#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"${GH_LOG}\"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, filepath.Join(work, "gh"), "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"${GH_LOG}\"\n")
 	cmd := exec.Command("bash", "-c", stringValue(t, cleanup, "run"))
 	cmd.Dir = work
 	cmd.Env = append(os.Environ(), "PATH="+work+string(os.PathListSeparator)+os.Getenv("PATH"),

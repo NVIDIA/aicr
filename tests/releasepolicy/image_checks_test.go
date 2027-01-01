@@ -44,9 +44,7 @@ func compositeStep(t *testing.T, action, name string) string {
 func fakeBin(t *testing.T, name, body string) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/usr/bin/env bash\n"+body), 0o700); err != nil { //nolint:gosec // test stub must be executable
-		t.Fatal(err)
-	}
+	writeExecutable(t, filepath.Join(dir, name), "#!/usr/bin/env bash\n"+body)
 	return dir + string(os.PathListSeparator) + os.Getenv("PATH")
 }
 
