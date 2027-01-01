@@ -23,10 +23,12 @@ import (
 	"time"
 
 	"aicr.run/pkg/k8s/pod"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -54,6 +56,30 @@ func eventuallyObserved(t *testing.T, o *pod.JobPodObserver, want string) *corev
 	}
 	t.Fatalf("observer never held pod %s (has %v)", want, o.LastForTest())
 	return nil
+}
+
+func TestJobPodObserverTracksOnlyAppliedUID(t *testing.T) {
+	done := corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 3}}
+	observed := func(name string, uid types.UID, age time.Duration) *corev1.Pod {
+		p := observedPod(name, done)
+		p.CreationTimestamp = metav1.NewTime(time.Now().Add(-age))
+		j := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job", UID: uid}}
+		p.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(j, batchv1.SchemeGroupVersion.WithKind("Job"))}
+		return p
+	}
+
+	old := observed("owned-in-list", "applied", 3*time.Minute)
+	unrelated := observed("other-in-list", "replacement", time.Minute)
+	cs := fake.NewClientset(old, unrelated)
+	w := watch.NewFakeWithChanSize(2, false)
+	w.Modify(observed("other-in-watch", "replacement", 0))
+	w.Modify(observed("owned-in-watch", "applied", 2*time.Minute))
+	cs.PrependWatchReactor("pods", func(k8stesting.Action) (bool, watch.Interface, error) {
+		return true, w, nil
+	})
+	o := pod.ObserveJobPodsWithUID(t.Context(), cs, "ns", "job", "validator", "applied")
+	defer o.Stop()
+	eventuallyObserved(t, o, "owned-in-watch")
 }
 
 func TestJobPodObserver(t *testing.T) {

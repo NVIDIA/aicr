@@ -1109,9 +1109,9 @@ func TestValidateCancellationDuringPodTerminationWait(t *testing.T) {
 				})
 				v := New(WithRunID("midwait"), WithKubeconfig("in-memory"))
 				v.kubeClientFactory = func(string) (kubernetes.Interface, error) { return observing, nil }
-				checks := []string{"gpu-operator-version"}
+				checks := []string{"nccl-all-reduce-bw"}
 				if tt.cancel {
-					checks = append(checks, "check-nvidia-smi")
+					checks = append(checks, "nccl-all-reduce-bw-net")
 				}
 				type outcome struct {
 					result *PhaseResult
@@ -1119,7 +1119,7 @@ func TestValidateCancellationDuringPodTerminationWait(t *testing.T) {
 				}
 				done := make(chan outcome, 1)
 				go func() {
-					result, err := v.ValidatePhase(ctx, PhaseDeployment, validationWithChecks(map[Phase][]string{PhaseDeployment: checks}), nil)
+					result, err := v.ValidatePhase(ctx, PhasePerformance, validationWithChecks(map[Phase][]string{PhasePerformance: checks}), nil)
 					done <- outcome{result, err}
 				}()
 				nextWatch := func() podWatch {

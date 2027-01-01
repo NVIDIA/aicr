@@ -192,7 +192,7 @@ func ValidateForwardedEnv(entry ValidatorEntry) error {
 // cannot disagree with what the check was told.
 func RetainsWorkloadNamespace(entry ValidatorEntry) bool {
 	on, _ := strconv.ParseBool(os.Getenv(inferencePerfNoCleanupEnv))
-	return on && entry.Name == InferencePerfCheckName
+	return on && entry.Check() == InferencePerfCheckName
 }
 
 // hfTokenEnvVar is the environment variable name used to forward the
@@ -318,8 +318,8 @@ func buildEnv(
 	// Forward the inference-perf no-cleanup debug toggle into that validator pod.
 	// Cleanup runs inside the Job, so it can't see the CLI process environment
 	// unless the orchestrator carries the value across. Scoped to the
-	// inference-perf entry. Gated on strconv.ParseBool — the same truthiness the
-	// runtime cleanup gate uses — so a value like "yes"/"2" can't be forwarded
+	// dispatched inference-perf check, including aliases. Like runtime cleanup,
+	// it uses strconv.ParseBool so values like "yes"/"2" cannot be forwarded
 	// here yet parsed false there (half-enabling the toggle). Forwards a
 	// canonical "1" so the pod-side check is unambiguous. When set, a
 	// failed/anomalous run leaves the namespace, DGD, workers, frontend, and
@@ -364,7 +364,7 @@ func buildEnv(
 		if e.Name == sandboxRuntimeClassEnv || e.Name == sandboxProbeImageEnv || e.Name == ImagePullSecretsEnv || e.Name == defaults.EnvRunaiProjectNamespace {
 			continue
 		}
-		if e.Name == defaults.EnvServiceMetricsQueryURL || e.Name == ResultNonceEnv {
+		if e.Name == defaults.EnvServiceMetricsQueryURL || e.Name == ResultNonceEnv || e.Name == "AICR_RUN_ID" {
 			continue
 		}
 		env = append(env, corev1.EnvVar{Name: e.Name, Value: e.Value})

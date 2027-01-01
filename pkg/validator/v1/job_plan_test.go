@@ -474,6 +474,8 @@ func TestRetainsWorkloadNamespace(t *testing.T) {
 		{"inference-perf with false", perf, "false", false},
 		{"inference-perf with non-bool", perf, "yes", false},
 		{"other check with 1", nccl, "1", false},
+		{"inference under an alias", ValidatorEntry{Name: "site-inference", Image: perf.Image, Phase: perf.Phase, Args: []string{perf.Name}}, "1", true},
+		{"inference name dispatches NCCL", ValidatorEntry{Name: perf.Name, Image: nccl.Image, Phase: nccl.Phase, Args: []string{nccl.Name}}, "1", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1922,5 +1924,26 @@ func TestBuildJobPlanReturnsFreshAffinity(t *testing.T) {
 	fallback.Affinity = nil
 	if required(RenderPlan(fallback)) != nil {
 		t.Error("mutating p1 leaked a required term into the nil-Affinity fallback")
+	}
+}
+
+func TestBuildJobPlanKeepsRunID(t *testing.T) {
+	entry := ValidatorEntry{
+		Name: "site-net", Args: []string{NCCLAllReduceBWNetCheckName},
+		Phase: "performance", Image: "img:v1",
+		Env: []EnvVar{{Name: "AICR_RUN_ID", Value: "another-run"}},
+	}
+	plan, err := BuildJobPlan(entry, "run-1", "ns", "1.0.0", "abc123", "sa", nil, nil, nil, "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, e := range plan.Env {
+		if e.Name == "AICR_RUN_ID" {
+			ids = append(ids, e.Value)
+		}
+	}
+	if !slices.Equal(ids, []string{"run-1"}) {
+		t.Fatalf("Job run IDs = %v, want only the orchestrator's run ID", ids)
 	}
 }

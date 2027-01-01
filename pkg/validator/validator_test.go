@@ -428,6 +428,64 @@ func TestPreflightDeclaredChecks(t *testing.T) {
 	}
 }
 
+// Aliases can select the same physical workload even across phases. Check
+// both entry points before any Job can touch another check's namespace.
+func TestValidateWorkloadNamespaceCollisions(t *testing.T) {
+	const data = `apiVersion: validator.nvidia.com/v1alpha1
+kind: ValidatorCatalog
+metadata: {name: site, version: "1.0.0"}
+validators:
+  - {name: first, phase: performance, image: "img:v1", args: [nccl-all-reduce-bw-net]}
+  - {name: second, phase: performance, image: "img:v1", args: [nccl-all-reduce-bw-net]}
+  - {name: third, phase: deployment, image: "img:v1", args: [nccl-all-reduce-bw-net]}
+  - {name: other, phase: performance, image: "img:v1", args: [nccl-all-reduce-bw]}
+`
+	provider := &overlayProvider{
+		DataProvider: recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
+		files:        map[string][]byte{"validators/catalog.yaml": []byte(data)},
+	}
+	for _, tt := range []struct {
+		name     string
+		checks   []string
+		skip     []string
+		phases   []Phase
+		conflict string
+		offline  bool
+	}{
+		{name: "one phase", checks: []string{"first", "second"}, conflict: "second"},
+		{name: "across phases", checks: []string{"first"}, phases: []Phase{PhaseDeployment, PhasePerformance}, conflict: "third"},
+		{name: "reversed offline", checks: []string{"first"}, phases: []Phase{PhasePerformance, PhaseDeployment}, conflict: "third", offline: true},
+		{name: "skipped alias", checks: []string{"first", "second"}, skip: []string{"second"}, offline: true},
+		{name: "distinct variants", checks: []string{"first", "other"}, offline: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v := New(WithDataProvider(provider), WithSkipChecks(tt.skip...), WithNoCluster(tt.offline), WithKubeconfig("in-memory"))
+			v.kubeClientFactory = func(string) (kubernetes.Interface, error) {
+				return nil, stderrors.New("unexpected cluster preparation")
+			}
+			input := validationWithChecks(map[Phase][]string{PhasePerformance: tt.checks, PhaseDeployment: {"third"}})
+			var err error
+			if len(tt.phases) == 0 {
+				_, err = v.ValidatePhase(t.Context(), PhasePerformance, input, nil)
+			} else {
+				_, err = v.ValidatePhases(t.Context(), tt.phases, input, nil)
+			}
+			if tt.conflict == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+			for _, want := range []string{"first", tt.conflict, v1.NCCLAllReduceBWNetCheckName, "workload namespace"} {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("error = %v, want %q", err, want)
+				}
+			}
+		})
+	}
+}
+
 // TestPreflightDeclaredChecks_ExternalCatalogMissingCheck models an incomplete
 // external (--data) catalog: a recipe declares a check that the loaded catalog
 // does not supply. The preflight must fail closed rather than let the phase

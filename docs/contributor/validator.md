@@ -1399,7 +1399,7 @@ be set from the catalog or a `--data` overlay:
 |----------|--------------|---------|
 | `HF_TOKEN` | `inference-perf` | Hugging Face token for model downloads; see [`inference-perf`](#inference-perf-model-concurrency-and-weights-cache). |
 | `AICR_RUNAI_PROJECT_NAMESPACE` | `gang-scheduling` | The Run:ai Project namespace (`runai-<project>`) the gang test pods run in when the recipe declares `runai-cluster`. Required there: the check fails with `ErrCodeInvalidRequest` when it is unset, when the namespace does not exist, or when it carries no `runai/queue` label (so it is not a Project namespace). Ignored on every other recipe. The constant is `defaults.EnvRunaiProjectNamespace`. |
-| `AICR_SERVICE_METRICS_QUERY_URL` | `ai-service-metrics` | Base URL of the Prometheus query API the check reads instead of NKTP's `otel-lgtm` (the upstream `-service-metrics-query-url` flag); the check appends `/api/v1/query`. It applies whatever the recipe, so a recipe without `nktp` runs instead of skipping. A value that is not an `http` or `https` base URL, or that carries credentials, fails the run with `ErrCodeInvalidRequest` before the cluster is prepared when the run would deploy this check (`Validator.preflightForwardedEnv`), and `BuildJobPlan` repeats the check, so it never reaches a Job spec (`ParseServiceMetricsQueryURL` in `pkg/validator/v1`). The constant is `defaults.EnvServiceMetricsQueryURL`. |
+| `AICR_SERVICE_METRICS_QUERY_URL` | `ai-service-metrics` | Base URL of the Prometheus query API the check reads instead of NKTP's `otel-lgtm` (the upstream `-service-metrics-query-url` flag); the check appends `/api/v1/query`. It applies whatever the recipe, so a recipe without `nktp` runs instead of skipping. A value that is not an `http` or `https` base URL, or that carries credentials, fails the run with `ErrCodeInvalidRequest` before the cluster is prepared when the run would deploy this check (`Validator.preflightSelectedEntries`), and `BuildJobPlan` repeats the check, so it never reaches a Job spec (`ParseServiceMetricsQueryURL` in `pkg/validator/v1`). The constant is `defaults.EnvServiceMetricsQueryURL`. |
 | `AICR_SANDBOX_RUNTIME_CLASS` | `workload-sandboxing` | Names the sandboxed `RuntimeClass` to test instead of auto-detecting one by the gVisor/Kata keywords (the upstream `-sandbox-runtime-class` flag); a name the cluster has no class for fails the check with `ErrCodeInvalidRequest`. |
 | `AICR_SANDBOX_PROBE_IMAGE` | `workload-sandboxing` | Replaces the vanilla probe image (`docker.io/library/ubuntu:22.04`, not rewritten by `AICR_VALIDATOR_IMAGE_REGISTRY`) with a full reference for mirrors; the image must provide a POSIX `/bin/sh`, `uname`, `cat`, `ls`, `wc`, `head`, `awk` and `tr` for the probe script; the probe pods carry the `--image-pull-secret` Secrets copied into the per-run namespace, as every probe pod in this package does. |
 | `AICR_INFERENCE_PERF_NO_CLEANUP` | `inference-perf` | When true (`strconv.ParseBool`), leaves the per-run namespace in place for inspection; forwarded as `1`. |
@@ -1662,29 +1662,52 @@ before the check's verdict is recorded at all.
 
 When the wait for a check's Job fails without cancellation (a timeout, or an
 API connection lost mid-run), the orchestrator records what it can read of the
-check: `other` with the wait cause, unless the validator container had already
-terminated, in which case the check keeps the verdict of that exit code. It then
-deletes the Job and waits for the pod to terminate. The check's pod dies with
-the Job, so a check that runs its workload in a namespace of its own never gets
-to delete it, and the orchestrator does, within
-`ValidatorWorkloadNamespaceCleanupTimeout` (3m). It deletes a namespace only
-when all of these hold:
+check: `other` with the wait cause, unless the applied Job's validator container
+had already terminated, in which case the check keeps its verdict. A UID
+conflict reports `other` with the identity error and does not use a Pod verdict.
+The orchestrator attempts Job deletion and waits for its Pods to stop. A check
+that ran its workload in a separate namespace may have missed its own teardown.
+The orchestrator deletes that namespace within
+`ValidatorWorkloadNamespaceCleanupTimeout` (3m) only when Job deletion was
+accepted or the Job was absent, Pod termination was confirmed, and there was
+no identity conflict. It also requires all of the following:
 
 - it carries `aicr.run/run-id=<run-id>`;
 - it carries the ownership labels `inference-perf` and the
   `nccl-all-reduce-bw*` checks stamp on the namespace they create
   (`app.kubernetes.io/managed-by=aicr-validator` and
   `app.kubernetes.io/component` of `inference-perf` or `nccl-perf`);
-- its name is one those checks derive for the run
+- its name matches the failed check and its variant for this run
   (`aicr-inference-perf-<h>` or `aicr-nccl-perf-<variant>-<h>`, where `<h>`
   is the first 4 bytes of the run ID's SHA-256 in hex; see
   `pkg/validator/v1.IsRunWorkloadNamespace`).
 
-A namespace that carries the labels but not such a name is left in place and
-named in the check's message. Each delete is pinned to the listed UID, and
+A namespace with those labels and a name that no check derives for this
+run is left in place and named in the check's message. Valid sibling check
+namespaces are ignored. Each delete is pinned to the listed UID, and
 transient API failures are retried within the 3m. The step does not run with
 `--no-cleanup` or on the interrupted (canceled) paths; the namespaces then stay,
 and the check's message says nothing about them.
+
+If the Job identity changed, Job deletion was not confirmed, or Pod termination
+was not confirmed, the check's CTRF message includes
+`workload namespace cleanup skipped: <reason>`. The verdict is unchanged.
+When a transient error leaves the Job DELETE outcome unknown and cleanup
+is otherwise eligible, the orchestrator issues one GET for that Job. Only
+`NotFound` clears the delete error. An existing Job, even a replacement or one
+still terminating, or a failed read leaves the namespace in place. The GET
+and retries of transient Pod list and watch failures share the 90-second
+termination wait. A successful Pod check is still required.
+
+Selection, skip lists, and reporting use the catalog entry name. Workload
+namespace collision checks, retention, retries, and cleanup use the dispatched
+check from `ValidatorEntry.Check()`. The Job
+receives the orchestrator's `AICR_RUN_ID` even if a catalog supplies its own
+value. Before preparing the cluster, the orchestrator rejects two selected,
+unskipped entries targeting one workload namespace across the requested
+phases. Separate invocations must use distinct run IDs.
+Before deleting a remaining namespace, verify that it belongs to the run
+and that its workload has stopped.
 
 The same cleanup runs when the wait succeeds but the Job ended `Failed`
 because its pod was killed rather than exiting on its own, since the check's

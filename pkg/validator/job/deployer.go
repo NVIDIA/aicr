@@ -169,6 +169,7 @@ func (d *Deployer) DeployJob(ctx context.Context) error {
 	// Use the job name from the plan
 	d.jobName = plan.JobName
 	d.jobUID = ""
+	d.lastTerminated = nil
 	d.resultNonce = rand.Text()
 	plan.Env = append(plan.Env, corev1.EnvVar{Name: v1.ResultNonceEnv, Value: d.resultNonce})
 
@@ -422,7 +423,8 @@ func (d *Deployer) CleanupJob(ctx context.Context) error {
 // (Complete or Failed). Returns nil for both — the caller uses ExtractResult
 // to determine pass/fail/skip from the exit code.
 //
-// Returns error only for infrastructure failures (watch error, timeout).
+// Returns an error for infrastructure failures or an ErrCodeConflict when
+// the Job identity no longer matches the applied Job.
 // Job failure (exit != 0) is NOT an error return — that decision lives here
 // in the validator orchestrator, not in the shared pod.WaitForJobTerminal
 // helper, which intentionally treats both Complete and Failed Jobs as
@@ -444,7 +446,7 @@ func (d *Deployer) CleanupJob(ctx context.Context) error {
 // the Job's real envelope instead of classifying a check that is still inside
 // its deadline as timed out.
 func (d *Deployer) WaitForCompletion(ctx context.Context, timeout time.Duration) error {
-	observer := pod.ObserveJobPods(ctx, d.config.Clientset, d.config.Namespace, d.jobName, ValidatorContainerName)
+	observer := pod.ObserveJobPodsWithUID(ctx, d.config.Clientset, d.config.Namespace, d.jobName, ValidatorContainerName, d.jobUID)
 	defer func() {
 		if last := observer.Stop(); last != nil {
 			d.lastTerminated = last
@@ -453,39 +455,44 @@ func (d *Deployer) WaitForCompletion(ctx context.Context, timeout time.Duration)
 	d.jobFailed = false
 	jobStart := d.jobStart
 	for {
-		// pod.WaitForJobTerminal already returns structured errors with proper
+		// WaitForJobTerminalWithUID returns structured errors with proper
 		// codes: ErrCodeTimeout for its own deadline, ErrCodeUnavailable when
 		// the apiserver failed the wait (an outage lasting to the deadline, or
 		// a resync failure retrying cannot fix), ErrCodeCanceled on operator
-		// abort, ErrCodeInternal otherwise. Propagate as-is so callers can tell an outage from a slow check.
+		// abort, ErrCodeConflict for a replacement and ErrCodeInternal otherwise.
+		// rebasedJobStart can also return ErrCodeConflict if its reread sees a
+		// replacement. Propagate these codes so callers can distinguish those cases.
 		waitTimeout := v1.OrchestratorWaitFor(jobStart, time.Now(), timeout)
-		terminal, err := pod.WaitForJobTerminal(ctx, d.config.Clientset, d.config.Namespace, d.jobName, waitTimeout)
+		terminal, err := pod.WaitForJobTerminalWithUID(ctx, d.config.Clientset, d.config.Namespace, d.jobName, d.jobUID, waitTimeout)
 		if err == nil {
 			d.jobFailed = jobConditionTrue(terminal, batchv1.JobFailed)
 			return nil
 		}
-		rebased, ok := d.rebasedJobStart(ctx, err, jobStart, timeout)
-		if !ok {
+		rebased, rebaseErr := d.rebasedJobStart(ctx, err, jobStart, timeout)
+		if rebaseErr != nil {
+			return rebaseErr
+		}
+		if rebased.IsZero() {
 			return err
 		}
 		jobStart = rebased
 	}
 }
 
-// rebasedJobStart reports whether a wait that failed with waitErr should
-// resume, and from which origin. It does only when the wait timed out or the
+// rebasedJobStart returns a later start time when the wait can resume. A
+// zero time preserves waitErr. It retries only when the wait timed out or the
 // apiserver failed it, the Job now carries a status.startTime later than the
 // origin the wait used, and the Job's envelope measured from that start has
 // not yet passed. An outage that lasts to the provisional deadline ends the
 // wait as unavailable, not timed out, and still needs the correction. A later
 // start is required, so each distinct start time rebases the wait at most
 // once; a failed read, an absent start time, or an elapsed envelope leaves the
-// error as is.
-func (d *Deployer) rebasedJobStart(ctx context.Context, waitErr error, jobStart time.Time, timeout time.Duration) (time.Time, bool) {
+// error as is. A different Job UID returns ErrCodeConflict.
+func (d *Deployer) rebasedJobStart(ctx context.Context, waitErr error, jobStart time.Time, timeout time.Duration) (time.Time, error) {
 	timedOut := stderrors.Is(waitErr, errors.New(errors.ErrCodeTimeout, ""))
 	unavailable := stderrors.Is(waitErr, errors.New(errors.ErrCodeUnavailable, ""))
 	if ctx.Err() != nil || (!timedOut && !unavailable) {
-		return time.Time{}, false
+		return time.Time{}, nil
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
@@ -494,18 +501,22 @@ func (d *Deployer) rebasedJobStart(ctx context.Context, waitErr error, jobStart 
 	job, err := d.config.Clientset.BatchV1().Jobs(d.config.Namespace).Get(ctx, d.jobName, metav1.GetOptions{})
 	if err != nil {
 		slog.Debug("failed to read Job start time after wait expired", "job", d.jobName, "error", err)
-		return time.Time{}, false
+		return time.Time{}, nil
+	}
+	if d.jobUID != "" && job.UID != d.jobUID {
+		return time.Time{}, errors.New(errors.ErrCodeConflict,
+			fmt.Sprintf("Job was replaced while waiting for its start time: %s/%s", d.config.Namespace, d.jobName))
 	}
 	if job.Status.StartTime == nil {
-		return time.Time{}, false
+		return time.Time{}, nil
 	}
 	started := job.Status.StartTime.Time
 	if !started.After(jobStart) || !started.Add(v1.WaitEnvelopeFor(timeout)).After(time.Now()) {
-		return time.Time{}, false
+		return time.Time{}, nil
 	}
 	slog.Debug("rebasing Job wait onto status.startTime",
 		"job", d.jobName, "creationTimestamp", jobStart, "startTime", started)
-	return started, true
+	return started, nil
 }
 
 // WaitForPodTermination waits until all pods of the Job are terminal or absent,

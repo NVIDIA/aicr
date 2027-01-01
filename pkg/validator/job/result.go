@@ -428,7 +428,7 @@ func (d *Deployer) terminatedPodLookup(ctx context.Context) (*corev1.Pod, error)
 	ctx, cancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
 	defer cancel()
 
-	listed, err := pod.GetTerminatedPodForJob(ctx, d.config.Clientset, d.config.Namespace, d.jobName, ValidatorContainerName)
+	listed, err := pod.GetTerminatedPodForJobWithUID(ctx, d.config.Clientset, d.config.Namespace, d.jobName, ValidatorContainerName, d.jobUID)
 	if err == nil {
 		return listed, nil
 	}
@@ -461,6 +461,9 @@ func (d *Deployer) jobFailedCondition(ctx context.Context) (*batchv1.Job, batchv
 	job, err := d.config.Clientset.BatchV1().Jobs(d.config.Namespace).Get(ctx, d.jobName, metav1.GetOptions{})
 	if err != nil {
 		slog.Debug("failed to read Job while diagnosing missing pod", "job", d.jobName, "error", err)
+		return nil, batchv1.JobCondition{}, false
+	}
+	if d.jobUID != "" && job.UID != d.jobUID {
 		return nil, batchv1.JobCondition{}, false
 	}
 	for _, c := range job.Status.Conditions {
@@ -599,6 +602,9 @@ func parseSentinels(logs string) (cleaned string, s sentinels) {
 // wait returned an error. Uses a fresh context since the parent may be
 // canceled.
 //
+// An ErrCodeConflict cause records "validation failed: <cause>" without
+// reading a Pod, even if the applied Job has a terminated Pod.
+//
 // waitCause is the error returned by WaitForCompletion. It classifies the
 // failure so the rendered TerminationMsg reflects the ACTUAL cause: a genuine
 // context-deadline expiry (stdlib DeadlineExceeded or a pkg/errors
@@ -612,6 +618,12 @@ func parseSentinels(logs string) (cleaned string, s sentinels) {
 // confirmed none exists; a failed lookup is reported as such.
 func (d *Deployer) HandleTimeout(ctx context.Context, waitCause error) *ctrf.ValidatorResult {
 	result := d.newResult()
+
+	if stderrors.Is(waitCause, errors.New(errors.ErrCodeConflict, "")) {
+		result.ExitCode = -1
+		result.TerminationMsg = waitFailureMessage(waitCause, effectiveTimeout(d.config.Entry.Timeout))
+		return result
+	}
 
 	// Try to find the pod
 	jobPod, err := d.getPodForJob(ctx)
@@ -815,9 +827,7 @@ func boundTerminationMsg(msg string, maxBytes int) string {
 	return head + fmt.Sprintf("... [truncated %d bytes]", len(msg)-len(head))
 }
 
-// getPodForJob finds the pod created by the validator Job using the shared
-// pod.GetPodForJob helper. Kept as a thin wrapper so existing call sites
-// inside this file remain readable.
+// getPodForJob finds the pod controlled by the applied validator Job.
 func (d *Deployer) getPodForJob(ctx context.Context) (*corev1.Pod, error) {
-	return pod.GetPodForJob(ctx, d.config.Clientset, d.config.Namespace, d.jobName)
+	return pod.GetPodForJobWithUID(ctx, d.config.Clientset, d.config.Namespace, d.jobName, d.jobUID)
 }
