@@ -2613,11 +2613,13 @@ func writeInstallReadme(buf *strings.Builder, chartName string, dynamicSetFlags 
 	buf.WriteString("\n```\n\n")
 
 	buf.WriteString("## Upgrade\n\n" +
-		"If you deployed the bundle with `helm install`, publish the new version,\n" +
-		"then run the install command from step 2 with `helm upgrade` in place of\n" +
-		"`helm install`. Set `--version` and `targetRevision` to the new version,\n" +
-		"and pass again every other value you set, which\n" +
-		"`helm get values " + chartName + " -n argocd` lists.\n\n" +
+		"If you deployed the bundle with `helm install`, build the new version and\n" +
+		"publish it. Keep the `aicr bundle` settings of this one, such as\n" +
+		"`--app-name` and `--argocd-name-prefix`, because they become the new\n" +
+		"chart's defaults. Then run the install command from step 2 with\n" +
+		"`helm upgrade` in place of `helm install`. Set `--version` and\n" +
+		"`targetRevision` to the new version, and pass again every other value\n" +
+		"you set, which `helm get values " + chartName + " -n argocd` lists.\n\n" +
 		"With Helm 4, add `--server-side=false` to the first upgrade. Argo CD\n" +
 		"applies the child Applications too, and without the flag the upgrade\n" +
 		"fails with a conflict with `argocd-controller`. If that happened, the\n" +

@@ -3308,6 +3308,8 @@ The parent Application does not manage itself. When the parent renders the chart
 
 **With Helm 4**, pass `--server-side=false` to the first `helm upgrade`. Helm and Argo CD both apply the child Applications, and without the flag the upgrade fails with a conflict with `argocd-controller`.
 
+Build the new version with the `aicr bundle` settings of the old one, such as `--app-name` and `--argocd-name-prefix`, because they become the new chart's defaults. `helm get values` does not list them.
+
 ```shell
 CHART_REPO="ghcr.io/my-org/charts"  # replace with your OCI registry and path
 CHART_VERSION="1.1.0"               # replace with the version you just pushed
