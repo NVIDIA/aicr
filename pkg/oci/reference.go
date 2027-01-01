@@ -169,8 +169,7 @@ func checkLayoutDirName(name string) error {
 		return nil
 	}
 	// With the scheme, a lone token before an "@" does not pass as an ssh login.
-	// The ":" is the one the split took off, which marks "@sha256" as a digest.
-	name = strings.TrimSuffix(strings.TrimPrefix(netutil.UnlessCredential(LayoutScheme+name+":"), LayoutScheme), ":")
+	name = strings.TrimPrefix(netutil.UnlessCredential(LayoutScheme+name), LayoutScheme)
 	return apperrors.New(apperrors.ErrCodeInvalidRequest,
 		fmt.Sprintf("OCI layout directory name %q must not contain ':' or '@': in %s<dir>[:tag], "+
 			"the text after the last ':' must be a valid OCI tag "+

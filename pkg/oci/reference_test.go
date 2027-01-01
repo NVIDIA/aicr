@@ -589,7 +589,7 @@ func TestParseOutputTargetWithholdsCredential(t *testing.T) {
 		{"query", "oci://host.example/org/repo?token=ZFAKESECRET", `invalid OCI reference "` + note + `", want oci://`},
 		{"user name and password", "oci://zuser:ZFAKESECRET@host.example/org/repo", `invalid OCI reference "` + note + `", want oci://`},
 		{"layout with a token", "oci-layout:https://ZFAKESECRET@host.example", `OCI layout directory name "` + note + `" must not contain`},
-		{"layout with a digest", "oci-layout:out@sha256:" + strings.Repeat("a", 64), `OCI layout directory name "out@sha256" must not contain`},
+		{"layout with a digest", "oci-layout:out@sha256:" + strings.Repeat("a", 64), `OCI layout directory name "` + note + `" must not contain`},
 		{"uppercase repository", "oci://host.example/ORG/repo", `invalid OCI reference "oci://host.example/ORG/repo", want oci://`},
 	}
 	for _, tt := range tests {

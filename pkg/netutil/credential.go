@@ -22,9 +22,10 @@ import (
 	"strings"
 )
 
-// endingDigest matches a sha256 digest, whole or cut short, that ends a value.
-// It does not match a port, since a host can be named sha256.
-var endingDigest = regexp.MustCompile(`(?i)@sha256:([0-9a-f]*[a-f][0-9a-f]*)?$`)
+// endingDigest matches a sha256 digest, whole or cut short, that ends a value,
+// and captures the end of the repository path in front of it. Without a path
+// the text there can be a password, since a host can be named sha256.
+var endingDigest = regexp.MustCompile(`(?i)([^:/]/[^/@]+)@sha256:[0-9a-f]*$`)
 
 // URLCarriesCredential reports whether raw, a URL, reference or path a user
 // gave, can carry a credential. A "?" counts, since a query can hold a token.
@@ -49,10 +50,10 @@ func URLCarriesCredential(raw string) bool {
 }
 
 // withheld reports whether messages leave value out. They do when it can carry
-// a credential by the rule of URLCarriesCredential, where the "@" that
-// introduces a sha256 digest, as in host/repo@sha256:<hex>, does not count.
+// a credential by the rule of URLCarriesCredential, where the "@" between a
+// repository path and its digest, as in host/repo@sha256:<hex>, does not count.
 func withheld(value string) bool {
-	return URLCarriesCredential(value) && strings.ContainsAny(endingDigest.ReplaceAllString(value, ""), "?@")
+	return URLCarriesCredential(value) && strings.ContainsAny(endingDigest.ReplaceAllString(value, "$1"), "?@")
 }
 
 // UnlessCredential returns value, or a note in its place when value can carry
