@@ -1194,12 +1194,12 @@ to distribute to every client that can request a bundle.
 
 Every `/v1/bundle` request fails with `INVALID_REQUEST` while the catalog has a
 chart repository, chart or Kustomize source URL that can carry a credential,
-even on a component the recipe does not use. The error and the server log name
-the catalog file, the field and the component, and only the server's operator
-can correct it. If a recipe that startup builds uses the component, the server
-does not start. If none does, it starts and `/v1/recipe` still works. A secret
-anywhere else in the catalog, such as in a values file, is not detected and
-reaches every client. See
+even on a component the recipe does not use. The error names the catalog file,
+the field and the component, and only the server's operator can correct it. If a
+recipe that startup builds uses the component, the server does not start. If
+none does, it starts, logs a warning with the same error, and `/v1/recipe` still
+works. A secret anywhere else in the catalog, such as in a values file, is not
+detected and reaches every client. See
 [Deprecations](deprecations.md#credentials-in-urls-of-a-catalog-copied-into-a-bundle).
 
 **The server refuses to start on a catalog it cannot serve.** Startup fails

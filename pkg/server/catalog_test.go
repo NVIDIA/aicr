@@ -21,7 +21,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -261,8 +260,9 @@ func TestServerServesSelectedCatalog(t *testing.T) {
 
 // TestServerRefusesToBundleCatalogCredential checks that POST /v1/bundle
 // refuses a catalog with a credential in a URL of a component the recipe does
-// not use, that the log names the field, that neither the response nor the log
-// shows the credential, and that the same server still resolves recipes.
+// not use, that the log names the field before any request, that neither the
+// response nor the log shows the credential, and that the same server still
+// resolves recipes.
 func TestServerRefusesToBundleCatalogCredential(t *testing.T) {
 	const field = `helm.defaultRepository of component "custom" in "registry.yaml"`
 	clearAllowListEnv(t)
@@ -275,6 +275,10 @@ func TestServerRefusesToBundleCatalogCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
+	record := loggingtest.FindRecord(t, logs.Bytes(), "no bundle can be made from this catalog")
+	if named, _ := record["error"].(string); !strings.Contains(named, field) {
+		t.Errorf("the startup warning is %q, want it to name %s", named, field)
+	}
 	routes := newRoutes(newRecipeHandler(client, nil), newBundleHandler(client, nil, nil, false))
 
 	resolved := httptest.NewRecorder()
@@ -294,10 +298,6 @@ func TestServerRefusesToBundleCatalogCredential(t *testing.T) {
 		!strings.Contains(got.Message, field) {
 
 		t.Errorf("POST /v1/bundle = %d %+v, want a 400 that names the file and the component", w.Code, got)
-	}
-	record := loggingtest.FindRecord(t, logs.Bytes(), "no bundle is made from this catalog")
-	if named := record["credentialURLs"]; !reflect.DeepEqual(named, []any{field}) {
-		t.Errorf("the log names %v, want %s", named, field)
 	}
 	if shown := w.Body.String() + logs.String(); strings.Contains(shown, "ZFAKE") || strings.Contains(shown, "zuser") {
 		t.Errorf("the response or the log holds the credential: %s", shown)

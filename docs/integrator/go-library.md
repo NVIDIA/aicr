@@ -1134,8 +1134,10 @@ A constructed Client reports what it serves:
   such a recipe reads, or when an overlay's own recipe does not resolve. A
   registry entry's health check (`healthCheck.assertFile`) is required too,
   whether or not any recipe uses the component. It logs other missing
-  references as warnings. It is
-  stricter than `aicr recipe validate`.
+  references as warnings, and also warns when `MakeBundle` would refuse to copy
+  the catalog, for example for
+  [a credential in a URL](../user/deprecations.md#credentials-in-urls-of-a-catalog-copied-into-a-bundle).
+  It is stricter than `aicr recipe validate`.
 
 `AllowLists` is a facade-owned struct whose `Accelerators`, `Services`,
 `Intents`, and `OSTypes` fields are plain `[]string` slices, so callers

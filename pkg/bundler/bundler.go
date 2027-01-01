@@ -539,7 +539,7 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 		return nil, err
 	}
 
-	if catalogErr := refuseCatalogCredentials(ctx, recipeResult.DataProvider()); catalogErr != nil {
+	if catalogErr := RefuseCatalogCredentials(ctx, recipeResult.DataProvider()); catalogErr != nil {
 		return nil, catalogErr
 	}
 
@@ -3870,7 +3870,7 @@ func (r *bundleRun) copyDataFiles(ctx context.Context, dir string, provider reci
 			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "unsafe external data path", pathErr)
 		}
 		// Reads the directory again, so an edit made after
-		// refuseCatalogCredentials ran is copied unchecked.
+		// RefuseCatalogCredentials ran is copied unchecked.
 		data, readErr := layered.ReadExternalFile(ctx, relPath)
 		if readErr != nil {
 			return nil, errors.PropagateOrWrap(readErr, errors.ErrCodeInternal, "failed to read external data file")
@@ -3897,12 +3897,12 @@ func (r *bundleRun) copyDataFiles(ctx context.Context, dir string, provider reci
 // overlay or mixin and do not decode.
 const UnreadableFilesContextKey = "unreadableFiles"
 
-// refuseCatalogCredentials returns an ErrCodeInvalidRequest error if a YAML or
-// JSON file that copyDataFiles would copy from provider has a URL that can
+// RefuseCatalogCredentials returns an ErrCodeInvalidRequest error if a YAML or
+// JSON file that Make would copy from provider into a bundle has a URL that can
 // carry a credential, or is read as an overlay or mixin but does not decode and
 // so cannot be checked. The error names every file with such a URL, or every
 // unreadable file if there is none, and quotes no content.
-func refuseCatalogCredentials(ctx context.Context, provider recipe.DataProvider) error {
+func RefuseCatalogCredentials(ctx context.Context, provider recipe.DataProvider) error {
 	var names []string
 	var read func(context.Context, string) ([]byte, error)
 	switch p := provider.(type) {
@@ -3937,9 +3937,6 @@ func refuseCatalogCredentials(ctx context.Context, provider recipe.DataProvider)
 	if len(found) == 0 && len(unreadable) == 0 {
 		return nil
 	}
-	// The API server returns the error to the client only, and its operator is
-	// the one who can correct the catalog.
-	slog.Warn("no bundle is made from this catalog", "credentialURLs", found, "unreadableFiles", unreadable)
 	if len(found) > 0 {
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"the bundle would hold a copy of the catalog, and the catalog has a URL with a \"?\", or an \"@\" that is "+

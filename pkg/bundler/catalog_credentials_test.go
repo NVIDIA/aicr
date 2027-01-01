@@ -206,12 +206,12 @@ func TestRefuseCatalogCredentialsReadFailure(t *testing.T) {
 	provider := dataDirProvider(t, dir)
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	errorstest.WantReportedCode(t, refuseCatalogCredentials(canceled, provider), errors.ErrCodeCanceled)
+	errorstest.WantReportedCode(t, RefuseCatalogCredentials(canceled, provider), errors.ErrCodeCanceled)
 	if err := os.Remove(filepath.Join(dir, recipe.RegistryFileName)); err != nil {
 		t.Fatal(err)
 	}
-	if err := refuseCatalogCredentials(t.Context(), provider); err == nil {
-		t.Error("refuseCatalogCredentials() accepted a catalog with a file it could not read")
+	if err := RefuseCatalogCredentials(t.Context(), provider); err == nil {
+		t.Error("RefuseCatalogCredentials() accepted a catalog with a file it could not read")
 	}
 }
 
