@@ -349,6 +349,7 @@ func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.Comp
 func (g *Generator) generateManifestHelmChart(compName, dirName, namespace, compDir, payloadVersion string,
 	manifests map[string][]byte, gitSources map[string]*GitRepoSourceData,
 	dependsOn []DependsOnRef, timeout string, output *deployer.Output) (bool, []string, error) {
+
 	return g.generateManifestHelmChartWithValues(compName, dirName, namespace, compDir, payloadVersion,
 		manifests, gitSources, dependsOn, timeout, true, output)
 }
