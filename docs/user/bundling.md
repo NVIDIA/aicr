@@ -21,7 +21,7 @@ re-render the same recipe for whatever pipeline you run:
 |----------|--------|
 | `helm` (default) | Per-component Helm values + a `deploy.sh` that installs in dependency order. |
 | `helmfile` | A `helmfile.yaml` release graph. |
-| `argocd` | Argo CD `Application` manifests (app-of-apps), published from a Git repo (`--repo`). |
+| `argocd` | Argo CD `Application` manifests (app-of-apps), published from a Git repo (`--repo`) or an OCI registry (`--output oci://...`). |
 | `argocd-helm` | A Helm chart app-of-apps; `repoURL` defaults to the push-target registry — plain `helm install` works with no `--set repoURL` needed. A bundle built with `--vendor-charts` is usually too large for `helm install` and is [applied with `kubectl`](cli-reference.md#installing-a-vendored-argocd-helm-bundle) instead. Override with `--set repoURL=oci://mirror` when mirroring. Bringing your own root Application? Set `deployer.includeRootApp=false` to render children-only — see [Argo CD Deployer Options](cli-reference.md#argo-cd-deployer-options). |
 | `flux` | Flux `HelmRelease` manifests plus their source objects, and a plain Kustomize `kustomization.yaml` at the bundle root (not a Flux `Kustomization` CR). |
 | `terraform` | A Terraform root module (or child module) calling one module per component, with `depends_on` carrying the recipe's dependency graph. |

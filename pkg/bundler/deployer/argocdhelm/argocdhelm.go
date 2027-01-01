@@ -2094,7 +2094,7 @@ func applyDeployerTemplates(app map[string]any, childName string) error {
 // case because the Application spec — not the registry-level repo
 // configuration — determines how a
 // given source is interpreted. (Generic OCI source support has been in
-// Argo CD since v2.13; older versions, or registries configured solely
+// Argo CD since v3.1.0. Older versions, or registries configured solely
 // as Helm chart repos with no OCI passthrough, will not work — that is
 // a deployment-time concern documented in the package doc, not a
 // generation-time bug.)

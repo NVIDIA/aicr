@@ -104,6 +104,11 @@ func TestGenerate_Success(t *testing.T) {
 		t.Error("Generate() returned zero total size")
 	}
 
+	const wantStep = "Push the generated files to your GitOps repository"
+	if got := output.DeploymentSteps[0]; got != wantStep {
+		t.Errorf("DeploymentSteps[0] = %q, want %q", got, wantStep)
+	}
+
 	if output.Duration == 0 {
 		t.Error("Generate() returned zero duration")
 	}
@@ -147,7 +152,7 @@ func TestGenerate_Success(t *testing.T) {
 }
 
 // TestGenerate_AppName verifies the parent App-of-Apps `metadata.name`
-// and the rendered README `argocd app get/sync` examples both pick up
+// and the rendered README `argocd app get/wait` examples both pick up
 // Generator.AppName, with DefaultAppName ("nvidia-stack") as the fallback
 // when AppName is empty. Regression coverage for issue #1011: a hardcoded
 // parent name silently overwrote the first bundle when two non-overlapping
@@ -212,9 +217,9 @@ func TestGenerate_AppName(t *testing.T) {
 				t.Errorf("README missing `argocd app get %s`; got snippet:\n%s",
 					tt.wantName, snippetAround(string(readme), "argocd app get"))
 			}
-			if !strings.Contains(string(readme), "argocd app sync "+tt.wantName) {
-				t.Errorf("README missing `argocd app sync %s`; got snippet:\n%s",
-					tt.wantName, snippetAround(string(readme), "argocd app sync"))
+			if !strings.Contains(string(readme), "argocd app wait "+tt.wantName) {
+				t.Errorf("README missing `argocd app wait %s`; got snippet:\n%s",
+					tt.wantName, snippetAround(string(readme), "argocd app wait"))
 			}
 		})
 	}
@@ -2043,6 +2048,33 @@ func TestBundleGolden_MixedWithPre(t *testing.T) {
 		"003-gpu-operator-post/templates/dcgm-exporter.yaml",
 	} {
 		assertGolden(t, outputDir, "testdata/mixed_with_pre", rel)
+	}
+}
+
+// TestBundleGolden_OCIReadme freezes the README of a bundle built for an OCI
+// repository, with one folder whose values are inlined and one local chart. It
+// also checks that the deployment steps name that repository.
+//
+//	go test ./pkg/bundler/deployer/argocd/... -run TestBundleGolden -args -update
+func TestBundleGolden_OCIReadme(t *testing.T) {
+	outputDir := t.TempDir()
+	g := newTestGenerator(t)
+	g.Version = "v0.0.0-golden"
+	g.RepoURL = "oci://registry.example.com/aicr/bundle"
+	g.TargetRevision = "v1.0.0"
+	g.InlineUpstreamValues = true
+	g.ComponentPostManifests = map[string]map[string][]byte{
+		"gpu-operator": {"config.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: config\n")},
+	}
+	output, err := g.Generate(t.Context(), outputDir)
+	if err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	assertGolden(t, outputDir, "testdata/oci_readme", "README.md")
+
+	const wantStep = "Publish the bundle to oci://registry.example.com/aicr/bundle with tag v1.0.0, as its README.md describes"
+	if got := output.DeploymentSteps[0]; got != wantStep {
+		t.Errorf("DeploymentSteps[0] = %q, want %q", got, wantStep)
 	}
 }
 

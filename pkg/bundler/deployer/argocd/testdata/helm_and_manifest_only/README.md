@@ -78,7 +78,7 @@ argocd app list
 argocd app get nvidia-stack
 
 # Watch sync progress
-argocd app sync nvidia-stack --watch
+argocd app wait nvidia-stack
 ```
 
 ## Directory Structure
