@@ -133,9 +133,12 @@ operator. A component lists those in `recipes/components/<name>/images.yaml`,
 one entry per chart version, and `mirror list` adds the entry for the chart
 version the recipe deploys. With `--data`, `components/<name>/images.yaml` in
 the data directory replaces the embedded one. A declared image is listed at the
-reference the file names, whatever the override, unless it has a `template`.
-Whether an image has one is in its entry in the component's `images.yaml`. An
-image with a template is listed at the reference the template resolves to in the chart
+reference the file names, whatever the override, unless it has a `template` or
+an `enabledBy`. Whether an image has one is in its entry in the component's
+`images.yaml`. An image with an `enabledBy` is left out when the chart value it
+names is `false` (see
+[Overriding Component Values](#overriding-component-values)). An image with a
+template is listed at the reference the template resolves to in the chart
 render, so it follows a `--set` override of the registry or tag the operator
 reads. A template that does not resolve, including when the chart does not
 render, lists its image at the reference the file names with a warning. When
@@ -170,9 +173,8 @@ image with a digest added, or spelled another way, counts as replaced.
 Manifests that cannot be read or run a container image that is
 not a valid reference fail the command when the component's `images.yaml` has
 `manifests` entries. So do `manifests` entries on a component that deploys a
-chart or Kustomize source, a `template` on an image of a `manifests` entry, a
-malformed `images.yaml`, and one with an `enabledBy` that has a value, which
-`mirror list` does not read yet. See
+chart or Kustomize source, a `template` on an image of a `manifests` entry, and
+a malformed `images.yaml`. See
 [Declared Images](../contributor/component.md#declared-images).
 
 **Enforcing signatures on the mirror:** to admit only images you have signed,
@@ -444,13 +446,21 @@ overrides choose. Before you copy the images, check that the listed operator
 image is the one your deployment runs. When it is not, add the operator image it
 runs and the `launched` images of that image's entry in
 `images.yaml` yourself. Apart from that, an override changes a declared image
-only when the image's entry in `images.yaml` has a `template`. An image with a
-template is listed at the reference the template resolves to in the chart
+only when the image's entry in `images.yaml` has a `template` or an `enabledBy`.
+An image with a template is listed at the reference the template resolves to in the chart
 render, so it follows an override that points the operator at another registry
 or tag. An image with no template is listed at the reference the file names
 whatever the override, and so is an image whose template does not resolve, with
-a warning. An override that turns off what the operator launches does not remove
-its declared images. Edit those entries in the list yourself.
+a warning.
+
+An image whose entry has an `enabledBy` is left out when the recipe's values or
+your overrides set the chart value it names to `false`. It is listed when they
+do not set that value, since the chart may turn it on by default, and, with a
+warning, when they set it to something other than `true` or `false` or set a
+value on its path that is not a map. When you leave that value to install time
+with `--dynamic`, run `mirror list` with `--set <component>:<path>=true` to list
+the image. An override that turns off what launches an image with no `enabledBy`
+does not remove the image. Remove it from the list yourself.
 
 ## Relationship to Container Image Inventory
 
@@ -494,13 +504,13 @@ generate the deployment-specific manifest for a specific deployment.
 > mapping-valued `image` or `scalingPodImage` descriptor of a chart render or of
 > a manifest file as written, a YAML alias inside the node it refers to in a
 > manifest file or in YAML embedded in a string value, a malformed
-> `images.yaml`, an `images.yaml` with an `enabledBy` that has a value,
-> `manifests` entries on a component that deploys a chart or Kustomize source, a
-> `template` on an image of a `manifests` entry, a manifest that does not
-> render, manifests that cannot be read or run a container image that is not a
-> valid reference on a component with `manifests` entries, component values that
-> do not load, a value override that does not apply, and an `images.yaml` read
-> that times out or is canceled, are the exception.
+> `images.yaml`, `manifests` entries on a component that deploys a chart or
+> Kustomize source, a `template` on an image of a `manifests` entry, a
+> manifest that does not render, manifests that cannot be read or run a
+> container image that is not a valid reference on a component with
+> `manifests` entries, component values that do not load, a value override
+> that does not apply, and an `images.yaml` read that times out or is
+> canceled, are the exception.
 > For these, `mirror list` exits nonzero instead of emitting a known-incomplete
 > image set. In a chart template, such an alias fails
 > `helm template`, which is a warning like any failed render. To find images a
@@ -530,6 +540,18 @@ generate the deployment-specific manifest for a specific deployment.
 > repository path and tag. Otherwise PyTorch workers wait in
 > `Init:ImagePullBackOff`. See
 > [Explicit vs. implicit images](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md#explicit-vs-implicit-images).
+> On the inference and the training recipes, Run:ai creates a Prometheus that
+> names no image, so the Prometheus operator starts it from its own default
+> image. `mirror list` lists that image as
+> `recipes/components/kube-prometheus-stack/images.yaml` names it. The stack's
+> `global.imageRegistry` alone does not relocate it. Redirect its registry on
+> the nodes in the same way, or bundle with both
+> `--set kubeprometheusstack:prometheusOperator.prometheusDefaultBaseImageRegistry=<registry>`
+> and
+> `--set kubeprometheusstack:prometheusOperator.prometheusDefaultBaseImage=<repository path>`.
+> Give the path without a tag, since the operator adds its own. If
+> `global.imageRegistry` is set too, the chart uses that registry in place of
+> `prometheusDefaultBaseImageRegistry`, so mirror the image there.
 
 > **Runtime validation image:** `slinky-slurm-health` launches
 > `docker.io/library/alpine:3.23.3` dynamically through `srun` on GPU-backed

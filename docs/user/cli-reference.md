@@ -3531,10 +3531,10 @@ Previous releases used a flat `<component>/` layout with `manifests/` siblings a
 
 The argocd deployer uses the same uniform `NNN-<component>/` folder layout as `--deployer helm`. Each folder carries an `application.yaml` whose Application shape is decided by the folder kind:
 
-- **`Chart.yaml` absent** (KindUpstreamHelm — pure Helm components): today's multi-source Application pointing at the upstream Helm repository plus a values $ref to the user's git repo. Unchanged for current users.
-- **`Chart.yaml` present** (KindLocalHelm — manifest-only, kustomize-wrapped, mixed `-post`): single-source path-based Application with `source.path: NNN-<name>` against the user's repo.
+- **`Chart.yaml` absent** (KindUpstreamHelm, for pure Helm components): today's multi-source Application pointing at the upstream Helm repository plus a values $ref to the user's git repo. Unchanged for current users. In a bundle built for an `oci://` repository, this Application has one source instead, with the component's values inlined as a string under `spec.source.helm.values`, because Argo CD resolves a values $ref only from Git. Argo CD does not read the folder's `values.yaml` in that case. To change a value there, rebuild the bundle with `--set`. The parent Application reverts an edit made on the cluster. Do not add `spec.source.helm.valuesObject`. Argo CD ignores `values` when `valuesObject` is set, so the component would lose every value in the bundle.
+- **`Chart.yaml` present** (KindLocalHelm, for manifest-only, kustomize-wrapped, mixed `-post` and vendored charts): single-source path-based Application with `source.path: NNN-<name>` against the user's repo. For a vendored chart it also lists the folder's `values.yaml` under `spec.source.helm.valueFiles`. Keep that entry. Without it, Helm 4 ignores a null that `values.yaml` sets to remove a chart default.
 
-The argocd deployer emits only what Argo CD's repo-server consumes: `application.yaml`, `values.yaml` (multi-source `helm.valueFiles` for upstream-helm, or local-chart Helm rendering for KindLocalHelm), and `Chart.yaml`/`templates/` for KindLocalHelm. The helm-deployer orchestration files (`install.sh`, `upstream.env`, `cluster-values.yaml`) are stripped — Argo doesn't run shell scripts or source shell env, and `--dynamic` is rejected with `--deployer argocd` (use `--deployer argocd-helm` for install-time values).
+The argocd deployer emits only what Argo CD's repo-server consumes: `application.yaml`, `values.yaml` (multi-source `helm.valueFiles` for upstream-helm, single-source `helm.valueFiles` for a vendored chart, the chart's own defaults for any other KindLocalHelm, and a record that only `--inherit-from` and `aicr upgrade-check` read where an `oci://` bundle inlines the values), and `Chart.yaml`/`templates/` for KindLocalHelm. The helm-deployer orchestration files (`install.sh`, `upstream.env`, `cluster-values.yaml`) are stripped. Argo doesn't run shell scripts or source shell env, and `--dynamic` is rejected with `--deployer argocd` (use `--deployer argocd-helm` for install-time values).
 
 ```text
 bundles/
@@ -4247,7 +4247,9 @@ is listed at the reference the file names, whatever the value overrides, unless 
 `template` in its `images.yaml` entry. An image with a
 template is listed at the reference the template resolves to in the chart render, so it
 follows a value override. A template that does not resolve lists its image at the reference the file
-names with a warning. A deployed chart
+names with a warning. An image with an `enabledBy` is left out when the recipe's values or a
+value override set the chart value it names to `false` (see
+[Air-Gapped Mirroring](air-gap-mirror.md#overriding-component-values)). A deployed chart
 version with no entry omits that component's declared images with a warning, unless
 no entry in the file lists `launched` images, since then no declared image is omitted.
 For a component with no chart or Kustomize source whose `images.yaml` has `manifests`
@@ -4263,8 +4265,7 @@ exactly as the container's image, tag and digest included (see
 [Air-Gapped Mirroring](air-gap-mirror.md)). For such a component, manifests that cannot
 be read or run a container image that is not a valid reference fail the
 command. So do `manifests` entries on a component that deploys a chart or Kustomize
-source, a `template` on an image of a `manifests` entry, a malformed `images.yaml`, and
-one with an `enabledBy` that has a value, which `mirror list` does not read yet (see
+source, a `template` on an image of a `manifests` entry, and a malformed `images.yaml` (see
 [Declared Images](../contributor/component.md#declared-images)).
 
 For an end-to-end walkthrough covering Hauler and Zarf workflows, see
@@ -4287,7 +4288,7 @@ aicr mirror list [flags]
 | `--profile` | | string | | Profile selection in exact `name=value` form when resolving from criteria. Cannot be combined with `--recipe`. |
 | `--inherit-from` | | string | | Prior recipe file, or bundle directory, whose component namespace, chart, source, path, manifest files and pre-manifest files the resolved recipe keeps instead of re-deriving them from the registry; a bundle directory also supplies its object names. When both artifacts state a deployment type and they differ, such as a Helm to Kustomize change, only the namespace is kept for that component and `aicr upgrade-check` reports the type move. Applies to criteria-based resolution only, and cannot be combined with `--recipe`, because that file already records the identity it resolved to. See [Upgrading a Deployed Stack](upgrading.md#pinning-the-namespaces-you-already-deployed-into). |
 | `--inherit` | | string | `all` | Select what to keep from `--inherit-from`: `all` preserves full component identity; `namespace` preserves only namespaces and rebinds health checks, leaving chart, source, path, manifest sets and object names as newly resolved. Requires `--inherit-from`; cannot be combined with `--recipe`. |
-| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. A comma separates two overrides, so a value that holds a comma needs `--set-json`. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. For a component with no chart or Kustomize source, an override that changes the operator image its manifests run also changes which entry's images are listed. Otherwise an override changes a declared image only through the image's `template`. Except for `enabled=false` on a component the recipe declares, an override of a component the list leaves out is rejected as on `aicr bundle`. See [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected). |
+| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. A comma separates two overrides, so a value that holds a comma needs `--set-json`. `<component>:enabled=false` drops the component and every image its `images.yaml` declares. For a component with no chart or Kustomize source, an override that changes the operator image its manifests run also changes which entry's images are listed. Otherwise an override changes a declared image only through the image's `template` or `enabledBy`. Except for `enabled=false` on a component the recipe declares, an override of a component the list leaves out is rejected as on `aicr bundle`. See [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected). |
 | `--set-json` | | string[] | | Override values with a JSON-encoded scalar, list or object (format: `component:path.to.field=<json>`). Repeatable, and each value is taken whole, commas included. The value merges as on `aicr bundle` (see [List and Object Value Overrides](#list-and-object-value-overrides)) and changes the listed images as `--set` does, except that it cannot set `enabled`. An override of a component the list leaves out is rejected as for `--set`. |
 | `--set-file` | | string[] | | Override values with a JSON or YAML value read from a file (format: `component:path.to.field=<filepath>`). Otherwise the same as `--set-json`, which wins on the same path. |
 | `--data` | | string | | External data directory to overlay on embedded data. Overlay-provided component values, manifests and `images.yaml` files feed image discovery (see [External Data](#external-data-directory)). |

@@ -31,23 +31,20 @@ import (
 // Application sets `helm.skipCrds: true`, so CRDs are ordinary manifests in
 // the sync set and are re-applied on every sync. `ServerSideApply=true` is
 // what lets that succeed for charts whose CRDs exceed kubectl's 262144-byte
-// client-side annotation cap. Neither is conditional, and neither can be:
+// client-side annotation cap. Neither is conditional, and neither can be.
 // skipCrds suppresses CRDs on *first install* too, so gating it on ownsCRDs
 // would break a fresh install of every CRD-shipping chart.
 //
 // So argocd and argocd-helm need no code to honor ownsCRDs, which is why the
-// properties are worth pinning here: they are load-bearing by omission, and
+// properties are worth pinning here. They are load-bearing by omission, and
 // nothing else would fail if a future change dropped them. Per-deployer CRD
 // behavior is recorded in docs/user/component-catalog.md and #2264.
 //
-// Scoped to the upstream-chart source, which is the only shape with a `helm:`
-// stanza to put skipCrds in. A vendored component becomes a path-based source
-// at a wrapper chart, with no `helm:` block and therefore no knob to gate;
-// Argo CD renders that path with `--include-crds` the same way, and Helm's
-// CRDObjects() recurses into the wrapper's charts/<chart>-<version>.tgz
-// dependency. Exercising the vendored path here would need a live chart pull,
-// since the Generator takes no ChartPuller, and that is not worth a network
-// dependency for a shape that structurally cannot carry the flag.
+// Scoped to the upstream-chart source. A vendored component becomes a
+// path-based source at a wrapper chart, whose `helm:` stanza only lists
+// values.yaml. Argo CD renders that path with `--include-crds` the same way,
+// and Helm's CRDObjects() recurses into the wrapper's
+// charts/<chart>-<version>.tgz dependency.
 func TestGenerate_CRDsApplyEverySync(t *testing.T) {
 	// k8s-aibom is an ownsCRDs component, so this is precisely the case the
 	// issue claims is broken on this deployer.
