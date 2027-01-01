@@ -1666,10 +1666,24 @@ func writeRootValuesFile(values map[string]any, outputDir string, sized bool) (s
 // renders this parent alongside the external root; both then own the same
 // child Applications and the parent's automated prune+selfHeal fights the
 // external root indefinitely. See issue #1723.
+//
+// # Rendering its own Application
+//
+// Argo CD renders this chart from the parent, so the output includes the
+// parent. An Application that applies itself tracks itself, and its cascade
+// delete then never finishes, because Argo CD waits for every tracked object
+// that is terminating. The Skip hook makes Argo CD leave the parent out of
+// the apply. Argo CD uses the Application's name as the Helm release name, so
+// the annotation renders only when the two match, and an install under any
+// other release name gets a plain parent.
 const parentAppTemplate = `{{- if dig "includeRootApp" true (.Values.deployer | default dict) -}}
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
+{{- if eq .Release.Name (.Values.appName | default "aicr-stack" | toString) }}
+  annotations:
+    argocd.argoproj.io/hook: Skip
+{{- end }}
   name: {{ .Values.appName | default "aicr-stack" | quote }}
   namespace: argocd
 spec:

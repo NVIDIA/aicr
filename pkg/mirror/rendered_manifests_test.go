@@ -116,6 +116,12 @@ func TestDiscover_RenderedManifests(t *testing.T) {
 			manifest: podManifest("image: "+image) + "---\nkind: Op\nspec:\n  image:\n    repository: '{{ .Values.op.repository }}'\n    tag: v1\n",
 			want:     map[string][]ImageUse{image: podUse},
 			wantWarn: `invalid structured image descriptor in component "op" manifest "` + renderedPath + ` (rendered)"`, wantNotice: true},
+		{name: "container images with no tag, digest or registry host",
+			manifest: podManifest("image: '{{ .Values.op.bare }}'\n  initContainers:\n  - image: busybox"),
+			want:     map[string][]ImageUse{"nvidia/app": podUse, "busybox": podUse}},
+		{name: "container image with no tag that is not a valid reference",
+			manifest: podManifest("image: Nvidia/App"),
+			wantWarn: "manifest " + renderedPath + ` names image "Nvidia/App"`, wantNotice: true},
 		{name: "image that is not a valid reference",
 			manifest: podManifest("image: '{{ .Values.op.image }}@sha256:abc'\n    args: ['--sidecar={{ .Values.op.sidecar }}']"),
 			want:     map[string][]ImageUse{"example.com/op/sidecar:v1": podUse},
@@ -130,7 +136,7 @@ func TestDiscover_RenderedManifests(t *testing.T) {
 
 			ref := recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm, ManifestFiles: []string{renderedPath},
 				Overrides: map[string]any{"image": image, "sidecar": "example.com/op/sidecar:v1",
-					"init": "example.com/op/init:v1", "doca": "doca3.2.0", "pod": "p", "off": false, "broken": "[",
+					"init": "example.com/op/init:v1", "bare": "nvidia/app", "doca": "doca3.2.0", "pod": "p", "off": false, "broken": "[",
 					"cycle": "&l [*l]"}}
 			rec := &recipe.RecipeResult{APIVersion: recipe.RecipeResultAPIVersion, ComponentRefs: []recipe.ComponentRef{ref}}
 			rec.BindDataProvider(&inMemoryDataProvider{files: map[string][]byte{renderedPath: []byte(tt.manifest)}})

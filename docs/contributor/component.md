@@ -805,9 +805,10 @@ charts:
   or an image tag, even when the template resolves to `image`. A reference
   the operator compiles in, which no value changes, needs no template.
 - `rendered` lists the images the chart renders by tag at the component's
-  values, each with how to pin it by digest. An entry needs `launched`,
-  `rendered`, or both. A chart version whose operator launches no image
-  and whose chart renders none by tag has no valid entry, so a file cannot
+  values, each with how to pin it by digest. An entry needs `launched` or
+  `operators`, or a `rendered` list, or both. With no `operators`, a chart
+  version whose operator launches no image and whose chart renders none by
+  tag has no valid entry, so a file cannot
   record a `rendered` list for another version the BOM surveys. Each
   item's `image` is the reference the chart renders, with its tag, and the
   item has exactly one of a non-empty `pins` and `blockedBy`. The `pins`
@@ -903,9 +904,9 @@ charts:
   `make bom-pinning-check` runs the BOM with `-skip-helm`, so it does not
   run this check, and neither does `make test`. The check covers the
   images the BOM lists. A reference with no tag, no digest and no registry
-  host, such as `busybox`, is not in the BOM, so the list cannot name it
-  yet. An item for it needs a tag, such as `busybox:latest`, and fails as
-  listed but not rendered. Nor does the check cover a driver descriptor,
+  host, such as `busybox`, is in the BOM only as a container's image, and
+  its item names it as `busybox:latest`. Elsewhere an item for it fails as
+  listed but not rendered. The check does not cover a driver descriptor,
   such as a ClusterPolicy `spec.driver`. Its operator completes the tag
   with the node OS, so no values path pins one image, and the list does not
   name it. The check never resolves a `launched` template with the pins
@@ -979,6 +980,47 @@ charts:
   own default may be on, so the image is listed, with a warning when its
   `template` does not resolve. A value that is not a bool, or one on its
   path that is not a map, lists the image with a warning.
+- `operators` lists the same images under the operator that launches them,
+  one operator block for each container and build of it. A `charts` entry
+  can use it in place of `launched`, and counts as listing launched images
+  when it does. The `rendered` list stays on the entry.
+
+  ```yaml
+  charts:
+    - repository: oci://registry.example.com/charts
+      chart: example-operator
+      sourceVersion: v1.2.0
+      operators:
+        - container: manager
+          image: registry.example.com/example/operator:v1.2.0
+          launched:
+            - image: registry.example.com/example/init:v1.2.0
+              source: Init container the operator injects into the pods it manages.
+        - container: webhook
+          image: registry.example.com/example/webhook:v1.2.0
+          launched: []  # launches nothing
+  ```
+
+  `container` is the name of the operator's container, and `image` the
+  reference it runs in the build the list was read for, with a tag or
+  digest. A `launched` item takes the same keys as in a flat list, and the
+  rules on pin paths and `enabledBy` hold across all operators of the entry.
+  Two operators can launch the same image. The parser rejects a file that
+  has both forms, `operators: []`, an operator with no value for
+  `container`, `image` or `launched`, a `container` that is not a valid
+  container name, an `image` that is not a valid reference with a tag or
+  digest, and two operators of one entry with the same `container` and the
+  same build. `operators:` with no value counts as absent. Two images count
+  as the same build when their digests are equal, or, when either has no
+  digest, when their name and tag are equal at any registry and path. A
+  digest on each tells two builds with one name and tag apart.
+
+  No command reads the form yet. For a component in the registry,
+  `make bom-docs` and `make lint` (through `bom-pinning-check`) fail on a
+  file that has it. `aicr mirror list` and `aicr assess` fail on it for any
+  component. `TestDeclaredImagesAnchored` looks up its entries as it does
+  those with a flat list, and does not report the form. Support follows in
+  [#3659](https://github.com/NVIDIA/aicr/issues/3659).
 - A component that deploys vendored manifests and neither a Helm chart nor
   a Kustomize source keys its entries on its operator image instead, in a
   top-level `manifests` list. Each entry names `operatorImage`, the
@@ -1036,9 +1078,12 @@ charts:
       value: "1.23.0"
       operatorComponent: example-operator
       sourceVersion: v1.23.1
-      launched:
-        - image: registry.example.com/example/activator@sha256:<digest>
-          source: serving/1.23.0/core.yaml in the operator image.
+      operators:
+        - container: example-operator
+          image: registry.example.com/example/operator:v1.23.1
+          launched:
+            - image: registry.example.com/example/activator@sha256:<digest>
+              source: serving/1.23.0/core.yaml in the operator image.
   ```
 
   `path` is the dot-separated path of a value of this component, with the
@@ -1052,9 +1097,10 @@ charts:
   and `operatorComponent`. A file with `values` entries has no `charts` or
   `manifests`. Only a component with neither a Helm chart nor a Kustomize
   source uses them, which the lookup enforces and not the parser. Each entry
-  needs at least one `launched` image. Such an image can take `blockedBy`,
-  but not `pins`, `template` or `enabledBy`. To pin one, set its reference by
-  digest in the resource the operator reads.
+  lists its images under `operators`, as described above, and takes no flat
+  `launched` list. Such an image can take `blockedBy`, but not `pins`,
+  `template` or `enabledBy`. To pin one, set its reference by digest in the
+  resource the operator reads.
 
   `TestDeclaredImagesAnchored` checks `values` entries, as described below.
   For a component in the registry, `make bom-docs` and `make lint` (through
@@ -1067,9 +1113,10 @@ charts:
   the same image and `enabledBy`, a `values` entry with a missing key, a
   malformed `path`, the component itself as
   `operatorComponent`, or a `path` or `operatorComponent` other than the
-  first entry's, a `values` entry with no launched image or with `pins`,
-  `template` or `enabledBy` on one,
-  a `charts` entry with no launched or rendered image, a `manifests` entry
+  first entry's, a `values` entry with no `operators` or with `pins`,
+  `template` or `enabledBy` on a launched image,
+  a `charts` entry with no launched or rendered image and no `operators`,
+  a `manifests` entry
   with no launched image, no `operatorImage`, or an `operatorImage` with no
   tag or digest, a launched image with no tag or digest, a launched image
   with no `source`, and a template that does not parse are all errors. So
@@ -1186,7 +1233,8 @@ registry, when a manifest of such a component does not render, uses what
 that rule refuses, or renders a template directive,
 `helm.sh/hook` or YAML that Kubernetes does not decode, such as a workload whose containers are not a valid pod spec or a
 container with no image, when the file is invalid, when a `manifests` entry has a
-template, when a `rendered` item has an `enabledBy` with a value, when a
+template, when a `charts` entry has `operators`, when a `rendered` item has
+an `enabledBy` with a value, when a
 surveyed `launched` item has an `enabledBy` that the component's
 `values.yaml` does not parse, sets to a value that is not a bool, or sets a
 value on the path to that is not a map, when a Kustomize

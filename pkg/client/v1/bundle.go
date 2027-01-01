@@ -682,7 +682,7 @@ func (c *Client) MakeBundle(ctx context.Context, recipe *RecipeResult, opts Bund
 	if err != nil {
 		// Propagate as-is: Make returns structured errors (validation,
 		// timeout, internal) with the appropriate codes.
-		return nil, err
+		return nil, c.pointToEarlierBundle(err, opts.OutputDir)
 	}
 	return out, nil
 }

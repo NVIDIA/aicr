@@ -473,10 +473,32 @@ func TestDeclaredImages(t *testing.T) {
 			ref:  recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm},
 			file: `component: op
 values:
-  - {path: version, value: "1", operatorComponent: o, sourceVersion: "1", launched: [{image: "a:1", source: s}]}
+  - {path: version, value: "1", operatorComponent: o, sourceVersion: "1", operators: [{container: m, image: "op:1", launched: []}]}
 `,
 			wantCode: errors.ErrCodeInvalidRequest,
 			wantMsg:  `component "op" has values entries in images.yaml, which mirror list does not read yet`,
+		},
+		{
+			name: "operator blocks in an entry the ref does not deploy",
+			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file: renderedOnlyFixture + `  - repository: oci://example.com/charts
+    chart: op
+    sourceVersion: 1.1.0
+    operators: [{container: op, image: "registry.internal/op:custom", launched: []}]
+`,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg: `component "op" has operator blocks in images.yaml, which mirror list does not read yet, so it cannot ` +
+				`list the images they launch`,
+		},
+		{
+			name: "operator blocks on a ref with no external chart",
+			ref:  recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm},
+			file: `component: op
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", operators: [{container: m, image: "op:1", launched: []}]}
+`,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg:  `component "op" has operator blocks in images.yaml`,
 		},
 		{
 			name:    "enabledBy the values turn on resolves the template",
@@ -857,11 +879,9 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 		refPath  string // the manifest path the ref names, manifestPath when empty
 		readFail bool   // the read of manifestPath fails
 		want     []string
-		// wantBareUse holds the images with a manifest use that names no document.
-		wantBareUse []string
-		wantWarn    bool             // that its declared images are omitted
-		wantMsg     string           // substring of the error, none when empty
-		wantCode    errors.ErrorCode // of that error, ErrCodeInvalidRequest when empty
+		wantWarn bool             // that its declared images are omitted
+		wantMsg  string           // substring of the error, none when empty
+		wantCode errors.ErrorCode // of that error, ErrCodeInvalidRequest when empty
 	}{
 		{name: "entry for the operator the manifests run", manifest: deployment(operator1),
 			want: []string{"example.com/op/initc:1.0.0", operator1}},
@@ -880,9 +900,8 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 			want: []string{"example.com/op/initc:2.0.0", "example.com/op/operator:2.0.0",
 				"example.com/op/operator:9.0.0"}},
 		{name: "container image with no tag",
-			manifest:    deployment(operator1) + "      - name: sidecar\n        image: op/sidecar\n",
-			want:        []string{"example.com/op/initc:1.0.0", operator1, "op/sidecar"},
-			wantBareUse: []string{"op/sidecar"}},
+			manifest: deployment(operator1) + "      - name: sidecar\n        image: op/sidecar\n",
+			want:     []string{"example.com/op/initc:1.0.0", operator1, "op/sidecar"}},
 		{name: "manifests that run no container", manifest: configMap},
 		{name: "manifest path that is not clean", manifest: deployment(operator1),
 			refPath: "components/op/manifests/./operator.yaml", want: []string{"example.com/op/initc:1.0.0", operator1}},
@@ -961,8 +980,8 @@ func TestDiscover_ManifestsEntries(t *testing.T) {
 					}
 				}
 			}
-			if !slices.Equal(bareUse, tt.wantBareUse) {
-				t.Errorf("images with a manifest use that names no document = %v, want %v", bareUse, tt.wantBareUse)
+			if len(bareUse) > 0 {
+				t.Errorf("images with a manifest use that names no document = %v, want none", bareUse)
 			}
 		})
 	}

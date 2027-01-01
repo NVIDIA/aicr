@@ -125,10 +125,11 @@ supply-chain dashboards without conversion.
   says what else the check needs and what it leaves out.
   Under `-skip-helm`, or when the chart fails to render, the list is not
   checked. The check covers the images the BOM lists. A reference with no
-  tag, no digest and no registry host, such as `busybox`, is not in the BOM,
-  so the list cannot name it yet. An item for it fails as listed but not
-  rendered. Nor does the check cover a driver descriptor, whose tag its
-  operator completes with the node OS, so the list does not name it.
+  tag, no digest and no registry host, such as `busybox`, is in the BOM only
+  as a container's image, and its item names it as `busybox:latest`. Elsewhere
+  an item for it fails as listed but not rendered. The check does not cover a
+  driver descriptor, whose tag its operator completes with the node OS, so the
+  list does not name it.
 - A Helm chart that legitimately renders no images (CRD-only charts) must be
   listed in `expectedNoImages` in `main.go`, with a reason. Under `-strict`,
   an unlisted chart with zero images fails, and a listed chart that starts

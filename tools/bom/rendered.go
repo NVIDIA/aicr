@@ -56,12 +56,13 @@ import (
 // object with a random name.
 //
 // It covers the images the BOM lists. A reference with no tag, no digest and
-// no registry host, such as busybox, is not in the BOM, so a list cannot name
-// it yet. An item for it fails as listed but not rendered. A driver
-// descriptor is not checked either. Its operator completes the tag
-// with the node OS, so no values path pins one image, and the BOM lists it
-// through bom.DriverImage.Qualify. A launched template is never resolved with
-// the pins written, so a pin that changes what one resolves to is not caught.
+// no registry host, such as busybox, is in the BOM only as a container's
+// image, and its item names it at latest. Elsewhere an item for it fails as
+// listed but not rendered. A driver descriptor is not checked. Its operator
+// completes the tag with the node OS, so no values path pins one image, and
+// the BOM lists it through bom.DriverImage.Qualify. A launched template is
+// never resolved with the pins written, so a pin that changes what one
+// resolves to is not caught.
 //
 // It returns nil when c has no images.yaml or the entry has no rendered list.
 // It returns the errors loading and ChartFor return, the error of a probe

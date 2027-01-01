@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
@@ -143,7 +144,8 @@ func (c *Client) CatalogIdentity() (*CatalogIdentity, error) {
 // health check fails the check. That is stricter than `aicr recipe validate`,
 // which reports a disabled component's missing values file as info, so a
 // catalog the command passes can fail this check. Other missing references
-// are logged as warnings.
+// are logged as warnings, and so is a catalog that MakeBundle refuses to copy,
+// such as one with a credential in a URL.
 //
 // It returns ErrCodeInvalidRequest naming every failing reference, the
 // catalog load error when the catalog does not load, or ErrCodeTimeout or
@@ -177,6 +179,12 @@ func (c *Client) VerifyCatalogReferences(ctx context.Context) error {
 	}
 	if err != nil {
 		return err
+	}
+	if refusal := bundler.RefuseCatalogCredentials(ctx, dp); refusal != nil {
+		if ctx.Err() != nil {
+			return refusal
+		}
+		slog.Warn("no bundle can be made from this catalog", "error", refusal)
 	}
 	if len(fatal) == 0 {
 		return nil
