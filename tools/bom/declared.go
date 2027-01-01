@@ -41,9 +41,11 @@ import (
 	"aicr.run/pkg/recipe"
 )
 
-// declaredRequiredComponents holds bom.LaunchingComponents. Each must keep an
-// images.yaml, so deleting one fails the survey instead of narrowing the BOM.
-var declaredRequiredComponents = sets.New(bom.LaunchingComponents()...)
+// declaredRequiredComponents holds bom.LaunchingComponents and
+// kube-prometheus-stack. Each must keep an images.yaml whose every charts
+// entry lists a launched image, so dropping one fails the survey instead of
+// narrowing the BOM.
+var declaredRequiredComponents = sets.New(append(bom.LaunchingComponents(), "kube-prometheus-stack")...)
 
 // readDeclaredImages returns the launched images that bom.DeclaredImages.LaunchedFor
 // selects in c's images.yaml for c's registry repository, chart and version,
@@ -54,6 +56,7 @@ var declaredRequiredComponents = sets.New(bom.LaunchingComponents()...)
 // no images.yaml. It returns:
 //   - an ErrCodeNotFound error when c is in declaredRequiredComponents and has
 //     no images.yaml;
+//   - the error of checkLaunchedListed;
 //   - an ErrCodeInvalidRequest error when the file is invalid, has operator
 //     blocks on a charts entry, belongs to a Kustomize component, has a
 //     rendered image with enabledBy or a template on a manifests entry, or has
@@ -496,8 +499,9 @@ func loadBaseValues(repoRoot, name string) (map[string]any, error) {
 
 // loadDeclaredImages returns the parsed images.yaml of the named component
 // under repoRoot. found is false when the component has none. It returns an
-// ErrCodeInvalidRequest error when the file is invalid, and an
-// ErrCodeInternal error when the recipes directory cannot be opened.
+// ErrCodeInvalidRequest error when the file is invalid, an ErrCodeInternal
+// error when the recipes directory cannot be opened, and the error of
+// checkLaunchedListed.
 func loadDeclaredImages(repoRoot, name string) (d *bom.DeclaredImages, found bool, err error) {
 	root, err := os.OpenRoot(filepath.Join(repoRoot, "recipes"))
 	if stderrors.Is(err, fs.ErrNotExist) {
@@ -516,6 +520,9 @@ func loadDeclaredImages(repoRoot, name string) (d *bom.DeclaredImages, found boo
 	}
 	d, err = bom.ParseDeclaredImages(name, data)
 	if err != nil {
+		return nil, false, err
+	}
+	if err = checkLaunchedListed(name, d); err != nil {
 		return nil, false, err
 	}
 	return d, true, nil
@@ -582,9 +589,7 @@ func manifestTemplate(name string, d *bom.DeclaredImages) error {
 // declaredRequiredComponents that has no images.yaml.
 func missingDeclaredImages(name string) error {
 	return errors.NewWithContext(errors.ErrCodeNotFound, fmt.Sprintf(
-		"component %q has no recipes/components/%s/%s, which bom.LaunchingComponents requires. Restore it, or, "+
-			"if its operator no longer launches images its chart or manifests do not render, remove the component "+
-			"from launchingComponents in pkg/bom/declared.go",
-		name, name, bom.DeclaredImagesFile),
+		"component %q has no recipes/components/%s/%s, which declaredRequiredComponents requires. Restore it, %s",
+		name, name, bom.DeclaredImagesFile, stopsLaunchingRemedy),
 		map[string]any{componentContextKey: name})
 }

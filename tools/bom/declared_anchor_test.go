@@ -115,11 +115,12 @@ func addManifestPin(pins map[string]*manifestPin, images []string, by string) {
 // vendored manifests AICR ships:
 //   - Each chart pin the registry or a leaf recipe deploys must resolve to an
 //     entry. A pin bump therefore fails until the file has an entry for the
-//     new pin. The entry only has to parse. make bom-docs checks which
-//     images a rendered list names and, for each image value it extracts
-//     from the render, that writing every rendered pin together sets that
-//     value only to its own image's digest. "Declared Images" in
-//     docs/contributor/component.md lists what stays a manual check.
+//     new pin. This test does not compare the entry's images with the chart.
+//     make bom-docs checks which images a rendered list names and, for each
+//     image value it extracts from the render, that writing every rendered
+//     pin together sets that value only to its own image's digest. "Declared
+//     Images" in docs/contributor/component.md lists what stays a manual
+//     check.
 //   - Each version the BOM surveys must resolve to an entry, so this test and
 //     make bom-docs agree.
 //   - The container images each manifest deployment of the registry or a
@@ -149,8 +150,9 @@ func addManifestPin(pins map[string]*manifestPin, images []string, by string) {
 //     matches but the survey does not fails too, since make bom-docs lists
 //     only what the survey matches.
 //   - Each component in declaredRequiredComponents must keep its file.
-//   - Each file must parse, so an entry with no launched images fails for a
-//     component in bom.LaunchingComponents.
+//   - Each charts entry of a component in declaredRequiredComponents must list
+//     a launched image.
+//   - Each file must parse.
 //   - A component whose registry entry deploys a Kustomize source must have
 //     no file, and no manifests entry may have a template, as make bom-docs
 //     requires.

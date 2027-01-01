@@ -102,9 +102,9 @@ supply-chain dashboards without conversion.
   component's `values.yaml` does not parse, sets to a value that is not a
   bool, or sets a value on the path to that is not a map, or a
   missing file for a component in
-  `launchingComponents` in `pkg/bom/declared.go` fails the run in every
-  mode. An entry of such a component that lists no `launched` images makes
-  the file invalid. A template that does not resolve to its `image`, or that
+  `declaredRequiredComponents` in `declared.go` fails the run in every
+  mode. So does an entry of such a component that lists no `launched`
+  images. A template that does not resolve to its `image`, or that
   reads a value from one of the component's manifests, fails the run too, but
   only without `-skip-helm` and when the chart renders with no warning. A
   `launched` image with `enabledBy` is listed like any other. In that same
