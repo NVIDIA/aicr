@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/valuepath"
 )
 
@@ -39,56 +40,104 @@ const (
 	nfdMellanoxNICLabelUnprefixed = "pci-15b3.present"
 )
 
-// checkNFDNICLabelMismatch checks that network-operator and the nfd-worker
-// rule that labels Mellanox NIC nodes agree in the final bundle. With
-// network-operator present and pci.device stripped from the published
-// features, only an nfd-worker sources.custom rule can produce the label its
-// NicClusterPolicy selects on, so a bundle without one is rejected. Without
-// network-operator, that rule makes a GPU Operator that manages the driver
-// with GPUDirect RDMA and no host MOFED wait for a MOFED driver nothing
-// installs; that direction only warns, and a subset bundle stays silent
-// because network-operator may be deployed outside it.
+// network-operator chart-rule and bundled-NFD values read by
+// checkNFDNICLabelMismatch. A missing key follows the chart default; AICR's
+// values.yaml sets both false except on the marketplace MK8s B300 leaf.
+const (
+	networkOperatorDeployNodeFeatureRulesValuePath = "nfd.deployNodeFeatureRules"
+	networkOperatorChartRuleDefault                = true
+	networkOperatorNFDEnabledValuePath             = "nfd.enabled"
+	networkOperatorBundledNFDDefault               = true
+)
+
+const nfdNICLabelUnverifiedSuffix = " This is a warning, not an error, because %s sets %s, %s, a " +
+	"labelsTemplate rule or a --dynamic label input, or %s %s cannot be evaluated, " +
+	"which this check does not evaluate."
+
+// checkNFDNICLabelMismatch checks that network-operator and the producer of
+// the Mellanox NIC label agree in the final bundle. With network-operator
+// present, the label comes from an nfd-worker sources.custom rule, or from
+// the chart NodeFeatureRule when nfd.deployNodeFeatureRules is true and
+// pci.device is published. A bundle with neither producer is rejected.
+// When the standalone nfd component is absent, bundled NFD with the chart
+// rule off is rejected, and a cluster-supplied NFD is a warning. On AKS the
+// chart rule also labels Ethernet VFs, so a published pci.device with that
+// rule on is a warning. Without network-operator, the worker rule makes a
+// GPU Operator that manages the driver with GPUDirect RDMA and no host MOFED
+// wait for a MOFED driver nothing installs; that direction only warns, and a
+// subset bundle stays silent because the missing component may be deployed
+// outside it.
 //
-// The check reads only worker.config.core.noPublishFeatures and the static
-// sources.custom labels. worker.extraArgs (nfd-worker -options can replace
-// the config), the built-in pci label source (deviceLabelFields [vendor]
-// emits pci-15b3.present) and labelsTemplate rules are not replayed, so when
-// any is set a missing rule is a warning instead of an error. So is an nfd
+// The check reads worker.config.core.noPublishFeatures, the static
+// sources.custom labels, and network-operator nfd.deployNodeFeatureRules
+// and nfd.enabled. worker.extraArgs (nfd-worker -options can replace the
+// config), the built-in pci label source (deviceLabelFields [vendor] emits
+// pci-15b3.present) and labelsTemplate rules are not replayed, so when any
+// is set a missing producer is a warning instead of an error. So is a
 // --dynamic path covering a label input, whose value is set at install time.
-func (r *bundleRun) checkNFDNICLabelMismatch(componentValues map[string]map[string]any, dynamicValues map[string][]string) error {
+// Chart-rule uncertainty downgrades that error only when pci.device is
+// published: a stripped pci.device cannot feed the chart rule either way.
+func (r *bundleRun) checkNFDNICLabelMismatch(recipeResult *recipe.RecipeResult, componentValues map[string]map[string]any, dynamicValues map[string][]string) error {
 	if r.Config == nil {
 		return nil
 	}
-	rawNFDValues, ok := componentValues[nfdComponentName]
-	if !ok {
-		return nil
+	aks := recipeResult != nil && recipeResult.Criteria != nil &&
+		recipeResult.Criteria.Service == recipe.CriteriaServiceAKS
+	rawNetOpValues, networkOperator := componentValues[networkOperatorComponentName]
+	rawNFDValues, nfdPresent := componentValues[nfdComponentName]
+	if !nfdPresent {
+		return r.checkNFDNICLabelWithoutStandaloneNFD(aks, networkOperator, rawNetOpValues, dynamicValues)
 	}
 	nfdValues, normalized := nfdJSONShapedValues(rawNFDValues)
-	_, networkOperator := componentValues[networkOperatorComponentName]
 	hasRule := nfdLabelsMellanoxNIC(nfdValues)
+	chartRuleOn, chartRuleEvaluable := true, true
+	if networkOperator {
+		netOpValues, netOpNormalized := nfdJSONShapedValues(rawNetOpValues)
+		chartRuleOn, chartRuleEvaluable = networkOperatorChartNICRuleOn(netOpValues)
+		if !netOpNormalized {
+			chartRuleEvaluable = false
+		}
+	}
+	pciPublished := !nfdStripsFeature(nfdValues, nfdPCIDeviceFeature)
+	chartRuleProducesLabel := chartRuleOn && pciPublished
+	dynamicChartRule := networkOperatorHasDynamicChartRule(dynamicValues[networkOperatorComponentName])
+	dynamicLabelInput := nfdHasDynamicLabelInput(dynamicValues[nfdComponentName])
 
 	var warning string
 	var code warningCode
 	switch {
-	case networkOperator && !hasRule && nfdStripsFeature(nfdValues, nfdPCIDeviceFeature):
-		msg := fmt.Sprintf(
-			"%[1]s is in this bundle, but %[2]s strips %[3]s (%[4]s) and has no nfd-worker rule "+
-				"labelling %[5]s (%[6]s). %[1]s's NodeFeatureRule reads %[3]s, so after nfd-worker "+
-				"restarts nothing labels the NVIDIA NIC nodes, and the pods that select on that label "+
-				"(the NicClusterPolicy operands) leave them. Select components/nfd/values-nvidia-nics.yaml "+
-				"(values-nvidia-nics-aks.yaml on AKS) as the %[2]s valuesFile in the overlay that adds %[1]s, "+
-				"include its rule in a %[6]s override, or publish %[3]s again by removing it from %[4]s.",
-			networkOperatorComponentName, nfdComponentName, nfdPCIDeviceFeature,
-			nfdNoPublishFeaturesValuePath, nfdMellanoxNICLabel, nfdCustomSourcesValuePath)
-		evaluable := normalized && !nfdHasUnreplayedLabelInputs(nfdValues) &&
-			!nfdHasDynamicLabelInput(dynamicValues[nfdComponentName])
+	case networkOperator && !hasRule && !chartRuleProducesLabel:
+		msg := nfdNICMissingProducerMessage()
+		nfdEvaluable := normalized && !nfdHasUnreplayedLabelInputs(nfdValues) && !dynamicLabelInput
+		chartEvaluable := chartRuleEvaluable && !dynamicChartRule
+		// A stripped pci.device cannot feed the chart rule, so chart-rule
+		// uncertainty does not downgrade the error in that case.
+		evaluable := nfdEvaluable && (!pciPublished || chartEvaluable)
 		if evaluable {
 			return errors.New(errors.ErrCodeInvalidRequest, msg)
 		}
 		code = warnNFDNICLabelRuleUnverified
-		warning = msg + fmt.Sprintf(" This is a warning, not an error, because %s sets %s, %s, a "+
-			"labelsTemplate rule or a --dynamic label input, which this check does not evaluate.",
-			nfdComponentName, nfdWorkerExtraArgsValuePath, nfdPCISourceValuePath)
+		warning = msg + fmt.Sprintf(nfdNICLabelUnverifiedSuffix,
+			nfdComponentName, nfdWorkerExtraArgsValuePath, nfdPCISourceValuePath,
+			networkOperatorComponentName, networkOperatorDeployNodeFeatureRulesValuePath)
+	case networkOperator && !hasRule && chartRuleProducesLabel && aks:
+		code = warnNFDNICLabelRuleUnverified
+		warning = fmt.Sprintf(
+			"%[1]s is in this bundle with %[2]s true, but this is an AKS recipe and %[3]s has no "+
+				"nfd-worker rule labelling %[4]s (%[5]s). The chart NodeFeatureRule also labels the "+
+				"Ethernet VFs. Select components/nfd/values-nvidia-nics-aks.yaml as the %[3]s valuesFile, "+
+				"or include its rule in a %[5]s override.",
+			networkOperatorComponentName, networkOperatorDeployNodeFeatureRulesValuePath,
+			nfdComponentName, nfdMellanoxNICLabel, nfdCustomSourcesValuePath) +
+			fmt.Sprintf(nfdNICLabelUnverifiedSuffix,
+				nfdComponentName, nfdWorkerExtraArgsValuePath, nfdPCISourceValuePath,
+				networkOperatorComponentName, networkOperatorDeployNodeFeatureRulesValuePath)
+	case networkOperator && !hasRule && chartRuleOn && chartRuleEvaluable &&
+		(dynamicLabelInput || dynamicChartRule):
+		code = warnNFDNICLabelRuleUnverified
+		warning = nfdNICMissingProducerMessage() + fmt.Sprintf(nfdNICLabelUnverifiedSuffix,
+			nfdComponentName, nfdWorkerExtraArgsValuePath, nfdPCISourceValuePath,
+			networkOperatorComponentName, networkOperatorDeployNodeFeatureRulesValuePath)
 	case !networkOperator && hasRule && len(r.Config.Bundlers()) == 0:
 		code = warnNFDNICLabelWithoutNetworkOperator
 		warning = fmt.Sprintf(
@@ -108,6 +157,96 @@ func (r *bundleRun) checkNFDNICLabelMismatch(componentValues map[string]map[stri
 		"nic_label_rule", hasRule)
 	r.appendWarning(code, nfdComponentName, warning)
 	return nil
+}
+
+func nfdNICMissingProducerMessage() string {
+	return fmt.Sprintf(
+		"%[1]s is in this bundle, but %[2]s has no nfd-worker rule labelling %[5]s (%[6]s), "+
+			"and %[1]s's chart NodeFeatureRule cannot produce that label (%[7]s is false, or "+
+			"%[2]s strips %[3]s in %[4]s). After nfd-worker restarts nothing labels the NVIDIA "+
+			"NIC nodes, and the pods that select on that label (the NicClusterPolicy operands) "+
+			"leave them. Select components/nfd/values-nvidia-nics.yaml "+
+			"(values-nvidia-nics-aks.yaml on AKS) as the %[2]s valuesFile in the overlay that adds %[1]s, "+
+			"or include its rule in a %[6]s override. Publishing %[3]s again by removing it from %[4]s "+
+			"also needs %[1]s %[7]s: true; on AKS use the worker rule instead, because the chart "+
+			"rule also labels the Ethernet VFs.",
+		networkOperatorComponentName, nfdComponentName, nfdPCIDeviceFeature,
+		nfdNoPublishFeaturesValuePath, nfdMellanoxNICLabel, nfdCustomSourcesValuePath,
+		networkOperatorDeployNodeFeatureRulesValuePath)
+}
+
+// checkNFDNICLabelWithoutStandaloneNFD handles a bundle that ships
+// network-operator without the standalone nfd component. MK8s B300 keeps
+// the chart rule on and stays silent. With the chart rule off, bundled NFD
+// cannot produce the label and is rejected; a cluster-supplied NFD is a
+// warning because this check cannot inspect it. A --bundlers subset stays
+// silent, matching the existing subset behavior.
+func (r *bundleRun) checkNFDNICLabelWithoutStandaloneNFD(aks, networkOperator bool, rawNetOpValues map[string]any, dynamicValues map[string][]string) error {
+	if !networkOperator || len(r.Config.Bundlers()) > 0 {
+		return nil
+	}
+	netOpValues, netOpNormalized := nfdJSONShapedValues(rawNetOpValues)
+	chartRuleOn, chartRuleEvaluable := networkOperatorChartNICRuleOn(netOpValues)
+	bundledOn, bundledEvaluable := networkOperatorBundledNFDOn(netOpValues)
+	if !netOpNormalized {
+		chartRuleEvaluable = false
+		bundledEvaluable = false
+	}
+	dynamicChartRule := networkOperatorHasDynamicChartRule(dynamicValues[networkOperatorComponentName])
+	dynamicBundledNFD := dynamicPathCovers(dynamicValues[networkOperatorComponentName], networkOperatorNFDEnabledValuePath)
+
+	aksRemedy := "Put the nfd-worker rule from components/nfd/values-nvidia-nics-aks.yaml in the cluster's own NFD; do not turn the chart rule on, because it also labels the Ethernet VFs"
+	genericRemedy := "Keep the standalone nfd component and select components/nfd/values-nvidia-nics.yaml, or set network-operator nfd.deployNodeFeatureRules: true so the chart rule can read pci.device"
+	remedy := genericRemedy
+	if aks {
+		remedy = aksRemedy
+	}
+
+	switch {
+	case aks && chartRuleOn && chartRuleEvaluable && !dynamicChartRule:
+		warning := fmt.Sprintf(
+			"%[1]s is in this bundle with %[2]s true, and the standalone %[3]s component is not in this bundle. "+
+				"On AKS the chart NodeFeatureRule also labels the Ethernet VFs. %[4]s.",
+			networkOperatorComponentName, networkOperatorDeployNodeFeatureRulesValuePath,
+			nfdComponentName, aksRemedy)
+		slog.Warn(warning, "network_operator_in_bundle", true, "nic_label_rule", false)
+		r.appendWarning(warnNFDNICLabelRuleUnverified, nfdComponentName, warning)
+		return nil
+	case chartRuleOn && chartRuleEvaluable && !dynamicChartRule:
+		return nil
+	case !chartRuleEvaluable || dynamicChartRule || !bundledEvaluable || dynamicBundledNFD:
+		warning := fmt.Sprintf(
+			"%[1]s is in this bundle and the standalone %[2]s component is not, but %[1]s %[3]s or %[4]s "+
+				"cannot be evaluated. After nfd-worker starts nothing in this bundle labels %[5]s unless "+
+				"the chart rule is on and pci.device is published. %[6]s. This is a warning, not an error, "+
+				"because those values cannot be evaluated, which this check does not evaluate.",
+			networkOperatorComponentName, nfdComponentName,
+			networkOperatorDeployNodeFeatureRulesValuePath, networkOperatorNFDEnabledValuePath,
+			nfdMellanoxNICLabel, remedy)
+		slog.Warn(warning, "network_operator_in_bundle", true, "nic_label_rule", false)
+		r.appendWarning(warnNFDNICLabelRuleUnverified, nfdComponentName, warning)
+		return nil
+	case bundledOn:
+		msg := fmt.Sprintf(
+			"%[1]s is in this bundle and deploys its bundled NFD (%[2]s), but the standalone %[3]s "+
+				"component is not in this bundle and %[1]s's chart NodeFeatureRule is off (%[4]s is false). "+
+				"After the bundled nfd-worker starts nothing labels the NVIDIA NIC nodes, and the pods that "+
+				"select on %[5]s (the NicClusterPolicy operands) leave them. %[6]s.",
+			networkOperatorComponentName, networkOperatorNFDEnabledValuePath, nfdComponentName,
+			networkOperatorDeployNodeFeatureRulesValuePath, nfdMellanoxNICLabel, remedy)
+		return errors.New(errors.ErrCodeInvalidRequest, msg)
+	default:
+		warning := fmt.Sprintf(
+			"%[1]s is in this bundle with %[2]s false and %[3]s false, and the standalone %[4]s "+
+				"component is not in this bundle. The cluster supplies its own NFD, which this check cannot "+
+				"inspect. That NFD must label %[5]s. %[6]s. This is a warning, not an error, because the "+
+				"cluster's NFD is outside this bundle.",
+			networkOperatorComponentName, networkOperatorDeployNodeFeatureRulesValuePath,
+			networkOperatorNFDEnabledValuePath, nfdComponentName, nfdMellanoxNICLabel, remedy)
+		slog.Warn(warning, "network_operator_in_bundle", true, "nic_label_rule", false)
+		r.appendWarning(warnNFDNICLabelRuleUnverified, nfdComponentName, warning)
+		return nil
+	}
 }
 
 // nfdStripsFeature mirrors the noPublishFeatures match of the nfd-worker that
@@ -196,10 +335,60 @@ func nfdHasUnreplayedLabelInputs(nfdValues map[string]any) bool {
 // nfdHasDynamicLabelInput reports whether a --dynamic nfd path covers, or lies
 // under, a values path the label check reads.
 func nfdHasDynamicLabelInput(dynamicPaths []string) bool {
-	inputs := []string{
+	return dynamicPathCovers(dynamicPaths,
 		nfdNoPublishFeaturesValuePath, nfdCustomSourcesValuePath,
-		nfdWorkerExtraArgsValuePath, nfdPCISourceValuePath,
+		nfdWorkerExtraArgsValuePath, nfdPCISourceValuePath)
+}
+
+// networkOperatorChartNICRuleOn reports whether network-operator deploys its
+// chart NodeFeatureRule. A missing key follows the chart default. A
+// non-boolean value is not evaluable.
+func networkOperatorChartNICRuleOn(values map[string]any) (on bool, evaluable bool) {
+	v, state := valuepath.Lookup(values, networkOperatorDeployNodeFeatureRulesValuePath)
+	switch state {
+	case valuepath.Absent:
+		return networkOperatorChartRuleDefault, true
+	case valuepath.Blocked:
+		return false, false
+	case valuepath.Present:
+		b, ok := v.(bool)
+		if !ok {
+			return false, false
+		}
+		return b, true
+	default:
+		return false, false
 	}
+}
+
+// networkOperatorBundledNFDOn reports whether network-operator deploys its
+// bundled NFD. A missing key follows the chart default. A non-boolean value
+// is not evaluable.
+func networkOperatorBundledNFDOn(values map[string]any) (on bool, evaluable bool) {
+	v, state := valuepath.Lookup(values, networkOperatorNFDEnabledValuePath)
+	switch state {
+	case valuepath.Absent:
+		return networkOperatorBundledNFDDefault, true
+	case valuepath.Blocked:
+		return false, false
+	case valuepath.Present:
+		b, ok := v.(bool)
+		if !ok {
+			return false, false
+		}
+		return b, true
+	default:
+		return false, false
+	}
+}
+
+// networkOperatorHasDynamicChartRule reports whether a --dynamic
+// network-operator path covers nfd.deployNodeFeatureRules.
+func networkOperatorHasDynamicChartRule(dynamicPaths []string) bool {
+	return dynamicPathCovers(dynamicPaths, networkOperatorDeployNodeFeatureRulesValuePath)
+}
+
+func dynamicPathCovers(dynamicPaths []string, inputs ...string) bool {
 	for _, d := range dynamicPaths {
 		for _, in := range inputs {
 			covers := d == in || strings.HasPrefix(in, d+".") ||

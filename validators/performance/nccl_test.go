@@ -387,6 +387,8 @@ func TestResolveTargetGPUNodes(t *testing.T) {
 	h100a := mkNode("h100-a", map[string]string{"node.kubernetes.io/instance-type": "p5.48xlarge", "nvidia.com/gpu.product": "NVIDIA-H100-80GB-HBM3", "gpu-pool": "h100"})
 	h100b := mkNode("h100-b", map[string]string{"node.kubernetes.io/instance-type": "p5.48xlarge", "nvidia.com/gpu.product": "NVIDIA-H100-80GB-HBM3", "gpu-pool": "h100"})
 	h100pcie := mkNode("h100-pcie", map[string]string{"node.kubernetes.io/instance-type": "p5e.48xlarge", "nvidia.com/gpu.product": "NVIDIA-H100-PCIe", "gpu-pool": "h100"})
+	h200a := mkNode("h200-a", map[string]string{"node.kubernetes.io/instance-type": "p5en.48xlarge", "nvidia.com/gpu.product": "NVIDIA-H200", "gpu-pool": "h200"})
+	h200b := mkNode("h200-b", map[string]string{"node.kubernetes.io/instance-type": "p5en.48xlarge", "nvidia.com/gpu.product": "NVIDIA-H200", "gpu-pool": "h200"})
 	// Non-GFD: instance-type only, no gpu.product
 	gb200noGFD := mkNode("gb200-nogfd", map[string]string{"node.kubernetes.io/instance-type": "p6e-gb200.36xlarge"})
 	h100noGFD := mkNode("h100-nogfd", map[string]string{"node.kubernetes.io/instance-type": "p5.48xlarge"})
@@ -415,6 +417,13 @@ func TestResolveTargetGPUNodes(t *testing.T) {
 			service:     recipe.CriteriaServiceEKS,
 			accelerator: recipe.CriteriaAcceleratorH100,
 			wantNames:   []string{"h100-a", "h100-b"},
+		},
+		{
+			name:        "H200 recipe on H200 SXM cluster — GFD label carries no suffix",
+			nodes:       []corev1.Node{h100a, h200a, h200b},
+			service:     recipe.CriteriaServiceEKS,
+			accelerator: recipe.CriteriaAcceleratorH200,
+			wantNames:   []string{"h200-a", "h200-b"},
 		},
 		{
 			name:        "H100 SXM + H100 PCIe — gpu.product narrows to both, EKS instance-type narrow picks one",
@@ -532,7 +541,10 @@ func TestAcceleratorProductMatchers(t *testing.T) {
 		{recipe.CriteriaAcceleratorH100, "NVIDIA-H100-PCIe", true},
 		{recipe.CriteriaAcceleratorH100, "NVIDIA-H100-NVL", true},
 		{recipe.CriteriaAcceleratorH100, "NVIDIA-H200-141GB-HBM3e", false},
+		{recipe.CriteriaAcceleratorH200, "NVIDIA-H200", true}, // SXM, no suffix
+		{recipe.CriteriaAcceleratorH200, "NVIDIA-H200-NVL", true},
 		{recipe.CriteriaAcceleratorH200, "NVIDIA-H200-141GB-HBM3e", true},
+		{recipe.CriteriaAcceleratorH200, "NVIDIA-GH200-480GB", false},
 		{recipe.CriteriaAcceleratorH200, "NVIDIA-H100-80GB-HBM3", false},
 		{recipe.CriteriaAcceleratorA100, "NVIDIA-A100-SXM4-80GB", true},
 		{recipe.CriteriaAcceleratorA100, "NVIDIA-A100-PCIe", true},
