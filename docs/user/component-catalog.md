@@ -4044,7 +4044,7 @@ argocd app set "${APP}" --sync-policy none
 argocd app delete gpu-operator-post --cascade
 ```
 
-Then publish the new bundle as step 2 of the [k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) shows. Turn auto-sync back on only if it was on before.
+Then publish the new bundle and turn auto-sync back on, as step 2 of the [k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) shows. Argo CD then syncs the new bundle. If auto-sync was off before, turn it off again with the `argocd app set` command above when the parent is `Synced`.
 
 **Flux** — delete the stale `HelmRelease` so Flux uninstalls the release and removes the ConfigMap, then reconcile the updated `gpu-operator` HelmRelease. The example below assumes the Flux control plane runs in `flux-system`; substitute the namespace where your Flux installation lives:
 
