@@ -18,9 +18,8 @@
 # that Azure accelerated networking attaches, which is the broader match the
 # AKS recipe has always avoided.
 #
-# Port of components/network-operator/manifests/nfd-network-rule.yaml,
-# which stays for one release and matches nothing once the node's worker
-# strips pci.*.
+# Port of the former AKS NodeFeatureRule that matched the same InfiniBand
+# virtual functions from published pci.device features.
 # Reference: https://github.com/Azure/aks-rdma-infiniband/blob/main/tests/setup-infra/network-operator-nfd.yaml
 worker:
   config:
