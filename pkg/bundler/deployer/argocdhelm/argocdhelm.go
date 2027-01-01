@@ -331,13 +331,12 @@ type Generator struct {
 	// manifestFiles (today's broken behavior for manifest-only components).
 	ComponentPostManifests map[string]map[string][]byte
 
-	// ComponentReadiness maps component name → manifest path → rendered bytes
+	// ComponentReadiness maps component name to manifest path to rendered bytes
 	// for the per-component readiness gate. Forwarded to the delegated
 	// argocd.Generator, which emits it as a folder after the component's
-	// primary chart so the child Application inherits the next sync-wave and
-	// Argo CD blocks on the gate Job via built-in batch/Job health. Populated
-	// by the bundler from readiness.yaml only when --readiness-hooks is set.
-	// See #904.
+	// primary chart so the child Application inherits the next sync-wave.
+	// Populated by the bundler from readiness.yaml only when --readiness-hooks
+	// is set.
 	ComponentReadiness map[string]map[string][]byte
 
 	// SizingRows maps a component sized at install time to its rows,
@@ -359,10 +358,10 @@ type Generator struct {
 	Puller localformat.ChartPuller
 
 	// Serial forces the delegated argocd.Generator to assign linear
-	// per-folder sync-waves (one component at a time) instead of the
-	// dependency-depth bands. Forwarded verbatim; the sync-wave annotation
-	// survives the application.yaml -> chart template transform. Off by
-	// default. Wired from --serial. See argocd.Generator.Serial.
+	// per-folder sync-waves instead of the dependency-depth bands. Forwarded
+	// verbatim. The sync-wave annotation survives the transform from
+	// application.yaml to chart template. Off by default. Wired from --serial.
+	// See argocd.Generator.Serial.
 	Serial bool
 
 	// UpgradeNotice is upgrade.WriteNotice output, inserted verbatim before the
@@ -2496,6 +2495,17 @@ func (g *Generator) writeReadme(outputDir string) (string, int64, error) {
 	buf.WriteString("to the registry it was pushed to; override with `--set\n")
 	buf.WriteString("repoURL=oci://mirror` when deploying from a different registry.\n\n")
 	buf.WriteString(g.UpgradeNotice)
+
+	buf.WriteString("## Prerequisites\n\n")
+	buf.WriteString("Argo CD waits for one sync wave to become healthy before it starts the\n")
+	buf.WriteString("next only when both of these are true:\n\n")
+	buf.WriteString("- The `argocd-cm` ConfigMap holds AICR's health check for\n")
+	buf.WriteString("  `Application` objects.\n")
+	buf.WriteString("- Only the parent Application was applied, or your own root Application\n")
+	buf.WriteString("  deploys this chart. `helm install` and `helm upgrade` create or change\n")
+	buf.WriteString("  every child Application at once, so the waves order nothing.\n\n")
+	buf.WriteString("For the health check and the commands, see\n")
+	buf.WriteString("[Sync Waves and Child Health](https://github.com/NVIDIA/aicr/blob/main/docs/user/cli-reference.md#sync-waves-and-child-health).\n\n")
 
 	buf.WriteString("## Deploy\n\n")
 	buf.WriteString("`<your-registry>/<path>` below is the **parent namespace** you\n")

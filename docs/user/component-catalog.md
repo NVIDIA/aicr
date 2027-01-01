@@ -16,7 +16,7 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 |-----------|-------|-------------|--------|
 | **gpu-operator** | `core` | Manages the GPU driver and runtime lifecycle on Kubernetes nodes. Handles driver installation, container runtime configuration, device plugin, and GPU feature discovery. The DCGM operands are pinned below the v26.7.3 chart defaults; re-rendering an unpinned v26.7.3 bundle drops the per-link NVLink series — see [Upgrade Notes](#gpu-operator-dcgm-operands-pinned-to-the-v2672-pair) below. A bundle whose dcgm-exporter metrics CSV changed needs a DaemonSet restart to take effect — see [Upgrade Notes](#gpu-operator-restart-dcgm-exporter-after-a-metrics-csv-change) below. | [NVIDIA GPU Operator](https://github.com/NVIDIA/gpu-operator) |
 | **network-operator** | `core` | Manages high-performance networking for GPU workloads. Configures RDMA, SR-IOV, and host networking for multi-node communication. | [NVIDIA Network Operator](https://github.com/Mellanox/network-operator) |
-| **sriov-ib-networks** | `core` | Per-rail SR-IOV networks for the Network Operator's sriov-network-operator subchart: one nv-ipam `IPPool`, one `SriovNetworkNodePolicy` and one network object per ConnectX rail, rendered from an AICR manifest in the shape k8s-launch-kit generates. Separate from `network-operator` because the operator creates the IPPool CRD only while reconciling the `NicClusterPolicy`, after that release is validated; with `--readiness-hooks` the `network-operator` gate holds this release until the policy is `ready`, and its health check asserts the CRD is Established. The network object is an InfiniBand `SriovIBNetwork` on GB200 and a RoCE `SriovNetwork` on Vera Rubin NVL72. Ships only in the NVKE GB200 and Vera Rubin NVL72 training overlays and their Kubeflow variants. CLI alias: `sriovibnetworks`. | AICR |
+| **sriov-ib-networks** | `core` | Per-rail SR-IOV networks for the Network Operator's sriov-network-operator subchart: one nv-ipam `IPPool`, one `SriovNetworkNodePolicy` and one network object per ConnectX rail, rendered from an AICR manifest in the shape k8s-launch-kit generates. Separate from `network-operator` because the operator creates the IPPool CRD only while reconciling the `NicClusterPolicy`, after that release is validated. With `--readiness-hooks` the `network-operator` gate holds this release until the policy is `ready` (with Argo CD only under [two conditions](cli-reference.md#sync-waves-and-child-health)), and its health check asserts the CRD is Established. The network object is an InfiniBand `SriovIBNetwork` on GB200 and a RoCE `SriovNetwork` on Vera Rubin NVL72. Ships only in the NVKE GB200 and Vera Rubin NVL72 training overlays and their Kubeflow variants. CLI alias: `sriovibnetworks`. | AICR |
 | **nfd** | `core` | Node Feature Discovery. Labels nodes with hardware features (PCI device IDs, kernel modules, CPU capabilities). Both gpu-operator and network-operator consume these labels. Uninstalling nfd leaves its node labels in place because the chart's post-delete prune hook is disabled (`postDeleteCleanup: false`), so the GPU, network and DRA DaemonSets that select on them keep running. To clear them when retiring nfd for good, see [NFD Permanent Removal](#nfd-permanent-removal). On production GPU recipes, the Topology Updater publishes per-node `NodeResourceTopology` CRDs describing NUMA zones and GPU/NIC affinity for downstream NUMA-aware schedulers. | [Node Feature Discovery](https://github.com/kubernetes-sigs/node-feature-discovery) |
 | **node-problem-detector** | `ops` | Detects node-level faults the GPU stack does not watch — XFS shutdown, fatal UEFI CPER hardware errors, a read-only root filesystem — and publishes them as Node Conditions for NVSentinel's Object Monitor to consume. Opt-in via the `npd` mixin, and only where the platform does not already run its own. | [node-problem-detector](https://github.com/kubernetes/node-problem-detector) |
 | **dranet** | `core` | DRA network driver ([kubernetes-sigs/dranet](https://github.com/kubernetes-sigs/dranet)) for the ConnectX-9 RDMA fabric on Vera Rubin NVL72 RKE2 clusters. Publishes the mlx5 NICs as `ResourceSlice`s (driver `dra.net`) and injects them into pods via NRI under `DeviceClass` `mlnx-cx9`. Manifest-only (vendored `dranet.yaml`), evaluated as a lean alternative to `network-operator`. Ships only in the embedded Vera Rubin NVL72 RKE2 overlays, which pair it with host RDMA "exclusive" netns mode (`ib_core` `netns_mode=0`, applied by `nodewright-customizations` with `rdmaNetnsExclusive: true` and a node reboot) so a pod sees only its DRA-allocated HCA. The external [`examples/tas-dranet`](https://github.com/NVIDIA/aicr/blob/main/examples/tas-dranet/README.md) recipe pairs it with `topograph`; see [Topograph with DRANET](#topograph-with-dranet-external-recipe). | [DraNet](https://github.com/kubernetes-sigs/dranet) |
@@ -2742,9 +2742,10 @@ CRDs underneath it.
      produces (`<app-name>-k8s-aibom`), and the agent uninstalls its release on
      every targeted cluster.
    - `--fleet-mode helmop`: `kubectl apply` never deletes, so apply the
-     regenerated `helmops.yaml` first (it re-points the next component's
-     `dependsOn`), then delete only the removed HelmOp on the management
-     cluster:
+     regenerated `helmops.yaml` first with
+     `kubectl apply --server-side -f helmops.yaml` (it re-points the next
+     component's `dependsOn`), then delete only the removed HelmOp on the
+     management cluster:
 
      ```bash
      # FLEET_NAMESPACE and APP_NAME are the bundle's --fleet-namespace and --app-name.
@@ -4368,8 +4369,10 @@ so upgrade grove first and let its rollout finish before upgrading
   A per-component `install.sh` installs only its own release, so if you run
   them by hand, wait for the `grove-operator` rollout before running
   `dynamo-platform`'s.
-- With `argocd` and `argocd-helm`, sync waves create grove's Application
-  first but do not wait for it to become healthy. Argo CD's default of 5
+- With `argocd` and `argocd-helm`, `dynamo-platform` waits for grove to become
+  healthy only under two conditions. See
+  [Sync Waves and Child Health](cli-reference.md#sync-waves-and-child-health).
+  Argo CD's default of 5
   auto-sync retries at a 5s base backoff ends after about 2.5 minutes, which
   is too short for a slow grove rollout. When the recipe includes grove, the
   bundle therefore gives the `dynamo-platform` Application a longer sync

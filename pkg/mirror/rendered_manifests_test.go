@@ -89,8 +89,9 @@ func TestDiscover_RenderedManifests(t *testing.T) {
 				"\n{{ end }}\n  - image: '{{ .Values.op.sidecar }}'"),
 			want: map[string][]ImageUse{image: podUse, off: podUse, "example.com/op/sidecar:v1": podUse}},
 		{name: "file that is YAML only once rendered",
-			manifest: podManifest("image: '{{ .Values.op.image }}'") + "{{ if .Values.op.unset }}: [{{ end }}\n",
-			want:     map[string][]ImageUse{image: podUse}},
+			manifest: podManifest("image: '{{ .Values.op.image }}'") +
+				"{{ if .Values.op.unset }}\n  - image: " + off + "\n: [\n{{ end }}\n",
+			want: map[string][]ImageUse{image: podUse}},
 		{name: "driver with a tag a value supplies, before one the values leave out",
 			manifest: policy + "    version: '{{ .Values.op.doca }}'\n{{ if .Values.op.unset }}\n---\n" +
 				policy + "    version: " + digest + "\n{{ end }}\n",

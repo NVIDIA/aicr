@@ -16,6 +16,8 @@ package bom
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -64,7 +66,9 @@ func (d DriverImage) Qualify(t DriverTarget) (ref, reason string, ok bool) {
 		return "", "precompiled driver tags also name each node's kernel and cannot be listed ahead of time", false
 	}
 	if t.OSID == "" || t.OSVersion == "" {
-		return "", "the recipe does not pin one OS (OS.release.ID and OS.release.VERSION_ID)", false
+		osIDs := strings.Join(slices.Sorted(maps.Keys(qualifiedDriverOSIDs)), " or ")
+		return "", "the recipe does not pin one OS. To list the image for " + osIDs + " nodes, take ID and VERSION_ID from " +
+			"their /etc/os-release and set them as the recipe's OS.release.ID and OS.release.VERSION_ID constraints", false
 	}
 	if _, known := qualifiedDriverOSIDs[t.OSID]; !known {
 		return "", fmt.Sprintf("no published driver tag pattern is known for OS %q", t.OSID), false
