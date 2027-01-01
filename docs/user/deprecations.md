@@ -946,9 +946,14 @@ this aligns the permissive path with the strict one and has no notice window.
 `Client.MirrorInventory` in the Go SDK still returns the list, with the problem
 in `MirrorComponent.Gaps`.
 
+A component with no chart or Kustomize source whose `images.yaml` has `manifests`
+entries is stricter. When one of its manifests cannot be read, both the command
+and `Client.MirrorInventory` return an error, and `--allow-incomplete` does not
+change that.
+
 **What to do.** Add the file the error names, or pass the `--data` directory that
-holds it. To get the list without that manifest's images, as before, pass
-`--allow-incomplete`.
+holds it. For any other component, pass `--allow-incomplete` to get the list
+without that manifest's images, as before.
 
 ### Credentials in Kustomize source and GitOps repository URLs
 

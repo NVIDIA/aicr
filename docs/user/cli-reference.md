@@ -4438,8 +4438,9 @@ list, or name one at a reference other than the one deployed.
 
 [Air-Gapped Mirroring](air-gap-mirror.md#gaps-in-the-list) names the gaps. The
 flag does not cover a manifest image that is not valid, or any error named
-above. A command that fails on a gap exits `2` with an error that names each
-component and cause. It prints no list and does not create the `--output` file.
+above. A command that fails on a gap exits `2` with an error that names the
+component and cause of each gap that fails it. Any other gap is only logged. The
+command prints no list and does not create the `--output` file.
 
 For an end-to-end walkthrough covering Hauler and Zarf workflows, see
 [Air-Gapped Mirroring](air-gap-mirror.md).
