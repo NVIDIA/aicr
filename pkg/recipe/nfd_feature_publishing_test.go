@@ -19,7 +19,6 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
-	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -34,7 +33,6 @@ const (
 	nfdPubNetworkOperator = "network-operator"
 	nfdPubMellanoxLabel   = "feature.node.kubernetes.io/pci-15b3.present"
 	nfdPubMellanoxBare    = "pci-15b3.present"
-	nfdPubNetOpRuleKey    = "network-operator nfd.deployNodeFeatureRules"
 	nfdPubAKSRuleManifest = "components/network-operator/manifests/nfd-network-rule.yaml"
 )
 
@@ -58,25 +56,6 @@ var nfdPubChartRules = []nfdPubChartRule{
 	{component: "gpu-operator", enablePath: []string{"nfd", "nodefeaturerules"}, chartDefault: false, feature: "kernel.loadedmodule"},
 	{component: "k8s-nim-operator", enablePath: []string{"nfd", "nodeFeatureRules", "deviceID"}, chartDefault: false, feature: "pci.device"},
 	{component: "k8s-nim-operator-ocp", enablePath: []string{"nfd", "nodeFeatureRules", "deviceID"}, chartDefault: false, feature: "pci.device"},
-}
-
-// nfdPubTransitional is the expand phase of the #3038 pci-15b3.present
-// handoff: for one release the cluster-side NIC rules ship beside the
-// nfd-worker rule, so the label does not drop while nfd-worker rolls (except
-// under Flux on AKS, docs/user/component-catalog.md), and once a node's worker
-// strips pci.* they match nothing. Each key is a chart rule
-// (component and enable path) or a manifest path; the value is the feature it
-// reads, and a rule is skipped only when both match, on a leaf that ships
-// network-operator. Invariant 8 requires both rules in this release, and an
-// entry that no leaf uses fails the test. Delete the entries and invariant 8
-// together with the rules in the contract change. That change must still
-// protect clusters upgrading from releases before this one, for example by
-// keeping the rules until those releases are out of support or by documenting
-// a minimum upgrade source, because a cluster that skips this release meets
-// the upgrade race again.
-var nfdPubTransitional = map[string]string{
-	nfdPubNetOpRuleKey:    "pci.device",
-	nfdPubAKSRuleManifest: "pci.device",
 }
 
 // nfdPubStripList is the #3038 nfd-master memory fix and must change together
@@ -113,9 +92,7 @@ const nfdPubTemplatePlaceholder = "AICRTEMPLATEACTION"
 //     the GPU Operator validator waits for the network-operator MOFED driver
 //     on labeled nodes when GPUDirect RDMA is on and useHostMofed is false.
 //  3. No NodeFeatureRule or NodeFeatureGroup the recipe renders (chart-shipped
-//     or a manifest) reads a feature that nfd-worker strips, except the two
-//     transitional NIC rules on a leaf with network-operator (see
-//     nfdPubTransitional).
+//     or a manifest) reads a feature that nfd-worker strips.
 //  4. A recipe with nfd strips exactly nfdPubStripList once worker.extraArgs
 //     overrides apply, and does not set noPublish: the nfd-master memory fix
 //     for #3038.
@@ -126,9 +103,12 @@ const nfdPubTemplatePlaceholder = "AICRTEMPLATEACTION"
 //     label whitelist filters labels.
 //  7. A recipe with nfd has no sources.custom rule whose labelsTemplate reads
 //     pci.device: invariants 1 and 2 count static labels only.
-//  8. A recipe with network-operator ships the transitional NIC rule: the
-//     chart rule (nfd.deployNodeFeatureRules) off AKS, and on AKS
-//     nfd-network-rule.yaml with the chart rule off.
+//  8. A recipe with network-operator and standalone nfd leaves the chart NIC
+//     rule off (nfd.deployNodeFeatureRules) and does not ship
+//     nfd-network-rule.yaml. On AKS the chart rule stays off because its
+//     class 0200/0207 match also labels the accelerated-networking Ethernet
+//     VFs. The marketplace bundled-NFD leaf keeps its chart rule: that chart
+//     still publishes pci.device.
 //
 // A rule label counts with or without the feature.node.kubernetes.io/ prefix,
 // because nfd-master adds that prefix to an un-namespaced label.
@@ -139,10 +119,8 @@ func TestNFDFeaturePublishingContract(t *testing.T) {
 		t.Fatalf("buildMetadataStore: %v", err)
 	}
 
-	// The subtests write ran and transitionalUsed without a lock, so they must
-	// not call t.Parallel.
+	// The subtests write ran without a lock, so they must not call t.Parallel.
 	leaves, ran := 0, 0
-	transitionalUsed := map[string]bool{}
 	for name, overlay := range store.Overlays {
 		if overlay.Spec.Criteria == nil {
 			continue
@@ -255,19 +233,17 @@ func TestNFDFeaturePublishingContract(t *testing.T) {
 				})]
 				ref, _ := findComponentRefByName(result.ComponentRefs, nfdPubNetworkOperator)
 				aks := criteria.Service == CriteriaServiceAKS
-				if !aks && !chartRule.on(values) {
-					t.Errorf("%s: network-operator nfd.deployNodeFeatureRules is false: this release is the expand phase of "+
-						"#3038, and removing the chart NIC rule before the contract change reopens the upgrade race "+
-						"(see nfdPubTransitional)", name)
+				if !hasBundledNFD && chartRule.on(values) {
+					t.Errorf("%s: network-operator nfd.deployNodeFeatureRules is true: the contract change of #3038 "+
+						"removes the chart NIC rule; the nfd-worker rule produces %s", name, nfdPubMellanoxLabel)
 				}
-				if aks && !slices.Contains(ref.ManifestFiles, nfdPubAKSRuleManifest) {
-					t.Errorf("%s: network-operator manifestFiles lacks %s: this release is the expand phase of #3038, and "+
-						"removing the rule before the contract change reopens the upgrade race (see nfdPubTransitional)",
-						name, nfdPubAKSRuleManifest)
+				if aks && slices.Contains(ref.ManifestFiles, nfdPubAKSRuleManifest) {
+					t.Errorf("%s: network-operator manifestFiles still includes %s: the contract change of #3038 "+
+						"removes the AKS cluster-side NIC rule", name, nfdPubAKSRuleManifest)
 				}
 				if aks && chartRule.on(values) {
 					t.Errorf("%s: network-operator nfd.deployNodeFeatureRules is true on AKS, where its class 0200/0207 rule "+
-						"also labels the accelerated-networking Ethernet VFs; AKS uses %s instead", name, nfdPubAKSRuleManifest)
+						"also labels the accelerated-networking Ethernet VFs", name)
 				}
 			}
 
@@ -283,10 +259,6 @@ func TestNFDFeaturePublishingContract(t *testing.T) {
 					t.Fatalf("%s: %s values: %v", name, cr.component, err)
 				}
 				if !cr.on(values) || !nfdPubStripped(cr.feature, patterns) {
-					continue
-				}
-				if key := cr.component + " " + strings.Join(cr.enablePath, "."); hasNetOp && nfdPubTransitional[key] == cr.feature {
-					transitionalUsed[key] = true
 					continue
 				}
 				t.Errorf("%s: %s renders a NodeFeatureRule (%s) reading %s, which nfd-worker strips",
@@ -314,10 +286,6 @@ func TestNFDFeaturePublishingContract(t *testing.T) {
 						if !nfdPubStripped(f, patterns) {
 							continue
 						}
-						if hasNetOp && nfdPubTransitional[p] == f {
-							transitionalUsed[p] = true
-							continue
-						}
 						t.Errorf("%s: manifest %s has a NodeFeatureRule or NodeFeatureGroup reading %s, which nfd-worker strips", name, p, f)
 					}
 				}
@@ -328,13 +296,7 @@ func TestNFDFeaturePublishingContract(t *testing.T) {
 		t.Fatal("no leaf overlays found; the overlay walker is broken")
 	}
 	if ran != leaves {
-		t.Logf("%d of %d leaves ran; the unused nfdPubTransitional entry check needs them all", ran, leaves)
-		return
-	}
-	for _, key := range slices.Sorted(maps.Keys(nfdPubTransitional)) {
-		if !transitionalUsed[key] {
-			t.Errorf("nfdPubTransitional[%q] matched no rendered rule on any leaf: delete the entry in the contract change of #3038", key)
-		}
+		t.Logf("%d of %d leaves ran", ran, leaves)
 	}
 }
 

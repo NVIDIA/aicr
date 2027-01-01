@@ -19,12 +19,10 @@
 # gate select on.
 #
 # Port of network-operator's nvidia-nics-rules NodeFeatureRule (chart 26.4.1),
-# evaluated on the node because values.yaml stops publishing pci.device. For
-# one release the chart rule also stays enabled; it matches nothing once the
-# node's worker strips pci.*. Only overlays that add network-operator
-# reference this file: the GPU Operator validator waits for the
-# network-operator MOFED driver on any node with this label when GPUDirect
-# RDMA is on and useHostMofed is false.
+# evaluated on the node because values.yaml stops publishing pci.device.
+# Only overlays that add network-operator reference this file: the GPU
+# Operator validator waits for the network-operator MOFED driver on any node
+# with this label when GPUDirect RDMA is on and useHostMofed is false.
 worker:
   config:
     sources:
