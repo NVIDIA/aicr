@@ -178,14 +178,16 @@ subchart's CRDs only on a fresh install, and validates the rendered
 
 The IPPool CRD is created by the operator while it reconciles the
 NicClusterPolicy, not by the chart, so `sriov-ib-networks` can be applied
-before the CRD exists. `deploy.sh` retries the release until it does. With
-Argo CD or Terraform, build with `--readiness-hooks`: the `network-operator`
+before the CRD exists. `deploy.sh` retries the release until it does. With Argo
+CD or Terraform, build with `--readiness-hooks`. The `network-operator`
 readiness gate waits for the NicClusterPolicy to reach `ready`, which the
 operator reports only after its nv-ipam state, CRDs included, is applied, so
-the pools follow it. Helmfile cannot take `--readiness-hooks` and its bundle
-has no CRD wait, so install it in two stages. `kubectl wait` fails at once on
-an object that does not exist yet, so wait for the CRD to be created before
-waiting for it to be Established (`--for=create` needs kubectl 1.31 or later):
+the pools follow it. Argo CD holds the pools back only under [two
+conditions](../user/cli-reference.md#sync-waves-and-child-health). Helmfile cannot
+take `--readiness-hooks` and its bundle has no CRD wait, so install it in two
+stages. `kubectl wait` fails at once on an object that does not exist yet, so
+wait for the CRD to be created before waiting for it to be Established
+(`--for=create` needs kubectl 1.31 or later):
 
 ```bash
 cd bundle

@@ -66,6 +66,10 @@ func TestDiscover_RenderedManifests(t *testing.T) {
 			manifest: podManifest("name: c\n{{ if .Values.op.image }}\n    image: '{{ .Values.op.image }}'\n" +
 				"{{ else }}\n    image: example.com/op/default:v1\n{{ end }}"),
 			want: map[string][]ImageUse{image: podUse}},
+		{name: "default image a value replaces beside an object with a YAML alias and no image",
+			manifest: podManifest("name: c\n{{ if .Values.op.image }}\n    image: '{{ .Values.op.image }}'\n"+
+				"{{ else }}\n    image: example.com/op/default:v1\n{{ end }}") + "---\nkind: ConfigMap\ndata: {a: &a x, b: *a}\n",
+			want: map[string][]ImageUse{image: podUse}},
 		{name: "image a value replaces in one container and leaves out in another",
 			manifest: podManifest("name: c\n{{ if .Values.op.image }}\n    image: '{{ .Values.op.image }}'\n" +
 				"{{ else }}\n    image: " + off + "\n{{ end }}\n{{ if .Values.op.unset }}\n  - name: d\n    image: " + off + "\n{{ end }}"),

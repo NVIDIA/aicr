@@ -424,10 +424,12 @@ type ImageSite struct {
 // data["values.yaml"], and so is an object identity that holds one of `:|"`. A
 // site that holds more than one image also places them by position.
 //
-// It returns an ErrCodeInvalidRequest error for YAML with an alias, a merge key
-// or a mapping key that is not a scalar. YAML embedded in a scalar is checked
-// only when it holds an image other than a driver. It also returns the errors
-// ExtractImageSetFromYAML returns.
+// It returns an ErrCodeInvalidRequest error for a document that has both an
+// image or scalingPodImage key and an alias, a merge key or a mapping key that
+// is not a scalar. The image key can be one an alias leads to, or one in YAML
+// embedded in a scalar of the document. YAML embedded in a scalar is itself
+// checked only when it holds an image other than a driver. It also returns the
+// errors ExtractImageSetFromYAML returns.
 func ExtractImageSitesFromYAML(data []byte) (map[string]ImageSite, error) {
 	x := newExtraction(yamlalias.New(yamlalias.WithMaxAliasedNodes(defaults.ImageWalkAliasNodeLimit)))
 	x.sites = map[string]ImageSite{}
@@ -461,7 +463,15 @@ func (x *extraction) walk(data []byte) error {
 		if x.sites != nil {
 			x.site = x.base + objectIdentity(node) + ":"
 		}
-		return walkForImages(node, "", x)
+		imageKeys := x.imageKeys
+		x.shared = nil
+		if err := walkForImages(node, "", x); err != nil {
+			return err
+		}
+		if x.sites != nil && x.shared != nil && x.imageKeys > imageKeys {
+			x.dropSites()
+		}
+		return nil
 	})
 }
 
@@ -520,6 +530,12 @@ func EachYAMLDocument(data []byte, fn func(*yaml.Node) error) error {
 // list that places it by position, outermost first. For YAML embedded in a
 // scalar, base is the scalar's site followed by "|". sitesErr is the error of a
 // walk that stopped keeping sites.
+//
+// While x keeps sites, shared is the first alias, merge key or mapping key that
+// is not a scalar in the document being walked, or nil, and imageKeys counts the
+// image and scalingPodImage keys met so far, whatever their value. No image is
+// found without such a key, and one can hold an image the walk does not see, such
+// as a mapping whose parts are merged into it.
 type extraction struct {
 	seen       map[string]struct{}
 	uses       map[string][]ImageUse
@@ -536,6 +552,8 @@ type extraction struct {
 	lists      []string
 	base       string
 	sitesErr   error
+	shared     *yaml.Node
+	imageKeys  int
 }
 
 // aliasCycleError reports an alias the walk reaches inside the node it refers
@@ -634,19 +652,17 @@ func (x *extraction) siteOf(key string) string {
 	return x.site + "." + key
 }
 
-// dropSites stops x keeping sites because of node n, an alias, a merge key or a
-// mapping key that is not a scalar. The walk goes on, so that it still returns
-// the errors of a walk without sites.
-func (x *extraction) dropSites(n *yaml.Node) {
-	if x.sites == nil {
-		return
-	}
+// dropSites stops x keeping sites because of x.shared, in a document with an
+// image key. The walk goes on, so that it still returns the errors of a walk
+// without sites.
+func (x *extraction) dropSites() {
 	at := ""
 	if x.base != "" {
 		at = fmt.Sprintf(" of the YAML embedded at %q", strings.TrimSuffix(x.base, "|"))
 	}
 	x.sites, x.sitesErr = nil, errors.New(errors.ErrCodeInvalidRequest,
-		fmt.Sprintf("line %d%s: image sites are not read from YAML with an alias, a merge key or a non-scalar key", n.Line, at))
+		fmt.Sprintf("line %d%s: image sites are not read from a document with an image key and "+
+			"an alias, a merge key or a non-scalar key", x.shared.Line, at))
 }
 
 // documentKind returns the `kind` scalar of a document's root mapping, or "".
@@ -829,7 +845,7 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 			}
 		}
 	case yaml.AliasNode:
-		x.dropSites(n)
+		x.shared = cmp.Or(x.shared, n)
 		// Follow the anchor target so an `image:` value reached via *alias
 		// is still surveyed. Rare in K8s manifests but cheap to handle.
 		if !x.aliases.Follow(n) {
@@ -850,10 +866,16 @@ func walkMappingValues(n *yaml.Node, x *extraction) error {
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k := n.Content[i]
 		if x.sites != nil {
-			if k.Kind != yaml.ScalarNode || k.ShortTag() == yamlMergeTag {
-				x.dropSites(k)
+			// For an alias, Value is its anchor name, by which walkForImages
+			// reads the key, and Text is the key a deployer reads.
+			name := k.Value
+			if text, _ := yamlalias.Text(k); isStructuredImageKey(name) || isStructuredImageKey(text) {
+				x.imageKeys++
 			}
-			x.site = x.siteOf(mapKey(k.Value))
+			if k.Kind != yaml.ScalarNode || k.ShortTag() == yamlMergeTag {
+				x.shared = cmp.Or(x.shared, k)
+			}
+			x.site = x.siteOf(mapKey(name))
 		}
 		if err := walkForImages(n.Content[i+1], k.Value, x); err != nil {
 			return err
@@ -894,8 +916,8 @@ func walkSequence(n *yaml.Node, parentKey string, x *extraction) error {
 // The embedded document is walked with its own kind and x's alias guard. A
 // scalar reached again through an alias is not walked again, since what it
 // holds does not depend on where it is reached.
-// When x keeps sites, a node that dropSites refuses stops x keeping them only
-// if its embedded document holds an image other than a driver.
+// When x keeps sites, an embedded document whose sites are not read stops x
+// keeping them only if n holds an image other than a driver.
 func walkEmbeddedYAMLScalar(n *yaml.Node, x *extraction) error {
 	text, _ := yamlalias.Text(n)
 	if !strings.Contains(text, "\n") || x.scanned[n] {
@@ -918,6 +940,7 @@ func walkEmbeddedYAMLScalar(n *yaml.Node, x *extraction) error {
 			fmt.Sprintf("YAML document embedded in the scalar at line %d", n.Line), err)
 	}
 	maps.Copy(x.seen, inner.seen)
+	x.imageKeys += inner.imageKeys
 	for img, uses := range inner.uses {
 		for _, use := range uses {
 			x.addUse(img, use)
@@ -1328,7 +1351,8 @@ func decodeList[T any](n *yaml.Node, kind yaml.Kind) []T {
 }
 
 // repeatsKey reports whether mapping n sets a key twice, which yaml.v3 does not
-// decode. It is false for an alias, since YAML with one has no sites.
+// decode. It is false for an alias, since a document with an image and an alias
+// has no sites.
 func repeatsKey(n *yaml.Node) bool {
 	type key struct {
 		kind  yaml.Kind
