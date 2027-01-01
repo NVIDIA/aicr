@@ -208,6 +208,21 @@ func bundledNFDValuePath(path string) string {
 	return networkOperatorBundledNFDValuePath + "." + path
 }
 
+// bundledNFDLabelInputs returns the network-operator values paths that can
+// change which NIC labels the bundled NFD produces. The strip list is one only
+// when the worker applies it.
+func bundledNFDLabelInputs(stripsFeatures bool) []string {
+	inputs := []string{
+		bundledNFDValuePath(nfdCustomSourcesValuePath),
+		bundledNFDValuePath(nfdWorkerExtraArgsValuePath),
+		bundledNFDValuePath(nfdPCISourceValuePath),
+	}
+	if stripsFeatures {
+		inputs = append(inputs, bundledNFDValuePath(nfdNoPublishFeaturesValuePath))
+	}
+	return inputs
+}
+
 // checkNFDNICLabelWithoutStandaloneNFD handles a bundle that ships
 // network-operator without the standalone nfd component. MK8s B300 keeps
 // the chart rule on and stays silent. Bundled NFD is rejected when it has no
@@ -251,8 +266,7 @@ func (r *bundleRun) checkNFDNICLabelWithoutStandaloneNFD(recipeResult *recipe.Re
 	pciStripped := stripsFeatures && nfdStripsFeature(bundledNFDValues, nfdPCIDeviceFeature) &&
 		(bundledInUse || !bundledRule)
 	dynamicLabelInput := dynamicPathCovers(dynamicValues[networkOperatorComponentName],
-		bundledNFDValuePath(nfdNoPublishFeaturesValuePath), bundledNFDValuePath(nfdCustomSourcesValuePath),
-		bundledNFDValuePath(nfdWorkerExtraArgsValuePath), bundledNFDValuePath(nfdPCISourceValuePath))
+		bundledNFDLabelInputs(stripsFeatures)...)
 	labelInputsUnverified := nfdHasUnreplayedLabelInputs(bundledNFDValues) || dynamicLabelInput
 	mayStripLater := stripsFeatures && dynamicLabelInput && !bundledRule && (bundledOn || !bundledKnown)
 

@@ -628,6 +628,20 @@ func TestCheckNFDNICLabelMismatch(t *testing.T) {
 			netOpDynamic: []string{bundledStripPath},
 		},
 		{
+			name:     "nfd absent: MK8s B300 chart rule off with a --dynamic strip list",
+			criteria: nfdNICTestMK8s,
+			mutate: []func(map[string]map[string]any){dropNFD,
+				setNetOp("nfd.deployNodeFeatureRules", false)},
+			netOpDynamic: []string{bundledStripPath},
+			wantErr:      wantNFDNICErrorBundledNFD,
+		},
+		{
+			name:         "nfd absent: MK8s B300 chart rule on with --dynamic custom rules",
+			criteria:     nfdNICTestMK8s,
+			mutate:       []func(map[string]map[string]any){dropNFD},
+			netOpDynamic: []string{bundledCustomPath},
+		},
+		{
 			name:     "nfd absent: bundled NFD strips pci.device and is --dynamic",
 			criteria: nfdNICTestGeneric,
 			mutate: []func(map[string]map[string]any){dropNFD, bundledChartRule,
