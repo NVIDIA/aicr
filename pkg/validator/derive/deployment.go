@@ -127,49 +127,62 @@ func ReadDeployment(ctx context.Context, dir string) (*Deployment, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "reading the bundle's Flux releases")
 		}
-		chartPath := path.Join(release.Path, fluxChartFile)
-		content, exists, err := bundleinfo.ReadFile(dir, chartPath)
+		chart, built, err := ReadFluxChart(dir, release)
 		if err != nil {
-			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "failed to read "+chartPath)
+			return nil, err
 		}
-		if !exists {
-			continue
+		if built {
+			d.FluxCharts[release.Name] = chart
 		}
-		var chart fluxChartFields
-		if err = yaml.Unmarshal(content, &chart); err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse "+chartPath, err)
-		}
-		if chart.Name != release.Name || chart.Version == "" {
-			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"%s names chart %q at version %q, want chart %q with a version: the bundle was not built by aicr bundle --deployer flux, or was edited",
-				chartPath, chart.Name, chart.Version, release.Name))
-		}
-		manifestPath := release.Manifest
-		if manifestPath == "" {
-			manifestPath = path.Join(release.Path, fluxHelmReleaseFile)
-		}
-		content, exists, err = bundleinfo.ReadFile(dir, manifestPath)
-		if err != nil {
-			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "failed to read "+manifestPath)
-		}
-		if !exists {
-			return nil, errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("release %s has a chart but no %s", release.Name, manifestPath))
-		}
-		var hr fluxHelmReleaseFields
-		if err = yaml.Unmarshal(content, &hr); err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse "+manifestPath, err)
-		}
-		namespace := hr.Spec.TargetNamespace
-		if namespace == "" {
-			namespace = hr.Metadata.Namespace
-		}
-		if namespace == "" {
-			return nil, errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("%s names no namespace for release %s", manifestPath, release.Name))
-		}
-		d.FluxCharts[release.Name] = FluxChart{Version: chart.Version, Namespace: namespace,
-			OCI: hr.Spec.ChartRef.Kind == externalArtifactKind}
 	}
 	return d, nil
+}
+
+// ReadFluxChart reads the context Flux renders release's chart in from the
+// Flux bundle at dir, with ReadDeployment's errors. built is false for a
+// release with no Chart.yaml, which installs an upstream chart.
+func ReadFluxChart(dir string, release bundleinfo.Release) (chart FluxChart, built bool, err error) {
+	chartPath := path.Join(release.Path, fluxChartFile)
+	content, exists, err := bundleinfo.ReadFile(dir, chartPath)
+	if err != nil {
+		return FluxChart{}, false, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "failed to read "+chartPath)
+	}
+	if !exists {
+		return FluxChart{}, false, nil
+	}
+	var fields fluxChartFields
+	if err = yaml.Unmarshal(content, &fields); err != nil {
+		return FluxChart{}, false, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse "+chartPath, err)
+	}
+	if fields.Name != release.Name || fields.Version == "" {
+		return FluxChart{}, false, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"%s names chart %q at version %q, want chart %q with a version: the bundle was not built by aicr bundle --deployer flux, or was edited",
+			chartPath, fields.Name, fields.Version, release.Name))
+	}
+	manifestPath := release.Manifest
+	if manifestPath == "" {
+		manifestPath = path.Join(release.Path, fluxHelmReleaseFile)
+	}
+	content, exists, err = bundleinfo.ReadFile(dir, manifestPath)
+	if err != nil {
+		return FluxChart{}, false, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "failed to read "+manifestPath)
+	}
+	if !exists {
+		return FluxChart{}, false, errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("release %s has a chart but no %s", release.Name, manifestPath))
+	}
+	var hr fluxHelmReleaseFields
+	if err = yaml.Unmarshal(content, &hr); err != nil {
+		return FluxChart{}, false, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse "+manifestPath, err)
+	}
+	namespace := hr.Spec.TargetNamespace
+	if namespace == "" {
+		namespace = hr.Metadata.Namespace
+	}
+	if namespace == "" {
+		return FluxChart{}, false, errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("%s names no namespace for release %s", manifestPath, release.Name))
+	}
+	return FluxChart{Version: fields.Version, Namespace: namespace,
+		OCI: hr.Spec.ChartRef.Kind == externalArtifactKind}, true, nil
 }

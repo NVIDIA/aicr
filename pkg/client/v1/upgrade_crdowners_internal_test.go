@@ -267,22 +267,12 @@ func crdOwnerBundle(t *testing.T, recipePath, deployer string, files [2]string, 
 			Path: "003-example-gateway-post"},
 	}
 	if deployer == "flux" {
-		// Every release of a Flux bundle has the HelmRelease and the chart
-		// helm-controller renders its templates from.
+		// Every release of a Flux bundle has a HelmRelease, and one that
+		// installs manifest files also the chart helm-controller renders
+		// them from. example-gateway installs an upstream chart.
 		for i := range releases {
 			releases[i].Manifest = path.Join(releases[i].Path, "helmrelease.yaml")
-			for name, content := range map[string]string{
-				"helmrelease.yaml": "apiVersion: helm.toolkit.fluxcd.io/v2\nkind: HelmRelease\nspec: {}\n",
-				"Chart.yaml":       "apiVersion: v2\nname: " + releases[i].Name + "\nversion: 0.0.0-dev\n",
-			} {
-				file := filepath.Join(dir, releases[i].Path, name)
-				if err = os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
-					t.Fatalf("setup: %v", err)
-				}
-				if err = os.WriteFile(file, []byte(content), 0o600); err != nil {
-					t.Fatalf("setup: %v", err)
-				}
-			}
+			writeFluxRelease(t, dir, releases[i], releases[i].Name != "example-gateway")
 		}
 	}
 	for i, release := range []bundleinfo.Release{releases[0], releases[2]} {
@@ -307,6 +297,44 @@ func crdOwnerBundle(t *testing.T, recipePath, deployer string, files [2]string, 
 		t.Fatalf("setup: write bundle record: %v", err)
 	}
 
+	return dir
+}
+
+// writeFluxRelease writes the HelmRelease of a Flux bundle's release into the
+// bundle at dir and, with chart, the Chart.yaml of the chart built for it.
+func writeFluxRelease(t *testing.T, dir string, release bundleinfo.Release, chart bool) {
+	t.Helper()
+	files := map[string]string{"helmrelease.yaml": "apiVersion: helm.toolkit.fluxcd.io/v2\nkind: HelmRelease\n" +
+		"metadata:\n  name: " + release.Name + "\n  namespace: flux-system\n" +
+		"spec:\n  targetNamespace: " + release.Namespace + "\n"}
+	if chart {
+		files["Chart.yaml"] = "apiVersion: v2\nname: " + release.Name + "\nversion: 0.0.0-dev\n"
+	}
+	for name, content := range files {
+		file := filepath.Join(dir, release.Path, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+	}
+}
+
+// makeBundle builds the recipe at recipePath into a bundle with opts and
+// returns its directory.
+func makeBundle(t *testing.T, client *Client, recipePath string, opts ...bundleconfig.Option) string {
+	t.Helper()
+	loaded, err := client.LoadRecipe(t.Context(), recipePath, "")
+	if err != nil {
+		t.Fatalf("setup: LoadRecipe: %v", err)
+	}
+	dir := t.TempDir()
+	artifact, err := client.MakeBundle(t.Context(), loaded, BundleOptions{
+		Config: bundleconfig.NewConfig(opts...), OutputDir: dir})
+	if err != nil || artifact.HasErrors() {
+		t.Fatalf("setup: MakeBundle() = %+v, %v", artifact, err)
+	}
 	return dir
 }
 
@@ -962,11 +990,14 @@ func TestBundledManifestReadsTheDeployersPath(t *testing.T) {
 // helm-controller renders a Flux release's files as one chart: a template can
 // include a define from a partial beside it, and neither the partial nor a
 // NOTES.txt installs anything.
-func TestRenderedFluxCRDNamesRendersTheReleaseAsOneChart(t *testing.T) {
+func TestFluxCRDNamesRendersTheReleaseAsOneChart(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	release := &bundleinfo.Release{Name: "example-gateway-post", Path: "003-example-gateway-post"}
+	release := &bundleinfo.Release{Name: "example-gateway-post", Namespace: "gateway-system",
+		Path: "003-example-gateway-post", Manifest: "003-example-gateway-post/helmrelease.yaml"}
+	writeFluxRelease(t, dir, *release, true)
+	appendFile(t, filepath.Join(dir, release.Manifest), "  values:\n    example-gateway:\n      group: example.io\n")
 	const (
 		helpers = "components/example-gateway/manifests/_helpers.tpl"
 		crds    = "components/example-gateway/manifests/crds.yaml"
@@ -987,14 +1018,12 @@ func TestRenderedFluxCRDNamesRendersTheReleaseAsOneChart(t *testing.T) {
 		}
 	}
 
-	got, unknown, err := renderedFluxCRDNames(t.Context(), dir, release, "example-gateway",
-		[]string{helpers, crds, notes},
-		&manifest.RenderInput{ComponentName: "example-gateway", Values: map[string]any{"group": "example.io"}}, "")
+	got, unknown, err := fluxCRDNames(t.Context(), dir, release, "example-gateway", []string{helpers, crds, notes})
 	if err != nil || unknown != "" {
-		t.Fatalf("renderedFluxCRDNames: %q, %v", unknown, err)
+		t.Fatalf("fluxCRDNames: %q, %v", unknown, err)
 	}
 	if want := []string{"routes.example.io"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("renderedFluxCRDNames = %v, want %v", got, want)
+		t.Errorf("fluxCRDNames = %v, want %v", got, want)
 	}
 }
 
@@ -1096,13 +1125,14 @@ const (
 // A Flux target renders each release's files in the context helm-controller
 // renders them in: the release's chart name (-pre for the pre-manifests), the
 // chart version (the AICR build's for a recipe, the bundle's Chart.yaml for a
-// bundle), the release namespace, and Helm's default.
+// bundle), the release namespace, and Helm's default. The template cuts the
+// version before any build metadata, where an OCI chart's digest would be.
 func TestUpgradeCheckCRDOwnersPinsTheFluxRenderContext(t *testing.T) {
 	t.Parallel()
 
 	contextual := []byte("{{- if default true (index .Values \"example-crds\").installCRDs }}\n" +
 		"apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n" +
-		"metadata:\n  name: {{ .Chart.Name }}.{{ .Chart.Version }}.{{ .Release.Namespace }}.example.io\n{{- end }}\n")
+		"metadata:\n  name: {{ .Chart.Name }}.{{ trunc 5 .Chart.Version }}.{{ .Release.Namespace }}.example.io\n{{- end }}\n")
 	for _, bundled := range []bool{false, true} {
 		name, version := "recipe", "1.2.3"
 		if bundled {
@@ -1189,6 +1219,9 @@ func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
 		name    string
 		file    []byte
 		bundled bool
+		// edit holds file in the bundle in place of the one it was built
+		// from, for a file the bundler refuses.
+		edit bool
 		// chart replaces the bundle's Chart.yaml for the example-crds
 		// release; remove deletes it.
 		chart  []byte
@@ -1203,9 +1236,11 @@ func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
 	}{
 		{name: "recipe that fails", file: fails, wantReason: "do not render as Flux renders release", gaps: 1},
 		{name: "recipe with a nameless CRD", file: nameless, wantReason: "no metadata.name", gaps: 1},
-		{name: "recipe component without a namespace", file: crdManifest("widgets.example.io"),
-			namespace: `""`, wantReason: "bundle's Flux namespace", gaps: 2},
-		{name: "bundle that fails", file: fails, bundled: true, wantReason: "do not render with release", gaps: 1},
+		{name: "recipe component without a namespace", file: append([]byte("# {{ .Release.Namespace }}\n"),
+			crdManifest("widgets.example.io")...), namespace: `""`, wantReason: "bundle's Flux namespace", gaps: 2},
+		{name: "static recipe component without a namespace", file: crdManifest("widgets.example.io"),
+			namespace: `""`, wantReason: "sets no namespace, so the CRDs its manifest files install", gaps: 2},
+		{name: "bundle that fails", file: fails, bundled: true, edit: true, wantReason: "do not render with release", gaps: 1},
 		{name: "bundle reading through a missing key", file: missingKey, bundled: true,
 			wantReason: "do not render with release", gaps: 1},
 		{name: "bundle with a nameless CRD", file: nameless, bundled: true, wantReason: "no metadata.name",
@@ -1213,17 +1248,17 @@ func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
 		{name: "bundle without a Chart.yaml", file: crdManifest("widgets.example.io"), bundled: true,
 			remove: true, wantReason: "holds no Chart.yaml"},
 		{name: "bundle with an unparsable Chart.yaml", file: crdManifest("widgets.example.io"), bundled: true,
-			chart: []byte("name: [unclosed\n"), wantReason: "failed to parse the Chart.yaml"},
+			chart: []byte("name: [unclosed\n"), wantReason: "failed to parse"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			// The bundler refuses to write a file that does not render, so
-			// a bundle case builds from a valid file and then holds tt.file
-			// in its place, as a bundle edited after it was built does.
+			// The Flux bundler refuses only a template that reaches fail, so
+			// that case builds from a valid file and then holds tt.file in
+			// its place, as a bundle edited after it was built does.
 			catalog := tt.file
-			if tt.bundled {
+			if tt.edit {
 				catalog = crdManifest("widgets.example.io")
 			}
 			f := &fakeCluster{source: manifestSource(t, map[string][]byte{
@@ -1234,7 +1269,7 @@ func TestUpgradeCheckCRDOwnersFluxRenderFailures(t *testing.T) {
 				namespace = "example-system"
 			}
 			to := fluxTarget(t, client, tt.bundled, namespace)
-			if tt.bundled {
+			if tt.edit {
 				copies, _ := filepath.Glob(filepath.Join(to, "*example-crds", "templates", crdsOnlyManifest))
 				if len(copies) != 1 {
 					t.Fatalf("setup: bundled copies of %s = %v, want one", crdsOnlyManifest, copies)
@@ -1457,32 +1492,14 @@ func TestUpgradeCheckCRDOwnersComparesAPlainCRDBesideAnUnrenderedTemplate(t *tes
 	const requiredManifest = "components/example-crds/manifests/required.yaml"
 	f := &fakeCluster{source: manifestSource(t, map[string][]byte{
 		crdsOnlyManifest: crdManifest("widgets.example.io"),
-		requiredManifest: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: example\n"),
+		requiredManifest: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ required \"name\" .Values.name }}\n"),
 	})}
 	client := f.client(t)
-	loaded, err := client.LoadRecipe(t.Context(), writeRecipe(t,
+	// The Flux bundler logs a template it cannot render and ships it.
+	bundle := makeBundle(t, client, writeRecipe(t,
 		"  - name: example-crds\n    type: Helm\n    namespace: example-system\n"+
-			"    manifestFiles:\n      - "+crdsOnlyManifest+"\n      - "+requiredManifest+"\n"), "")
-	if err != nil {
-		t.Fatalf("setup: LoadRecipe: %v", err)
-	}
-	bundle := t.TempDir()
-	artifact, err := client.MakeBundle(t.Context(), loaded, BundleOptions{
-		Config: bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerFlux)), OutputDir: bundle,
-	})
-	if err != nil || artifact.HasErrors() {
-		t.Fatalf("setup: MakeBundle() = %+v, %v", artifact, err)
-	}
-	// The bundler trial-renders with the same renderer and would refuse the
-	// template, so the bundle holds it in place of the file it wrote.
-	copies, _ := filepath.Glob(filepath.Join(bundle, "*example-crds", "templates", requiredManifest))
-	if len(copies) != 1 {
-		t.Fatalf("setup: bundled copies of %s = %v, want one", requiredManifest, copies)
-	}
-	required := []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ required \"name\" .Values.name }}\n")
-	if err = os.WriteFile(copies[0], required, 0o600); err != nil {
-		t.Fatalf("setup: %v", err)
-	}
+			"    manifestFiles:\n      - "+crdsOnlyManifest+"\n      - "+requiredManifest+"\n"),
+		bundleconfig.WithDeployer(bundleconfig.DeployerFlux))
 	widgets := inventory.CRDOwner{Name: "widgets.example.io", Component: "example-crds",
 		Release: "example-system-example-crds", Namespace: "example-system"}
 	f.crdResult = inventory.CRDOwnersResult{Compared: 1, Installed: 1,
@@ -1527,7 +1544,8 @@ func TestBundleCRDNamesKeepTheOtherFiles(t *testing.T) {
 			t.Fatalf("setup: %v", err)
 		}
 	}
-	release := &bundleinfo.Release{Name: "example-crds", Path: "001-example-crds"}
+	release := &bundleinfo.Release{Name: "example-crds", Namespace: "example-system", Path: "001-example-crds",
+		Manifest: "001-example-crds/helmrelease.yaml"}
 	want := []string{"widgets.example.io"}
 
 	t.Run("rendered bundle", func(t *testing.T) {
@@ -1547,12 +1565,12 @@ func TestBundleCRDNamesKeepTheOtherFiles(t *testing.T) {
 		dir := t.TempDir()
 		write(t, dir, files[0], nameless)
 		write(t, dir, files[1], crdManifest("widgets.example.io"))
-		got, unread, err := renderedFluxCRDNames(t.Context(), dir, release, "example-crds", files,
-			&manifest.RenderInput{ComponentName: "example-crds"}, "")
+		writeFluxRelease(t, dir, *release, true)
+		got, unread, err := fluxCRDNames(t.Context(), dir, release, "example-crds", files)
 		if err != nil || !strings.Contains(unread, files[0]) || errorCode.MatchString(unread) ||
 			!reflect.DeepEqual(got, want) {
 
-			t.Errorf("renderedFluxCRDNames = %v, %q, %v; want %v with a reason naming %s",
+			t.Errorf("fluxCRDNames = %v, %q, %v; want %v with a reason naming %s",
 				got, unread, err, want, files[0])
 		}
 	})
@@ -1578,7 +1596,7 @@ func TestUpgradeCheckCRDOwnersKeepsFindingsBesideAnUncheckedReleaseWithoutNamesp
 		name     string
 		deployer bundleconfig.DeployerType
 		bundled  bool
-		// allRead leaves the bundled broken file as the bundler wrote it.
+		// allRead gives the broken file's CRD a name.
 		allRead bool
 		// release is the one the gap names, and reason part of its reason.
 		release string
@@ -1597,11 +1615,8 @@ func TestUpgradeCheckCRDOwnersKeepsFindingsBesideAnUncheckedReleaseWithoutNamesp
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			bundled := tt.bundled
 			broken := nameless
-			if bundled {
-				// The bundler refuses a nameless CRD, so the bundle holds it in
-				// place of the file it wrote.
+			if tt.allRead {
 				broken = crdManifest("other.example.io")
 			}
 			f := &fakeCluster{source: manifestSource(t, map[string][]byte{
@@ -1611,33 +1626,8 @@ func TestUpgradeCheckCRDOwnersKeepsFindingsBesideAnUncheckedReleaseWithoutNamesp
 			})}
 			client := f.client(t)
 			to := writeRecipe(t, recipeDoc)
-			if bundled {
-				loaded, err := client.LoadRecipe(t.Context(), to, "")
-				if err != nil {
-					t.Fatalf("setup: LoadRecipe: %v", err)
-				}
-				to = t.TempDir()
-				artifact, err := client.MakeBundle(t.Context(), loaded, BundleOptions{
-					Config: bundleconfig.NewConfig(bundleconfig.WithDeployer(tt.deployer)), OutputDir: to,
-				})
-				if err != nil || artifact.HasErrors() {
-					t.Fatalf("setup: MakeBundle() = %+v, %v", artifact, err)
-				}
-				// Flux keeps each file's path under templates; the others its
-				// base name.
-				bundledName := path.Base(brokenManifest)
-				if tt.deployer == bundleconfig.DeployerFlux {
-					bundledName = brokenManifest
-				}
-				copies, _ := filepath.Glob(filepath.Join(to, "*example-crds*", "templates", bundledName))
-				if len(copies) != 1 {
-					t.Fatalf("setup: bundled copies of %s = %v, want one", brokenManifest, copies)
-				}
-				if !tt.allRead {
-					if err = os.WriteFile(copies[0], nameless, 0o600); err != nil {
-						t.Fatalf("setup: %v", err)
-					}
-				}
+			if tt.bundled {
+				to = makeBundle(t, client, to, bundleconfig.WithDeployer(tt.deployer))
 			}
 			release, _ := inventory.HelmReleaseName(inventory.Deployer(tt.deployer), "example-gateway", "gateway-system")
 			routes := inventory.CRDOwner{Name: "routes.example.io", Component: "example-gateway",
@@ -1757,5 +1747,212 @@ func TestUpgradeCheckCRDOwnersPartialOutranksConflicting(t *testing.T) {
 		got.Conflicts[0].Name != "widgets.example.io" {
 
 		t.Errorf("CRDOwners = %+v, want partly checked with example-missing unchecked and one conflict", got)
+	}
+}
+
+// A Flux release that takes values through valuesFrom leaves only its
+// templated files unknown: one whose files are all static installs the same
+// objects whatever the values, so it is compared like any other.
+func TestUpgradeCheckCRDOwnersFluxDynamicValues(t *testing.T) {
+	t.Parallel()
+
+	const extraManifest = "components/example-crds/manifests/extra.yaml"
+	static := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: example\n"
+	tests := []struct {
+		name  string
+		extra string
+		gaps  int
+	}{
+		{name: "static files", extra: static},
+		{name: "templated file", extra: static + "data:\n  v: \"{{ .Values.example }}\"\n", gaps: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+				crdsOnlyManifest: crdManifest("widgets.example.io"), extraManifest: []byte(tt.extra),
+				recipe.RegistryFileName: []byte("  - name: example-crds\n    displayName: example-crds\n" +
+					"    valueOverrideKeys: [examplecrds]\n    helm:\n      defaultNamespace: example-system\n")})}
+			client := f.client(t)
+			bundle := makeBundle(t, client, writeRecipe(t,
+				"  - name: example-crds\n    type: Helm\n    namespace: example-system\n"+
+					"    overrides:\n      replicas: 1\n"+
+					"    manifestFiles:\n      - "+crdsOnlyManifest+"\n      - "+extraManifest+"\n"),
+				bundleconfig.WithDeployer(bundleconfig.DeployerFlux),
+				bundleconfig.WithDynamicValues(map[string][]string{"example-crds": {"replicas"}}))
+
+			report, err := client.UpgradeCheck(t.Context(),
+				UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: "flux"})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if got := report.CRDOwners; got.Checked != (tt.gaps == 0) || len(got.Unchecked) != tt.gaps {
+				t.Errorf("CRDOwners = %+v, want %d releases unchecked", got, tt.gaps)
+			}
+			for _, gap := range report.CRDOwners.Unchecked {
+				if !strings.Contains(gap.Reason, "spec.valuesFrom") {
+					t.Errorf("reason = %q, want it to name spec.valuesFrom", gap.Reason)
+				}
+			}
+			if len(f.crdOpts) != 1 || len(f.crdOpts[0].Owners) != 1 || f.crdOpts[0].Owners[0].Name != "widgets.example.io" {
+				t.Errorf("CRD owner reads = %+v, want one for widgets.example.io", f.crdOpts)
+			}
+		})
+	}
+}
+
+// helm-controller renders a release with no target namespace in its
+// HelmRelease's own, so a CRD gated on the namespace is installed, and the
+// release is listed for having no namespace to compare it in.
+func TestUpgradeCheckCRDOwnersFluxBundleFallsBackToTheHelmReleaseNamespace(t *testing.T) {
+	t.Parallel()
+
+	f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+		crdsOnlyManifest: []byte("{{- if eq .Release.Namespace \"flux-system\" }}\n" +
+			string(crdManifest("gated.example.io")) + "{{- end }}\n")})}
+	client := f.client(t)
+	bundle := makeBundle(t, client, writeRecipe(t,
+		"  - name: example-crds\n    type: Helm\n    manifestFiles:\n      - "+crdsOnlyManifest+"\n"),
+		bundleconfig.WithDeployer(bundleconfig.DeployerFlux))
+
+	report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: "flux"})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	if got := report.CRDOwners; got.Checked || len(got.Unchecked) != 1 ||
+		!strings.Contains(got.Unchecked[0].Reason, "records no namespace") {
+
+		t.Errorf("CRDOwners = %+v, want example-crds unchecked for having no namespace", got)
+	}
+}
+
+// A component with no namespace whose static files install no CRD leaves a
+// Flux recipe target checked.
+func TestUpgradeCheckCRDOwnersFluxRecipeWithoutNamespaceOrCRDs(t *testing.T) {
+	t.Parallel()
+
+	f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+		crdsOnlyManifest: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: example\n")})}
+	report, err := f.client(t).UpgradeCheck(t.Context(), UpgradeCheckRequest{From: FromCluster, Deployer: "flux",
+		To: writeRecipe(t, "  - name: example-crds\n    type: Helm\n    manifestFiles:\n      - "+crdsOnlyManifest+"\n")})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	if got := report.CRDOwners; !got.Checked || len(got.Unchecked) != 0 {
+		t.Errorf("CRDOwners = %+v, want checked", got)
+	}
+}
+
+// helm-controller adds an artifact digest to the version of a chart it pulls
+// from an OCI registry. A CRD that depends on it is not known from a bundle
+// for a registry, nor from a recipe, which does not say where its bundle will
+// be pulled from; a bundle for Git has no digest. One that only prints the
+// version in a label is known from all three.
+func TestUpgradeCheckCRDOwnersFluxChartDigest(t *testing.T) {
+	t.Parallel()
+
+	named := "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n"
+	onDigest := named + "  name: widgets{{ .Chart.Version | replace \"+\" \"-\" }}.example.io\n"
+	nameless := named + "  labels: {}\n"
+	onLabel := named + "  name: widgets.example.io\n  labels:\n    chart: \"{{ .Chart.Version }}\"\n"
+	onOrder := "{{- if eq .Chart.Version (trunc 5 .Chart.Version) }}\n" + string(crdManifest("a.example.io")) + "---\n" +
+		string(crdManifest("b.example.io")) + "{{- else }}\n" + string(crdManifest("b.example.io")) + "---\n" +
+		string(crdManifest("a.example.io")) + "{{- end }}\n"
+	git := []bundleconfig.Option{bundleconfig.WithDeployer(bundleconfig.DeployerFlux), bundleconfig.WithVersion("v1.2.3")}
+	oci := append(slices.Clone(git), bundleconfig.WithOCISourceName("aicr-bundle"),
+		bundleconfig.WithRepoURL("oci://registry.example.com/bundles"))
+	tests := []struct {
+		name    string
+		file    string
+		extra   string
+		bundle  []bundleconfig.Option
+		checked bool
+	}{
+		{name: "git bundle", file: onDigest, bundle: git, checked: true},
+		{name: "oci bundle", file: onDigest, bundle: oci},
+		{name: "recipe", file: onDigest},
+		{name: "oci bundle with the version in a label", file: onLabel, bundle: oci, checked: true},
+		{name: "recipe with the version in a label", file: onLabel, checked: true},
+		{name: "oci bundle with the order changing", file: onOrder, bundle: oci, checked: true},
+		{name: "recipe with the order changing", file: onOrder, checked: true},
+		{name: "oci bundle beside a nameless CRD", file: onDigest, extra: nameless, bundle: oci},
+		{name: "recipe beside a nameless CRD", file: onDigest, extra: nameless},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeCluster{version: "v1.2.3", source: manifestSource(t, map[string][]byte{
+				crdsOnlyManifest: []byte(tt.file), fluxPreManifest: []byte(tt.extra)})}
+			client := f.client(t)
+			to := writeRecipe(t, "  - name: example-crds\n    type: Helm\n    namespace: example-system\n"+
+				"    manifestFiles:\n      - "+fluxPreManifest+"\n      - "+crdsOnlyManifest+"\n")
+			if tt.bundle != nil {
+				to = makeBundle(t, client, to, tt.bundle...)
+			}
+			report, err := client.UpgradeCheck(t.Context(), UpgradeCheckRequest{From: FromCluster, To: to, Deployer: "flux"})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			got := report.CRDOwners
+			if got.Checked != tt.checked {
+				t.Errorf("CRDOwners = %+v, want checked %t", got, tt.checked)
+			}
+			if !tt.checked && (len(got.Unchecked) != 1 || !strings.Contains(got.Unchecked[0].Reason, "artifact digest")) {
+				t.Errorf("Unchecked = %+v, want example-crds listed for the artifact digest", got.Unchecked)
+			}
+			if !tt.checked && len(f.crdOpts) != 0 {
+				t.Errorf("CRD owner reads = %+v, want none for CRDs that depend on the digest", f.crdOpts)
+			}
+		})
+	}
+}
+
+// Helm deploys no partial or notes, so neither a CRD in one nor text that is
+// not YAML counts, whichever deployer installs the component.
+func TestUpgradeCheckCRDOwnersPassesOverPartialsAndNotes(t *testing.T) {
+	t.Parallel()
+
+	const (
+		partial = "components/example-crds/manifests/_crds.yaml"
+		helpers = "components/example-crds/manifests/_helpers.tpl"
+		notes   = "components/example-crds/manifests/NOTES.txt"
+	)
+	for _, deployer := range []bundleconfig.DeployerType{bundleconfig.DeployerHelm, bundleconfig.DeployerFlux} {
+		for _, bundled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s bundled=%t", deployer, bundled), func(t *testing.T) {
+				t.Parallel()
+
+				f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+					crdsOnlyManifest: crdManifest("widgets.example.io"),
+					partial:          crdManifest("partial.example.io"),
+					// Helm has tpl and upper, and pkg/manifest does not.
+					helpers: []byte("{{ define \"example\" }}{{ tpl \"a\" . }}{{ end }}"),
+					notes:   []byte("Installed: see the {{ \"docs\" | upper }}.\n"),
+				})}
+				client := f.client(t)
+				to := writeRecipe(t, "  - name: example-crds\n    type: Helm\n    namespace: example-system\n"+
+					"    manifestFiles:\n      - "+partial+"\n      - "+crdsOnlyManifest+"\n")
+				if deployer == bundleconfig.DeployerFlux {
+					// The helm bundler renders every file, and refuses these.
+					appendFile(t, to, "      - "+helpers+"\n      - "+notes+"\n")
+				}
+				if bundled {
+					to = makeBundle(t, client, to, bundleconfig.WithDeployer(deployer))
+				}
+				report, err := client.UpgradeCheck(t.Context(),
+					UpgradeCheckRequest{From: FromCluster, To: to, Deployer: string(deployer)})
+				if err != nil {
+					t.Fatalf("UpgradeCheck: %v", err)
+				}
+				if !report.CRDOwners.Checked || len(f.crdOpts) != 1 || len(f.crdOpts[0].Owners) != 1 ||
+					f.crdOpts[0].Owners[0].Name != "widgets.example.io" {
+
+					t.Errorf("CRDOwners = %+v after reads %+v, want checked for widgets.example.io only",
+						report.CRDOwners, f.crdOpts)
+				}
+			})
+		}
 	}
 }

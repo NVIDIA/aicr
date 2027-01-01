@@ -15,7 +15,9 @@
 package manifest
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -124,5 +126,42 @@ func TestStaticCRDNames(t *testing.T) {
 	got := StaticCRDNames(order, files)
 	if want := []string{"listed.example.io", "static.example.io"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("StaticCRDNames() = %v, want %v", got, want)
+	}
+}
+
+func TestStaticFiles(t *testing.T) {
+	t.Parallel()
+
+	const crds = "a/crds.yaml"
+	tests := []struct {
+		name     string
+		files    map[string]string
+		static   []string
+		complete bool
+	}{
+		{name: "no files", complete: true},
+		{name: "plain file", files: map[string]string{crds: "kind: ConfigMap\n"}, static: []string{crds}, complete: true},
+		{name: "templated file", files: map[string]string{crds: "kind: ConfigMap\n", "a/b.yaml": "kind: {{ .Values.kind }}\n"},
+			static: []string{crds}},
+		{name: "templated partial and notes", files: map[string]string{crds: "kind: ConfigMap\n",
+			"x/_helpers.tpl": "{{ define \"n\" }}{{ end }}", "x/NOTES.txt": "{{ .Release.Name }}"},
+			static: []string{crds}, complete: true},
+		{name: "partial that replaces a file", files: map[string]string{crds: "kind: ConfigMap\n",
+			"a/_helpers.tpl": "{{- define \"chart/templates/a/crds.yaml\" }}{{ end }}"}},
+		{name: "partial that only names a file", files: map[string]string{crds: "kind: ConfigMap\n",
+			"a/_helpers.tpl": "{{/* for a/crds.yaml */}}"}, static: []string{crds}, complete: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string][]byte{}
+			for name, content := range tt.files {
+				files[name] = []byte(content)
+			}
+			static, complete := StaticFiles(files)
+			if got := slices.Sorted(maps.Keys(static)); !slices.Equal(got, tt.static) || complete != tt.complete {
+				t.Errorf("StaticFiles() = %v, %t, want %v, %t", got, complete, tt.static, tt.complete)
+			}
+		})
 	}
 }

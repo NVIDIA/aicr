@@ -123,7 +123,8 @@ func (r *RecipeResult) ValidateCRDOwnership(ctx context.Context) error {
 //
 // The check is keyed on CRD names, not on component names: two components
 // that are both present are fine as long as only one of them installs a given
-// CRD. It reads ManifestFiles and PreManifestFiles only. CRDs that an upstream
+// CRD. It reads ManifestFiles and PreManifestFiles only, without the partials
+// and notes Helm does not deploy. CRDs that an upstream
 // chart installs from its own crds/ directory are not known without rendering
 // the chart and are out of scope.
 func validateCRDOwnership(ctx context.Context, provider DataProvider, refs []ComponentRef) error {
@@ -143,6 +144,9 @@ func validateCRDOwnership(ctx context.Context, provider DataProvider, refs []Com
 		for _, file := range files {
 			if err := ctx.Err(); err != nil {
 				return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD ownership check canceled")
+			}
+			if manifest.IsHelmPartial(file) || manifest.IsHelmNotes(file) {
+				continue
 			}
 			data, found, err := readManifest(ctx, provider, file)
 			if err != nil {
@@ -330,8 +334,9 @@ func renderedCRDNames(ctx context.Context, provider DataProvider, ref *Component
 }
 
 // eachManifestCRDNames renders each of files on its own, as the local
-// deployers do, so a file that fails leaves the others as they are. The
-// reason names the first file in listed order whose CRDs cannot be known.
+// deployers do, so a file that fails leaves the others as they are. Helm
+// deploys no partial or notes, so those are passed over. The reason names the
+// first file in listed order whose CRDs cannot be known.
 func eachManifestCRDNames(ref *ComponentRef, listed []string, files map[string][]byte,
 	values map[string]any) ([]string, string, error) {
 
@@ -339,6 +344,9 @@ func eachManifestCRDNames(ref *ComponentRef, listed []string, files map[string][
 	var names []string
 	var unknown string
 	for _, file := range listed {
+		if manifest.IsHelmPartial(file) || manifest.IsHelmNotes(file) {
+			continue
+		}
 		data, held := files[file]
 		if !held {
 			if unknown == "" {

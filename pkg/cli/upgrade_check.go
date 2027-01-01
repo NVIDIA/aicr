@@ -60,13 +60,11 @@ a view of live state.
 carry no deployer ownership marker, and for CRDs the target's manifest files
 install that another Helm release, or no release, owns, read from each file
 rendered with its component's values; CRDs from an upstream chart or a
-Kustomize build are not checked. A release whose manifest files do not render,
-a flux release that takes values through valuesFrom, and a release with no
-namespace are listed as unchecked, and every CRD that is known is compared
-except those of a release with no namespace, which have none to be compared in,
-and a CRD the target installs from two releases is listed as a conflict. It
-warns and never changes the exit code. --from cluster implies it; pass
---scan-cluster=false there to skip both.
+Kustomize build are not checked. A release whose CRDs cannot all be known, or
+have no namespace to be compared in, is listed as unchecked with the reason,
+every other CRD that is known is compared, and a CRD the target installs from
+two releases is listed as a conflict. It warns and never changes the exit code. --from cluster implies it; pass --scan-cluster=false there to
+skip both.
 
 Pass the deployed bundle as --from where you have it. Object names
 (fullnameOverride, nameOverride) are compared only from a bundle, because a
@@ -138,10 +136,8 @@ func upgradeCheckCmdFlags() []cli.Flag {
 			Usage: fmt.Sprintf("Also report objects an upgrade could disturb that carry no deployer "+
 				"ownership marker, and CRDs the target's manifest files install that another Helm release, "+
 				"or no release, owns (not CRDs from an upstream chart or a Kustomize build; a release whose "+
-				"manifest files do not render with its component's values, a flux release that takes values "+
-				"through valuesFrom, and a release with no namespace are listed "+
-				"as unchecked, and every CRD that is known is compared except those of a release with no "+
-				"namespace, which have none to be compared in). Implied by --from %s; "+
+				"CRDs cannot all be known, or have no namespace to be compared in, is listed as unchecked with the "+
+				"reason, and every other CRD that is known is compared). Implied by --from %s; "+
 				"pass --scan-cluster=false there to skip both checks",
 				aicr.FromCluster),
 			Category: catInput,

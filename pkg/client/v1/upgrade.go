@@ -40,6 +40,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/upgrade"
+	"aicr.run/pkg/validator/derive"
 	"gopkg.in/yaml.v3"
 )
 
@@ -720,11 +721,7 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 			var names []string
 			var unread string
 			if d == inventory.DeployerFlux {
-				input, unrendered, inputErr := fluxRenderInput(dir, release, ref.Name)
-				if inputErr != nil {
-					return nil, nil, "", inputErr
-				}
-				names, unread, err = renderedFluxCRDNames(ctx, dir, release, ref.Name, files, input, unrendered)
+				names, unread, err = fluxCRDNames(ctx, dir, release, ref.Name, files)
 			} else {
 				names, unread, err = bundledCRDNames(ctx, dir, d, release, ref.Name, files)
 			}
@@ -753,63 +750,165 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 	return owners, unknown, "", nil
 }
 
-// fluxRenderInput is the context helm-controller renders the templates of a
-// Flux bundle's release in: the values its HelmRelease states, as the whole
-// of .Values (the release's chart carries no values.yaml), the name and
-// version of the chart the bundle wrote for it, and Helm's default and
-// missing-key rule. reason is set, with no input, for a release whose
-// HelmRelease also takes values through valuesFrom: helm-controller reads them
-// from a ConfigMap or Secret only when it reconciles the release, and the
-// bundler does not render such a release ahead of helm-controller either.
-func fluxRenderInput(dir string, release *bundleinfo.Release, component string) (
-	input *manifest.RenderInput, reason string, err error) {
+// fluxReleaseChart is a Flux bundle's copies of the manifest files of one
+// release, by the template name helm-controller gives each, and those names in
+// the order the recipe lists the files. A file the bundle does not hold
+// installs nothing and is left out of both.
+type fluxReleaseChart struct {
+	files map[string][]byte
+	order []string
+	// source is the file each template name stands for.
+	source map[string]string
+}
 
-	values, err := bundleinfo.ReadHelmReleaseValues(dir, release.Manifest)
-	if stderrors.Is(err, errors.New(errors.ErrCodeUnavailable, "")) {
-		return nil, fmt.Sprintf("release %s takes values through spec.valuesFrom, which helm-controller reads "+
-			"from a ConfigMap or Secret only when it reconciles the release, so the CRDs its manifest files "+
-			"install are not known until it renders", release.Name), nil
+// fluxCRDNames returns the CRD names the release's manifest files install
+// once helm-controller renders them. It renders the files as one chart, so a
+// template can include a define from a partial beside it, in the context the
+// bundle states: the release's chart name, version and namespace
+// (derive.ReadFluxChart), the HelmRelease's values as the whole of .Values
+// (the chart carries no values.yaml), and Helm's default and missing-key
+// rule. A release the bundle holds none of the files for installs no CRD from
+// them, and its chart and values are not read: with no "-post" release it is
+// the upstream chart's.
+//
+// A reason the names cannot all be known comes second, with the names known
+// all the same. Values the HelmRelease takes through valuesFrom are in a
+// ConfigMap or Secret helm-controller reads only when it reconciles the
+// release, so they leave the files with a template action unknown, and only
+// those.
+func fluxCRDNames(ctx context.Context, dir string, release *bundleinfo.Release, component string,
+	files []string) ([]string, string, error) {
+
+	held := fluxReleaseChart{files: map[string][]byte{}, source: map[string]string{}}
+	for _, file := range files {
+		data, err := bundledManifest(ctx, dir, inventory.DeployerFlux, release, component, file)
+		if err != nil {
+			return nil, "", err
+		}
+		if data == nil {
+			continue
+		}
+		name := manifest.ChartTemplateName(release.Name, file)
+		held.order = append(held.order, name)
+		held.files[name] = data
+		held.source[name] = file
 	}
+	if len(held.files) == 0 {
+		return nil, "", nil
+	}
+	chart, built, err := derive.ReadFluxChart(dir, *release)
 	if err != nil {
 		return nil, "", err
 	}
-	data, exists, err := bundleinfo.ReadFile(dir, path.Join(release.Path, "Chart.yaml"))
-	if err != nil {
-		return nil, "", err
-	}
-	if !exists {
+	if !built {
 		return nil, "", errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"the bundle holds no Chart.yaml for release %s; the bundle is incomplete", release.Name))
 	}
-	var chart struct {
-		Name    string `yaml:"name"`
-		Version string `yaml:"version"`
+	values, err := bundleinfo.ReadHelmReleaseValues(dir, release.Manifest)
+	if stderrors.Is(err, errors.New(errors.ErrCodeUnavailable, "")) {
+		if _, static := manifest.StaticFiles(held.files); !static {
+			return manifest.StaticCRDNames(held.order, held.files), fmt.Sprintf("release %s takes values through "+
+				"spec.valuesFrom, which helm-controller reads from a ConfigMap or Secret only when it reconciles "+
+				"the release, so the CRDs its templated manifest files install are not known until it renders",
+				release.Name), nil
+		}
+		values, err = nil, nil
 	}
-	if err := yaml.Unmarshal(data, &chart); err != nil {
-		return nil, "", errors.Wrap(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("failed to parse the Chart.yaml of release %s", release.Name), err)
+	if err != nil {
+		return nil, "", err
 	}
-	return &manifest.RenderInput{
+	rendered, digest, err := renderFluxChart(held.files, manifest.RenderInput{
 		ComponentName:  component,
-		Namespace:      release.Namespace,
-		ChartName:      chart.Name,
-		ChartVersion:   chart.Version,
+		Namespace:      chart.Namespace,
+		ChartName:      release.Name,
 		RootValues:     values,
 		SprigDefault:   true,
 		HelmMissingKey: true,
-	}, "", nil
+	}, chart)
+	if err != nil {
+		return manifest.StaticCRDNames(held.order, held.files), fmt.Sprintf("the manifest files of component %s do not "+
+			"render with release %s's values, so not all the CRDs they install are known: %s",
+			component, release.Name, errors.Text(err)), nil
+	}
+	if digest {
+		return manifest.StaticCRDNames(held.order, held.files), fmt.Sprintf("the CRDs the manifest files of "+
+			"component %s install change with the artifact digest helm-controller adds to the chart version "+
+			"of release %s, which the bundle does not record", component, release.Name), nil
+	}
+	var names []string
+	var unread string
+	for _, name := range held.order {
+		found, err := manifest.CRDNames(rendered[name])
+		if err != nil {
+			if unread == "" {
+				unread = fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %s",
+					held.source[name], component, errors.Text(err))
+			}
+			continue
+		}
+		names = append(names, found...)
+	}
+	return names, unread, nil
+}
+
+// renderFluxChart renders files, keyed by template name, as the one chart
+// helm-controller renders them as, at the first of chart's versions. digest
+// reports that the CRDs of a file differ at another, so they depend on an
+// artifact digest no bundle or recipe records. Static files are returned as
+// they are: nothing they install depends on input, nor on a partial or notes
+// beside them that calls a function pkg/manifest does not provide.
+func renderFluxChart(files map[string][]byte, input manifest.RenderInput, chart derive.FluxChart) (
+	rendered map[string][]byte, digest bool, err error) {
+
+	if static, complete := manifest.StaticFiles(files); complete {
+		return static, false, nil
+	}
+	for _, version := range chart.Versions() {
+		input.ChartVersion = version
+		at, err := manifest.RenderChart(files, input)
+		if err != nil {
+			return nil, false, err
+		}
+		if rendered == nil {
+			rendered = at
+			continue
+		}
+		for name, data := range rendered {
+			if !sameCRDs(data, at[name]) {
+				return nil, true, nil
+			}
+		}
+	}
+	return rendered, false, nil
+}
+
+// sameCRDs reports whether two renders of one manifest file install the same
+// CRDs, in any order, or hold ones that cannot be read alike.
+func sameCRDs(a, b []byte) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	namesA, errA := manifest.CRDNames(a)
+	namesB, errB := manifest.CRDNames(b)
+	slices.Sort(namesA)
+	slices.Sort(namesB)
+	return (errA == nil) == (errB == nil) && slices.Equal(slices.Compact(namesA), slices.Compact(namesB))
 }
 
 // bundledCRDNames returns the CRD names in the bundle's copies of the
 // manifest files the recipe lists under component, which the release installs
-// as the deployer rendered them. A reason they cannot all be known comes
-// second, with the names of the other files.
+// as the deployer rendered them, passing over the partials and notes Helm
+// does not deploy. A reason they cannot all be known comes second, with the
+// names of the other files.
 func bundledCRDNames(ctx context.Context, dir string, d inventory.Deployer, release *bundleinfo.Release,
 	component string, files []string) ([]string, string, error) {
 
 	var names []string
 	var unread string
 	for _, file := range files {
+		if manifest.IsHelmPartial(file) || manifest.IsHelmNotes(file) {
+			continue
+		}
 		data, err := bundledManifest(ctx, dir, d, release, component, file)
 		if err != nil {
 			return nil, "", err
@@ -827,103 +926,54 @@ func bundledCRDNames(ctx context.Context, dir string, d inventory.Deployer, rele
 	return names, unread, nil
 }
 
-// renderedFluxCRDNames returns the CRD names the release's manifest files
-// install once helm-controller renders them with input. It renders the files
-// as one chart, so a template can include a define from a partial beside it.
-// A reason they cannot all be known comes second, with the names known all
-// the same: unrendered (fluxRenderInput's reason) or a failed render leaves
-// only those of the files with no template action (manifest.StaticCRDNames).
-func renderedFluxCRDNames(ctx context.Context, dir string, release *bundleinfo.Release, component string,
-	files []string, input *manifest.RenderInput, unrendered string) ([]string, string, error) {
-
-	chart := make(map[string][]byte, len(files))
-	order := make([]string, 0, len(files))
-	for _, file := range files {
-		data, err := bundledManifest(ctx, dir, inventory.DeployerFlux, release, component, file)
-		if err != nil {
-			return nil, "", err
-		}
-		name := fluxTemplateName(release.Name, file)
-		order = append(order, name)
-		if data != nil {
-			chart[name] = data
-		}
-	}
-	if unrendered != "" {
-		return manifest.StaticCRDNames(order, chart), unrendered, nil
-	}
-	rendered, err := manifest.RenderChart(chart, *input)
-	if err != nil {
-		return manifest.StaticCRDNames(order, chart), fmt.Sprintf("the manifest files of component %s do not "+
-			"render with release %s's values, so not all the CRDs they install are known: %s",
-			component, release.Name, errors.Text(err)), nil
-	}
-	var names []string
-	var unread string
-	for i, file := range files {
-		data, deployed := rendered[order[i]]
-		if !deployed {
-			continue
-		}
-		found, err := manifest.CRDNames(data)
-		if err != nil {
-			if unread == "" {
-				unread = fmt.Sprintf("the CRDs manifest file %s of component %s installs cannot be read: %s",
-					file, component, errors.Text(err))
-			}
-			continue
-		}
-		names = append(names, found...)
-	}
-	return names, unread, nil
-}
-
 // fluxManifestRender renders a recipe's manifest files as a Flux bundle built
 // by AICR version would have helm-controller render them: each release's
 // files as one chart, named as the bundler names it and versioned with the
-// AICR build, with Helm's default and missing-key rule. A component with no
-// namespace is refused: helm-controller renders it in the bundle's Flux
-// namespace, which a recipe does not record.
+// AICR build, with Helm's default and missing-key rule. It refuses what a
+// recipe does not record when the CRDs depend on it: for a component with no
+// namespace, the bundle's Flux namespace, which helm-controller renders its
+// templates in, and the artifact digest helm-controller adds to the chart
+// version when the bundle is pulled from an OCI registry.
 func fluxManifestRender(version string) recipe.ManifestRender {
 	return func(ref *recipe.ComponentRef, pre bool, values map[string]any,
 		files map[string][]byte) (map[string][]byte, error) {
 
 		chartName := flux.ManifestChartName(*ref, pre)
-		if ref.Namespace == "" {
+		if _, static := manifest.StaticFiles(files); ref.Namespace == "" && !static {
 			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 				"component %s sets no namespace, so helm-controller renders release %s in the bundle's "+
-					"Flux namespace, which a recipe does not record; the CRDs its manifest files install "+
-					"are unknown", ref.Name, chartName))
+					"Flux namespace, which a recipe does not record; the CRDs its templated manifest files "+
+					"install are unknown", ref.Name, chartName))
 		}
 		input := ref.ManifestRenderInput(values)
 		input.ChartName = chartName
-		input.ChartVersion = deployer.NormalizeChartVersion(version)
 		input.SprigDefault = true
 		input.HelmMissingKey = true
 		chart := make(map[string][]byte, len(files))
 		for file, data := range files {
-			chart[fluxTemplateName(chartName, file)] = data
+			chart[manifest.ChartTemplateName(chartName, file)] = data
 		}
-		rendered, err := manifest.RenderChart(chart, input)
+		rendered, digest, err := renderFluxChart(chart, input,
+			derive.FluxChart{Version: deployer.NormalizeChartVersion(version), OCI: true})
 		if err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 				"the manifest files of component %s do not render as Flux renders release %s, "+
 					"so not all the CRDs they install are known", ref.Name, chartName), err)
 		}
+		if digest {
+			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"the CRDs the manifest files of component %s install change with the artifact digest "+
+					"helm-controller adds to the chart version of release %s when it pulls the bundle from "+
+					"an OCI registry, which a recipe does not record", ref.Name, chartName))
+		}
 		out := make(map[string][]byte, len(files))
 		for file := range files {
-			if data, deployed := rendered[fluxTemplateName(chartName, file)]; deployed {
+			if data, deployed := rendered[manifest.ChartTemplateName(chartName, file)]; deployed {
 				out[file] = data
 			}
 		}
 		return out, nil
 	}
-}
-
-// fluxTemplateName is the name helm-controller gives a manifest file of a
-// Flux release: its whole catalog path under the chart's templates directory.
-func fluxTemplateName(release, file string) string {
-	return path.Join(release, "templates", path.Clean(file))
 }
 
 // bundledManifest returns the bundle's copy of a manifest file the recipe

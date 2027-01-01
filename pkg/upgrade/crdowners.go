@@ -56,15 +56,17 @@ const (
 // those an upstream chart or a Kustomize build carries. A release whose CRDs
 // cannot all be known, or have no namespace to be compared in, is listed under
 // Unchecked, and every other CRD that is known is still compared: those of
-// other releases, of the release's other files,
-// and of a file with no template action, which installs the same CRDs
-// whatever the values. A release is listed for a file that does not render,
-// for a flux release that takes values through valuesFrom, from a ConfigMap
-// or Secret that helm-controller reads only when it reconciles the release,
-// for a flux recipe component with no namespace, which helm-controller
-// renders in the bundle's Flux namespace, a setting the recipe does not
-// record, and for any other release with no namespace, whose CRDs then have
-// no namespace to be compared in.
+// other releases, of the release's other files, and of a file with no
+// template action, which installs the same CRDs whatever the values. A
+// release is listed for a file that does not render,
+// for a flux release with a templated file that takes values through
+// valuesFrom, from a ConfigMap or Secret that helm-controller reads only when
+// it reconciles the release, for a flux release whose CRDs change with the
+// artifact digest helm-controller adds to an OCI chart's version, for a flux
+// recipe component with no namespace and a templated file, which
+// helm-controller renders in the bundle's Flux namespace, a setting the
+// recipe does not record, and for any other release with no namespace that
+// installs a CRD, which then has no namespace to be compared in.
 type CRDOwnersReport struct {
 	// Checked reports the check having run: every CRD it covers, as the type
 	// doc defines them, was compared with the cluster, or there were none.

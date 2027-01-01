@@ -16,6 +16,7 @@ package manifest
 
 import (
 	"bytes"
+	"regexp"
 
 	"aicr.run/pkg/errors"
 )
@@ -26,20 +27,46 @@ const crdKind = "CustomResourceDefinition"
 // noValue is what text/template renders for a key a map lacks.
 const noValue = "<no value>"
 
-// StaticCRDNames returns the CRD names in the files order lists that render
-// to themselves whatever the values, in order: each one files holds that
-// Helm deploys (not a partial or notes) and that has no template action. A
-// file that holds no such CRD names, or whose CRDs cannot be read, adds
-// none. It answers what a release installs for certain when the release as a
-// whole cannot be rendered.
+// StaticFiles returns the files of one chart that Helm deploys (not a partial
+// or notes) and that render to themselves whatever the values: each has no
+// template action, and no other file defines a template of its name, which
+// would replace it. complete reports that every file Helm deploys is one, so
+// the result is what the chart renders to.
+func StaticFiles(files map[string][]byte) (static map[string][]byte, complete bool) {
+	static, complete = map[string][]byte{}, true
+	for name, data := range files {
+		switch {
+		case IsHelmPartial(name) || IsHelmNotes(name):
+		case bytes.Contains(data, []byte("{{")) || redefined(name, files):
+			complete = false
+		default:
+			static[name] = data
+		}
+	}
+	return static, complete
+}
+
+// redefined reports whether a template in files defines one called name, with
+// or without the chart's prefix.
+func redefined(name string, files map[string][]byte) bool {
+	define := regexp.MustCompile("\\{\\{-?\\s*(?:define|block)\\s+[\"`][^\"`]*" + regexp.QuoteMeta(name) + "[\"`]")
+	for _, data := range files {
+		if define.Match(data) {
+			return true
+		}
+	}
+	return false
+}
+
+// StaticCRDNames returns the CRD names in the files order lists that are
+// static (StaticFiles), in order. A file that holds no such CRD names, or
+// whose CRDs cannot be read, adds none. It answers what a release installs
+// for certain when the release as a whole cannot be rendered.
 func StaticCRDNames(order []string, files map[string][]byte) []string {
+	static, _ := StaticFiles(files)
 	var names []string
 	for _, name := range order {
-		data, held := files[name]
-		if !held || IsHelmPartial(name) || IsHelmNotes(name) || bytes.Contains(data, []byte("{{")) {
-			continue
-		}
-		found, err := CRDNames(data)
+		found, err := CRDNames(static[name])
 		if err != nil {
 			continue
 		}

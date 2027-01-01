@@ -320,8 +320,6 @@ func TestScanCRDOwnersFailsWhenCRDsAreNotServed(t *testing.T) {
 	errorstest.WantError(t, err, errors.ErrCodeUnavailable, "does not serve")
 }
 
-// Installed counts what Expected counts, so the two agree when nothing is
-// missing even if one CRD was asked about twice.
 // TestScanCRDOwnersCountsInstalledOfCompared counts each compared CRD the
 // cluster holds once, however often it was requested.
 func TestScanCRDOwnersCountsInstalledOfCompared(t *testing.T) {

@@ -22,8 +22,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/netip"
-	pathpkg "path"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
@@ -464,7 +462,7 @@ func manifestRenderings(goCtx context.Context, dp recipe.DataProvider, ref recip
 		}
 		charts[pre] = chart
 	}
-	renderings := chart.renderings[fluxTemplateName(fluxdeployer.ManifestChartName(ref, pre), path)]
+	renderings := chart.renderings[manifest.ChartTemplateName(fluxdeployer.ManifestChartName(ref, pre), path)]
 	if len(renderings) == 0 {
 		return nil, "", nil, errors.New(errors.ErrCodeInternal, fmt.Sprintf(
 			"rendering Flux chart %s produced no output for manifest %s", fluxdeployer.ManifestChartName(ref, pre), path))
@@ -521,8 +519,8 @@ func checkOmittedComponent(goCtx context.Context, dp recipe.DataProvider, ref re
 
 // fluxChart is the chart a Flux bundle builds from one component's
 // pre-manifests or manifests, rendered: each deployed file's renderings, one
-// per chart version (fluxChartVersions), by its template name
-// (fluxTemplateName), and the namespace its objects default to.
+// per chart version (FluxChart.Versions), by its template name
+// (manifest.ChartTemplateName), and the namespace its objects default to.
 type fluxChart struct {
 	renderings map[string][][]byte
 	namespace  string
@@ -534,7 +532,7 @@ type fluxChart struct {
 // includes, templates or overrides a block with another file's define renders
 // as Flux renders it. It uses Helm's default, the chart's name (chartName),
 // and the version and namespace the bundle records for it (deployed), once
-// per version fluxChartVersions gives. A read or render failure is an error.
+// per version FluxChart.Versions gives. A read or render failure is an error.
 func fluxChartRenderings(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, pre bool,
 	chartName string, deployed FluxChart) (fluxChart, error) {
 
@@ -550,7 +548,7 @@ func fluxChartRenderings(goCtx context.Context, dp recipe.DataProvider, ref reci
 			return fluxChart{}, catalogReadError(goCtx, err,
 				fmt.Sprintf("failed to load manifest %s for component %s", file, ref.Name))
 		}
-		files[fluxTemplateName(chartName, file)] = content
+		files[manifest.ChartTemplateName(chartName, file)] = content
 		templated = templated || bytes.Contains(content, templateActionOpen)
 	}
 	var values map[string]any
@@ -566,7 +564,7 @@ func fluxChartRenderings(goCtx context.Context, dp recipe.DataProvider, ref reci
 	input.ChartName = chartName
 	input.Namespace = deployed.Namespace
 	out := fluxChart{renderings: map[string][][]byte{}, namespace: deployed.Namespace}
-	for _, version := range fluxChartVersions(deployed) {
+	for _, version := range deployed.Versions() {
 		if err := goCtx.Err(); err != nil {
 			return fluxChart{}, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
 				fmt.Sprintf("interrupted while rendering Flux chart %s", chartName))
@@ -584,22 +582,13 @@ func fluxChartRenderings(goCtx context.Context, dp recipe.DataProvider, ref reci
 	return out, nil
 }
 
-// fluxTemplateName is the name Helm gives the template Flux writes for path
-// in chart: Flux writes the file to templates/ at its cleaned path, and Helm
-// names it <chart>/templates/<path>. The name sets the file's place in Helm's
-// parse order and is what another template calls it by. Two spellings of one
-// path, such as net.yaml and ./net.yaml, name one file.
-func fluxTemplateName(chart, path string) string {
-	return pathpkg.Join(chart, "templates", pathpkg.Clean(filepath.ToSlash(path)))
-}
-
-// fluxChartVersions are the chart versions Flux can render chart with. A
+// Versions are the chart versions Flux can render the chart with. A
 // chart Flux pulls from an OCI artifact gets the artifact digest as build
 // metadata from helm-controller, which no bundle records, or keeps its
 // version when chart digest tracking is disabled, which the bundle does not
 // record either: it is rendered at its version and under two stand-ins for
-// the digest (ociDigestStandIns), and all must declare the same networks.
-func fluxChartVersions(chart FluxChart) []string {
+// the digest (ociDigestStandIns), and an answer holds only when all agree.
+func (chart FluxChart) Versions() []string {
 	versions := []string{chart.Version}
 	if !chart.OCI {
 		return versions

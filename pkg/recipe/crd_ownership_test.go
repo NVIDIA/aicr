@@ -69,6 +69,8 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"  versions:\n" +
 			"{{ toYaml .Values.versions | indent 4 }}\n"),
 		"components/b/backends.yaml": []byte(crdDoc("backends.example.io")),
+		"components/a/_crds.yaml":    []byte(crdDoc("backends.example.io")),
+		"components/a/NOTES.txt":     []byte(crdDoc("backends.example.io")),
 		"components/b/widgets.yaml":  []byte(crdDoc("widgets.example.io")),
 		"components/a/block-after-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
@@ -361,6 +363,13 @@ func TestValidateCRDOwnership(t *testing.T) {
 		wantErr string
 		code    errors.ErrorCode
 	}{
+		{
+			name: "CRD in a partial or notes, which Helm does not deploy",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/_crds.yaml"}, PreManifestFiles: []string{"components/a/NOTES.txt"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
 		{
 			name: "same CRD from two components is rejected and names both owners",
 			refs: []ComponentRef{

@@ -23,6 +23,8 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"path"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -188,6 +190,15 @@ func RenderChart(files map[string][]byte, input RenderInput) (map[string][]byte,
 		rendered[name] = []byte(buf.String())
 	}
 	return rendered, nil
+}
+
+// ChartTemplateName is the name Helm gives the template of a manifest file
+// packaged in chart under its own path, as the Flux bundle packages it:
+// <chart>/templates/<path>. The name sets the file's place in Helm's parse
+// order and is what another template calls it by. Two spellings of one path,
+// such as net.yaml and ./net.yaml, name one file.
+func ChartTemplateName(chart, file string) string {
+	return path.Join(chart, "templates", filepath.ToSlash(file))
 }
 
 // IsHelmPartial reports whether Helm treats the file as a partial (a base name
