@@ -28,7 +28,7 @@ Before deploying, either:
 
   ```bash
   aicr bundle -r recipe.yaml -o ./flux-bundle --deployer flux \
-    --repo https://github.com/<your-org>/<your-gitops-repo>.git
+    --repo https://github.com/<your-org>/<your-gitops-repo>.git{{ if .PushTag }} --repo-tag {{ .PushTag }}{{ else if .PushBranch }} --repo-branch {{ .PushBranch }}{{ end }}
   ```
 
 - Or manually update `sources/gitrepo-*.yaml` with your repository URL.

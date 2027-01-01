@@ -184,17 +184,17 @@ func TestBundleCommandRepoRevisionReadme(t *testing.T) {
 		args     []string
 		want     []string
 	}{
-		{"argocd", nil, []string{"git push -u origin main\n"}},
-		{"argocd", []string{"--repo-branch", "release"}, []string{"git push -u origin HEAD:release\n"}},
-		{"argocd", []string{"--repo-tag", "v1"}, []string{"git push -u origin HEAD\ngit tag v1\ngit push origin tag v1\n"}},
+		{"argocd", nil, []string{"git push -u origin main\n", "--repo YOUR_ACTUAL_REPO_URL ...\n"}},
+		{"argocd", []string{"--repo-branch", "release"}, []string{"git push -u origin HEAD:release\n", "--repo YOUR_ACTUAL_REPO_URL --repo-branch release ...\n"}},
+		{"argocd", []string{"--repo-tag", "v1"}, []string{"git push -u origin HEAD\ngit tag v1\ngit push origin tag v1\n", "--repo YOUR_ACTUAL_REPO_URL --repo-tag v1 ...\n"}},
 		{"argocd", []string{"--repo-tag", `v'1`}, []string{`git push origin tag 'v'\''1'`}},
-		{"flux", nil, []string{"       branch: main\n", "bundle\" && git push\n"}},
-		{"flux", []string{"--repo-branch", "release"}, []string{"       branch: release\n", "git push origin HEAD:release\n"}},
-		{"flux", []string{"--repo-tag", "1.10"}, []string{"       tag: \"1.10\"\n", "&& git push -u origin HEAD && git tag 1.10 && git push origin tag 1.10\n"}},
+		{"flux", nil, []string{"       branch: main\n", "bundle\" && git push\n", "/<your-gitops-repo>.git\n"}},
+		{"flux", []string{"--repo-branch", "release"}, []string{"       branch: release\n", "git push origin HEAD:release\n", ".git --repo-branch release\n"}},
+		{"flux", []string{"--repo-tag", "1.10"}, []string{"       tag: \"1.10\"\n", "&& git push -u origin HEAD && git tag 1.10 && git push origin tag 1.10\n", ".git --repo-tag 1.10\n"}},
 		// A value with shell syntax stays one word in every command.
 		{"argocd", []string{"--repo-branch", "x$(id)"}, []string{"git push -u origin HEAD:'x$(id)'\n"}},
 		{"argocd", []string{"--repo-tag", "x$(id)"}, []string{"git tag 'x$(id)'\ngit push origin tag 'x$(id)'\n"}},
-		{"flux", []string{"--repo-branch", "x$(id)"}, []string{"git push origin HEAD:'x$(id)'\n"}},
+		{"flux", []string{"--repo-branch", "x$(id)"}, []string{"git push origin HEAD:'x$(id)'\n", ".git --repo-branch 'x$(id)'\n"}},
 		{"flux", []string{"--repo-tag", "x$(id)"}, []string{"git tag 'x$(id)' && git push origin tag 'x$(id)'\n"}},
 		// A tag named like a branch is ambiguous unless it is pushed as a tag.
 		{"argocd", []string{"--repo-tag", "main"}, []string{"git push origin tag main\n"}},

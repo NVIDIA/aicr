@@ -67,7 +67,7 @@ To avoid the rewrite, regenerate the bundle with `--repo` so the URL is
 populated at bundle time:
 
 ```bash
-aicr bundle --deployer argocd --repo YOUR_ACTUAL_REPO_URL ...
+aicr bundle --deployer argocd --repo YOUR_ACTUAL_REPO_URL{{ if .PushTag }} --repo-tag {{ .PushTag }}{{ else if .PushBranch }} --repo-branch {{ .PushBranch }}{{ end }} ...
 ```
 
 ### 3. Apply App of Apps
