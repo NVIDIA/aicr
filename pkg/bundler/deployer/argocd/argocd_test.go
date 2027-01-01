@@ -19,6 +19,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1648,9 +1649,9 @@ func TestGenerate_PreserveSlinkyAuthKeys(t *testing.T) {
 }
 
 // TestGenerate_InlineUpstreamValues verifies that an OCI-bound bundle
-// inlines per-component values under helm.valuesObject and drops the
-// multi-source $values ref. Closes #960: Argo CD's $values multi-source
-// pattern is Git-only — over OCI, the repo-server attempts a git ListRefs
+// inlines per-component values, nulls included, as a string under helm.values
+// and drops the multi-source $values ref. Argo CD's $values multi-source
+// pattern is Git-only. Over OCI, the repo-server attempts a git ListRefs
 // against the OCI URL and fails with `unsupported scheme "oci"`.
 func TestGenerate_InlineUpstreamValues(t *testing.T) {
 	ctx := context.Background()
@@ -1671,13 +1672,17 @@ func TestGenerate_InlineUpstreamValues(t *testing.T) {
 	recipeResult.DeploymentOrder = []string{"cert-manager"}
 
 	values := map[string]any{
+		"config":      "first: 1\n\n  second: 2\u2029third: 3\n",
 		"installCRDs": true,
+		"message":     "one\u2028two",
 		"resources": map[string]any{
 			"requests": map[string]any{
 				"cpu":    "100m",
 				"memory": "128Mi",
 			},
+			"limits": nil,
 		},
+		"trailer": "last\n\n",
 	}
 
 	g := &Generator{
@@ -1734,17 +1739,23 @@ func TestGenerate_InlineUpstreamValues(t *testing.T) {
 	if !ok {
 		t.Fatal("source.helm is not a map")
 	}
-	valuesObj, ok := helm["valuesObject"].(map[string]any)
-	if !ok {
-		t.Fatalf("helm.valuesObject is not a map: %T", helm["valuesObject"])
+	if _, found := helm["valuesObject"]; found {
+		t.Error("helm.valuesObject is set, so Argo CD would ignore helm.values")
 	}
-	if valuesObj["installCRDs"] != true {
-		t.Errorf("valuesObject.installCRDs = %v, want true", valuesObj["installCRDs"])
+	inlined, ok := helm["values"].(string)
+	if !ok {
+		t.Fatalf("helm.values is not a string: %T", helm["values"])
+	}
+	var got map[string]any
+	if err := yaml.Unmarshal([]byte(inlined), &got); err != nil {
+		t.Fatalf("failed to parse helm.values: %v", err)
+	}
+	if !reflect.DeepEqual(got, values) {
+		t.Errorf("helm.values = %v, want %v", got, values)
 	}
 
-	// $values literals must not appear anywhere — that token is the symptom
-	// of the bug being fixed; if it leaks back in, the regression goes
-	// silent until a live Argo CD parse.
+	// $values literals must not appear anywhere. Argo CD resolves that ref only
+	// from Git, so one here would stay silent until a live Argo CD parse.
 	if strings.Contains(string(content), "$values") {
 		t.Errorf("application.yaml still references $values:\n%s", string(content))
 	}
@@ -1754,9 +1765,8 @@ func TestGenerate_InlineUpstreamValues(t *testing.T) {
 }
 
 // TestRenderInlineValuesYAML covers the edge cases for the inline-values
-// helper: empty map produces a well-formed `{}` (Argo CD's schema rejects a
-// bare key with no value), and non-empty maps are 8-space indented to drop
-// cleanly under `helm.valuesObject:` at column 6.
+// helper. An empty map produces `{}`, and non-empty maps are 8-space indented
+// to drop cleanly under `helm.values: |+` at column 6.
 func TestRenderInlineValuesYAML(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -1764,14 +1774,14 @@ func TestRenderInlineValuesYAML(t *testing.T) {
 		want   string
 	}{
 		{
-			name:   "empty map → explicit {} (Argo CD rejects bare valuesObject:)",
+			name:   "empty map renders an explicit {}",
 			values: nil,
-			want:   "        {}\n",
+			want:   "        {}",
 		},
 		{
 			name:   "scalar value at top level",
 			values: map[string]any{"replicaCount": 3},
-			want:   "        replicaCount: 3\n",
+			want:   "        replicaCount: 3",
 		},
 		{
 			name: "nested map preserves indentation under 8-space base",
@@ -1782,9 +1792,9 @@ func TestRenderInlineValuesYAML(t *testing.T) {
 					},
 				},
 			},
-			// yaml.v3 uses 2-space indent for nested keys; 8-space base
-			// stacks on top: col 8 = resources, col 10 = requests, col 12 = cpu.
-			want: "        resources:\n          requests:\n            cpu: 100m\n",
+			// yaml.v3 uses 2-space indent for nested keys. The 8-space base
+			// stacks on top, so col 8 = resources, col 10 = requests, col 12 = cpu.
+			want: "        resources:\n          requests:\n            cpu: 100m",
 		},
 	}
 	for _, tt := range tests {
@@ -2040,9 +2050,7 @@ func TestBundleGolden_MixedWithPre(t *testing.T) {
 // ships a readiness gate (ComponentReadiness populated, as the bundler does
 // for --readiness-hooks). localformat emits the gate as a local-helm folder
 // immediately after the component's primary folder, so the argocd deployer
-// assigns it the next sync-wave (1 > the component's 0). Argo CD blocks that
-// wave on the gate Job via its built-in batch/Job health — no custom Lua.
-// See #904.
+// assigns it a later sync-wave (3) than the component (1).
 //
 //	go test ./pkg/bundler/deployer/argocd/... -run TestBundleGolden -args -update
 func TestBundleGolden_ReadinessGate(t *testing.T) {
@@ -2259,10 +2267,8 @@ func TestGenerate_RejectsInvalidSyncRetry(t *testing.T) {
 	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 }
 
-// TestReadinessGateSyncWaveOrdering asserts the core ArgoCD gating invariant:
-// the readiness gate Application carries a strictly higher sync-wave than its
-// component's primary Application, so Argo CD applies — and blocks on — the
-// gate Job after the component installs. See #904.
+// TestReadinessGateSyncWaveOrdering asserts that the readiness gate Application
+// carries a strictly higher sync-wave than its component's primary Application.
 func TestReadinessGateSyncWaveOrdering(t *testing.T) {
 	ctx := context.Background()
 	outputDir := t.TempDir()
@@ -2304,7 +2310,7 @@ func TestReadinessGateSyncWaveOrdering(t *testing.T) {
 	readinessWave := syncWaveOf(t, readinessApp)
 
 	if readinessWave <= primaryWave {
-		t.Errorf("readiness sync-wave (%d) must be greater than component sync-wave (%d) so Argo gates after install",
+		t.Errorf("readiness sync-wave (%d) must be greater than component sync-wave (%d)",
 			readinessWave, primaryWave)
 	}
 
@@ -2352,13 +2358,12 @@ func TestWaveForFolder(t *testing.T) {
 }
 
 // TestGenerate_LevelBasedSyncWaves is the end-to-end proof that independent
-// components deploy in parallel while genuine dependencies still gate. The
-// graph: cert-manager and nfd have no dependencies (level 0); gpu-operator
+// components share a wave while genuine dependencies get later ones. In the
+// graph, cert-manager and nfd have no dependencies (level 0), and gpu-operator
 // depends on both (level 1). Each carries a readiness gate. Under level-based
 // scheduling cert-manager and nfd must share the level-0 primary wave (deploy
 // together), and gpu-operator must land in a strictly higher band than every
-// level-0 folder — including the level-0 gate Jobs — so Argo CD holds it until
-// the whole prior level is Healthy.
+// level-0 folder, the level-0 gate Jobs included.
 func TestGenerate_LevelBasedSyncWaves(t *testing.T) {
 	ctx := context.Background()
 	outputDir := t.TempDir()
@@ -2414,7 +2419,7 @@ func TestGenerate_LevelBasedSyncWaves(t *testing.T) {
 		t.Errorf("independent level-0 components must share a wave: cert-manager=%d nfd=%d", certWave, nfdWave)
 	}
 	// The dependent lands in a strictly higher band than every level-0 folder,
-	// gate Jobs included, so it cannot start until level 0 is Healthy.
+	// gate Jobs included.
 	for _, l0 := range []int{certWave, nfdWave, certGate, nfdGate} {
 		if gpuWave <= l0 {
 			t.Errorf("gpu-operator wave (%d) must exceed every level-0 wave, got level-0 wave %d", gpuWave, l0)
@@ -2428,10 +2433,9 @@ func TestGenerate_LevelBasedSyncWaves(t *testing.T) {
 }
 
 // TestGenerate_SerialSyncWaves is the escape-hatch counterpart to
-// TestGenerate_LevelBasedSyncWaves: with Serial set, every folder takes a
+// TestGenerate_LevelBasedSyncWaves. With Serial set, every folder takes a
 // sync-wave equal to its linear position, so even independent components
-// (cert-manager, nfd) get distinct, strictly increasing waves and deploy one
-// at a time — the pre-parallelism behavior restored by --serial.
+// (cert-manager, nfd) get distinct, strictly increasing waves.
 func TestGenerate_SerialSyncWaves(t *testing.T) {
 	ctx := context.Background()
 	outputDir := t.TempDir()

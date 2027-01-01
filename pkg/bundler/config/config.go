@@ -477,17 +477,17 @@ type Config struct {
 	// readinessHooks emits a standalone per-component readiness gate chart
 	// (NNN-<name>-readiness/) for each component that ships a
 	// recipes/components/<name>/readiness.yaml chainsaw Test. The chart runs
-	// the gate CLI as a post-component Job so deployers block on
+	// the gate CLI as a post-component Job so deployers can block on
 	// component-specific readiness signals (e.g. ClusterPolicy.status.state)
 	// that Helm/Argo CD/Flux cannot assess natively. Off by default so
-	// existing bundle output is unchanged; opt-in via --readiness-hooks. See #904.
+	// existing bundle output is unchanged. Opt-in via --readiness-hooks.
 	readinessHooks bool
 
-	// serial forces every deployer to sequence components strictly one at a
-	// time in deployment order, disabling the concurrency the other deployers
+	// serial forces every deployer to put components in one linear chain,
+	// in deployment order, disabling the concurrency the other deployers
 	// emit by default: per-tier sync-wave bands for argocd and argocd-helm,
 	// dependsOn for flux, intra-component needs: for helmfile, and depends_on
-	// for terraform. Off by default; opt-in via --serial. An operator
+	// for terraform. Off by default, opt-in via --serial. An operator
 	// escape hatch for bisecting rollout problems or reproducing the
 	// pre-parallelism ordering. The helm deploy.sh is already serial, so the
 	// flag is a no-op for it.
@@ -1257,11 +1257,11 @@ func WithReadinessHooks(enabled bool) Option {
 	}
 }
 
-// WithSerial forces deployers to sequence components strictly one at a time in
+// WithSerial forces deployers to put components in one linear chain, in
 // deployment order, disabling the per-tier / declared-dependency concurrency
 // the argocd, argocd-helm, flux, helmfile, and terraform deployers emit by
-// default. Off
-// by default; opt-in via --serial. A rollback / debugging escape hatch.
+// default. Off by default, opt-in via --serial. A rollback / debugging escape
+// hatch.
 func WithSerial(enabled bool) Option {
 	return func(c *Config) {
 		c.serial = enabled

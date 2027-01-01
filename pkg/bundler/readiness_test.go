@@ -886,7 +886,7 @@ func TestWarnPeermemReadinessDisabled(t *testing.T) {
 				gpuDriverRDMAEnabledValuePath + "=true",
 				"dependencyRefs only orders manifest submission",
 				"NicClusterPolicy.status.state=ready",
-				"--readiness-hooks", "Flux", "Helmfile", "REST API", "#2499",
+				"--readiness-hooks", "Sync Waves and Child Health", "Flux", "Helmfile", "REST API", "#2499",
 			} {
 				if !strings.Contains(warning, want) {
 					t.Errorf("warning = %q, want substring %q", warning, want)
