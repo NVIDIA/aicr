@@ -924,8 +924,17 @@ bundle is like any other component release there: phase 3 deletes its CRDs (see
 [Limiting Cleanup to One Bundle](#limiting-cleanup-to-one-bundle)).
 
 To find out whether cleanup can recognize a held release as AICR's, reconcile
-its records to one storage driver and set `HELM_DRIVER` to match it (`secret`
-or `configmap`). Then run `--dry-run` without `--bundle`:
+its records to the storage driver AICR's other releases use and set
+`HELM_DRIVER` to match it (`secret` or `configmap`). Phase 1 uninstalls only
+the releases `helm list` returns, and it returns only those under that driver.
+Then run `--dry-run` without `--bundle` and check that it selects every other
+AICR release for uninstall too, except those Flux manages. One it does not list
+may be stored under the other driver. Cleanup would leave that release
+installed but delete the AICR CRDs it uses and its namespace, so reconcile it to
+the same driver first.
+
+The dry run does one of two things with the held release, unless it is in
+`aicr-validation`:
 
 - It selects the release for uninstall: AICR installed it. Without `--bundle`,
   cleanup removes it.
@@ -935,6 +944,11 @@ or `configmap`). Then run `--dry-run` without `--bundle`:
   stamp, carries none. Cleanup no longer holds the release either, so it would
   delete the AICR CRDs the release uses. If you know that AICR installed it,
   remove it with `helm uninstall` before cleanup. Otherwise keep it as below.
+
+Phase 1 passes over `aicr-validation` without a log line, so a release there
+gets neither result, and phase 2 deletes that namespace with the release's
+record in it. Remove such a release with `helm uninstall` before cleanup, or
+keep it as below.
 
 `--bundle` never uninstalls a release outside the bundle. It no longer holds
 the release once its records are reconciled, so there too, keep one you still

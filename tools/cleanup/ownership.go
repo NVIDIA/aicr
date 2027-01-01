@@ -200,7 +200,7 @@ func (c *cleaner) checkHeld() error {
 	}
 	return errors.New(errors.ErrCodeConflict, fmt.Sprintf("cannot tell whether AICR installed %d helm releases with records "+
 		"under both storage drivers (%s), so cleanup stopped before changing the cluster. Reconcile the records of each to one "+
-		"storage driver, or keep it with --exclude-ns <namespace> --keep-crds, as \"Releases Cleanup Holds\" in DEVELOPMENT.md describes",
+		"storage driver, or keep it, as \"Releases Cleanup Holds\" in DEVELOPMENT.md describes",
 		len(c.held), someReleases(c.held)))
 }
 

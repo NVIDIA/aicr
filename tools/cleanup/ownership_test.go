@@ -281,7 +281,7 @@ func TestRunStopsForHeldRelease(t *testing.T) {
 			errorstest.WantError(t, err, errors.ErrCodeConflict,
 				"cannot tell whether AICR installed 1 helm releases with records under both storage drivers ("+tt.ns+"/extras), "+
 					"so cleanup stopped before changing the cluster. Reconcile the records of each to one storage driver, "+
-					"or keep it with --exclude-ns <namespace> --keep-crds, as \"Releases Cleanup Holds\" in DEVELOPMENT.md describes")
+					"or keep it, as \"Releases Cleanup Holds\" in DEVELOPMENT.md describes")
 			f.wantUntouched(t)
 			f.wantOutput(t, `level=WARN msg="holding helm release, which has records under both helm storage drivers and matches no component, `+
 				`so cleanup cannot tell whether AICR installed it" release=extras namespace=`+tt.ns)
