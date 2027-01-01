@@ -63,7 +63,7 @@ runs:
         set -euo pipefail
         # The binary asset drops the leading v (aicr_1.2.3_linux_amd64.tar.gz)
         # while image tags keep it; match the asset with a glob.
-        gh release download "$AICR_VERSION" --repo "$REPO" \
+        timeout --foreground 120s gh release download "$AICR_VERSION" --repo "$REPO" \
           --pattern 'aicr_*_linux_amd64.tar.gz' --pattern 'aicr_checksums.txt' --dir ./_rel
 
         # Pin provenance to the AICR release workflow in NVIDIA/aicr AND the
@@ -76,8 +76,9 @@ runs:
           echo "::error::aicr-version must be a release tag like v1.2.3 (or v1.2.3-rc1); got '${AICR_VERSION}'." >&2
           exit 1
         fi
+        identity_repo="${REPO//./\\.}"
         identity_tag="${AICR_VERSION//./\\.}"
-        identity_re="^https://github.com/${REPO}/.github/workflows/on-tag\\.yaml@refs/tags/${identity_tag}$"
+        identity_re="^https://github\\.com/${identity_repo}/\\.github/workflows/on-tag\\.yaml@refs/tags/${identity_tag}$"
 
         (
           cd ./_rel
@@ -107,7 +108,7 @@ runs:
           # 3-attempt retry absorbs transient Sigstore trusted-root fetch flakes
           # (mirrors the attest-blob retry in .goreleaser.yaml; see #1249).
           for n in 1 2 3; do
-            if cosign verify-blob-attestation \
+            if timeout --foreground 120s cosign verify-blob-attestation \
                 --bundle aicr-attestation.sigstore.json \
                 --type https://slsa.dev/provenance/v1 \
                 --certificate-oidc-issuer https://token.actions.githubusercontent.com \
