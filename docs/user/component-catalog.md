@@ -157,13 +157,14 @@ The trade-off is that, among the features nfd-worker publishes, cluster-side `No
 
 Uninstalling nfd does not clean up the nodes. The `feature.node.kubernetes.io/*` labels, the labels NodeFeatureRules created, NFD-managed extended resources and taints, and the `nfd.node.kubernetes.io/*` annotations stay on every node indefinitely, because AICR disables the chart's post-delete prune hook.
 
-To retire nfd permanently, first uninstall every component that selects on those labels (gpu-operator, network-operator, nvidia-dra-driver-gpu). Then re-enable the hook for the final uninstall, so its Job runs `nfd-master -prune` against every node. Regenerate the bundle with every flag the original bundle used, adding only `--set nfd:postDeleteCleanup=true`. A dropped flag falls back to its default, so for example a bundle regenerated without its `--system-node-selector` no longer pins nfd-master to the system nodes. If the original bundle used `--config`, add `nfd:postDeleteCleanup=true` to the config's `spec.bundle.deployment.set` list instead. A `--set` flag replaces that list rather than adding to it, which drops the config's component overrides, `enabled=false` exclusions and `deployer:` options. Write the bundle to a local directory even if the original went to an `oci://` reference, because an `oci://` output pushes the whole bundle. nfd's values files do not depend on the output target:
+To retire nfd permanently, first uninstall every component that selects on those labels (gpu-operator, network-operator, nvidia-dra-driver-gpu). Then re-enable the hook for the final uninstall, so its Job runs `nfd-master -prune` against every node. Regenerate the bundle with every flag the original bundle used, adding only `--set nfd:postDeleteCleanup=true`. A dropped flag falls back to its default, so for example a bundle regenerated without its `--system-node-selector` no longer pins nfd-master to the system nodes. If the original bundle used `--config` and no `--set` flag, add `nfd:postDeleteCleanup=true` to the config's `spec.bundle.deployment.set` list instead. A `--set` flag replaces that list rather than adding to it, which drops the config's component overrides, `enabled=false` exclusions and `deployer:` options. If the original passed any `--set` flag, that list was already ignored, so add the new `--set` next to the others. Write the bundle to a local directory even if the original went to an `oci://` reference, because an `oci://` output pushes the whole bundle. nfd's values files do not depend on the output target:
 
 ```bash
 RECIPE="recipe.yaml"  # replace with the recipe the bundle was generated from
 DEPLOYER="helm"       # replace with the deployer the bundle was generated with, e.g. argocd
 # Also repeat every other flag the original bundle used, such as --system-node-selector and --set.
-# With --config, add nfd:postDeleteCleanup=true to its set list and drop the --set below.
+# With --config and no other --set, add nfd:postDeleteCleanup=true to the set list in the
+# config and drop the --set below.
 aicr bundle -r "${RECIPE}" --deployer "${DEPLOYER}" --set nfd:postDeleteCleanup=true -o ./bundles
 ```
 
@@ -201,7 +202,7 @@ argocd app delete "${CHILD}" --cascade
 
 Remove nfd from the bundle source before turning the parent's auto-sync back on.
 
-A completed deletion does not prove the prune ran. Through at least Argo CD 3.5.5, a [race in delete-hook handling](https://github.com/argoproj/argo-cd/issues/29100) can delete the prune Job before it starts and still finish deleting the Application, and the Job deletes itself when it succeeds. Check the nodes instead. This prints every node that still carries an NFD label or annotation, and prints nothing once the prune has run:
+A completed deletion does not prove the prune ran. A [race in delete-hook handling](https://github.com/argoproj/argo-cd/issues/29100) can delete the prune Job before it starts and still finish deleting the Application, and the Job deletes itself when it succeeds. Argo CD 3.4.15, 3.5.9, and 3.6.3 fix the race. Check the nodes instead. This prints every node that still carries an NFD label or annotation, and prints nothing once the prune has run:
 
 ```bash
 kubectl get nodes -o json | jq -r '.items[] | select((.metadata.labels // {}) + (.metadata.annotations // {}) | keys | any(startswith("feature.node.kubernetes.io/") or startswith("nfd.node.kubernetes.io/"))) | .metadata.name'
@@ -3225,18 +3226,106 @@ namespace. Skip its step 3. Those AIBOM and CRD deletions belong to
 `k8s-aibom`, and NKTP keeps its CRDs on uninstall. Remove `nktp-post` the same
 way, before `nktp`. A `--fleet-mode helmop` bundle has no `nktp-post`.
 
-Uninstall also leaves the namespace with its `pod-security.kubernetes.io/enforce`
-label, and, from NKTP 0.5.0, the namespace-labeling hook's ServiceAccount,
-ClusterRole, and ClusterRoleBinding, which Helm keeps between runs. When
-retiring NKTP, delete them after uninstall:
+For `argocd` and `argocd-helm`, take only the commands from step 2 and run them in the
+order below. Delete `nktp-post` and then `nktp`, both with cascade, before you publish
+the replacement bundle or turn auto-sync back on.
+
+Under `argocd` and `argocd-helm` with Argo CD 3.3 or later, deleting the `nktp`
+Application runs the same two Jobs, and Argo CD waits for each one. If every node has a
+taint, the Application stays in deletion with a Pending pod in `nktp`'s namespace.
+Kubernetes allows adding a toleration to a pod that already exists. The block below adds
+one to every Job pod in the namespace that has no node yet, so the Jobs delete the
+collectors and the certificate Secrets themselves. By default only NKTP's own Jobs run
+there.
+
+Argo CD 3.2 and earlier ignore the pre-delete Job and run only the certificate Job. If
+that Job finds no node, it fails after five minutes, and those versions then finish the
+deletion and leave the Secrets behind. Start the block within five minutes of the
+delete. If the Application is already gone, delete the Secrets by hand as described
+below. Also delete the failed Job with its ServiceAccount, Role, and RoleBinding. All
+four have the label `app.kubernetes.io/name=nktp-cert-cleanup`. If the Job stays, the
+next removal does not run a new one.
+
+Build the replacement bundle before you delete the Application, so that a build error
+cannot stop you halfway. Use `--set nktp:enabled=false` and the flags the original
+bundle used, but leave out every other override on `nktp`, such as
+`--set nktp:metrics-server.enabled=false`. The bundler rejects those once `nktp` is
+disabled. If the original used `--config`, remove them from the config too. If it used
+`--config` and no `--set` flag, add `nktp:enabled=false` to the config's
+`spec.bundle.deployment.set` list instead of passing `--set`, because a `--set` flag
+replaces that list. Write the bundle to a local directory for now, because an `oci://`
+output publishes it.
+
+Turn the parent's auto-sync off and leave it off until you have published the
+replacement bundle. If the bundle has `nktp-post`, delete that Application with cascade
+before `nktp`.
+
+Run the block after `argocd app delete` for `nktp`, or on an Application that is already
+stuck. It ends when the Application is gone. Where the Jobs can schedule, it normally
+changes nothing. The toleration also lets a pod land on a node that is cordoned or not
+Ready, so check for such nodes first.
 
 ```shell
-NAMESPACE="nktp"  # replace with nktp's namespace: privileged-nktp with the os-talos mixin
-# No release-name term: Flux names the release nktp-nktp, the other deployers nktp.
+# Prepend the deployer namePrefix, if the bundle set one.
+CHILD="nktp"
+# Use privileged-nktp with the os-talos mixin.
+NAMESPACE="nktp"
+
+# A toleration with operator Exists and no key matches every taint.
+[ -n "${CHILD}" ] && [ -n "${NAMESPACE}" ] &&
+until LEFT="$(kubectl get applications.argoproj.io "${CHILD}" -n argocd --ignore-not-found -o name)" &&
+  [ -z "${LEFT}" ]; do
+  kubectl get pods -n "${NAMESPACE}" -o name -l batch.kubernetes.io/job-name \
+    --field-selector "status.phase=Pending,spec.nodeName=" |
+    xargs -I{} kubectl patch {} -n "${NAMESPACE}" --type json \
+      -p '[{"op": "add", "path": "/spec/tolerations/-", "value": {"operator": "Exists"}}]'
+  sleep 5
+done
+kubectl get opentelemetrycollectors,secrets -n "${NAMESPACE}"
+```
+
+If the block ends at once, check `CHILD` and `NAMESPACE`. With Argo CD 3.2 and earlier,
+the Application can also be gone already. The block was checked with Argo CD v3.6.4 and
+needs Argo CD to run in the cluster it deploys to.
+
+A delete without cascade, such as the parent pruning `nktp`, runs the Jobs too but
+leaves the rest of the release running, and cert-manager issues the Secrets again. With
+Argo CD 3.2 and earlier, it leaves the collectors running too. Turn the parent's
+auto-sync on with `nktp` still in the source to deploy it again, and wait until `nktp` is
+Synced. Then turn auto-sync off again and delete `nktp` with cascade.
+
+After a delete with cascade, the last command should list none of NKTP's collectors or
+certificate Secrets. The names of both start with `nktp-`, and those Secrets end in
+`-ca`, `-cert`, or `-tls`. Delete any that match, and nothing else the command lists. A
+[race in delete-hook handling](https://github.com/argoproj/argo-cd/issues/29100) can
+finish the deletion before a Job has run. Argo CD 3.4.15, 3.5.9, and 3.6.3 fix it. The
+3.3 releases have no fix as of 3.3.19.
+
+After the block ends, publish the replacement bundle. For an `oci://` bundle, run the
+same build again with an `oci://` output under a new tag. Then turn the parent's
+auto-sync back on. Step 2 of the
+[k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) has the commands.
+Publishing earlier can make Argo CD skip both Jobs, which leaves the certificate Secrets
+behind. Keep this order, with auto-sync off, for a bundle built with
+`--argocd-cascade-delete` too. With Helm 4, the `helm upgrade` for `argocd-helm` can
+fail with a conflict with `argocd-controller`. Adding `--force-conflicts` gets past it.
+
+Uninstall also leaves the namespace with its `pod-security.kubernetes.io/enforce`
+label, the operator's leader election Lease, and, from NKTP 0.5.0, the
+namespace-labeling hook's ServiceAccount, ClusterRole, and ClusterRoleBinding, which
+Helm keeps between runs and an Argo CD cascade removes. A reinstalled operator can wait
+about two minutes for the old Lease to expire before it creates collectors, so delete
+the Lease before a reinstall too. When retiring NKTP, delete them after uninstall:
+
+```shell
+# Use privileged-nktp with the os-talos mixin.
+NAMESPACE="nktp"
+# No release-name term. Flux names the release nktp-nktp, the other deployers nktp.
 SELECTOR="app.kubernetes.io/name=nktp-namespace-labeling,nktp.nvidia.io/release-namespace=${NAMESPACE}"
 
 kubectl delete clusterrolebinding,clusterrole -l "${SELECTOR}" --ignore-not-found
 kubectl delete serviceaccount -n "${NAMESPACE}" -l "${SELECTOR}" --ignore-not-found
+kubectl delete lease -n "${NAMESPACE}" 9f7554c3.opentelemetry.io --ignore-not-found
 ```
 
 ### Nodewright operator memory
@@ -5411,16 +5500,17 @@ serves the components that query metrics at runtime
 To roll back, uninstall `nktp` before redeploying the previous bundle.
 Both NKTP and `kube-prometheus-stack` run `node-exporter` on host port 9100.
 If the cleanup Jobs cannot schedule, follow the
-[NKTP cleanup procedure](#nktp-telemetry-pipeline) to save the certificate
-Secret names before uninstalling without hooks.
+[NKTP cleanup procedure](#nktp-telemetry-pipeline) for `helm` and `helmfile`, or for
+`argocd` and `argocd-helm`.
 
 Otherwise, run `helm uninstall nktp-post -n nktp`, if that release exists, and
 then `helm uninstall nktp -n nktp` (use `privileged-nktp` with the `os-talos`
 mixin), or remove `nktp-post` and `nktp` through your deployer. The uninstall keeps
-the namespace, the `opentelemetry.io` CRDs, the namespace-labeling hook's
-ServiceAccount and RBAC from NKTP 0.5.0, and the `/var/lib/nktp/log-checkpoints`
-directory on each node. When retiring NKTP, remove that directory from each
-node after its collector stops, and the hook's resources as
+the namespace, the `opentelemetry.io` CRDs, the operator's leader election Lease, the
+`/var/lib/nktp/log-checkpoints` directory on each node, and, except under Argo CD, the
+namespace-labeling hook's ServiceAccount and RBAC from NKTP 0.5.0. When retiring
+NKTP, remove that directory from each node after its collector stops, and the Lease and
+the hook's resources as
 [NKTP Telemetry Pipeline](#nktp-telemetry-pipeline) describes.
 
 ### `kube-prometheus-stack`: `88.6.5` runs Prometheus from a distroless image
