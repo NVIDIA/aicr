@@ -254,8 +254,9 @@ The signal is a single-node sample: the snapshotter Job runs on one `nvidia.com/
 
 The `gpu-operator-nvidia-driver-cr` mixin adds a post-manifest that renders a
 separately managed `NVIDIADriver/default` resource. The mixin itself hard-codes
-no driver version or rollout policy: the consuming overlay must enable
-`driver.nvidiaDriverCRD.enabled`, explicitly set `deployDefaultCR: false`, clear
+no driver version or rollout policy. To move driver ownership to the resource,
+the consuming overlay must enable `driver.nvidiaDriverCRD.enabled`,
+explicitly set `deployDefaultCR: false`, clear
 the legacy ClusterPolicy driver identity and `upgradePolicy`, and provide a
 complete `nvidiaDriver` value tree. The required keys are `repository`, `image`,
 `version`, `manager`, and every `upgradePolicy` member: `autoUpgrade`,
@@ -266,8 +267,20 @@ and `podSelector`), `gpuPodDeletion` (`force`, `timeoutSeconds`, and
 mapped to `spec.upgradePolicy.podDeletion`. `imagePullPolicy`,
 `imagePullSecrets`, `driverType`, `kernelModuleType`, and `usePrecompiled` are
 optional. Omitting `deployDefaultCR` does not opt in. The manifest renders only
-when the GPU Operator still manages the driver and all three guards are
-satisfied.
+when the GPU Operator still manages the driver, `deployDefaultCR` is `false`,
+and either CR mode is enabled or `nvidiaDriver.create` is `true`.
+
+`nvidiaDriver.create` selects creation of the resource apart from CR mode. Left
+unset, it follows `driver.nvidiaDriverCRD.enabled`. Set it to `false` to omit
+the resource and manage `NVIDIADriver` resources outside AICR. To stage the
+resource while `ClusterPolicy` still owns the drivers, build two bundles:
+
+1. Staging: set `nvidiaDriver.create: true`, keep
+   `driver.nvidiaDriverCRD.enabled: false` and `deployDefaultCR: false`, and
+   keep the existing `ClusterPolicy` driver fields. The GPU Operator does not
+   reconcile `NVIDIADriver` resources while CR mode is off.
+2. Activation: set `driver.nvidiaDriverCRD.enabled: true`, clear the legacy
+   driver fields, and keep the same `nvidiaDriver` values.
 
 The post-manifest resolves in one Helm pass for every deployer. Driver identity,
 pull secrets, and rollout policy come from `nvidiaDriver`; the existing `gds`
@@ -367,7 +380,7 @@ spec:
 ```
 
 This is an advanced ownership mode, not a stock recipe default. Do not enable
-it alongside the chart-generated default CR or leave the legacy
+CR mode alongside the chart-generated default CR or leave the legacy
 `ClusterPolicy.spec.driver` identity populated; either combination creates two
 sources of truth for the same driver rollout.
 
