@@ -37,6 +37,13 @@ const (
 	Validator  = header.Domain + "/validator"
 	Phase      = header.Domain + "/phase"
 	ReportType = header.Domain + "/report-type"
+
+	// ScaleCheck marks which scale check owns a generated load namespace. Its
+	// value is the short hash of the check name (v1.ScaleCheckHash), not the
+	// name: a check name may exceed the 63-character label-value limit and may
+	// contain characters a label value forbids. The same hash appears in the
+	// namespace name, and cleanup requires the two to agree.
+	ScaleCheck = header.Domain + "/scale-check"
 )
 
 // Run-ownership label keys. GPUTestRun is the ownership label stamped on
@@ -77,11 +84,12 @@ const (
 	ValueAgentRBAC     = k8slabels.ValueAgentRBAC
 )
 
-// Component label values for per-run benchmark namespaces, stamped
-// alongside ManagedBy so a stale-namespace prune can scope its List to
-// exactly one benchmark server-side, instead of matching a hand-maintained
+// Component label values for per-run benchmark and scale-load namespaces,
+// stamped alongside ManagedBy so a stale-namespace prune can scope its List to
+// exactly one producer server-side, instead of matching a hand-maintained
 // name prefix.
 const (
 	ValueNCCLPerf      = "nccl-perf"
 	ValueInferencePerf = "inference-perf"
+	ValueScaleLoad     = "scale-load"
 )
