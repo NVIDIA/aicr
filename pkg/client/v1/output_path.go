@@ -15,12 +15,16 @@
 package aicr
 
 import (
+	stderrors "errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/deprecation"
+	"aicr.run/pkg/errors"
 )
 
 // outputInsideCatalogNotice announces that writing generated output inside
@@ -74,11 +78,40 @@ func (c *Client) CheckOutputPath(path string) error {
 // applies its ".." segments by name before the filesystem sees them, so the
 // check is given the same absolute path.
 func (c *Client) checkOutputDir(dir string) error {
+	return c.CheckOutputPath(absoluteOutputDir(dir))
+}
+
+// absoluteOutputDir returns dir as an absolute path, or cleaned if the working
+// directory is not known.
+func absoluteOutputDir(dir string) string {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
-		abs = filepath.Clean(dir)
+		return filepath.Clean(dir)
 	}
-	return c.CheckOutputPath(abs)
+	return abs
+}
+
+// pointToEarlierBundle adds to err, when it refuses a catalog for a file that
+// does not decode and that file lies in the output directory dir inside the
+// catalog, that an earlier bundle there is read as part of the catalog. It
+// returns any other err unchanged.
+func (c *Client) pointToEarlierBundle(err error, dir string) error {
+	dir = absoluteOutputDir(dir)
+	refusal, ok := stderrors.AsType[*errors.StructuredError](err)
+	if !ok || !pathInsideDir(c.catalogDir, dir) {
+		return err
+	}
+	output, statErr := os.Stat(dir)
+	files, _ := refusal.Context[bundler.UnreadableFilesContextKey].([]string)
+	inOutput := func(name string) bool {
+		return pathInsideDir(output, filepath.Join(c.catalogPath, name))
+	}
+	if statErr != nil || !slices.ContainsFunc(files, inOutput) {
+		return err
+	}
+	return errors.NewWithContext(refusal.Code, refusal.Message+". The output directory of this run is inside the --data "+
+		"directory. If it holds an earlier bundle, that bundle is read as part of the catalog. Remove it or move it out of "+
+		"the --data directory, and write the new one outside that directory", refusal.Context)
 }
 
 // maxOutputPathLinks bounds the symlinks with missing targets that

@@ -617,6 +617,26 @@ func TestVerifyCatalogReferences(t *testing.T) {
 		}
 	})
 
+	t.Run("credential in a URL no recipe reads", func(t *testing.T) {
+		client := open(t, func(files map[string][]byte) {
+			files["registry.yaml"] = append(files["registry.yaml"], []byte("  - name: unused\n    displayName: Unused\n    class: ops\n"+
+				"    helm:\n      defaultRepository: https://zuser:ZFAKESECRET@private.example.com/charts\n"+
+				"      defaultChart: unused\n      defaultVersion: 1.0.0\n")...)
+		})
+		logs := loggingtest.CaptureJSON(t, slog.LevelDebug)
+		if err := client.VerifyCatalogReferences(t.Context()); err != nil {
+			t.Fatalf("VerifyCatalogReferences() = %v, want nil", err)
+		}
+		record := loggingtest.FindRecord(t, logs.Bytes(), "no bundle can be made from this catalog")
+		const field = `helm.defaultRepository of component "unused" in "registry.yaml"`
+		if named, _ := record["error"].(string); !strings.Contains(named, field) {
+			t.Errorf("the warning is %q, want it to name %s", named, field)
+		}
+		if strings.Contains(logs.String(), "ZFAKE") || strings.Contains(logs.String(), "zuser") {
+			t.Errorf("the log holds the credential: %s", logs.String())
+		}
+	})
+
 	// A refusal still reports the references no recipe reads.
 	t.Run("values file no recipe reads with a failed build", func(t *testing.T) {
 		client := open(t, func(files map[string][]byte) {
