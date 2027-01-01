@@ -717,10 +717,10 @@ gives the HTTP status of each code.
 | The repository, chart or version does not exist | `NOT_FOUND` |
 | The repository needs a login, or refuses the one the server sent | `UNAUTHORIZED` |
 | The archive differs from its pinned digest | `CONFLICT` |
+| The repository is unreachable, or it fails or limits the index request, or the server has no `helm` binary | `SERVICE_UNAVAILABLE` |
 | The repository refuses the index request for any other reason | `INVALID_REQUEST` |
-| The repository is failing, limiting requests or unreachable, or the server has no `helm` binary | `SERVICE_UNAVAILABLE` |
 | The pull runs out of time | `TIMEOUT` |
-| `helm` fails for any other reason | `INTERNAL` |
+| `helm` fails for any other reason, including a 429 or 5xx response during the chart pull | `INTERNAL` |
 
 #### Components
 

@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -143,6 +144,23 @@ func TestClassifyHelmCLIError(t *testing.T) {
 				t.Errorf("Code = %v, want %v\nrunErr: %v\nstderr: %s", se.Code, tt.want, tt.runErr, tt.stderr)
 			}
 		})
+	}
+}
+
+// TestClassifyHelmCLIError_DocsPointer checks that the section an
+// authentication failure points to exists.
+func TestClassifyHelmCLIError_DocsPointer(t *testing.T) {
+	err := classifyHelmCLIError(Component{ChartName: "foo"}, stderrors.New("exit status 1"), "Error: 401 Unauthorized")
+	m := regexp.MustCompile(`\(see "(.+)" in (docs/.+\.md)\)`).FindStringSubmatch(err.Error())
+	if m == nil {
+		t.Fatalf("error %q names no docs section", err)
+	}
+	page, readErr := os.ReadFile(filepath.Join("..", "..", "..", "..", m[2]))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !strings.Contains(string(page), "# "+m[1]+"\n") {
+		t.Errorf("%s has no section %q", m[2], m[1])
 	}
 }
 
@@ -1529,6 +1547,9 @@ entries:
 //   - 401 / 403       -> Unauthorized      (credentials issue)
 //   - other 4xx       -> InvalidRequest    (caller-shaped problem)
 //   - 5xx / other     -> Unavailable       (transient upstream, retryable)
+//
+// It also checks that only a 401 or 403 names the credential variables, and
+// that no error holds the operator's credential or the response.
 func TestDefaultFetchIndexYAML_4xx(t *testing.T) {
 	// Stub the initial-URL fail-closed guard so the httptest.Server
 	// loopback URL is reachable. This test focuses on the status-code
@@ -1537,15 +1558,18 @@ func TestDefaultFetchIndexYAML_4xx(t *testing.T) {
 	checkFetchTargetURL = func(_ context.Context, _ string) error { return nil }
 	t.Cleanup(func() { checkFetchTargetURL = origCheck })
 
+	const hint = ". A private https repository needs HELM_REPOSITORY_USERNAME, HELM_REPOSITORY_PASSWORD and " +
+		"AICR_HELM_REPOSITORY_HOST set where the bundle is made. AICR_HELM_REPOSITORY_HOST must equal the host in " +
+		"the repository URL, with its port if it has one"
 	tests := []struct {
-		name       string
-		status     int
-		wantCode   errors.ErrorCode
-		wantReason string
+		name     string
+		status   int
+		wantCode errors.ErrorCode
+		wantTail string
 	}{
 		{"404 not found", http.StatusNotFound, errors.ErrCodeNotFound, "404"},
-		{"401 unauthorized", http.StatusUnauthorized, errors.ErrCodeUnauthorized, "401"},
-		{"403 forbidden", http.StatusForbidden, errors.ErrCodeUnauthorized, "403"},
+		{"401 unauthorized", http.StatusUnauthorized, errors.ErrCodeUnauthorized, "401" + hint},
+		{"403 forbidden", http.StatusForbidden, errors.ErrCodeUnauthorized, "403" + hint},
 		// 408 / 429 are the retryable 4xx — an orchestrator that branches
 		// on the returned code needs to distinguish them from the non-
 		// retryable client-error class below.
@@ -1563,9 +1587,12 @@ func TestDefaultFetchIndexYAML_4xx(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				http.Error(w, "boom", tt.status)
+				w.Header().Set("WWW-Authenticate", `Basic realm="zuser:ZFAKESECRET"`)
+				http.Error(w, "zuser:ZFAKESECRET", tt.status)
 			}))
 			defer ts.Close()
+			t.Setenv(defaults.EnvHelmRepositoryUsername, "zuser")
+			t.Setenv(defaults.EnvHelmRepositoryPassword, "ZFAKESECRET")
 			// Use doFetchIndexYAMLAttempt directly to test status classification
 			// without triggering retry logic.
 			_, err := doFetchIndexYAMLAttempt(context.Background(), ts.URL+"/index.yaml")
@@ -1575,8 +1602,11 @@ func TestDefaultFetchIndexYAML_4xx(t *testing.T) {
 			if codeOf(err) != tt.wantCode {
 				t.Errorf("Code = %v, want %v (err=%v)", codeOf(err), tt.wantCode, err)
 			}
-			if !strings.Contains(err.Error(), tt.wantReason) {
-				t.Errorf("error %q does not mention %q", err.Error(), tt.wantReason)
+			if want := "GET " + ts.URL + "/index.yaml returned HTTP " + tt.wantTail; !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("error = %q, want it to end with %q", err, want)
+			}
+			if strings.Contains(err.Error(), "ZFAKESECRET") {
+				t.Errorf("error %q holds the credential", err)
 			}
 		})
 	}
