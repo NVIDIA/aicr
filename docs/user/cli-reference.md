@@ -3428,6 +3428,8 @@ helm install aicr-bundle ./bundle \
   --set prometheus.prometheus.prometheusSpec.externalLabels.region=us-east-1
 ```
 
+A null in a component's values removes a chart default. At or below a `--dynamic` path, it stays in the static files and still removes the default. A value you set at that path at install replaces the null. Setting the whole `--dynamic` path to null at install does not bring the default back, because Helm drops that null before the bundle's templates read it.
+
 **Examples:**
 ```shell
 # Helm: declare cluster name as install-time parameter

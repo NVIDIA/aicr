@@ -40,7 +40,9 @@
 //     .Values.<key>; the wrapped chart's own values.yaml is the static
 //     layer.
 //  3. Build a root values.yaml with ONLY dynamic paths (recipe defaults when
-//     available, empty strings otherwise). Static values stay in chart files.
+//     available, empty strings otherwise). Static values stay in chart files,
+//     and so does a null at or below a dynamic path, which Helm drops from a
+//     root values.yaml.
 //  4. Write Chart.yaml + templates/ + values.yaml as a valid Helm chart,
 //     plus static/ when any component contributes a values file to it,
 //     sizing/ when a component is sized at install, provenance.yaml when a
@@ -422,9 +424,9 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		ComponentPostManifests: g.ComponentPostManifests,
 		ComponentReadiness:     g.ComponentReadiness,
 		DynamicValues:          g.DynamicValues,
-		// Opt into the DynamicValues split: per-component values.yaml has
-		// dynamic paths removed; argocdhelm surfaces those paths at the
-		// parent chart level via writeStaticValuesAndBuildStubs.
+		// The delegate leaves the dynamic paths out of each values.yaml.
+		// writeStaticValuesAndBuildStubs puts them in the root values.yaml, and
+		// writeVendoredStaticValues puts their nulls back.
 		AllowDynamicValueSplit: true,
 		VendorCharts:           g.VendorCharts,
 		Puller:                 g.Puller,
@@ -1234,14 +1236,13 @@ func (g *Generator) writeStaticValuesAndBuildStubs(outputDir string) ([]string, 
 				fmt.Sprintf("invalid component name %q: must not contain path separators or parent directory references", ref.Name))
 		}
 
-		// Extract dynamic paths: remove from static, build stubs for root values.yaml.
-		// When the path exists in static values, the resolved default is preserved
-		// so users see what value to override. When the path doesn't exist, an
-		// empty string stub is created, unless that would replace a default
+		// The stubs are the component's entry in the root values.yaml. When a
+		// dynamic path exists in the component's values, its default is
+		// preserved so users see what value to override. When it doesn't exist,
+		// an empty string stub is created, unless that would replace a default
 		// or a deeper path that doesn't exist is stubbed beneath it.
-		dynPaths, hasDynamic := g.DynamicValues[ref.Name]
-		staticValues, stubs, missing := component.SplitDynamicValues(g.ComponentValues[ref.Name], dynPaths)
-		if hasDynamic {
+		staticValues, stubs, missing := g.splitDynamicValues(ref.Name)
+		if _, hasDynamic := g.DynamicValues[ref.Name]; hasDynamic {
 			overrideKey, keyErr := resolveOverrideKey(ref.Name, g.RecipeResult.DataProvider())
 			if keyErr != nil {
 				return nil, 0, nil, keyErr
@@ -1259,7 +1260,6 @@ func (g *Generator) writeStaticValuesAndBuildStubs(outputDir string) ([]string, 
 			dynamicOnlyValues[overrideKey] = stubs
 		}
 
-		// Write static values (dynamic paths removed)
 		if dirErr := ensureStaticDir(); dirErr != nil {
 			return nil, 0, nil, dirErr
 		}
@@ -1305,6 +1305,55 @@ func (g *Generator) writeStaticValuesAndBuildStubs(outputDir string) ([]string, 
 	}
 
 	return files, totalSize, dynamicOnlyValues, nil
+}
+
+// splitDynamicValues splits the values of the named component as
+// component.SplitDynamicValues does, and also keeps every null in static.
+// Helm drops a null from the root values.yaml, which holds the chart's own
+// defaults. A value set at install still wins over the null in static, but a
+// null set at install above it does not remove it.
+func (g *Generator) splitDynamicValues(name string) (static, stubs map[string]any, missing []string) {
+	values := g.ComponentValues[name]
+	static, stubs, missing = component.SplitDynamicValues(values, g.DynamicValues[name])
+	keepNulls(static, values)
+	return static, stubs, missing
+}
+
+// keepNulls sets every null in src at the same path in dst. dst must be a copy
+// of src with some paths removed. Nulls inside a list are left out, because
+// Helm does not drop those.
+func keepNulls(dst, src map[string]any) {
+	for key, value := range src {
+		switch value := value.(type) {
+		case nil:
+			dst[key] = nil
+		case map[string]any:
+			kept, ok := dst[key].(map[string]any)
+			if !ok {
+				kept = make(map[string]any)
+			}
+			if keepNulls(kept, value); len(kept) > 0 {
+				dst[key] = kept
+			}
+		}
+	}
+}
+
+// writeVendoredStaticValues rewrites the values.yaml of folder in srcDir from
+// splitDynamicValues when folder is a --vendor-charts wrapper of a component
+// with dynamic paths, and does nothing otherwise.
+func (g *Generator) writeVendoredStaticValues(srcDir, folder, name string) error {
+	if len(g.DynamicValues[name]) == 0 {
+		return nil
+	}
+	subchart, err := vendoredSubchart(srcDir, folder)
+	if err != nil || subchart == "" {
+		return err
+	}
+	static, _, _ := g.splitDynamicValues(name)
+	_, _, err = deployer.WriteValuesFile(
+		localformat.NestUnderSubchart(static, subchart), srcDir, filepath.Join(folder, "values.yaml"))
+	return err
 }
 
 // checkStaticPath rejects anything occupying the static path that is not a
@@ -1827,6 +1876,10 @@ func (g *Generator) processFolders(ctx context.Context, tmpDir, outputDir, templ
 					break
 				}
 			}
+		}
+
+		if valuesErr := g.writeVendoredStaticValues(tmpDir, folderName, folderComponent); valuesErr != nil {
+			return valuesErr
 		}
 
 		// Copy NNN-<name>/ content into the bundle so path-based Argo
