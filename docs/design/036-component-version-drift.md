@@ -303,7 +303,9 @@ componentVersions:
   with the `v` optional: one to three numbers up to 9999, and at most an `alpha`,
   `beta` or `rc` suffix. Otherwise the result stays and the version is left out. The
   limit applies to the report and to the predicate. The warning on the terminal
-  shows the version as it was read.
+  also shows a version that fails this rule. Each version and image goes through
+  `termtext.Escape` first, as in the table of `aicr upgrade-check`, so it cannot
+  add a line or control the terminal.
 - **Redaction.** Minimal redaction drops the list from the bundled reports. A
   `--full` bundle keeps it there, and evidence ingest copies those reports. The
   predicate has it in both.
@@ -452,7 +454,10 @@ Each change updates its docs in the same pull request.
    the owner and a higher limit?
 2. Is opt-in right for step 2, or should it run whenever helm is on the `PATH`?
 3. Are the three stricter values of `versionDrift` wanted, or is one enough?
-4. Should a signer be able to leave `recordedVersion` out?
+4. On #2977, a match of the record was to be named only until step 2 exists. Is it
+   right to keep `record-matches` after that, for components that step 2 did not
+   compare or could not decide?
+5. Should a signer be able to leave `recordedVersion` out?
 
 ## References
 
