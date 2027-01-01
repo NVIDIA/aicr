@@ -3237,6 +3237,21 @@ from an earlier bundle (#4789). The removal can wait for Argo CD's next refresh;
 see
 [Tuning and Setup](../integrator/components/nodewright.md#tuning-and-setup).
 
+On `helm` and `helmfile` a monitor an earlier bundle already installed is not
+removed: the new bundle omits `nktp-post`, because its manifests now render
+empty or because the declaration is gone, and neither `deploy.sh` nor
+`helmfile apply` removes a release the new bundle no longer lists. Uninstall it
+yourself:
+
+```bash
+helm uninstall nktp-post --namespace nktp
+```
+
+Pass `--namespace privileged-nktp` instead when the recipe gives `nktp` that
+namespace.
+
+**Helmfile** — run the `helm uninstall` above first, then `helmfile apply`.
+
 `nktp` itself needs the `monitoring.coreos.com` CRDs, with or without this
 monitor. Keep `prometheus-operator-crds` enabled, or install those CRDs another
 way before `nktp`.

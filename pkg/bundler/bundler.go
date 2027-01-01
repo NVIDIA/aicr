@@ -4483,8 +4483,8 @@ const (
 
 // overridePathsIntersect reports whether two dot-separated override paths
 // reference overlapping data: equal paths, or one a dotted ancestor of the
-// other. A plain string-prefix check would wrongly match an unrelated sibling
-// like "a4xStorageClassOther".
+// other. A plain string-prefix check would wrongly match siblings like
+// "driver.version" and "driver.versionOverride".
 func overridePathsIntersect(a, b string) bool {
 	if a == b {
 		return true

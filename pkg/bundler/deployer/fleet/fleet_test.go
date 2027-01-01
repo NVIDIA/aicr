@@ -436,6 +436,36 @@ func TestGenerate_HelmOpModeWithEmptyPostManifests(t *testing.T) {
 	}
 }
 
+// TestGenerate_HelmOpModeWithEmptyPreManifests pins that the HelmOp local
+// chart check reads the filtered pre manifests: a chart-backed component whose
+// pre manifests all render empty writes no -pre folder, so it needs no local
+// chart and must not be refused.
+func TestGenerate_HelmOpModeWithEmptyPreManifests(t *testing.T) {
+	pre := map[string]map[string][]byte{"cert-manager": {
+		"components/cert-manager/manifests/optional.yaml": []byte(
+			"{{- if false }}\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: never\n{{- end }}\n"),
+	}}
+	g := &Generator{
+		RecipeResult: recipeWith(
+			ref("cert-manager", "cert-manager", "cert-manager", "v1.17.2", "https://charts.jetstack.io")),
+		ComponentValues:       map[string]map[string]any{"cert-manager": {}},
+		Version:               testBundlerVersion,
+		Mode:                  ModeHelmOp,
+		ComponentPreManifests: pre,
+	}
+	out := t.TempDir()
+	if _, err := g.Generate(context.Background(), out); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "001-cert-manager-pre")); !os.IsNotExist(err) {
+		t.Errorf("unexpected -pre folder (stat = %v)", err)
+	}
+	hos := readHelmOps(t, out)
+	if len(hos) != 1 || strings.Contains(hos[0].Metadata.Name, "-pre") {
+		t.Errorf("HelmOps = %+v, want only the primary release", hos)
+	}
+}
+
 // TestGenerate_BundleNameLenIgnoresOmittedPostRelease pins that the planned
 // release set the name-length check reads counts only the releases the writer
 // emits: a component whose post manifest renders no object gets no

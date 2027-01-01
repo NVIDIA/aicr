@@ -276,6 +276,11 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		return nil, err
 	}
 
+	preManifests, postManifests, err := g.filterEmptyManifests(ctx, g.RecipeResult.ComponentRefs)
+	if err != nil {
+		return nil, err
+	}
+
 	switch g.mode() {
 	case ModeGitRepo:
 	case ModeHelmOp:
@@ -285,11 +290,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		}
 		// Reject before writing anything, so a refused bundle leaves no
 		// half-written tree behind.
-		_, postManifests, err := g.filterEmptyManifests(ctx, g.RecipeResult.ComponentRefs)
-		if err != nil {
-			return nil, err
-		}
-		if local := localChartComponents(g.RecipeResult.ComponentRefs, g.ComponentPreManifests, postManifests); len(local) > 0 {
+		if local := localChartComponents(g.RecipeResult.ComponentRefs, preManifests, postManifests); len(local) > 0 {
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("components %s need local charts (raw manifests or kustomize), which --fleet-mode helmop "+
 					"cannot deploy because a HelmOp needs a chart repository; use --fleet-mode gitrepo",
@@ -301,10 +302,6 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	}
 
 	// Like the HelmOp checks above, reject before writing anything.
-	preManifests, postManifests, err := g.filterEmptyManifests(ctx, g.RecipeResult.ComponentRefs)
-	if err != nil {
-		return nil, err
-	}
 	if err = g.checkBundleNameLens(g.appName(), plannedReleases(g.RecipeResult.ComponentRefs, preManifests, postManifests)); err != nil {
 		return nil, err
 	}
