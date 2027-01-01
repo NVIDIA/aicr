@@ -31,7 +31,7 @@ twice and the parent Application will fail to resolve.
 ```bash
 # 1. Publish to your chart registry (any HTTPS OCI / Helm chart repo).
 helm package . --destination /tmp/
-helm push /tmp/aicr-bundle-*.tgz oci://<your-registry>/<path>
+helm push /tmp/aicr-bundle-1.0.0.tgz oci://<your-registry>/<path>
 
 # 2. Install from the published chart — supply repoURL (the
 #    parent namespace, NOT including the chart name) and

@@ -1728,7 +1728,7 @@ spec:
 //	# generate (URL-agnostic — no --repo / --target-revision needed)
 //	aicr bundle -r recipe.yaml --deployer argocd-helm -o ./bundle
 //	helm package ./bundle -d /tmp/
-//	helm push /tmp/aicr-bundle-*.tgz oci://ghcr.io/myorg
+//	helm push /tmp/aicr-bundle-<tag>.tgz oci://ghcr.io/myorg
 //
 //	# install — --set repoURL is the PARENT NAMESPACE (no chart name).
 //	# Both the parent App template and the path-based child templates
@@ -2536,7 +2536,7 @@ func (g *Generator) writeReadme(outputDir string) (string, int64, error) {
 	}
 	fmt.Fprintf(&buf, "# 1. Publish to %s.\n", registry)
 	buf.WriteString("helm package . --destination /tmp/\n")
-	fmt.Fprintf(&buf, "helm push /tmp/%s-*.tgz oci://<your-registry>/<path>\n\n", chartName)
+	fmt.Fprintf(&buf, "helm push /tmp/%s-%s.tgz oci://<your-registry>/<path>\n\n", chartName, g.chartVersion())
 	if g.VendorCharts {
 		writeVendoredInstallReadme(&buf, chartName, dynamicSetFlags)
 	} else {

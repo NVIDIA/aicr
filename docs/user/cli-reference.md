@@ -3619,7 +3619,7 @@ aicr bundle -r recipe.yaml --deployer argocd-helm --dynamic gpuoperator:driver.v
 
 # 2. Publish to your chart registry (any HTTPS-capable OCI / Helm chart repo)
 helm package ./bundle -d /tmp/
-helm push /tmp/aicr-bundle-*.tgz "oci://${CHART_REPO}"
+helm push "/tmp/aicr-bundle-${CHART_VERSION}.tgz" "oci://${CHART_REPO}"
 
 # 3. Install — the URL is supplied here, not at bundle time
 #    `--set repoURL` is the PARENT NAMESPACE (no trailing chart name).
