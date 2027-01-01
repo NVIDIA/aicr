@@ -218,10 +218,6 @@ spec:
     # Manifests deliver the full RDMA stack that the Helm chart does not template:
     #   - NicClusterPolicy: MOFED driver, RDMA shared device plugin, DOCA telemetry
     #   (IB-capable nodes are labeled pci-15b3.present by the nfd ref above)
-    #   - NFD NodeFeatureRule (transitional): the same label, kept for one
-    #     release so it does not drop during the upgrade; removed in the contract change
-    #     (#3038), so a cluster must take this release first, or finish the
-    #     nfd-worker rollout before network-operator syncs
     #   - nvidia-peermem reloader: loads nvidia-peermem for GPUDirect RDMA —
     #     required under the AKS azure-managed default, where no GPU Operator
     #     driver DaemonSet exists to load it and the Azure-managed driver
@@ -246,7 +242,6 @@ spec:
       source: https://helm.ngc.nvidia.com/nvidia
       valuesFile: components/network-operator/values-aks.yaml
       manifestFiles:
-        - components/network-operator/manifests/nfd-network-rule.yaml
         - components/network-operator/manifests/nic-cluster-policy-aks.yaml
         - components/network-operator/manifests/nvidia-peermem-reloader.yaml
       dependencyRefs:

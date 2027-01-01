@@ -112,7 +112,7 @@ func ensureProfileDeclarationSurvived(
 	if len(warnings) > 0 {
 		failed := make([]string, 0, len(warnings))
 		for _, w := range warnings {
-			failed = append(failed, fmt.Sprintf("%s %s (%s)", w.Overlay, w.Constraint, w.Reason))
+			failed = append(failed, w.Overlay+" "+failedConstraint(w))
 		}
 		sort.Strings(failed)
 		msg += fmt.Sprintf(", failed constraints [%s]", strings.Join(failed, ", "))
@@ -295,6 +295,38 @@ func mergeProfileConstraints(
 	return nil
 }
 
+// selectProfileValue returns the name and content of the profile value that
+// rawSelection picks from declaration, or of its default when rawSelection is
+// empty. A nil declaration accepts only an empty selection.
+func selectProfileValue(declaration *ProfileDeclaration, rawSelection string) (string, ProfileValue, error) {
+	selection, err := ParseProfileSelection(rawSelection)
+	if err != nil {
+		return "", ProfileValue{}, err
+	}
+	if declaration == nil {
+		if selection != nil {
+			return "", ProfileValue{}, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("profile %q was selected, but the resolved composition declares no profile", selection.Name))
+		}
+		return "", ProfileValue{}, nil
+	}
+	valueName := declaration.Default
+	if selection != nil {
+		if selection.Name != declaration.Name {
+			return "", ProfileValue{}, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("resolved composition declares profile %q, not %q", declaration.Name, selection.Name))
+		}
+		valueName = selection.Value
+	}
+	value, ok := declaration.Values[valueName]
+	if !ok {
+		return "", ProfileValue{}, errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("profile %q has no value %q; valid values: %v",
+				declaration.Name, valueName, slices.Sorted(maps.Keys(declaration.Values))))
+	}
+	return valueName, value, nil
+}
+
 func applyEffectiveProfile(
 	mergedSpec *RecipeMetadataSpec,
 	effective *effectiveProfileDeclaration,
@@ -302,41 +334,18 @@ func applyEffectiveProfile(
 	evaluator ConstraintEvaluatorFunc,
 ) (*SelectedProfile, error) {
 
-	selection, err := ParseProfileSelection(rawSelection)
-	if err != nil {
-		return nil, err
-	}
 	if effective == nil {
-		if selection != nil {
-			return nil, errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("profile %q was selected, but the resolved composition declares no profile", selection.Name))
-		}
-		return nil, nil //nolint:nilnil // no declaration produces an unprofiled result
+		_, _, err := selectProfileValue(nil, rawSelection)
+		return nil, err
 	}
 
 	ownedPaths, err := ValidateProfileDeclaration(effective.Declaration)
 	if err != nil {
 		return nil, err
 	}
-	valueName := effective.Declaration.Default
-	if selection != nil {
-		if selection.Name != effective.Declaration.Name {
-			return nil, errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("resolved composition declares profile %q, not %q",
-					effective.Declaration.Name, selection.Name))
-		}
-		valueName = selection.Value
-	}
-	value, ok := effective.Declaration.Values[valueName]
-	if !ok {
-		names := make([]string, 0, len(effective.Declaration.Values))
-		for name := range effective.Declaration.Values {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		return nil, errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("profile %q has no value %q; valid values: %v",
-				effective.Declaration.Name, valueName, names))
+	valueName, value, err := selectProfileValue(effective.Declaration, rawSelection)
+	if err != nil {
+		return nil, err
 	}
 
 	componentIndex := make(map[string]int, len(mergedSpec.ComponentRefs))
