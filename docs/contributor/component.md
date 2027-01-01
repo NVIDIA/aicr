@@ -1337,10 +1337,12 @@ that the entry exists and parses, not that what it lists matches.
 `make bom-docs` checks which images a `rendered` list names and, for each
 image value it extracts from the render, that writing every rendered pin
 together sets that value only to its own image's digest, for each version
-it surveys. It does not check a `launched` item's `pins`, compare driver
-descriptors, resolve a `launched` template with the pins written, write one
-pin without the others, or turn on two `enabledBy` values that `values.yaml`
-leaves off at once. These are manual checks:
+it surveys. A value may keep its tag when an item checked against the same
+render gives its image a `blockedBy`. `make bom-docs` does not check a
+`launched` item's `pins`, compare driver descriptors, resolve a `launched`
+template with the pins written, write one pin without the others, or turn on
+two `enabledBy` values that `values.yaml` leaves off at once. These are
+manual checks:
 
 - Re-read the images the operator launches and the values paths their
   `pins` name.
