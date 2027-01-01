@@ -57,6 +57,9 @@
 //   - IndexRenderedContainers indexes the containers of rendered YAML, and
 //     DeclaredImage.Resolve rebuilds a declared image's reference from them
 //     with its template.
+//   - CombineDeclaredImages combines AICR's images.yaml of a component with a
+//     user's own, and picks the operator blocks that apply to what a render
+//     deploys.
 //   - BuildBOM assembles a CycloneDX 1.6 document from per-component image
 //     surveys, modeling AICR as the root component, each AICR component
 //     (gpu-operator, network-operator, ...) as an `application`, and each
