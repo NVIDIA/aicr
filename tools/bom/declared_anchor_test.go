@@ -1252,7 +1252,8 @@ func TestComponentProblems(t *testing.T) {
 	resource := "kind: Operand\nspec:\n  {{- with .Values.op }}\n  {{- toYaml . | nindent 2 }}\n  {{- end }}\n"
 	valueEntry := func(value, version string) string {
 		return "  - path: version\n    value: \"" + value + "\"\n    operatorComponent: operator\n    sourceVersion: " + version +
-			"\n    launched: [{image: docker.io/library/alpine:3.10, source: operator image}]\n"
+			"\n    operators:\n      - container: manager\n        image: example.com/operator:v2\n" +
+			"        launched: [{image: docker.io/library/alpine:3.10, source: operator image}]\n"
 	}
 	const base = "version: \"1.0\"\n"
 	valueFiles := func(values string, entries ...string) map[string]string {
