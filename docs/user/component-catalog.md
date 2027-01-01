@@ -279,8 +279,33 @@ resource while `ClusterPolicy` still owns the drivers, build two bundles:
    `driver.nvidiaDriverCRD.enabled: false` and `deployDefaultCR: false`, and
    keep the existing `ClusterPolicy` driver fields. The GPU Operator does not
    reconcile `NVIDIADriver` resources while CR mode is off.
-2. Activation: set `driver.nvidiaDriverCRD.enabled: true`, clear the legacy
-   driver fields, and keep the same `nvidiaDriver` values.
+2. Activation: set `driver.nvidiaDriverCRD.enabled: true`, clear
+   `driver.repository`, `driver.image`, `driver.version` and
+   `driver.upgradePolicy`, and keep the same `nvidiaDriver` values. Keep the other
+   `driver` settings, such as `rdma`, `licensingConfig`, `kernelModuleConfig`,
+   `repoConfig`, `certConfig`, `env`, `args` and `resources`: the resource reads
+   them.
+
+**Warning: `create: false` can delete an installed resource and its drivers.** If
+an earlier bundle installed `NVIDIADriver/default`, the next bundle no longer
+renders it, so the upgrade deletes it. The resource owns the driver DaemonSets, so
+Kubernetes deletes them too. To hand it over to external management, annotate the
+installed resource before you deploy the `create: false` bundle.
+
+For the `helm`, `helmfile` and `flux` deployers:
+
+```bash
+kubectl annotate nvidiadriver default helm.sh/resource-policy=keep
+```
+
+For the `argocd` and `argocd-helm` deployers:
+
+```bash
+kubectl annotate nvidiadriver default argocd.argoproj.io/sync-options=Prune=false,Delete=false
+```
+
+Argo CD then reports the application as out of sync, because it skips the prune.
+This procedure does not cover the `fleet` and `terraform` deployers.
 
 The post-manifest resolves in one Helm pass for every deployer. Driver identity,
 pull secrets, and rollout policy come from `nvidiaDriver`; the existing `gds`
