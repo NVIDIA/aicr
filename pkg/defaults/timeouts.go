@@ -368,7 +368,7 @@ const (
 	ClusterCleanupNamespaceDeleteWait = 10 * time.Second
 
 	// ClusterCleanupHelmOutputLimit caps the stdout tools/cleanup reads from
-	// one helm list or helm get values call.
+	// one helm list, helm get values or helm get manifest call.
 	ClusterCleanupHelmOutputLimit int64 = 16 << 20
 
 	// ClusterCleanupHelmListAttempts bounds the helm list calls tools/cleanup

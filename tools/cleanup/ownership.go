@@ -16,9 +16,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
+	"aicr.run/pkg/errors"
 	"aicr.run/pkg/inventory"
 )
 
@@ -68,26 +71,58 @@ type releaseReader func(context.Context, inventory.Options) (inventory.Releases,
 // is read before flux, so its match decides a release both namings claim.
 var inventoryDeployers = []inventory.Deployer{inventory.DeployerHelm, inventory.DeployerFlux, inventory.DeployerArgoCD}
 
-// readInstalled adds to c.owners every Helm release the inventory attributes
-// to a component under any naming, and every release carrying the AICR stamp.
-// A naming whose read fails falls back to the catalog names.
-func (c *cleaner) readInstalled(ctx context.Context) {
+// readInstalled sets c.held and, without --bundle, adds to c.owners every
+// Helm release the inventory attributes to a component under any naming, and
+// every release carrying the AICR stamp. Under --bundle ownership stays the
+// bundle's, and a release the inventory attributes to a component is only
+// exempt from the hold.
+//
+// Only the helm and flux namings read Helm storage records, where a
+// dual-driver release lives. A failed read under one may have hidden a release
+// cleanup must hold, so it is returned as an error, which stops the run.
+// Under --dry-run it only warns, and the naming falls back to the catalog
+// names, as a failed argocd read, which reads Applications, always does.
+func (c *cleaner) readInstalled(ctx context.Context) error {
 	if c.readReleases == nil {
-		return
+		return nil
 	}
+	widen := c.bundle == nil
 	var stamped []inventory.Record
+	var dualDriver []inventory.UnprovenRecord
+	attributed := map[releaseKey]bool{}
 	var applications []string
 	for _, d := range inventoryDeployers {
-		if ctx.Err() != nil {
-			return
+		// Under --bundle the read only finds releases to hold, and an argocd
+		// read can find none.
+		if !widen && d == inventory.DeployerArgoCD {
+			continue
 		}
 		got, err := c.readReleases(ctx, inventory.Options{Deployer: d, Components: c.components})
-		if err != nil {
-			c.log.Warn("could not read installed releases, so only release names from the catalog are recognized",
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "cleanup interrupted while reading the installed releases")
+		}
+		switch {
+		case err == nil:
+		case d == inventory.DeployerArgoCD:
+			c.log.Warn("could not read installed Argo CD Applications, so cleanup cannot warn about the ones that re-sync what it removes",
 				"naming", d, "error", err)
-			// A stamped release outside the catalog then goes unrecognized,
-			// so phase 1 skips it while phase 3 may delete its CRDs.
 			c.skip("ownership read under "+string(d)+" naming", err)
+			continue
+		case c.opts.dryRun:
+			c.log.Warn("could not read the installed helm releases, so without --dry-run cleanup would stop here",
+				"naming", d, "error", err)
+			continue
+		default:
+			return errors.Wrap(reportedCode(err), "could not read the installed helm releases under "+string(d)+
+				" naming, so cleanup stopped before changing the cluster. Fix the cause and retry", err)
+		}
+		dualDriver = append(dualDriver, got.UnmatchedDualDriver...)
+		if !widen {
+			for _, recs := range got.Components {
+				for _, rec := range recs {
+					attributed[recordKey(rec)] = true
+				}
+			}
 			continue
 		}
 		for _, component := range slices.Sorted(maps.Keys(got.Components)) {
@@ -117,10 +152,56 @@ func (c *cleaner) readInstalled(ctx context.Context) {
 		c.log.Info("recognized helm release by its AICR stamp", "release", rec.Name, "namespace", key.namespace)
 		c.owners.set(key, managedBy("", rec))
 	}
+	c.holdDualDriver(dualDriver, attributed)
 	if len(applications) > 0 {
 		c.log.Warn("Argo CD Applications deploy AICR components and re-sync what cleanup removes, so delete them or their parent Application first",
 			"applications", applications)
 	}
+	return nil
+}
+
+// holdDualDriver sets c.held to the releases among records that cleanup must
+// hold. Each naming lists a release it attributes to no component, so a
+// release named for a component is listed by every other naming. Only one
+// that c.owners does not own once every naming is read, and that attributed
+// does not hold, is held: phase 1 uninstalls an owned release or leaves it
+// to the controller that manages it. attributed holds the releases a naming
+// attributes to a component, which --bundle does not own.
+func (c *cleaner) holdDualDriver(records []inventory.UnprovenRecord, attributed map[releaseKey]bool) {
+	var held []string
+	for _, rec := range records {
+		owned, _ := c.owners.owns(helmRelease{Name: rec.Name, Namespace: rec.Namespace})
+		if owned || attributed[releaseKey{rec.Name, rec.Namespace}] || !c.inRecordScope(rec.Namespace) {
+			continue
+		}
+		held = append(held, rec.Namespace+"/"+rec.Name)
+	}
+	slices.Sort(held)
+	c.held = slices.Compact(held)
+	for _, key := range c.held {
+		ns, name, _ := strings.Cut(key, "/")
+		c.log.Warn("holding helm release, which has records under both helm storage drivers and matches no component, "+
+			"so cleanup cannot tell whether AICR installed it", "release", name, "namespace", ns)
+	}
+}
+
+// checkHeld stops cleanup when it holds a release. Phase 1 would delete each
+// CRD that a chart it uninstalls templates without a helm.sh/resource-policy
+// annotation, whatever the keep flags, and phase 3 the rest. The held
+// release's custom resources go with their CRDs. Under --dry-run it only
+// warns.
+func (c *cleaner) checkHeld() error {
+	switch {
+	case len(c.held) == 0:
+		return nil
+	case c.opts.dryRun:
+		c.log.Warn("without --dry-run cleanup would stop here, since it holds helm releases", "releases", c.held)
+		return nil
+	}
+	return errors.New(errors.ErrCodeConflict, fmt.Sprintf("cannot tell whether AICR installed %d helm releases with records "+
+		"under both storage drivers (%s), so cleanup stopped before changing the cluster. Reconcile the records of each to one "+
+		"storage driver, or keep it, as \"Releases Cleanup Holds\" in DEVELOPMENT.md describes",
+		len(c.held), someReleases(c.held)))
 }
 
 func recordKey(rec inventory.Record) releaseKey {

@@ -68,8 +68,11 @@ var validationRunSweeps = []sweep{
 // kept defaults.ValidationNamespace or ran under --dry-run. It keeps the
 // namespace when it holds one of failedReleases, namespace/name releases whose
 // uninstall failed and that may still be installed, since deleting it deletes
-// their records. Its sweeps never match a release's Secret.
-func (c *cleaner) removeValidatorArtifacts(ctx context.Context, failedReleases []string) []string {
+// their records. It also keeps it when webhooks reports a kept CRD whose
+// conversion webhook is gone, since deleting it would hang, when it serves a
+// kept CRD's live one, or when the webhooks could not be checked. Its sweeps
+// never match a release's Secret.
+func (c *cleaner) removeValidatorArtifacts(ctx context.Context, failedReleases []string, webhooks webhookCheck) []string {
 	c.log.Info("phase 2: removing AICR validator and snapshot-agent artifacts")
 	for _, s := range artifactSweeps {
 		if ctx.Err() != nil {
@@ -78,16 +81,27 @@ func (c *cleaner) removeValidatorArtifacts(ctx context.Context, failedReleases [
 		c.runSweep(ctx, s)
 	}
 	failedHere := releasesIn(failedReleases, defaults.ValidationNamespace)
+	servingHere := webhooks.serving[defaults.ValidationNamespace]
 	switch {
 	case c.excludedNS(defaults.ValidationNamespace):
 		c.log.Info("skipping excluded namespace", "namespace", defaults.ValidationNamespace)
-	case c.opts.keepNamespaces || len(failedHere) > 0:
-		if len(failedHere) > 0 {
+	case c.opts.keepNamespaces || len(failedHere) > 0 || webhooks.dead || webhooks.err != nil || len(servingHere) > 0:
+		switch {
+		case len(failedHere) > 0:
 			c.log.Warn("keeping namespace that holds helm releases whose uninstall failed, removing its aicr validate objects",
 				"namespace", defaults.ValidationNamespace, "releases", failedHere)
-		} else {
+		case c.opts.keepNamespaces:
 			c.log.Info("skipping namespace deletion, removing its aicr validate objects",
 				"namespace", defaults.ValidationNamespace, "flag", "--keep-namespaces")
+		case webhooks.dead:
+			c.log.Warn("keeping namespace, since a kept CRD converts through a webhook whose Service is gone, removing its aicr validate objects",
+				"namespace", defaults.ValidationNamespace)
+		case webhooks.err != nil:
+			c.log.Warn("keeping namespace, since the conversion webhooks of kept CRDs could not be checked, removing its aicr validate objects",
+				"namespace", defaults.ValidationNamespace)
+		default:
+			c.log.Warn("keeping namespace that serves a kept CRD's conversion webhook, removing its aicr validate objects",
+				"namespace", defaults.ValidationNamespace, "crds", servingHere)
 		}
 		for _, s := range validationRunSweeps {
 			if ctx.Err() != nil {

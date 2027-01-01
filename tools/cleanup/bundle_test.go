@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"aicr.run/pkg/bundler/bundleinfo"
@@ -258,6 +259,68 @@ func TestRunWithBundleWithoutHelm(t *testing.T) {
 	}
 }
 
+// TestRunWithBundleStopsForHeldRelease pins that --bundle, whose phase 1 and
+// phase 3 can both delete CRDs a held release uses, stops for a dual-driver
+// release no bundle release names, without widening ownership past the bundle.
+// An Argo CD read could hold nothing, so it is not made.
+func TestRunWithBundleStopsForHeldRelease(t *testing.T) {
+	f := newFixture(clusterObjects(), clusterCRDs()...)
+	f.helm.releases = []helmRelease{
+		{Name: "gpu-operator", Namespace: "gpu-operator"},
+		{Name: "extras", Namespace: "gpu-operator"},
+		{Name: "nodewright", Namespace: "nodewright"},
+	}
+	dir := writeBundle(t, "helm", bundleReleases()...)
+	b, err := loadBundle(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("loadBundle() error = %v", err)
+	}
+	want, err := loadBundle(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("loadBundle() error = %v", err)
+	}
+	inv := &fakeInventory{
+		errs: map[inventory.Deployer]error{inventory.DeployerArgoCD: errors.New(errors.ErrCodeUnauthorized, "cannot list applications")},
+		results: map[inventory.Deployer]inventory.Releases{
+			inventory.DeployerHelm: {
+				Components: map[string][]inventory.Record{"nodewright": {helmRecord("nodewright", "nodewright")}},
+				Stamped:    []inventory.Record{helmRecord("team-extras", "nodewright")},
+				UnmatchedDualDriver: []inventory.UnprovenRecord{
+					dualDriverRecord("extras", "gpu-operator"),
+					dualDriverRecord("gpu-operator-pre", "gpu-operator"), // the bundle installed it
+				},
+			},
+			inventory.DeployerFlux: {
+				UnmatchedDualDriver: []inventory.UnprovenRecord{
+					dualDriverRecord("extras", "gpu-operator"),
+					// Outside the bundle, but the helm naming attributes it.
+					dualDriverRecord("nodewright", "nodewright"),
+				},
+			},
+		},
+	}
+	c := f.cleaner(options{assumeYes: true, keepCRDs: true, keepNamespaces: true})
+	c.setScope(testNamespaces, &b)
+	c.readReleases = inv.read
+
+	err = c.run(context.Background(), confirmed)
+
+	errorstest.WantError(t, err, errors.ErrCodeConflict, "(gpu-operator/extras), so cleanup stopped before changing the cluster")
+	if want := []inventory.Deployer{inventory.DeployerHelm, inventory.DeployerFlux}; !slices.Equal(inv.asked, want) {
+		t.Errorf("read namings %q, want %q", inv.asked, want)
+	}
+	if want := []string{"gpu-operator/extras"}; !slices.Equal(c.held, want) {
+		t.Errorf("held = %q, want %q", c.held, want)
+	}
+	if !maps.Equal(c.owners.releases, want.owners.releases) || len(c.owners.names) > 0 {
+		t.Errorf("owners = %+v, want only the bundle's %+v", c.owners, want.owners)
+	}
+	if strings.Contains(f.out.String(), "recognized helm release by its AICR stamp") {
+		t.Errorf("--bundle widened ownership by the stamp\noutput:\n%s", f.out.String())
+	}
+	f.wantUntouched(t)
+}
+
 // bundleOnlyReleases adds a release in a namespace the registry fixture does
 // not own.
 func bundleOnlyReleases() []bundleinfo.Release {
@@ -272,14 +335,13 @@ func TestSetScope(t *testing.T) {
 	owned := []string{"gpu-operator", "skyhook"}
 	withValidation := sortedUnion(owned, []string{defaults.ValidationNamespace})
 	tests := []struct {
-		name               string
-		bundle             *bundleScope
-		wantNamespaces     []string
-		wantRecordNS       []string
-		wantInventoryReads bool
+		name           string
+		bundle         *bundleScope
+		wantNamespaces []string
+		wantRecordNS   []string
 	}{
-		{"registry", nil, owned, withValidation, true},
-		{"bundle", &b, []string{"gpu-operator", "team-net"}, sortedUnion(withValidation, []string{"team-net"}), false},
+		{"registry", nil, owned, withValidation},
+		{"bundle", &b, []string{"gpu-operator", "team-net"}, sortedUnion(withValidation, []string{"team-net"})},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -288,8 +350,8 @@ func TestSetScope(t *testing.T) {
 			if c.readRecords == nil {
 				t.Error("readRecords is nil, so the check without helm cannot read release records")
 			}
-			if got := c.readReleases != nil; got != tt.wantInventoryReads {
-				t.Errorf("readReleases set = %v, want %v", got, tt.wantInventoryReads)
+			if c.readReleases == nil {
+				t.Error("readReleases is nil, so cleanup holds no dual-driver release")
 			}
 			if !slices.Equal(c.namespaces, tt.wantNamespaces) {
 				t.Errorf("namespaces = %q, want %q", c.namespaces, tt.wantNamespaces)

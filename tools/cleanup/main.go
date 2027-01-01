@@ -326,16 +326,16 @@ func newPrompt(in io.Reader, out io.Writer) prompt {
 
 // setScope sets the namespaces and release readers for the registry's owned
 // namespaces, or with b, for what bundle b installed. Under --bundle the
-// inventory read that widens ownership is off, but the check run without helm
-// still reads records in owned as well, since phase 3 deletes CRDs
-// cluster-wide. That check always covers defaults.ValidationNamespace too,
-// which phase 2 deletes in either mode.
+// inventory read does not widen ownership, but it still finds the releases
+// cleanup holds, and the check run without helm still reads records, in owned
+// as well, since phase 3 deletes CRDs cluster-wide. Both always cover
+// defaults.ValidationNamespace too, which phase 2 deletes in either mode.
 func (c *cleaner) setScope(owned []string, b *bundleScope) {
 	c.readReleases, c.readRecords = inventory.ReadReleases, inventory.ReadReleases
 	c.namespaces = owned
 	c.recordNamespaces = sortedUnion(owned, []string{defaults.ValidationNamespace})
 	if b != nil {
-		c.bundle, c.namespaces, c.owners, c.readReleases = b, b.namespaces, b.owners, nil
+		c.bundle, c.namespaces, c.owners = b, b.namespaces, b.owners
 		c.recordNamespaces = sortedUnion(c.recordNamespaces, b.namespaces)
 	}
 }

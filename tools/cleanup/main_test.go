@@ -309,8 +309,8 @@ func TestNewCleanerWiring(t *testing.T) {
 				t.Errorf("bundle set = %v, want %v", got, tt.bundle)
 			}
 			if tt.bundle {
-				if c.readReleases != nil {
-					t.Error("readReleases is set under --bundle")
+				if c.readReleases == nil {
+					t.Error("readReleases is nil under --bundle, so cleanup holds no dual-driver release")
 				}
 				if _, found := slices.BinarySearch(c.recordNamespaces, "team-net"); !found {
 					t.Errorf("recordNamespaces %q lack the bundle-only namespace team-net", c.recordNamespaces)

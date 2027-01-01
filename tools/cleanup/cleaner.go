@@ -86,6 +86,17 @@ const (
 	gpuOperatorRelease  = "gpu-operator"
 )
 
+// Helm stamps every object it installs with the release-name and
+// release-namespace annotations. helm uninstall deletes only an object whose
+// entry in the release's stored manifest lacks helmResourcePolicyAnnotation:
+// any value, keep or not, empty included, leaves it in place. The annotation on
+// the live object does not count.
+const (
+	helmReleaseNameAnnotation      = "meta.helm.sh/release-name"
+	helmReleaseNamespaceAnnotation = "meta.helm.sh/release-namespace"
+	helmResourcePolicyAnnotation   = "helm.sh/resource-policy"
+)
+
 // disableConversionPatch drops a CRD's conversion webhook. The webhook field
 // must be cleared, since the API server rejects it unless the strategy is
 // Webhook.
@@ -119,12 +130,18 @@ type cleaner struct {
 	namespaces   []string   // sorted
 	owners       ownership
 	readReleases releaseReader // nil skips the inventory read
-	// readRecords and recordNamespaces serve only the check run when helm is
-	// not installed. recordNamespaces is sorted and, under --bundle, also
-	// holds the registry's namespaces, since phase 3 deletes CRDs
-	// cluster-wide.
-	readRecords       releaseReader
-	recordNamespaces  []string
+	// readRecords serves only the check run when helm is not installed.
+	// recordNamespaces are the namespaces whose release records that check
+	// counts and whose dual-driver releases cleanup holds. It is sorted and,
+	// under --bundle, also holds the registry's namespaces, since phase 3
+	// deletes CRDs cluster-wide.
+	readRecords      releaseReader
+	recordNamespaces []string
+	// held is the sorted namespace/name of each release cleanup holds: it has
+	// records under both helm storage drivers and nothing makes it AICR's, so
+	// cleanup cannot tell whether AICR installed it. checkHeld stops the run
+	// for one.
+	held              []string
 	components        []inventory.Component
 	bundle            *bundleScope // nil without --bundle
 	namespaceWait     time.Duration
@@ -133,6 +150,9 @@ type cleaner struct {
 	// failed, each with its reason. A run that skipped anything ends
 	// incomplete.
 	skipped []string
+	// uninstalledWebhooks holds the namespace/name of each kept CRD's
+	// conversion webhook Service that a release phase 1 uninstalls installed.
+	uninstalledWebhooks map[string]bool
 }
 
 func (c *cleaner) run(ctx context.Context, confirm prompt) error {
@@ -160,12 +180,18 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 		}
 	}
 	if releasesKnown {
-		c.readInstalled(ctx)
+		if err := c.readInstalled(ctx); err != nil {
+			return err
+		}
+		if err := c.checkHeld(); err != nil {
+			return err
+		}
 	}
 	driverManaged := c.driverManaged(ctx, releases)
 	if driverManaged {
 		c.driverGuidance()
 	}
+	c.warnUninstalledWebhooks(ctx, releases)
 
 	question := fmt.Sprintf("Remove AICR resources from context %q (server %s)?", c.kubeContext, c.server)
 	if !c.opts.assumeYes && !c.opts.dryRun && !confirm(ctx, question) {
@@ -179,28 +205,29 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 	failed := c.uninstallReleases(ctx, releases)
 	// Checked before phase 2, which can delete a namespace holding one.
 	remaining := c.remainingFailedReleases(ctx, failed)
-	deletedNamespaces := c.removeValidatorArtifacts(ctx, remaining)
+	// Decided before phase 2 too: deleting aicr-validation hangs on a kept
+	// CRD's dead webhook just as phase 4's namespaces do, and deleting the
+	// namespace serving a live one kills it.
+	keepCRDs, webhooks := c.crdRetention(ctx, remaining)
+	deletedNamespaces := c.removeValidatorArtifacts(ctx, remaining, webhooks)
 	var deletedCRDs []string
-	var deadWebhook bool
-	switch {
-	case c.opts.keepCRDs:
-		c.log.Info("skipping CRD deletion", "flag", "--keep-crds")
-		c.warnDeadConversionWebhooks(ctx)
-	case len(remaining) > 0:
-		deadWebhook = c.warnDeadConversionWebhooks(ctx)
-	default:
+	if !keepCRDs {
 		deletedCRDs = c.deleteCRDs(ctx)
 	}
 	switch {
 	case c.opts.keepNamespaces:
 		c.log.Info("skipping namespace deletion", "flag", "--keep-namespaces")
-	case deadWebhook:
+	case webhooks.dead:
 		// Deleting a namespace would hang on the kept CRD's dead webhook.
-		c.skip("namespace deletion: a CRD kept for a failed release converts through a webhook whose Service is gone", nil)
+		c.log.Warn("skipping namespace deletion, since a kept CRD converts through a webhook whose Service is gone")
+		c.skip("namespace deletion: a kept CRD converts through a webhook whose Service is gone", nil)
+	case webhooks.err != nil:
+		c.log.Warn("skipping namespace deletion, since the conversion webhooks of kept CRDs could not be checked")
+		c.skip("namespace deletion: could not check the conversion webhooks of kept CRDs", webhooks.err)
 	case !releasesKnown:
 		c.log.Warn("skipping namespace deletion, since deleting a namespace with no helm release list could orphan releases in it")
 	default:
-		deletedNamespaces = append(deletedNamespaces, c.deleteNamespaces(ctx, releases, remaining)...)
+		deletedNamespaces = append(deletedNamespaces, c.deleteNamespaces(ctx, releases, remaining, webhooks.serving)...)
 	}
 	left := c.reportStillTerminating(ctx, deletedCRDs, deletedNamespaces)
 	if err := ctx.Err(); err != nil {
@@ -225,6 +252,131 @@ func (c *cleaner) run(ctx context.Context, confirm prompt) error {
 		return errors.New(errors.ErrCodeInternal, incompleteSummary(failed, left, remaining, c.skipped))
 	}
 	return nil
+}
+
+// crdRetention reports whether phase 3 keeps every CRD: under --keep-crds or
+// for a release in remaining. It returns what checkConversionWebhooks found
+// for the CRDs phase 3 keeps (every AICR CRD in those cases, otherwise the
+// ones --exclude-crd matches), which phases 2 and 4 use to keep namespaces.
+func (c *cleaner) crdRetention(ctx context.Context, remaining []string) (bool, webhookCheck) {
+	if c.opts.keepCRDs {
+		c.log.Info("skipping CRD deletion", "flag", "--keep-crds")
+	}
+	kept, all := c.keptCRDs(remaining)
+	if kept == nil {
+		return false, webhookCheck{}
+	}
+	return all, c.checkConversionWebhooks(ctx, kept)
+}
+
+// keptCRDs returns which AICR CRDs phase 3 keeps, or nil when it keeps none,
+// and whether it keeps every one.
+func (c *cleaner) keptCRDs(remaining []string) (func(name string) bool, bool) {
+	switch {
+	case c.opts.keepCRDs || len(remaining) > 0:
+		return func(string) bool { return true }, true
+	case len(c.opts.excludeCRD) > 0:
+		return c.excludedCRD, false
+	}
+	return nil, false
+}
+
+// warnUninstalledWebhooks warns, before the prompt, about each CRD phase 3
+// keeps whose conversion webhook Service names, in the annotations Helm
+// stamps on it, a release phase 1 uninstalls: the webhook then dies, and
+// deleting any namespace hangs until its operator is reinstalled, so without
+// --keep-namespaces namespace deletion is skipped. It records each such
+// Service in c.uninstalledWebhooks, which a dry run, uninstalling nothing,
+// treats as gone. A Service phase1Deletes does not report is left to
+// the live check, and so is a CRD phase 1 deletes, since such a CRD normally
+// goes with its release. Neither this warning nor a dry run predicts a
+// stalled deletion of such a CRD, which checkConversionWebhooks reports after
+// phase 1. A failure to list the CRDs or read a Service is left to
+// checkConversionWebhooks, which reads them again and reports it.
+func (c *cleaner) warnUninstalledWebhooks(ctx context.Context, releases []helmRelease) {
+	kept, _ := c.keptCRDs(nil)
+	if kept == nil {
+		return
+	}
+	advice := "Cleanup will skip namespace deletion"
+	if c.opts.keepNamespaces {
+		advice = "Reinstall the operator before deleting any namespace"
+	}
+	phase1 := phase1Deletes{c: c, releases: map[string]helmRelease{}, objects: map[string]map[manifestObject]bool{}}
+	for _, rel := range releases {
+		if c.uninstalls(rel) {
+			phase1.releases[rel.Namespace+"/"+rel.Name] = rel
+		}
+	}
+	crds, _ := c.listAICRCRDs(ctx)
+	for _, crd := range crds {
+		if ctx.Err() != nil {
+			return
+		}
+		svcNS, svcName, ok := conversionService(crd)
+		if !ok || !kept(crd.GetName()) {
+			continue
+		}
+		crdObject := manifestObject{GroupKind: customResourceDefinitionKind, name: crd.GetName()}
+		if _, deleted := phase1.deletes(ctx, crd.GetAnnotations(), crdObject); deleted {
+			continue
+		}
+		getCtx, cancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
+		svc, err := c.kube.CoreV1().Services(svcNS).Get(getCtx, svcName, metav1.GetOptions{})
+		cancel()
+		if err != nil {
+			continue
+		}
+		release, deleted := phase1.deletes(ctx, svc.Annotations, manifestObject{GroupKind: serviceKind, namespace: svcNS, name: svcName})
+		if !deleted {
+			continue
+		}
+		c.log.Warn("kept CRD converts through a webhook whose Service a release phase 1 uninstalls installed, "+
+			"so once phase 1 runs, deleting any namespace hangs until its operator is reinstalled. "+advice,
+			"name", crd.GetName(), "service", svcNS+"/"+svcName, "release", release)
+		if c.uninstalledWebhooks == nil {
+			c.uninstalledWebhooks = map[string]bool{}
+		}
+		c.uninstalledWebhooks[svcNS+"/"+svcName] = true
+	}
+}
+
+// phase1Deletes predicts which objects phase 1 deletes.
+type phase1Deletes struct {
+	c *cleaner
+	// releases holds each release phase 1 uninstalls, by namespace/name.
+	releases map[string]helmRelease
+	// objects caches what uninstallDeletes returned for each release asked
+	// about, nil when its manifest could not be read.
+	objects map[string]map[manifestObject]bool
+}
+
+// deletes returns the release, namespace/name, that the annotations Helm
+// stamps on the live object obj name, and whether phase 1 deletes obj: it
+// uninstalls that release, whose stored manifest holds obj for deletion. When
+// it cannot read that manifest, it warns once and reports false. An object
+// whose live Helm label or annotations were changed after the install is not
+// predicted exactly, since Helm versions differ on it: 4.3 and later skip it,
+// earlier ones delete it.
+func (p *phase1Deletes) deletes(ctx context.Context, annotations map[string]string, obj manifestObject) (string, bool) {
+	key := annotations[helmReleaseNamespaceAnnotation] + "/" + annotations[helmReleaseNameAnnotation]
+	rel, ok := p.releases[key]
+	if !ok {
+		return key, false
+	}
+	objects, read := p.objects[key]
+	if !read {
+		manifest, err := p.c.helm.manifest(ctx, rel)
+		if err == nil {
+			objects, err = uninstallDeletes(manifest, rel.Namespace)
+		}
+		if err != nil && ctx.Err() == nil {
+			p.c.log.Warn("could not read the manifest of a release phase 1 uninstalls, so cleanup cannot tell before phase 1 "+
+				"whether it removes the conversion webhook of a kept CRD", "release", key, "error", err)
+		}
+		p.objects[key] = objects
+	}
+	return key, objects[obj]
 }
 
 // incompleteSummary names the releases whose helm uninstall failed and the
@@ -331,11 +483,11 @@ func transientCode(err error) errors.ErrorCode {
 }
 
 // checkNoReleaseRecords stops cleanup when helm is not installed but the
-// cluster holds release records phase 1 would uninstall, since phase 3 would
-// then delete their CRDs. It also stops when it cannot read the records.
-// Under --dry-run it only warns.
+// cluster holds release records phase 1 would uninstall, or releases cleanup
+// would hold, since phase 3 would then delete their CRDs. It also stops when
+// it cannot read the records. Under --dry-run it only warns.
 func (c *cleaner) checkNoReleaseRecords(ctx context.Context) error {
-	found, err := c.releaseRecords(ctx)
+	owned, held, err := c.releaseRecords(ctx)
 	switch {
 	case err != nil:
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -348,52 +500,81 @@ func (c *cleaner) checkNoReleaseRecords(ctx context.Context) error {
 		return errors.Wrap(reportedCode(err),
 			"helm is not installed and the cluster could not be checked for AICR helm releases, "+
 				"so cleanup stopped before changing the cluster. Install helm and retry", err)
-	case len(found) == 0:
+	case len(owned) == 0 && len(held) == 0:
 		return nil
 	case c.opts.dryRun:
-		c.log.Warn("helm is not installed, so these AICR helm releases would stay installed", "releases", found)
+		if len(owned) > 0 {
+			c.log.Warn("helm is not installed, so these AICR helm releases would stay installed", "releases", owned)
+		}
+		if len(held) > 0 {
+			c.log.Warn("helm is not installed, so these helm releases, which AICR may have installed, would stay installed",
+				"releases", held)
+		}
 		return nil
 	}
-	named := found
+	var found []string
+	if len(owned) > 0 {
+		found = append(found, fmt.Sprintf("%d AICR helm releases (%s)", len(owned), someReleases(owned)))
+	}
+	if len(held) > 0 {
+		found = append(found, fmt.Sprintf("%d helm releases with records under both storage drivers, "+
+			"which AICR may have installed (%s)", len(held), someReleases(held)))
+	}
+	advice := "Install helm and retry"
+	if len(held) > 0 {
+		advice += ", after \"Releases Cleanup Holds\" in DEVELOPMENT.md for the ones with records under both"
+	}
+	return errors.New(errors.ErrCodeUnavailable, "helm is not installed, but the cluster holds "+strings.Join(found, " and ")+
+		", so cleanup stopped before changing the cluster. "+advice)
+}
+
+// someReleases joins releases, naming at most
+// defaults.ClusterCleanupNamedReleasesLimit of them.
+func someReleases(releases []string) string {
+	named := releases
 	if len(named) > defaults.ClusterCleanupNamedReleasesLimit {
 		named = append(slices.Clone(named[:defaults.ClusterCleanupNamedReleasesLimit]),
-			fmt.Sprintf("and %d more", len(found)-defaults.ClusterCleanupNamedReleasesLimit))
+			fmt.Sprintf("and %d more", len(releases)-defaults.ClusterCleanupNamedReleasesLimit))
 	}
-	return errors.New(errors.ErrCodeUnavailable, fmt.Sprintf(
-		"helm is not installed, but the cluster holds %d AICR helm releases (%s), "+
-			"so cleanup stopped before changing the cluster. Install helm and retry",
-		len(found), strings.Join(named, ", ")))
+	return strings.Join(named, ", ")
 }
 
 // releaseRecords reads the cluster's Helm release records, as helm is not
-// installed, and returns the namespace/name of each AICR release that
-// deleting CRDs would strand: a record under the Helm naming, or one carrying
-// the AICR stamp, in one of recordNamespaces, not excluded, not left to Flux,
-// and not left by helm uninstall --keep-history, which holds nothing
-// installed.
-func (c *cleaner) releaseRecords(ctx context.Context) ([]string, error) {
+// installed. owned is the namespace/name of each AICR release that deleting
+// CRDs would strand: a record under the Helm naming, or one carrying the AICR
+// stamp, in one of recordNamespaces, not excluded, not left to Flux, and not
+// left by helm uninstall --keep-history, which holds nothing installed. held
+// is each release cleanup would hold in those namespaces. A held release's
+// status is never read, so a history left by --keep-history cannot be told
+// from a live release, and it is returned.
+func (c *cleaner) releaseRecords(ctx context.Context) (owned, held []string, err error) {
 	if c.readRecords == nil {
-		return nil, errors.New(errors.ErrCodeUnavailable, "no helm release record reader")
+		return nil, nil, errors.New(errors.ErrCodeUnavailable, "no helm release record reader")
 	}
 	got, err := c.readRecords(ctx, inventory.Options{Deployer: inventory.DeployerHelm, Components: c.components})
 	if err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "read helm release records")
+		return nil, nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "read helm release records")
 	}
 	records := slices.Clone(got.Stamped)
 	for _, component := range slices.Sorted(maps.Keys(got.Components)) {
 		records = append(records, got.Components[component]...)
 	}
-	var found []string
 	for _, rec := range records {
 		ns := rec.InstallNamespace
-		_, inScope := slices.BinarySearch(c.recordNamespaces, ns)
-		if rec.Status == helmStatusUninstalled || managedBy(inventory.DeployerHelm, rec) != "" || c.excludedNS(ns) || !inScope {
+		if rec.Status == helmStatusUninstalled || managedBy(inventory.DeployerHelm, rec) != "" || !c.inRecordScope(ns) {
 			continue
 		}
-		found = append(found, ns+"/"+rec.Name)
+		owned = append(owned, ns+"/"+rec.Name)
 	}
-	slices.Sort(found)
-	return slices.Compact(found), nil
+	for _, rec := range got.UnmatchedDualDriver {
+		if c.inRecordScope(rec.Namespace) {
+			held = append(held, rec.Namespace+"/"+rec.Name)
+		}
+	}
+	slices.Sort(owned)
+	// One naming lists each held release once.
+	slices.Sort(held)
+	return slices.Compact(owned), held, nil
 }
 
 // reportExclusions logs the fences and warns on a half-fenced install.
@@ -414,6 +595,13 @@ func (c *cleaner) reportExclusions() {
 	if crd && !ns {
 		c.log.Warn("--exclude-crd given without --exclude-ns, so the install's releases and namespace are still deleted")
 	}
+}
+
+// inRecordScope reports whether a release record stored in ns can hold
+// cleanup back: ns is one of recordNamespaces and not excluded.
+func (c *cleaner) inRecordScope(ns string) bool {
+	_, found := slices.BinarySearch(c.recordNamespaces, ns)
+	return found && !c.excludedNS(ns)
 }
 
 func (c *cleaner) excludedNS(ns string) bool {
@@ -520,7 +708,7 @@ func (c *cleaner) uninstallReleases(ctx context.Context, releases []helmRelease)
 		case !c.owned(rel.Namespace):
 		case !owned:
 			log.Info("skipping helm release AICR does not own")
-		case managedBy != "":
+		case !c.uninstalls(rel):
 			log.Warn("skipping helm release a controller manages", "reason", managedBy)
 		default:
 			log.Info("uninstalling helm release")
@@ -538,6 +726,12 @@ func (c *cleaner) uninstallReleases(ctx context.Context, releases []helmRelease)
 		}
 	}
 	return failed
+}
+
+// uninstalls reports whether phase 1 uninstalls rel.
+func (c *cleaner) uninstalls(rel helmRelease) bool {
+	owned, managedBy := c.owners.owns(rel)
+	return !c.excludedNS(rel.Namespace) && c.owned(rel.Namespace) && owned && managedBy == ""
 }
 
 // helmFailureCause returns the end of the stderr a failed helm command left
@@ -678,36 +872,67 @@ func (c *cleaner) listAICRCRDs(ctx context.Context) ([]unstructured.Unstructured
 	}), nil
 }
 
-// warnDeadConversionWebhooks warns, for each kept AICR CRD, when its
-// conversion webhook Service is gone, as it is once phase 1 has uninstalled
-// the operator. Every list of the kind then fails, so deleting any namespace
-// hangs until the operator is reinstalled. It reports whether it found one.
-func (c *cleaner) warnDeadConversionWebhooks(ctx context.Context) bool {
+// webhookCheck is what checkConversionWebhooks found for the kept CRDs: a
+// conversion webhook whose Service is gone, the namespaces serving a live one
+// with the CRDs each serves, or the error that kept it from checking one.
+type webhookCheck struct {
+	dead    bool
+	serving map[string][]string
+	err     error
+}
+
+// checkConversionWebhooks checks the conversion webhook Service of each AICR
+// CRD that kept reports phase 3 keeps. One is gone once phase 1 has
+// uninstalled its operator, and every list of the kind then fails, so
+// deleting any namespace hangs until the operator is reinstalled; it warns
+// about each such CRD. Deleting the namespace serving a live one has the same
+// effect.
+func (c *cleaner) checkConversionWebhooks(ctx context.Context, kept func(name string) bool) webhookCheck {
 	crds, err := c.listAICRCRDs(ctx)
 	if err != nil {
-		c.log.Debug("could not list CRDs to check conversion webhooks", "error", err)
-		return false
+		c.log.Warn("could not list CRDs to check the conversion webhooks of kept CRDs", "error", err)
+		return webhookCheck{err: err}
 	}
-	dead := false
+	check := webhookCheck{serving: map[string][]string{}}
 	for _, crd := range crds {
 		if ctx.Err() != nil {
-			return dead
+			return check
 		}
-		strategy, _, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "strategy")
-		if strategy != "Webhook" {
+		svcNS, svcName, ok := conversionService(crd)
+		if !ok || !kept(crd.GetName()) {
 			continue
 		}
-		// Read the fields one by one: the API server defaults the integer port,
-		// which NestedStringMap rejects.
-		svcName, _, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "webhook", "clientConfig", "service", "name")
-		svcNS, _, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "webhook", "clientConfig", "service", "namespace")
-		if svcName == "" || svcNS == "" {
+		var err error
+		// A dry run uninstalls nothing, so it shows the real run by treating
+		// the Service of a release phase 1 uninstalls as gone.
+		if c.opts.dryRun && c.uninstalledWebhooks[svcNS+"/"+svcName] {
+			err = apierrors.NewNotFound(corev1.Resource("services"), svcName)
+		} else {
+			getCtx, getCancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
+			_, err = c.kube.CoreV1().Services(svcNS).Get(getCtx, svcName, metav1.GetOptions{})
+			getCancel()
+		}
+		if err == nil {
+			c.checkServingNamespace(ctx, &check, crd.GetName(), svcNS, svcName)
 			continue
 		}
-		getCtx, getCancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
-		_, err := c.kube.CoreV1().Services(svcNS).Get(getCtx, svcName, metav1.GetOptions{})
-		getCancel()
+		// The Service may be gone, so the webhook may be dead.
 		if !apierrors.IsNotFound(err) {
+			c.log.Warn("could not read a kept CRD's conversion webhook Service", "name", crd.GetName(), "service", svcNS+"/"+svcName, "error", err)
+			if check.err == nil {
+				check.err = errors.Wrap(errors.ErrCodeInternal, "read conversion webhook Service "+svcNS+"/"+svcName, err)
+			}
+			continue
+		}
+		check.dead = true
+		// A terminating CRD stays terminating when its operator is
+		// reinstalled: an install that waits fails, and one that does not
+		// loses the CRD once its instances are gone.
+		if crd.GetDeletionTimestamp() != nil {
+			c.log.Warn("kept CRD is terminating and converts through a webhook whose Service is gone, so deleting any namespace "+
+				"hangs until the CRD is gone. Reinstalling its operator does not recover it. "+
+				"Once nothing depends on its instances, set its conversion strategy to None and remove its webhook in one update, which lets the API server delete them, then remove their finalizers, or re-run cleanup without what keeps it",
+				"name", crd.GetName(), "service", svcNS+"/"+svcName)
 			continue
 		}
 		advice := "Reinstall the operator before deleting namespaces, or keep them with --keep-namespaces"
@@ -716,9 +941,44 @@ func (c *cleaner) warnDeadConversionWebhooks(ctx context.Context) bool {
 		}
 		c.log.Warn("kept CRD converts through a webhook whose Service is gone, so deleting any namespace hangs until its operator is reinstalled. "+advice,
 			"name", crd.GetName(), "service", svcNS+"/"+svcName)
-		dead = true
 	}
-	return dead
+	return check
+}
+
+// conversionService returns the namespace and name of crd's conversion
+// webhook Service, and false when crd does not convert through one.
+func conversionService(crd unstructured.Unstructured) (namespace, name string, ok bool) {
+	strategy, _, _ := unstructured.NestedString(crd.Object, "spec", "conversion", "strategy")
+	if strategy != "Webhook" {
+		return "", "", false
+	}
+	// Read the fields one by one: the API server defaults the integer port,
+	// which NestedStringMap rejects.
+	name, _, _ = unstructured.NestedString(crd.Object, "spec", "conversion", "webhook", "clientConfig", "service", "name")
+	namespace, _, _ = unstructured.NestedString(crd.Object, "spec", "conversion", "webhook", "clientConfig", "service", "namespace")
+	return namespace, name, name != "" && namespace != ""
+}
+
+// checkServingNamespace records svcNS as serving crd's live webhook Service,
+// unless svcNS is being deleted: the Service goes with it, so the webhook
+// counts as dead.
+func (c *cleaner) checkServingNamespace(ctx context.Context, check *webhookCheck, crd, svcNS, svcName string) {
+	getCtx, getCancel := context.WithTimeout(ctx, defaults.K8sCleanupTimeout)
+	ns, err := c.kube.CoreV1().Namespaces().Get(getCtx, svcNS, metav1.GetOptions{})
+	getCancel()
+	switch {
+	case err == nil && ns.DeletionTimestamp == nil:
+		check.serving[svcNS] = append(check.serving[svcNS], crd)
+	case err == nil || apierrors.IsNotFound(err):
+		c.log.Warn("kept CRD converts through a webhook whose Service is in a namespace being deleted, so deleting any namespace hangs once it goes",
+			"name", crd, "service", svcNS+"/"+svcName)
+		check.dead = true
+	default:
+		c.log.Warn("could not read the namespace of a kept CRD's conversion webhook Service", "name", crd, "namespace", svcNS, "error", err)
+		if check.err == nil {
+			check.err = errors.Wrap(errors.ErrCodeInternal, "read namespace "+svcNS+" of conversion webhook Service "+svcName, err)
+		}
+	}
 }
 
 // reportStillTerminating waits once more, then warns about each CRD and
@@ -922,11 +1182,13 @@ func crdListGVR(crd *unstructured.Unstructured) (schema.GroupVersionResource, bo
 //     recreate what was deleted
 //   - a sharedNamespaces entry, unless releases has an AICR release there
 //     that is not uninstalled
+//   - a key of serving, a namespace serving a kept CRD's conversion webhook,
+//     since deleting it leaves the webhook dead and namespace deletions hanging
 //
 // Under --bundle it skips the check namespaces. It returns the namespaces it
 // tried to delete, including any whose delete was refused, or nil under
 // --dry-run.
-func (c *cleaner) deleteNamespaces(ctx context.Context, releases []helmRelease, failedReleases []string) []string {
+func (c *cleaner) deleteNamespaces(ctx context.Context, releases []helmRelease, failedReleases []string, serving map[string][]string) []string {
 	c.log.Info("phase 4: deleting AICR component and check namespaces")
 	for _, ns := range slices.Sorted(maps.Keys(notOwnedNamespaces)) {
 		c.log.Info("skipping namespace AICR does not own", "namespace", ns, "reason", notOwnedNamespaces[ns])
@@ -971,6 +1233,8 @@ func (c *cleaner) deleteNamespaces(ctx context.Context, releases []helmRelease, 
 			c.log.Info("keeping namespace that holds helm releases a controller manages", "namespace", ns, "releases", managed[ns])
 		case sharedNamespaces[ns] != "" && !installed[ns]:
 			c.log.Info("keeping shared namespace with no AICR helm release found", "namespace", ns, "reason", sharedNamespaces[ns])
+		case len(serving[ns]) > 0:
+			c.log.Warn("keeping namespace that serves a kept CRD's conversion webhook", "namespace", ns, "crds", serving[ns])
 		default:
 			targets = append(targets, ns)
 		}
