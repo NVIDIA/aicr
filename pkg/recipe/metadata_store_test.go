@@ -1352,14 +1352,13 @@ func assertSingleNameField(t *testing.T, items []any, field, want string) {
 
 // TestEvaluatorFailingLeafExcludesCandidate pins issue #1542: when
 // constraint evaluation excludes the only overlay covering the full
-// stated criteria (service+accelerator+intent+os), the surviving
-// overlays (base, plus the independent non-ancestor monitoring-hpa) no
-// longer satisfy the query's stated dimensions. Before task 6 wired the
+// stated criteria (service+accelerator+intent+os), nothing that survives
+// satisfies the query's stated dimensions. Before task 6 wired the
 // evaluator path into verifyCriteriaCoverage, this silently shipped a
 // base-only result; now it must fail the build instead of masking the
 // dropped coverage. The excludedOverlays context on the returned error
-// still pins the underlying exclusion-isolation invariant: only the
-// matched leaf is excluded, never its ancestors.
+// still pins the underlying exclusion-isolation invariant: only matched
+// overlays are excluded, never their ancestors.
 func TestEvaluatorFailingLeafExcludesCandidate(t *testing.T) {
 	ctx := context.Background()
 	store, err := loadMetadataStore(ctx)
@@ -3225,19 +3224,8 @@ func TestGB200OKEFloorNotClobbered(t *testing.T) {
 // DRA (nvidia-dra-driver-gpu) via base.yaml, and DRA graduated to GA in
 // Kubernetes 1.34 (the aks.yaml rationale). Prior to #1772 the family drifted:
 // aks-training.yaml sat at >= 1.30 and the H100 leaves at >= 1.32.4, below the
-// >= 1.34 floor aks.yaml itself claims. #1772 fixed this by restating >= 1.34
-// on every AKS training leaf (aks-training, a100/h100 base, -ubuntu, and
-// -kubeflow overlays) rather than relying on inheritance — evaluateOverlayConstraints
-// only evaluates a candidate leaf's own Spec.Constraints (ancestors are
-// pruned by filterToMaximalLeaves before evaluation), so a leaf that omits
-// the restatement is NOT gated by an ancestor's floor at snapshot-evaluation
-// time even though the resolved/displayed recipe still shows the inherited
-// value. This test locks down both: (1) the resolved K8s.server.version
-// floor for each leaf's fully-composed recipe, and (2) that the leaf's own
-// overlay file actually declares the >= 1.34 constraint itself — the second
-// check is what actually drives snapshot-time exclusion and gives this test
-// discriminating power (removing the restatement from any leaf, leaving only
-// the ancestor's value, fails case 2 even though case 1 can still pass).
+// >= 1.34 floor aks.yaml itself claims. This test locks down the
+// K8s.server.version floor of each leaf's fully composed recipe.
 func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 	ctx := context.Background()
 	store, err := loadMetadataStore(ctx)
@@ -3247,13 +3235,11 @@ func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 
 	tests := []struct {
 		name         string
-		leafName     string
 		criteria     *Criteria
 		wantK8sFloor string
 	}{
 		{
-			name:     "h100 aks ubuntu slurm training preserves >= 1.34 floor",
-			leafName: "h100-aks-ubuntu-training-slurm",
+			name: "h100 aks ubuntu slurm training preserves >= 1.34 floor",
 			criteria: &Criteria{
 				Service:     CriteriaServiceAKS,
 				Accelerator: CriteriaAcceleratorH100,
@@ -3264,8 +3250,7 @@ func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 			wantK8sFloor: ">= 1.34",
 		},
 		{
-			name:     "h100 aks training preserves >= 1.34 floor",
-			leafName: "h100-aks-training",
+			name: "h100 aks training preserves >= 1.34 floor",
 			criteria: &Criteria{
 				Service:     CriteriaServiceAKS,
 				Accelerator: CriteriaAcceleratorH100,
@@ -3274,8 +3259,7 @@ func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 			wantK8sFloor: ">= 1.34",
 		},
 		{
-			name:     "h100 aks ubuntu training preserves >= 1.34 floor",
-			leafName: "h100-aks-ubuntu-training",
+			name: "h100 aks ubuntu training preserves >= 1.34 floor",
 			criteria: &Criteria{
 				Service:     CriteriaServiceAKS,
 				Accelerator: CriteriaAcceleratorH100,
@@ -3285,8 +3269,7 @@ func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 			wantK8sFloor: ">= 1.34",
 		},
 		{
-			name:     "h100 aks ubuntu kubeflow training preserves >= 1.34 floor",
-			leafName: "h100-aks-ubuntu-training-kubeflow",
+			name: "h100 aks ubuntu kubeflow training preserves >= 1.34 floor",
 			criteria: &Criteria{
 				Service:     CriteriaServiceAKS,
 				Accelerator: CriteriaAcceleratorH100,
@@ -3297,8 +3280,7 @@ func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 			wantK8sFloor: ">= 1.34",
 		},
 		{
-			name:     "a100 aks training preserves >= 1.34 floor",
-			leafName: "a100-aks-training",
+			name: "a100 aks training preserves >= 1.34 floor",
 			criteria: &Criteria{
 				Service:     CriteriaServiceAKS,
 				Accelerator: CriteriaAcceleratorA100,
@@ -3307,8 +3289,7 @@ func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 			wantK8sFloor: ">= 1.34",
 		},
 		{
-			name:     "a100 aks ubuntu training preserves >= 1.34 floor",
-			leafName: "a100-aks-ubuntu-training",
+			name: "a100 aks ubuntu training preserves >= 1.34 floor",
 			criteria: &Criteria{
 				Service:     CriteriaServiceAKS,
 				Accelerator: CriteriaAcceleratorA100,
@@ -3318,8 +3299,7 @@ func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 			wantK8sFloor: ">= 1.34",
 		},
 		{
-			name:     "a100 aks ubuntu kubeflow training preserves >= 1.34 floor",
-			leafName: "a100-aks-ubuntu-training-kubeflow",
+			name: "a100 aks ubuntu kubeflow training preserves >= 1.34 floor",
 			criteria: &Criteria{
 				Service:     CriteriaServiceAKS,
 				Accelerator: CriteriaAcceleratorA100,
@@ -3330,8 +3310,7 @@ func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 			wantK8sFloor: ">= 1.34",
 		},
 		{
-			name:     "aks training (accelerator-generic) preserves >= 1.34 floor",
-			leafName: "aks-training",
+			name: "aks training (accelerator-generic) preserves >= 1.34 floor",
 			criteria: &Criteria{
 				Service: CriteriaServiceAKS,
 				Intent:  CriteriaIntentTraining,
@@ -3344,8 +3323,7 @@ func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 		// claims. h100-aks-ubuntu-inference-dynamo was already correct
 		// (added directly at >= 1.34) and is included here for completeness.
 		{
-			name:     "aks inference (accelerator-generic) preserves >= 1.34 floor",
-			leafName: "aks-inference",
+			name: "aks inference (accelerator-generic) preserves >= 1.34 floor",
 			criteria: &Criteria{
 				Service: CriteriaServiceAKS,
 				Intent:  CriteriaIntentInference,
@@ -3353,8 +3331,7 @@ func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 			wantK8sFloor: ">= 1.34",
 		},
 		{
-			name:     "h100 aks inference preserves >= 1.34 floor",
-			leafName: "h100-aks-inference",
+			name: "h100 aks inference preserves >= 1.34 floor",
 			criteria: &Criteria{
 				Service:     CriteriaServiceAKS,
 				Accelerator: CriteriaAcceleratorH100,
@@ -3363,8 +3340,7 @@ func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 			wantK8sFloor: ">= 1.34",
 		},
 		{
-			name:     "h100 aks ubuntu inference preserves >= 1.34 floor",
-			leafName: "h100-aks-ubuntu-inference",
+			name: "h100 aks ubuntu inference preserves >= 1.34 floor",
 			criteria: &Criteria{
 				Service:     CriteriaServiceAKS,
 				Accelerator: CriteriaAcceleratorH100,
@@ -3374,8 +3350,7 @@ func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 			wantK8sFloor: ">= 1.34",
 		},
 		{
-			name:     "h100 aks ubuntu dynamo inference preserves >= 1.34 floor",
-			leafName: "h100-aks-ubuntu-inference-dynamo",
+			name: "h100 aks ubuntu dynamo inference preserves >= 1.34 floor",
 			criteria: &Criteria{
 				Service:     CriteriaServiceAKS,
 				Accelerator: CriteriaAcceleratorH100,
@@ -3389,7 +3364,6 @@ func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// (1) The resolved, fully-composed recipe carries the floor.
 			result, err := store.BuildRecipeResult(ctx, tt.criteria)
 			if err != nil {
 				t.Fatalf("BuildRecipeResult failed: %v", err)
@@ -3404,30 +3378,6 @@ func TestH100AKSUbuntuTrainingSlurmFloorNotClobbered(t *testing.T) {
 			if k8sFloor != tt.wantK8sFloor {
 				t.Errorf("K8s.server.version floor = %q, want %q (possible floor clobber regression)",
 					k8sFloor, tt.wantK8sFloor)
-			}
-
-			// (2) The leaf overlay itself restates the floor. This is what
-			// actually gates snapshot-time constraint evaluation — a leaf
-			// that dropped its own restatement (relying on the ancestor's
-			// value alone) would still pass check (1) via inheritance while
-			// silently escaping the DRA-GA gate. See TestGB200OKEFloorNotClobbered
-			// for the sibling shape and the package-level note on why
-			// restating (not inheriting) is required.
-			leaf, ok := store.GetRecipeByName(tt.leafName)
-			if !ok {
-				t.Fatalf("overlay %q not found in store", tt.leafName)
-			}
-			var leafFloor string
-			for _, c := range leaf.Spec.Constraints {
-				if c.Name == testK8sVersionConstant {
-					leafFloor = c.Value
-					break
-				}
-			}
-			if leafFloor != tt.wantK8sFloor {
-				t.Errorf("leaf %q own Spec.Constraints K8s.server.version = %q, want %q — "+
-					"the leaf must restate the floor itself, not rely on ancestor inheritance",
-					tt.leafName, leafFloor, tt.wantK8sFloor)
 			}
 		})
 	}

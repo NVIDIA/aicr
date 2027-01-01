@@ -18,7 +18,7 @@ metadata:
   name: base
 
 spec:
-  # Basic assumptions - will create warning in pre-flight but not block deployment
+  # The floor for every recipe, unless an overlay overrides it.
   # Constraint names use fully qualified measurement paths: {type}.{subtype}.{key}
   constraints:
     - name: K8s.server.version

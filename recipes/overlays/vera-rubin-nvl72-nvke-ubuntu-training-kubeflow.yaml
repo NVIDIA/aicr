@@ -41,8 +41,7 @@ spec:
   mixins:
     - platform-kubeflow
 
-  # Restated from the base: snapshot resolution checks a leaf's own
-  # constraints. The kernel floor is load-bearing on Vera Rubin NVL72 -- the generic
+  # The kernel floor is load-bearing on Vera Rubin NVL72 -- the generic
   # nvidia-64k kernel brings no GPU up at all.
   constraints:
     - name: K8s.server.version

@@ -27,8 +27,8 @@ spec:
     intent: training
 
   # DRA (nvidia-dra-driver-gpu) is inherited via base.yaml on every AKS
-  # recipe, and DRA graduated to GA in Kubernetes 1.34 — restate that floor
-  # here rather than relying on inheritance (see aks.yaml and #1772).
+  # recipe, and DRA graduated to GA in Kubernetes 1.34 (see aks.yaml and
+  # #1772).
   # Constraint names use fully qualified measurement paths: {type}.{subtype}.{key}
   constraints:
     - name: K8s.server.version

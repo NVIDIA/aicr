@@ -1488,8 +1488,8 @@ type ConstraintWarning struct {
 type ExcludedOverlayReason string
 
 const (
-	// ExcludedOverlayReasonConstraintFailed is used when an overlay's own
-	// constraints fail pre-merge evaluation.
+	// ExcludedOverlayReasonConstraintFailed is used when an overlay's own or
+	// inherited constraints fail pre-merge evaluation.
 	ExcludedOverlayReasonConstraintFailed ExcludedOverlayReason = "constraint-failed"
 	// ExcludedOverlayReasonMixinConstraintFailed is used when a candidate chain
 	// is excluded during post-compose mixin constraint evaluation.

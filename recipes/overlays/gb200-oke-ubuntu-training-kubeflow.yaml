@@ -40,8 +40,6 @@ spec:
     # API (Kubernetes 1.34+); keep this leaf aligned with gb200-oke-training.
     - name: K8s.server.version
       value: ">= 1.34"
-    # Snapshot resolution checks only a leaf's own constraints, so this leaf
-    # declares the add-on gate itself.
     - name: K8s.oke-addons.nvidia-network-operator
       value: absent
       remediation: >-

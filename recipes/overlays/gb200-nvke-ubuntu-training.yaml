@@ -35,7 +35,6 @@ spec:
     - os-ubuntu
 
   constraints:
-    # Restated from nvke: snapshot resolution checks a leaf's own constraints.
     # Keeps the GA DRA API (resource.k8s.io/v1, Kubernetes 1.34+) for the
     # ComputeDomain/IMEX path.
     - name: K8s.server.version

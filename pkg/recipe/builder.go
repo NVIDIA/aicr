@@ -137,7 +137,8 @@ func (b *Builder) BuildFromCriteriaWithProfile(
 // When an evaluator function is provided:
 //   - Overlays that match by criteria but fail constraint evaluation are excluded
 //   - Constraint warnings are included in the result metadata for visibility
-//   - Only overlays whose constraints pass (or have no constraints) are merged
+//   - Only overlays that pass their own constraints, and the inherited ones the
+//     recipe carries, are merged
 //
 // The evaluator function is typically created by wrapping
 // constraints.Evaluate, binding it to the snapshot data (see pkg/client/v1).

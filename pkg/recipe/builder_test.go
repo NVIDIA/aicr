@@ -194,7 +194,7 @@ func TestBuilder_BuildFromCriteriaWithEvaluator(t *testing.T) {
 				}
 			},
 			wantExcluded:     true,
-			wantWarningCount: -1, // At least some warnings (actual count depends on overlay constraints)
+			wantWarningCount: -1, // At least one: the count depends on the catalog
 		},
 		{
 			name: "evaluator with errors",
@@ -204,8 +204,7 @@ func TestBuilder_BuildFromCriteriaWithEvaluator(t *testing.T) {
 					Error:  errors.New("simulated evaluation error"),
 				}
 			},
-			wantExcluded:     true,
-			wantWarningCount: -1, // At least some warnings
+			expectSpecificErr: "[INTERNAL] constraint evaluation failed: simulated evaluation error",
 		},
 	}
 
@@ -236,13 +235,15 @@ func TestBuilder_BuildFromCriteriaWithEvaluator(t *testing.T) {
 				t.Errorf("expected version test-v1.0.0, got %q", result.Metadata.Version)
 			}
 
-			// Verify warnings match expectations. A wantWarningCount of -1 means
-			// "skip exact count validation" for constraint warnings.
-			if tt.wantWarningCount >= 0 {
-				if len(result.Metadata.ConstraintWarnings) != tt.wantWarningCount {
-					t.Errorf("expected %d warnings, got %d",
-						tt.wantWarningCount, len(result.Metadata.ConstraintWarnings))
-				}
+			if got := len(result.Metadata.ExcludedOverlays) > 0; got != tt.wantExcluded {
+				t.Errorf("excluded overlays = %v, want any: %v", result.Metadata.ExcludedOverlays, tt.wantExcluded)
+			}
+			warnings := len(result.Metadata.ConstraintWarnings)
+			if tt.wantWarningCount >= 0 && warnings != tt.wantWarningCount {
+				t.Errorf("expected %d warnings, got %d", tt.wantWarningCount, warnings)
+			}
+			if tt.wantWarningCount < 0 && warnings == 0 {
+				t.Error("expected at least one warning, got none")
 			}
 
 			// Basic result validation

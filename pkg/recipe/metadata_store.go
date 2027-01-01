@@ -1020,7 +1020,8 @@ type mixinEvalResult struct {
 // definitions to mixins are still validated against the snapshot.
 //
 // If any mixin constraint fails, only the candidate chains that contributed the
-// failing mixin constraints are excluded. Independent overlays
+// failing mixin constraints are excluded, plus any that inherit an unmet
+// constraint those chains overrode. Independent overlays
 // (e.g., monitoring-hpa) are preserved. This maintains the existing
 // maximal-leaf filtering behavior for non-mixin overlays.
 func (s *MetadataStore) evaluateMixinConstraints(
@@ -1106,6 +1107,15 @@ func (s *MetadataStore) evaluateMixinConstraints(
 		survivingCandidates = append(survivingCandidates, overlay)
 	}
 
+	// An excluded candidate may have overridden a constraint that a survivor
+	// inherits.
+	survivingCandidates, inheritedExclusions, inheritedWarnings, err := s.excludeUnmetInherited(survivingCandidates, evaluator)
+	if err != nil {
+		return mixinEvalResult{}, err
+	}
+	excluded = append(excluded, inheritedExclusions...)
+	failedConstraints = append(failedConstraints, inheritedWarnings...)
+
 	// Rebuild from the surviving candidate leaves so any shared ancestors remain
 	// present when still needed by another surviving chain.
 	rebuiltSpec, survivingApplied := s.initBaseMergedSpec()
@@ -1161,7 +1171,7 @@ func (s *MetadataStore) buildMixinConstraintCandidateIndex(candidateOverlays []s
 				aicrerrors.ErrCodeInvalidRequest,
 				"failed to resolve candidate chain for mixin constraint evaluation",
 				err,
-				map[string]any{"overlay": candidate},
+				map[string]any{keyOverlay: candidate},
 			)
 		}
 
@@ -1212,7 +1222,7 @@ func (s *MetadataStore) mergeOverlayChains(overlays []*RecipeMetadata, mergedSpe
 				"failed to resolve inheritance chain",
 				err,
 				map[string]any{
-					"overlay": overlay.Metadata.Name,
+					keyOverlay: overlay.Metadata.Name,
 				},
 			)
 		}
@@ -1390,11 +1400,12 @@ func (s *MetadataStore) BuildRecipeResultWithProfile(ctx context.Context, criter
 // filtering overlays based on constraint evaluation using the provided evaluator function.
 //
 // This method extends BuildRecipeResult with constraint-aware filtering:
-//   - Each overlay that matches by criteria is tested against its constraints
+//   - Each overlay that matches by criteria is tested against its own
+//     constraints, then against the inherited ones the composed recipe carries
 //   - Overlays with failing constraints are excluded from the merge
 //   - Warnings about excluded overlays are included in the result metadata
 //
-// The evaluator function is called for each constraint in each matching overlay.
+// The evaluator function may be called more than once for the same constraint.
 // If evaluator is nil, this method behaves identically to BuildRecipeResult.
 func (s *MetadataStore) BuildRecipeResultWithEvaluator(ctx context.Context, criteria *Criteria, evaluator ConstraintEvaluatorFunc) (*RecipeResult, error) {
 	return s.BuildRecipeResultWithEvaluatorAndProfile(ctx, criteria, evaluator, "")
@@ -1432,33 +1443,9 @@ func (s *MetadataStore) BuildRecipeResultWithEvaluatorAndProfile(
 		return nil, err
 	}
 
-	var filteredOverlays []*RecipeMetadata
-	var excludedOverlays []ExcludedOverlay
-	var constraintWarnings []ConstraintWarning
-
-	for _, overlay := range overlays {
-		slog.Debug("evaluating overlay constraints",
-			"overlay", overlay.Metadata.Name,
-			"constraint_count", len(overlay.Spec.Constraints))
-
-		passed, warnings, evalErr := s.evaluateOverlayConstraints(overlay, evaluator)
-		if evalErr != nil {
-			return nil, evalErr
-		}
-		if passed {
-			filteredOverlays = append(filteredOverlays, overlay)
-			slog.Debug("overlay passed all constraints",
-				"overlay", overlay.Metadata.Name)
-		} else {
-			excludedOverlays = append(excludedOverlays, ExcludedOverlay{
-				Name:   overlay.Metadata.Name,
-				Reason: ExcludedOverlayReasonConstraintFailed,
-			})
-			constraintWarnings = append(constraintWarnings, warnings...)
-			slog.Info("excluding overlay due to constraint failures",
-				"overlay", overlay.Metadata.Name,
-				"failed_constraints", len(warnings))
-		}
+	filteredOverlays, excludedOverlays, constraintWarnings, err := s.filterByConstraints(overlays, evaluator)
+	if err != nil {
+		return nil, err
 	}
 
 	mergedSpec, appliedOverlays := s.initBaseMergedSpec()
@@ -1553,6 +1540,146 @@ func (s *MetadataStore) BuildRecipeResultWithEvaluatorAndProfile(
 	result.Metadata.ConstraintWarnings = constraintWarnings
 
 	return result, nil
+}
+
+// filterByConstraints returns the overlays whose own constraints, and the
+// inherited ones the composed recipe carries, pass against the snapshot.
+func (s *MetadataStore) filterByConstraints(
+	overlays []*RecipeMetadata,
+	evaluator ConstraintEvaluatorFunc,
+) ([]*RecipeMetadata, []ExcludedOverlay, []ConstraintWarning, error) {
+
+	var passing []*RecipeMetadata
+	var excluded []ExcludedOverlay
+	var warnings []ConstraintWarning
+	for _, overlay := range overlays {
+		slog.Debug("evaluating overlay constraints",
+			"overlay", overlay.Metadata.Name,
+			"constraint_count", len(overlay.Spec.Constraints))
+
+		passed, failed, err := s.evaluateOverlayConstraints(overlay, evaluator)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if passed {
+			passing = append(passing, overlay)
+			slog.Debug("overlay passed its own constraints",
+				"overlay", overlay.Metadata.Name)
+			continue
+		}
+		excluded = append(excluded, ExcludedOverlay{
+			Name:   overlay.Metadata.Name,
+			Reason: ExcludedOverlayReasonConstraintFailed,
+		})
+		warnings = append(warnings, failed...)
+		slog.Info("excluding overlay due to constraint failures",
+			"overlay", overlay.Metadata.Name,
+			"failed_constraints", len(failed))
+	}
+
+	passing, inheritedExclusions, inheritedWarnings, err := s.excludeUnmetInherited(passing, evaluator)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return passing, append(excluded, inheritedExclusions...), append(warnings, inheritedWarnings...), nil
+}
+
+// excludeUnmetInherited drops the overlays for which the snapshot fails a
+// constraint they inherit, if the composed recipe would carry it. A value that
+// another surviving overlay overrides does not count. Dropping that overlay
+// brings the value back, so the check repeats until nothing is dropped.
+func (s *MetadataStore) excludeUnmetInherited(
+	overlays []*RecipeMetadata,
+	evaluator ConstraintEvaluatorFunc,
+) ([]*RecipeMetadata, []ExcludedOverlay, []ConstraintWarning, error) {
+
+	var excluded []ExcludedOverlay
+	var warnings []ConstraintWarning
+	for {
+		composed, applied := s.initBaseMergedSpec()
+		applied, err := s.mergeOverlayChains(overlays, &composed, applied)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		// Overlays merge in applied order, so the last to declare a constraint
+		// supplies the composed value.
+		suppliedBy := make(map[string]string)
+		for _, name := range applied {
+			recipe, exists := s.GetRecipeByName(name)
+			if !exists {
+				return nil, nil, nil, aicrerrors.New(aicrerrors.ErrCodeNotFound,
+					fmt.Sprintf("overlay %q not found during inherited constraint evaluation", name))
+			}
+			for _, c := range recipe.Spec.Constraints {
+				suppliedBy[c.Name] = name
+			}
+		}
+
+		var surviving []*RecipeMetadata
+		for _, overlay := range overlays {
+			inherited, err := s.inheritedConstraints(overlay, composed.Constraints, suppliedBy)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			passed, failed, err := s.evaluateOverlayConstraints(inherited, evaluator)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if passed {
+				surviving = append(surviving, overlay)
+				continue
+			}
+			for i := range failed {
+				failed[i].Reason += fmt.Sprintf(" (inherited from %s)", suppliedBy[failed[i].Constraint])
+			}
+			excluded = append(excluded, ExcludedOverlay{
+				Name:   overlay.Metadata.Name,
+				Reason: ExcludedOverlayReasonConstraintFailed,
+			})
+			warnings = append(warnings, failed...)
+			slog.Info("excluding overlay due to inherited constraint failures",
+				"overlay", overlay.Metadata.Name,
+				"failed_constraints", len(failed))
+		}
+		if len(surviving) == len(overlays) {
+			return overlays, excluded, warnings, nil
+		}
+		overlays = surviving
+	}
+}
+
+// inheritedConstraints returns a copy of overlay that carries only the composed
+// constraints that one of its ancestors supplied.
+func (s *MetadataStore) inheritedConstraints(
+	overlay *RecipeMetadata,
+	composed []Constraint,
+	suppliedBy map[string]string,
+) (*RecipeMetadata, error) {
+
+	chain, err := s.resolveInheritanceChain(overlay.Metadata.Name)
+	if err != nil {
+		return nil, aicrerrors.WrapWithContext(
+			aicrerrors.ErrCodeInvalidRequest,
+			"failed to resolve inheritance chain for constraint evaluation",
+			err,
+			map[string]any{keyOverlay: overlay.Metadata.Name},
+		)
+	}
+	ancestors := make(map[string]bool)
+	for _, recipe := range chain {
+		if recipe.Metadata.Name != overlay.Metadata.Name {
+			ancestors[recipe.Metadata.Name] = true
+		}
+	}
+
+	inherited := *overlay
+	inherited.Spec.Constraints = nil
+	for _, c := range composed {
+		if ancestors[suppliedBy[c.Name]] {
+			inherited.Spec.Constraints = append(inherited.Spec.Constraints, c)
+		}
+	}
+	return &inherited, nil
 }
 
 // evaluateOverlayConstraints evaluates all constraints in an overlay.
