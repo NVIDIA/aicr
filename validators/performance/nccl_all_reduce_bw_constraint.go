@@ -1117,7 +1117,7 @@ const (
 // that accelerator family. Exact matches are used where GFD emits a single
 // product string (GB200, GB300, B200, L40 family, RTX Pro 6000); prefix matches cover
 // accelerators with multiple concrete SKUs (H100 SXM/PCIe/NVL, A100 SXM/PCIe). H200
-// needs both: the SXM board (p5e, p5en) is labelled "NVIDIA-H200" with no suffix, the
+// needs both: the SXM board (p5e, p5en) is labeled "NVIDIA-H200" with no suffix, the
 // PCIe board "NVIDIA-H200-NVL".
 // No entry for CriteriaAcceleratorAny — "any" deliberately skips the filter.
 var acceleratorProductMatchers = map[recipe.CriteriaAcceleratorType]func(string) bool{
