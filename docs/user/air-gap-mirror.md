@@ -495,9 +495,8 @@ missing. See
 [Running the comparison](../contributor/component.md#running-the-comparison)
 for every input that has to match.
 
-The check covers containers and image volumes in every pod in the export. With
-`-A`, that includes pods AICR did not deploy, such as the CNI and `kube-proxy`,
-whose images print as missing.
+The check covers every pod in the export. With `-A`, that includes pods AICR
+did not deploy, such as the CNI and `kube-proxy`, whose images print as missing.
 To leave other namespaces out, export the ones you need one at a time and pass
 each file with its own `--pods`. A narrower export checks less:
 
@@ -505,7 +504,7 @@ each file with its own `--pods`. A narrower export checks less:
   each chart's namespace. A component deployed from manifests alone has none.
 - Operators inject containers into workload pods, which run in namespaces of
   their own.
-- A file with no image references, which `kubectl` also writes for a mistyped
+- A file with no container, which `kubectl` also writes for a mistyped
   namespace, is logged as a warning and does not fail the run when another file
   has one.
 

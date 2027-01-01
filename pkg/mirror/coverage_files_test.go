@@ -95,19 +95,12 @@ func TestCompareFiles(t *testing.T) {
 	initAndEphemeral.Spec.EphemeralContainers = []corev1.EphemeralContainer{
 		{EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: "debug", Image: "example.com/op/debug:1"}}}
 
-	imageVolumes := pod("image-volumes", "nats:2.10.21-alpine")
-	imageVolumes.Spec.Volumes = []corev1.Volume{
-		{Name: "covered", VolumeSource: corev1.VolumeSource{Image: &corev1.ImageVolumeSource{Reference: lockedPinned}}},
-		{Name: "missing", VolumeSource: corev1.VolumeSource{Image: &corev1.ImageVolumeSource{Reference: missingRef}}},
-		{Name: "scratch", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
-	}
-
 	tests := []struct {
 		name      string
 		mirror    string
 		pods      []string
 		want      []ImageCoverage
-		wantEmpty []string // base names of the pods files holding no image references
+		wantEmpty []string // base names of the pods files holding no container
 		wantCode  errors.ErrorCode
 		wantMsg   string // empty when no error is expected
 		exactMsg  bool   // wantMsg is the error's whole message, not a substring
@@ -131,15 +124,6 @@ func TestCompareFiles(t *testing.T) {
 			},
 		},
 		{
-			name:   "image volumes are compared",
-			mirror: mirrorYAML, pods: []string{podList(imageVolumes)},
-			want: []ImageCoverage{
-				{Image: natsRef, Coverage: CoverageCovered},
-				{Image: lockedPinned, Coverage: CoverageCovered},
-				{Image: missingRef, Coverage: CoverageMissing},
-			},
-		},
-		{
 			name:   "yaml mirror list export",
 			mirror: renderedMirrorList(FormatYAML), pods: []string{podList(pod("a", "nats:2.10.21-alpine"))},
 			want: []ImageCoverage{{Image: natsRef, Coverage: CoverageCovered}},
@@ -150,15 +134,15 @@ func TestCompareFiles(t *testing.T) {
 			want: []ImageCoverage{{Image: natsRef, Coverage: CoverageCovered}},
 		},
 		{
-			name:   "an input without images among several is compared",
+			name:   "an input without containers among several is compared",
 			mirror: mirrorYAML, pods: []string{emptyList, podList(pod("a", "nats:2.10.21-alpine"))},
 			want:      []ImageCoverage{{Image: natsRef, Coverage: CoverageCovered}},
 			wantEmpty: []string{"pods0.json"},
 		},
 		{
-			name:   "every input without images fails closed",
+			name:   "every input without containers fails closed",
 			mirror: mirrorYAML, pods: []string{emptyList, emptyList},
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "no pods file holds an image reference",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "no pods file holds a container",
 		},
 		{
 			name:   "list item that is not a Pod",

@@ -599,9 +599,9 @@ operator appends itself, one named without such a registry host
 Kubernetes taint effect such as `NoSchedule`.
 
 `aicr mirror check` prints each image a cluster's pods request that the
-list does not name in the requested form. It compares images from regular,
-init and ephemeral containers, including injected ones such as `grove-initc`,
-and image volumes. Pods absent at export time are not compared, such as
+list does not name in the requested form. It compares the image of every
+regular, init and ephemeral container in the pod specs, injected ones such as
+`grove-initc` included. Pods absent at export time are not compared, such as
 those of a Deployment or GPU node pool scaled to zero, or a Helm hook Job
 deleted after it succeeds.
 
@@ -637,7 +637,7 @@ The export needs `list` on pods, which the built-in `view` ClusterRole grants
 when bound cluster-wide. The export holds pod specs, including inline
 environment values, so keep it out of the repository and remove `$OUT`
 afterward. To compare several exports, such as one per namespace, pass each
-with its own `--pods`. An input with no image references, such as the export of a
+with its own `--pods`. An input with no container, such as the export of a
 mistyped namespace, is logged with "adds nothing to the comparison".
 
 The command fails when an image is missing or a mismatch. See
@@ -681,10 +681,10 @@ form, or by confirming the mirror tool serves it that way. Then pass
 `--fail-on-mismatch=false` so that a mismatch does not fail the run.
 
 The output also lists images no component deploys, such as a model server,
-the CNI, kube-proxy and a managed provider's add-ons. The container runtime's
-sandbox (pause) image is outside the comparison because no pod spec names it.
-The command logs each `mirror list` discovery warning, since that component may
-be missing images.
+the CNI, kube-proxy and a managed provider's add-ons. Images mounted as pod
+volumes are not compared, and neither is the container runtime's sandbox
+(pause) image, which no pod spec names. The command logs each `mirror list`
+discovery warning, since that component may be missing images.
 
 ## Declared Images
 

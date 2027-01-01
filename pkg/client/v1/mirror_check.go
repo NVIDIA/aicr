@@ -61,7 +61,7 @@ type MirrorCheckReport struct {
 	// Images holds one entry per requested image, sorted by Image.
 	Images []MirrorImageCoverage
 
-	// EmptyPods lists the pods files that hold no image references, in request order.
+	// EmptyPods lists the pods files that hold no container, in request order.
 	EmptyPods []string
 
 	// ListWarnings lists the mirror list's components whose discovery warned.
@@ -77,16 +77,16 @@ func (r *MirrorCheckReport) FailsRun(failOnMismatch bool) bool {
 	})
 }
 
-// MirrorCheck compares images from regular, init and ephemeral containers and
-// image volumes in the pods files with the images the mirror list names. It
-// reads only the named files and contacts no cluster or registry. Each file is
+// MirrorCheck compares the image of every regular, init and ephemeral
+// container in the pods files with the images the mirror list names. It reads
+// only the named files and contacts no cluster or registry. Each file read is
 // bounded by defaults.MaxClusterExportBytes and defaults.FileReadTimeout.
 //
 // It returns an ErrCodeInvalidRequest error when the Client is nil or closed,
 // ctx is nil, a path is missing or empty, a file cannot be read or parsed, the
-// mirror list names no image, a reference is not valid, or no pods file holds an
-// image reference. It returns an ErrCodeTimeout or ErrCodeCanceled error when
-// a read is cut short.
+// mirror list names no image, a reference is not valid, or no pods file holds a
+// container. It returns an ErrCodeTimeout or ErrCodeCanceled error when a read
+// is cut short.
 func (c *Client) MirrorCheck(ctx context.Context, req MirrorCheckRequest) (*MirrorCheckReport, error) {
 	if c == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
