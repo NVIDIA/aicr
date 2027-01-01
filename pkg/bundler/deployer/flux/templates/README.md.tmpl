@@ -42,22 +42,30 @@ components reference paths relative to the repository root
 
 1. Push this bundle as the repository content:
 
-{{ if .PushBranch }}   ```bash
+{{ if .PushBranch }}   Start from a fresh clone:
+
+   ```bash
+   git clone https://github.com/<your-org>/<your-gitops-repo>.git
    cd <your-gitops-repo>
    ```
 
-   If the branch in the push command already exists on the remote, check it out
-   first. Otherwise the push can be rejected as not fast-forward:
+   If the branch already exists on the remote, check it out:
 
    ```bash
-   git checkout {{ .PushBranch }}
+   git checkout -B {{ .PushBranch }} origin/{{ .PushBranch }}
+   ```
+
+   If it does not, create it:
+
+   ```bash
+   git checkout -b {{ .PushBranch }}
    ```
 
    ```bash
 {{ else }}   ```bash
    cd <your-gitops-repo>
 {{ end }}   cp -r /path/to/flux-bundle/* .
-   git add . && git commit -m "Add AICR Flux bundle" && {{ if .PushTag }}git push -u origin HEAD && git tag {{ .PushTag }} && git push origin tag {{ .PushTag }}{{ else if .PushBranch }}git push origin HEAD:{{ .PushBranch }}{{ else }}git push{{ end }}
+   git add . && git commit -m "Add AICR Flux bundle" && {{ if .PushTag }}git tag {{ .PushTag }} && git push origin tag {{ .PushTag }}{{ else if .PushBranch }}git push origin HEAD:refs/heads/{{ .PushBranch }}{{ else }}git push{{ end }}
    ```
 
 2. Apply the entry-point `GitRepository` and `Kustomization` to your cluster:
