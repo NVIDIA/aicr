@@ -4047,14 +4047,17 @@ helm uninstall gpu-operator-post --namespace gpu-operator
 
 ```bash
 APP="nvidia-stack"  # replace with the parent Application. Its name is --app-name, by default nvidia-stack (argocd) or aicr-stack (argocd-helm)
+CHILD="gpu-operator-post"  # prepend the deployer namePrefix, if the bundle set one
 argocd app set "${APP}" --sync-policy none
 # Ends a sync of the parent that still runs. Ignore the error if it says that no operation is in progress.
 argocd app terminate-op "${APP}"
 argocd app wait "${APP}" --operation
-argocd app delete gpu-operator-post --cascade
+argocd app delete "${CHILD}" --cascade
 ```
 
-Then publish the new bundle and turn auto-sync back on, as step 2 of the [k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) shows. That step skips auto-sync for a bundle built with `--argocd-cascade-delete`, but turn it back on here for such a bundle too. Argo CD then syncs the new bundle. If auto-sync was off before, leave it off. Point the parent at the new bundle without `syncPolicy.automated`, and check what a sync would change with `argocd app diff <parent> --refresh`. Then sync it with `argocd app sync <parent>`.
+Go on only when that Application is gone. Publish the new bundle and turn auto-sync back on, as step 2 of the [k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) shows. That step skips auto-sync for a bundle built with `--argocd-cascade-delete`, but turn it back on here for such a bundle too. Argo CD then syncs the new bundle. If auto-sync was off before, leave it off. Point the parent at the new bundle without `syncPolicy.automated`, and check what a sync would change with `argocd app diff <parent> --refresh`. Then sync it with `argocd app sync <parent>`.
+
+If the `gpu-operator` Application does not become `Synced` after that, sync it with `argocd app sync` and its name. Argo CD does not retry a failed sync of the same revision on its own.
 
 **Flux** — delete the stale `HelmRelease` so Flux uninstalls the release and removes the ConfigMap, then reconcile the updated `gpu-operator` HelmRelease. The example below assumes the Flux control plane runs in `flux-system`; substitute the namespace where your Flux installation lives:
 
