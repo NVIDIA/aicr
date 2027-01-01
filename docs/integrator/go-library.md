@@ -1134,8 +1134,10 @@ A constructed Client reports what it serves:
   such a recipe reads, or when an overlay's own recipe does not resolve. A
   registry entry's health check (`healthCheck.assertFile`) is required too,
   whether or not any recipe uses the component. It logs other missing
-  references as warnings. It is
-  stricter than `aicr recipe validate`.
+  references as warnings, and also warns when `MakeBundle` would refuse to copy
+  the catalog, for example for
+  [a credential in a URL](../user/deprecations.md#credentials-in-urls-of-a-catalog-copied-into-a-bundle).
+  It is stricter than `aicr recipe validate`.
 
 `AllowLists` is a facade-owned struct whose `Accelerators`, `Services`,
 `Intents`, and `OSTypes` fields are plain `[]string` slices, so callers
@@ -1777,6 +1779,11 @@ The credential for vendoring from a private HTTPS chart repository is not an
 option either. `MakeBundle` reads it from the environment of the calling
 process, as the CLI does. See
 [Vendoring Charts for Air-Gap](../user/cli-reference.md#vendoring-charts-for-air-gap).
+
+`MakeBundle` copies a directory catalog into the bundle, and returns
+`ErrCodeInvalidRequest` for one with
+[a credential in a URL](../user/deprecations.md#credentials-in-urls-of-a-catalog-copied-into-a-bundle)
+or [an overlay or mixin that does not decode](../user/deprecations.md#unreadable-overlays-and-mixins-in-a-catalog-copied-into-a-bundle).
 
 `MakeBundle` renders into a private `.aicr-stage-*` directory, inside
 `OutputDir` when it exists and beside it when it does not, and moves the
