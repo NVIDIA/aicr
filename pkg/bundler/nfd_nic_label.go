@@ -268,6 +268,14 @@ func (r *bundleRun) checkNFDNICLabelWithoutStandaloneNFD(recipeResult *recipe.Re
 	if aks {
 		remedy = aksRemedy
 	}
+	stripRemedy := fmt.Sprintf("Add the nfd-worker rule from components/nfd/values-nvidia-nics.yaml to %s, "+
+		"or publish %s again and set %s: true",
+		bundledNFDValuePath(nfdCustomSourcesValuePath), nfdPCIDeviceFeature,
+		networkOperatorDeployNodeFeatureRulesValuePath)
+	if aks {
+		stripRemedy = fmt.Sprintf("Add the nfd-worker rule from components/nfd/values-nvidia-nics-aks.yaml to %s",
+			bundledNFDValuePath(nfdCustomSourcesValuePath))
+	}
 
 	switch {
 	// With a worker rule present, a --dynamic chart rule still ships its static
@@ -302,14 +310,6 @@ func (r *bundleRun) checkNFDNICLabelWithoutStandaloneNFD(recipeResult *recipe.Re
 	// A stripped pci.device cannot feed the chart rule, so chart-rule
 	// uncertainty does not matter in that case.
 	case pciStripped && bundledInUse:
-		stripRemedy := fmt.Sprintf("Add the nfd-worker rule from components/nfd/values-nvidia-nics.yaml to %s, "+
-			"or publish %s again and set %s: true",
-			bundledNFDValuePath(nfdCustomSourcesValuePath), nfdPCIDeviceFeature,
-			networkOperatorDeployNodeFeatureRulesValuePath)
-		if aks {
-			stripRemedy = fmt.Sprintf("Add the nfd-worker rule from components/nfd/values-nvidia-nics-aks.yaml to %s",
-				bundledNFDValuePath(nfdCustomSourcesValuePath))
-		}
 		return r.reportBundledNFDMissingNICLabel(labelInputsUnverified, fmt.Sprintf(
 			"%[1]s is in this bundle and deploys its bundled NFD (%[2]s), which strips %[3]s (%[4]s), so "+
 				"%[1]s's chart NodeFeatureRule cannot label the NVIDIA NIC nodes, and the standalone %[5]s "+
@@ -318,11 +318,15 @@ func (r *bundleRun) checkNFDNICLabelWithoutStandaloneNFD(recipeResult *recipe.Re
 			networkOperatorComponentName, networkOperatorNFDEnabledValuePath, nfdPCIDeviceFeature,
 			bundledNFDValuePath(nfdNoPublishFeaturesValuePath), nfdComponentName, nfdMellanoxNICLabel, stripRemedy))
 	case !chartRuleKnown || !bundledKnown:
+		// Turning the chart rule on does not help when pci.device is stripped.
+		if pciStripped || mayStripLater {
+			remedy = stripRemedy
+		}
 		warning := fmt.Sprintf(
 			"%[1]s is in this bundle and the standalone %[2]s component is not, but %[1]s %[3]s or %[4]s "+
 				"cannot be evaluated. After nfd-worker starts nothing in this bundle labels %[5]s unless "+
 				"the chart rule is on and pci.device is published. %[6]s. This is a warning, not an error, "+
-				"because those values cannot be evaluated, which this check does not evaluate.",
+				"because those values are not known at bundle time.",
 			networkOperatorComponentName, nfdComponentName,
 			networkOperatorDeployNodeFeatureRulesValuePath, networkOperatorNFDEnabledValuePath,
 			nfdMellanoxNICLabel, remedy)
