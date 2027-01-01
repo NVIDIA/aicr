@@ -6,6 +6,20 @@ the chart deployment as a whole. The bundle's `repoURL` defaults
 to the registry it was pushed to; override with `--set
 repoURL=oci://mirror` when deploying from a different registry.
 
+## Prerequisites
+
+Argo CD waits for one sync wave to become healthy before it starts the
+next only when both of these are true:
+
+- The `argocd-cm` ConfigMap holds AICR's health check for
+  `Application` objects.
+- Only the parent Application was applied, or your own root Application
+  deploys this chart. `helm install` and `helm upgrade` create or change
+  every child Application at once, so the waves order nothing.
+
+For the health check and the commands, see
+[Sync Waves and Child Health](https://github.com/NVIDIA/aicr/blob/main/docs/user/cli-reference.md#sync-waves-and-child-health).
+
 ## Deploy
 
 `<your-registry>/<path>` below is the **parent namespace** you

@@ -462,9 +462,10 @@ differs is how faithfully a deployer's native mechanism can express
 that dependency graph. For the concurrent deployers, components with no
 path between them are independent and roll out **concurrently**, while a
 real dependency **gates** (the dependent waits for its dependency to be
-healthy). The `NNN-<name>/` folder numbers reflect `DeploymentOrder`
+healthy, on Argo CD only under [two
+conditions](../user/cli-reference.md#sync-waves-and-child-health)). The `NNN-<name>/` folder numbers reflect `DeploymentOrder`
 (a topological serialization) for readability, and drive the two
-deliberately linear paths — the helm `deploy.sh` and `--serial` mode —
+deliberately linear paths, the helm `deploy.sh` and `--serial` mode,
 which install strictly in that order regardless of tiers.
 
 `pkg/recipe` exposes the graph two ways, and deployers pick whichever
@@ -503,18 +504,22 @@ up. The gate Job is a helm hook, so the release blocks on it without
 `wait_for_jobs`, and its `timeout` is the gate's own deadline plus the
 buffer `deploy.sh` adds, not `var.timeout`.
 
-**argocd / argocd-helm — tiers as sync-wave bands.** Argo CD's
+**argocd / argocd-helm, tiers as sync-wave bands.** Argo CD's
 `sync-wave` is a single integer per Application. Applications sharing a
-wave sync together, and Argo advances to a higher wave only once the
-current one is healthy — ordered *bands*, a partial order rather than a
-total one. Because a component gets one integer, it cannot express "wait
-for A but not B" when A and B sit at the same depth, so the DAG is
-**approximated** by tiers: `wave = tier*4 + phase`, where the
-per-component phase orders `-pre` → primary → `-post` → `-readiness`.
-The stride-4 band width keeps consecutive tiers disjoint, so a tier's
-readiness gate still blocks the next tier. The cost of the coarser
-banding is mild over-constraint (a component waits for its whole prior
-tier, not just its own dependencies). See `waveForFolder`.
+wave sync together, in ordered *bands*, a partial order rather than a
+total one. By default a child Application counts as done once it exists.
+Argo CD waits for the current wave to be healthy only with a health check
+for `Application` objects. `helm install` of an `argocd-helm` bundle creates
+every child at once, so the bands order nothing there. See [Sync Waves and
+Child Health](../user/cli-reference.md#sync-waves-and-child-health). Because a
+component gets one integer, it cannot express "wait for A but not B"
+when A and B sit at the same depth, so the DAG is **approximated** by
+tiers: `wave = tier*4 + phase`, where the per-component phase orders
+`-pre`, primary, `-post`, then `-readiness`. The stride-4 band width keeps
+consecutive tiers disjoint, so when Argo CD waits, a tier's readiness gate
+blocks the next tier. The cost of the coarser banding is mild
+over-constraint (a component waits for its whole prior tier, not just
+its own dependencies). See `waveForFolder`.
 
 **helmfile — tiers as sequential sub-helmfiles.** Emits one
 `level-N.yaml` sub-helmfile per tier, processed in sequence so each
@@ -536,7 +541,8 @@ possible shell. The readiness gates already sequence it correctly.
 strictly one at a time in `DeploymentOrder`, an escape hatch for
 reproducing the pre-parallelism ordering or bisecting a misbehaving
 rollout. It affects the five concurrent deployers: argocd and
-argocd-helm fall back to a linear sync-wave per folder, flux chains each
+argocd-helm fall back to a linear sync-wave per folder (Argo CD waits
+for each one only under the same two conditions), flux chains each
 `HelmRelease` `dependsOn` to the previous component instead of
 projecting the DAG, helmfile chains every release to its predecessor
 via `needs:` (one linear apply chain) instead of only within a
