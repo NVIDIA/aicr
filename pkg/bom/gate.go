@@ -32,9 +32,8 @@ import (
 // such a value cannot turn its subchart off.
 //
 // Special cases are:
-//   - an absent value is off, which holds only when the chart's own default
-//     for it is false, so values must set a gate unless the chart defaults it
-//     to false,
+//   - an absent value is off, whatever the chart's own default for it is, so a
+//     caller that must allow for that default checks for absence itself,
 //   - a set value that is not a bool is an ErrCodeInvalidRequest error,
 //     including a null, since Helm removes a key set to null together with
 //     the chart's default, so the condition names no value and has no effect,

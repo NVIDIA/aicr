@@ -82,8 +82,8 @@ func readDeclaredImages(ctx context.Context, dp recipe.DataProvider, name string
 // those of the entry bom.DeclaredImages.ChartFor selects for the chart
 // repository, chart and version ref deploys, less the ones withoutGatedOff
 // leaves out, as resolveLaunched resolves them against renders. renders holds
-// the rendered documents of the component, and values the values its chart was
-// rendered with. For manifests entries they are those of each entry whose
+// the rendered documents of the component, and values its values less the ones
+// left to install time. For manifests entries they are those of each entry whose
 // operator image is in manifestImages, the container images ref's rendered
 // manifests run. An operator image no entry names is the user's own, which
 // replaces a declared one. It is no error. It adds no launched image, and a

@@ -978,8 +978,10 @@ charts:
   renders the chart with, overrides included. It leaves the image out only
   when they set the value to `false`. When they do not set it, the chart's
   own default may be on, so the image is listed, with a warning when its
-  `template` does not resolve. A value that is not a bool, or one on its
-  path that is not a map, lists the image with a warning.
+  `template` does not resolve. A value that a Go SDK caller leaves to install
+  time, with a `MirrorValueOverride` whose `Value` is nil, counts as not set.
+  A value that is not a bool, or one on its path that is not a map, lists the
+  image with a warning.
 - `operators` lists the same images under the operator that launches them,
   one operator block for each container and build of it. A `charts` entry
   can use it in place of `launched`, and counts as listing launched images
