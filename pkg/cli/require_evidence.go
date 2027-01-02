@@ -23,6 +23,7 @@ import (
 
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/internal/termtext"
 )
 
 // requireCatalogEvidenceCall is a variable so tests can observe the options
@@ -139,7 +140,7 @@ func requireCatalogEvidence(ctx context.Context, cmd *cli.Command, client *aicr.
 		return err
 	}
 	if _, err = fmt.Fprintf(cmd.Root().ErrWriter, "catalog evidence: %s admitted by %s@%s (signer %s, %s)\n",
-		v.Recipe, v.Entry.Bundle.OCI, v.Entry.Bundle.Digest, v.SignerIdentity, v.Class); err != nil {
+		v.Recipe, v.Entry.Bundle.OCI, v.Entry.Bundle.Digest, termtext.Escape(v.SignerIdentity), v.Class); err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "failed to write the catalog evidence line", err)
 	}
 	return nil

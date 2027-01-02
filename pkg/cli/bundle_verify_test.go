@@ -477,6 +477,18 @@ func TestOutputText_Verdict(t *testing.T) {
 			wantContains: `media type: a\x1b[2K` + "\n    Bundle verification: PASSED\n",
 			wantAbsent:   "\x1b",
 		},
+		{
+			name: "certificate identities are escaped",
+			result: &verifier.VerifyResult{
+				BundleAttested: true,
+				BundleCreator:  "a@example.com\x1b[2K\nforged",
+				BinaryAttested: true,
+				BinaryBuilder:  "https://example.com/b\x1b[2K\nforged",
+				TrustLevel:     verifier.TrustVerified,
+			},
+			wantContains: `attested by: a@example.com\x1b[2K\nforged` + "\n" +
+				`  ✓ Binary built by: https://example.com/b\x1b[2K\nforged` + "\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

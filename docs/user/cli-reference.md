@@ -50,7 +50,7 @@ AICR supports three logging modes:
    - Machine-readable format for log aggregation
    - Example: `{"time":"2025-01-06T10:30:00.123Z","level":"INFO","msg":"snapshot started"}`
 
-In CLI Mode messages and in text tables and reports, control characters from a file or a cluster, such as terminal escape sequences, print escaped (`\x1b`). The value from `aicr query --selector` and the log lines of the snapshot agent pod print as they are.
+In CLI Mode messages and in text tables and reports, control characters and invisible format characters from a file or a cluster, such as terminal escape sequences and zero-width spaces, print escaped (`\x1b`, `\u200b`). A line break stays, with the next line indented, in a message, in an `aicr verify` error, in an `aicr bundle` note and in an `aicr recipe validate` finding. The value from `aicr query --selector` and the log lines of the snapshot agent pod print as they are.
 
 **Examples:**
 ```shell

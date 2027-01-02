@@ -236,11 +236,11 @@ func outputText(w io.Writer, r *aicr.BundleVerifyReport, policyFailure string) {
 	}
 
 	if r.BundleAttested {
-		fmt.Fprintf(w, "  ✓ Bundle attested by: %s\n", r.BundleCreator)
+		fmt.Fprintf(w, "  ✓ Bundle attested by: %s\n", termtext.Escape(r.BundleCreator))
 	}
 
 	if r.BinaryAttested {
-		fmt.Fprintf(w, "  ✓ Binary built by: %s\n", r.BinaryBuilder)
+		fmt.Fprintf(w, "  ✓ Binary built by: %s\n", termtext.Escape(r.BinaryBuilder))
 	}
 
 	if r.IdentityPinned {

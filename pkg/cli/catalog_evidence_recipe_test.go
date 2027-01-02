@@ -135,6 +135,8 @@ func TestRecipeCatalogEvidenceFlagsReachSDK(t *testing.T) {
 	admitted.Entry.Bundle.Digest = "sha256:" + strings.Repeat("1", 64)
 	forged := *admitted
 	forged.Entry.Recipe = "x\ncatalog evidence: y"
+	crafted := *admitted
+	crafted.SignerIdentity += "\x1b[2K\nforged"
 	line := func(recipe string) string {
 		return "catalog evidence: " + recipe + " admitted by " + admitted.Entry.Bundle.OCI + "@" +
 			admitted.Entry.Bundle.Digest + " (signer ci@example.com, community)\n"
@@ -158,6 +160,9 @@ func TestRecipeCatalogEvidenceFlagsReachSDK(t *testing.T) {
 		{name: "index entry's recipe name is not printed", result: &forged,
 			want:     aicr.CatalogEvidenceOptions{Index: "index.yaml", Policy: "policy.yaml"},
 			wantLine: line("gb200-eks-ubuntu-training")},
+		{name: "signer is escaped", result: &crafted,
+			want:     aicr.CatalogEvidenceOptions{Index: "index.yaml", Policy: "policy.yaml"},
+			wantLine: strings.Replace(line("gb200-eks-ubuntu-training"), "ci@example.com", `ci@example.com\x1b[2K\nforged`, 1)},
 		{name: "refused", gateErr: errors.New(errors.ErrCodeUnauthorized, "no entry"),
 			want:     aicr.CatalogEvidenceOptions{Index: "index.yaml", Policy: "policy.yaml"},
 			wantCode: errors.ErrCodeUnauthorized},
