@@ -244,6 +244,8 @@ type BundleOutputSpec struct {
 type DeploymentSpec struct {
 	Deployer     string   `yaml:"deployer,omitempty" json:"deployer,omitempty"`
 	Repo         string   `yaml:"repo,omitempty" json:"repo,omitempty"`
+	RepoBranch   *string  `yaml:"repoBranch,omitempty" json:"repoBranch,omitempty"`
+	RepoTag      *string  `yaml:"repoTag,omitempty" json:"repoTag,omitempty"`
 	Set          []string `yaml:"set,omitempty" json:"set,omitempty"`
 	Dynamic      []string `yaml:"dynamic,omitempty" json:"dynamic,omitempty"`
 	VendorCharts bool     `yaml:"vendorCharts,omitempty" json:"vendorCharts,omitempty"`

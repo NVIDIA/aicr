@@ -367,6 +367,11 @@ type Config struct {
 	// targetRevision specifies the target revision for the Argo CD repo (default: "main").
 	targetRevision string
 
+	// repoBranch and repoTag pin the Git revision the argocd, flux and fleet
+	// deployers track. At most one is set.
+	repoBranch string
+	repoTag    string
+
 	// workloadGateTaint specifies the taint for nodewright-operator runtime required feature.
 	workloadGateTaint *corev1.Taint
 
@@ -631,6 +636,16 @@ func (c *Config) RepoURL() string {
 	return c.repoURL
 }
 
+// RepoBranch returns the pinned Git branch, empty when none is set.
+func (c *Config) RepoBranch() string {
+	return c.repoBranch
+}
+
+// RepoTag returns the pinned Git tag, empty when none is set.
+func (c *Config) RepoTag() string {
+	return c.repoTag
+}
+
 // TargetRevision returns the target revision for the Argo CD repo.
 func (c *Config) TargetRevision() string {
 	return c.targetRevision
@@ -858,6 +873,9 @@ func (c *Config) Validate() error {
 		return errors.Wrap(errors.ErrCodeInvalidRequest, "invalid WithAcceleratedNodeTolerations", err)
 	}
 
+	if err := c.ValidateRepoRevision(); err != nil {
+		return err
+	}
 	if err := c.validateSplit(); err != nil {
 		return err
 	}
@@ -1004,6 +1022,20 @@ func WithRepoURL(repoURL string) Option {
 func WithTargetRevision(targetRevision string) Option {
 	return func(c *Config) {
 		c.targetRevision = targetRevision
+	}
+}
+
+// WithRepoBranch sets the Git branch the argocd, flux and fleet deployers track.
+func WithRepoBranch(branch string) Option {
+	return func(c *Config) {
+		c.repoBranch = branch
+	}
+}
+
+// WithRepoTag sets the Git tag the argocd, flux and fleet deployers track.
+func WithRepoTag(tag string) Option {
+	return func(c *Config) {
+		c.repoTag = tag
 	}
 }
 

@@ -15,6 +15,7 @@
 package flux
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"fmt"
@@ -92,6 +93,13 @@ type RootKustomizationData struct {
 
 // ReadmeData carries data for the README.md template.
 type ReadmeData struct {
+	// RefField and RefValue are the ref of the README's GitRepository example.
+	RefField string
+	RefValue string
+	// PushBranch and PushTag are the pinned revision as shell words, empty
+	// when none is pinned.
+	PushBranch     string
+	PushTag        string
 	Namespace      string // Flux install namespace (e.g. "flux-system")
 	BundlerVersion string
 	Components     []ComponentSummary
@@ -134,6 +142,11 @@ type Generator struct {
 
 	// TargetRevision is the target revision for GitRepository refs (default: "main").
 	TargetRevision string
+
+	// RepoBranch and RepoTag are what the user pinned; at most one is set, and
+	// it takes the place of TargetRevision. A tag is written as ref.tag.
+	RepoBranch string
+	RepoTag    string
 
 	// IncludeChecksums indicates whether to generate a checksums.txt file.
 	IncludeChecksums bool
@@ -214,12 +227,21 @@ func (g *Generator) resolveNamespace() string {
 	return config.DefaultFluxNamespace
 }
 
+// gitSources returns the GitRepository sources, which name a pinned tag in
+// place of the branch.
+func (g *Generator) gitSources(namespace string) map[string]*GitRepoSourceData {
+	sources := collectGitSources(g.resolveRepoURL(), g.resolveTargetRevision(), namespace)
+	if g.RepoTag != "" {
+		for _, source := range sources {
+			source.Branch, source.Tag = "", g.RepoTag
+		}
+	}
+	return sources
+}
+
 // resolveTargetRevision returns the effective target revision, defaulting to "main".
 func (g *Generator) resolveTargetRevision() string {
-	if g.TargetRevision != "" {
-		return g.TargetRevision
-	}
-	return "main"
+	return cmp.Or(g.RepoTag, g.RepoBranch, g.TargetRevision, "main")
 }
 
 // resolveRepoURL returns the effective repo URL, using a placeholder if empty.
@@ -343,7 +365,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	helmSources := collectHelmSources(sortedRefs, g.VendorCharts, ns)
 	var gitSources map[string]*GitRepoSourceData
 	if g.OCISourceName == "" {
-		gitSources = collectGitSources(g.resolveRepoURL(), g.resolveTargetRevision(), ns)
+		gitSources = g.gitSources(ns)
 		// Reported only on this branch: OCI mode writes no GitRepository and
 		// no HelmRelease that names one, so neither coordinate reaches any
 		// file in that bundle, whatever the caller passed.
@@ -419,7 +441,16 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	output.Entrypoint = fileKustomization
 
 	// Write README.md.
+	// The example keeps "main" unless the user pinned a revision.
+	refField, refValue := "branch", cmp.Or(g.RepoBranch, "main")
+	if g.RepoTag != "" {
+		refField, refValue = "tag", g.RepoTag
+	}
 	readmeData := ReadmeData{
+		RefField:       refField,
+		RefValue:       refValue,
+		PushBranch:     deployer.ShellWord(g.RepoBranch),
+		PushTag:        deployer.ShellWord(g.RepoTag),
 		Namespace:      ns,
 		BundlerVersion: deployer.NormalizeVersionWithDefault(g.Version),
 		Components:     buildComponentSummaries(sortedRefs, g.ComponentPreManifests, g.ComponentManifests, depsByComponent),

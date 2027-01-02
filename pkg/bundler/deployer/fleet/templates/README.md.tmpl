@@ -61,8 +61,8 @@ bundle and starts only after it is `Ready`.
 {{ end }}
 {{ else }}## Deployment
 
-1. Push this directory to the repository and branch named in `gitrepo.yaml`
-   (edit `spec.repo` / `spec.branch` if you did not pass `--repo`). If the
+1. Push this directory to the repository and {{ if .IsTag }}tag{{ else }}branch{{ end }} named in `gitrepo.yaml`
+   (edit `spec.repo` / `spec.{{ if .IsTag }}revision{{ else }}branch{{ end }}` if you did not pass `--repo`). If the
    bundle lives in a subdirectory of the repository, prefix every entry in
    `spec.paths` with that subdirectory.
 
