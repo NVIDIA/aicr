@@ -19,12 +19,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"text/template"
 
 	"github.com/Masterminds/semver/v3"
+	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
@@ -108,9 +110,33 @@ func WriteValuesFile(values map[string]any, baseDir, filename string) (string, i
 // deployer's Chart.yaml writer (#1034).
 //
 // `kubeConn` emits the shell prologue documented on KubeConnection.
+//
+// `yamlString` emits a scalar that reads back as the same string. Unlike `q` it
+// stays plain when plain is safe, so `main` is not requoted while `1.10`,
+// `true` and `null` are quoted.
 var TemplateFuncs = template.FuncMap{
-	"q":        strconv.Quote,
-	"kubeConn": KubeConnection,
+	"q":          strconv.Quote,
+	"kubeConn":   KubeConnection,
+	"yamlString": yamlString,
+}
+
+func yamlString(s string) (string, error) {
+	out, err := yaml.Marshal(s)
+	if err != nil {
+		return "", errors.Wrap(errors.ErrCodeInternal, "failed to encode a YAML string", err)
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
+var plainShellWord = regexp.MustCompile(`^[A-Za-z0-9._/+-]*$`)
+
+// ShellWord returns s as one POSIX shell word, for the commands a bundle's
+// README prints.
+func ShellWord(s string) string {
+	if plainShellWord.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // GenerateFromTemplate renders a template and writes it to baseDir/filename.
