@@ -315,12 +315,14 @@ func TestStability_Bundle(t *testing.T) {
 	// configuration" godoc); the CLI's own bundle-generation call and the
 	// aicrd /v1/bundle handler both rely on it.
 	requireType[*aicr.BundleConfig](aicr.BundleOptions{}.Config)
-	// The 21 flat fields Config.BundleOptions derives from spec.bundle.
+	// The 23 flat fields Config.BundleOptions derives from spec.bundle.
 	// Pinned by name and type together: a bare zero-value literal above
 	// would still compile through a rename or retype of any one of them.
 	_ = aicr.BundleOptions{
 		Deployer:                   bundlerconfig.DeployerHelm,
 		Repo:                       "",
+		RepoBranch:                 "",
+		RepoTag:                    "",
 		ValueOverrides:             nil,
 		DynamicValues:              nil,
 		SystemNodeSelector:         nil,
