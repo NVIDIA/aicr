@@ -17,10 +17,11 @@
 # The network-operator-ocp component applies a NicClusterPolicy that installs
 # DOCA/OFED. Helm considers the custom resource installed once the API server
 # accepts it, before Network Operator has necessarily finished reconciling its
-# driver operands. When --readiness-hooks is enabled, this gate is emitted
-# immediately after network-operator-ocp. The gpu-operator-ocp dependency on
-# network-operator-ocp then places this barrier before its ClusterPolicy and
-# prevents the nvidia-peermem driver path from racing OFED installation.
+# driver operands. Peermem recipes emit this gate immediately after
+# network-operator-ocp even when --readiness-hooks is off. The
+# gpu-operator-ocp dependency on network-operator-ocp then places this
+# barrier before its ClusterPolicy and prevents the nvidia-peermem driver
+# path from racing OFED installation.
 #
 # Require at least one ready NicClusterPolicy, then reject any live policy whose
 # aggregate state is not ready. The positive assertion prevents an empty list

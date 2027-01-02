@@ -605,6 +605,72 @@ func TestBundleHandler_MethodGate(t *testing.T) {
 	}
 }
 
+// TestBundleHandler_PeermemGateUsesServingVersion pins the REST path that
+// previously left the bundle config at "dev" and emitted the unpublished
+// aicr-gate:dev image for the required peermem NicClusterPolicy gate.
+func TestBundleHandler_PeermemGateUsesServingVersion(t *testing.T) {
+	client, err := aicr.NewClient(
+		aicr.WithRecipeSource(aicr.EmbeddedSource()),
+		aicr.WithVersion("v1.5.0"),
+	)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	rec, err := client.ResolveRecipe(t.Context(), aicr.RecipeRequest{
+		Service: "ocp",
+		Intent:  "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipe: %v", err)
+	}
+	body, err := json.Marshal(rec.Resolved())
+	if err != nil {
+		t.Fatalf("marshal recipe: %v", err)
+	}
+
+	h := newBundleHandler(client, nil, nil, true)
+	req := httptest.NewRequest(http.MethodPost, "/v1/bundle", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.HandleBundles(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d. Body: %s", w.Code, http.StatusOK, w.Body.String())
+	}
+
+	zr, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	if err != nil {
+		t.Fatalf("open bundle zip: %v", err)
+	}
+	var gate string
+	for _, f := range zr.File {
+		if !strings.Contains(f.Name, "network-operator-ocp-readiness") || !strings.HasSuffix(f.Name, "readiness.yaml") {
+			continue
+		}
+		rc, openErr := f.Open()
+		if openErr != nil {
+			t.Fatalf("open %s: %v", f.Name, openErr)
+		}
+		data, readErr := io.ReadAll(rc)
+		_ = rc.Close()
+		if readErr != nil {
+			t.Fatalf("read %s: %v", f.Name, readErr)
+		}
+		gate = string(data)
+		break
+	}
+	if gate == "" {
+		t.Fatal("REST bundle omitted the required peermem readiness gate")
+	}
+	if !strings.Contains(gate, "ghcr.io/nvidia/aicr-gate:v1.5.0") {
+		t.Errorf("REST gate image missing release tag:\n%s", gate)
+	}
+	if strings.Contains(gate, "ghcr.io/nvidia/aicr-gate:dev") {
+		t.Errorf("REST gate image still uses unpublished :dev:\n%s", gate)
+	}
+}
+
 // TestBundleHandler_EmptyComponentRefs verifies a recipe with no components is
 // rejected with 400.
 func TestBundleHandler_EmptyComponentRefs(t *testing.T) {

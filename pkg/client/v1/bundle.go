@@ -337,6 +337,30 @@ func (o BundleOptions) bundlerConfig() *BundleConfig {
 	return config.NewConfig(opts...)
 }
 
+// Version returns the AICR version this Client was constructed with.
+// Empty when the caller did not set WithVersion.
+func (c *Client) Version() string {
+	if c == nil {
+		return ""
+	}
+	return c.version
+}
+
+// stampBundleVersion copies the Client version onto a bundle config whose
+// version is unset or the default "dev". An explicit non-dev version already
+// on the Config is left alone. gateImage() still maps a stamped "-next"
+// snapshot, and a Client whose own version is "dev", to the unpublished
+// aicr-gate:dev tag.
+func stampBundleVersion(cfg *config.Config, clientVersion string) {
+	if cfg == nil || clientVersion == "" {
+		return
+	}
+	switch cfg.Version() {
+	case "", "dev":
+		config.WithVersion(clientVersion)(cfg)
+	}
+}
+
 // adoptRecipe wraps a raw, externally-supplied pkg/recipe.RecipeResult (e.g.
 // decoded from a /v1/bundle POST body) into a Client-owned facade
 // *RecipeResult ready for MakeBundle. It binds the Client's own
@@ -609,6 +633,7 @@ func (c *Client) MakeBundle(ctx context.Context, recipe *RecipeResult, opts Bund
 	}
 
 	cfg := opts.bundlerConfig()
+	stampBundleVersion(cfg, c.version)
 	// Config supersedes the flat fields, Split included. A caller who sets
 	// both and disagrees would otherwise get an ordinary bundle with none
 	// of the split checks and no error.

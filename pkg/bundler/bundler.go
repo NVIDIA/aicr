@@ -508,11 +508,8 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	// After the locks: they compare against what the recipe and its profile
 	// declare, which is the AICR value, not the one deployed.
 	ResolveNodewrightTunedAccelerator(componentValues)
-	// After every value change: under Flux the warning renders manifest
-	// charts with these values, so they must be the ones Flux deploys.
-	if warningErr := r.warnPeermemReadinessDisabled(ctx, recipeResult, componentValues, dynamicValues); warningErr != nil {
-		return nil, warningErr
-	}
+	// After every value change: required NicClusterPolicy gates are decided
+	// from these values when the deployer is built, including --set overlays.
 
 	// Run component-specific validations against the SAME resolved values
 	// this bundle emits. componentValues (extractComponentValues plus the
@@ -1460,7 +1457,7 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component post-manifests")
 		}
-		componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult)
+		componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult, componentValues, dynamicValues)
 		if err != nil {
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component readiness gates")
@@ -1508,7 +1505,7 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component post-manifests")
 		}
-		componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult)
+		componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult, componentValues, dynamicValues)
 		if err != nil {
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component readiness gates")
@@ -1552,7 +1549,7 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component post-manifests")
 		}
-		componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult)
+		componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult, componentValues, dynamicValues)
 		if err != nil {
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component readiness gates")
@@ -1582,6 +1579,11 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			return nil, errors.PropagateOrWrap(manifestErr, errors.ErrCodeInternal,
 				"failed to collect component manifests")
 		}
+		componentReadiness, readinessErr := b.collectComponentReadiness(ctx, recipeResult, componentValues, dynamicValues)
+		if readinessErr != nil {
+			return nil, errors.PropagateOrWrap(readinessErr, errors.ErrCodeInternal,
+				"failed to collect component readiness gates")
+		}
 		return &flux.Generator{
 			RecipeResult:          recipeResult,
 			ComponentValues:       componentValues,
@@ -1594,6 +1596,7 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			DataFiles:             dataFiles,
 			ComponentPreManifests: componentPreManifests,
 			ComponentManifests:    componentManifests,
+			ComponentReadiness:    componentReadiness,
 			DynamicValues:         dynamicValues,
 			Namespace:             b.Config.FluxNamespace(),
 			OCISourceName:         b.Config.OCISourceName(),
@@ -1613,6 +1616,11 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component post-manifests")
 		}
+		componentReadiness, readinessErr := b.collectComponentReadiness(ctx, recipeResult, componentValues, dynamicValues)
+		if readinessErr != nil {
+			return nil, errors.PropagateOrWrap(readinessErr, errors.ErrCodeInternal,
+				"failed to collect component readiness gates")
+		}
 		return &helmfile.Generator{
 			RecipeResult:           recipeResult,
 			ComponentValues:        componentValues,
@@ -1620,6 +1628,7 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			IncludeChecksums:       false,
 			ComponentPreManifests:  componentPreManifests,
 			ComponentPostManifests: componentPostManifests,
+			ComponentReadiness:     componentReadiness,
 			DataFiles:              dataFiles,
 			DynamicValues:          dynamicValues,
 			VendorCharts:           b.Config.VendorCharts(),
@@ -1638,6 +1647,11 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component post-manifests")
 		}
+		componentReadiness, readinessErr := b.collectComponentReadiness(ctx, recipeResult, componentValues, dynamicValues)
+		if readinessErr != nil {
+			return nil, errors.PropagateOrWrap(readinessErr, errors.ErrCodeInternal,
+				"failed to collect component readiness gates")
+		}
 		return &fleet.Generator{
 			RecipeResult:           recipeResult,
 			ComponentValues:        componentValues,
@@ -1652,6 +1666,7 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			IncludeChecksums:       false,
 			ComponentPreManifests:  componentPreManifests,
 			ComponentPostManifests: componentPostManifests,
+			ComponentReadiness:     componentReadiness,
 			DataFiles:              dataFiles,
 			DynamicValues:          dynamicValues,
 			VendorCharts:           b.Config.VendorCharts(),
@@ -1934,7 +1949,7 @@ func (b *DefaultBundler) terraformDeployer(
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 			"failed to collect component post-manifests")
 	}
-	componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult)
+	componentReadiness, err := b.collectComponentReadiness(ctx, recipeResult, componentValues, dynamicValues)
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 			"failed to collect component readiness manifests")

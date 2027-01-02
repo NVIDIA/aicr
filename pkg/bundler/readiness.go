@@ -150,8 +150,13 @@ func wrapCtxErr(ctx context.Context, activity string) error {
 // collectComponentReadiness gathers per-component readiness gate manifests,
 // keyed by component name then manifest path (mirroring the pre/post manifest
 // collectors so the localformat writer can treat readiness as another
-// auxiliary injection phase). Returns an empty map when --readiness-hooks is
-// off, so callers can forward the result unconditionally.
+// auxiliary injection phase).
+//
+// --readiness-hooks emits every component that ships a readiness.yaml. When
+// that flag is off, a peermem GPU driver beside Network Operator OFED/DOCA
+// still emits only the NicClusterPolicy gate those recipes require (#2499).
+// Other component gates stay off. Callers can forward the result
+// unconditionally.
 //
 // For each component that ships recipes/components/<name>/readiness.yaml, the
 // gate manifests (ServiceAccount, read-only ClusterRole + binding, a ConfigMap
@@ -161,11 +166,30 @@ func wrapCtxErr(ctx context.Context, activity string) error {
 func (b *DefaultBundler) collectComponentReadiness(
 	ctx context.Context,
 	recipeResult *recipe.RecipeResult,
+	componentValues map[string]map[string]any,
+	dynamicValues map[string][]string,
 ) (map[string]map[string][]byte, error) {
 
 	result := make(map[string]map[string][]byte)
-	if !b.Config.ReadinessHooks() {
+	required, err := b.requiredPeermemReadinessComponents(ctx, recipeResult, componentValues, dynamicValues)
+	if err != nil {
+		return nil, err
+	}
+	if len(required) > 0 {
+		if rejectErr := b.rejectUnsupportedRequiredReadiness(); rejectErr != nil {
+			return nil, rejectErr
+		}
+	}
+	emitAll := b.Config.ReadinessHooks()
+	if !emitAll && len(required) == 0 {
 		return result, nil
+	}
+	if componentValues == nil && recipeResult != nil {
+		extracted, extractErr := b.extractComponentValues(ctx, recipeResult)
+		if extractErr != nil {
+			return nil, extractErr
+		}
+		componentValues = extracted
 	}
 
 	provider := recipeResult.DataProvider()
@@ -192,6 +216,11 @@ func (b *DefaultBundler) collectComponentReadiness(
 		if ctx.Err() != nil {
 			return nil, wrapCtxErr(ctx, "collecting component readiness gates")
 		}
+		if !emitAll {
+			if _, need := required[ref.Name]; !need {
+				continue
+			}
+		}
 
 		// The network-operator gate asserts a NicClusterPolicy the
 		// pinned Helm chart does not create; skip when no ref attaches
@@ -199,7 +228,7 @@ func (b *DefaultBundler) collectComponentReadiness(
 		// recipes that include network-operator without an NCP (#2337).
 		if ref.Name == networkOperatorComponentName {
 			if !fabricProbed {
-				present, err := recipeAttachesNicClusterPolicy(ctx, provider, recipeResult.ComponentRefs, nil)
+				present, err := recipeAttachesNicClusterPolicy(ctx, provider, recipeResult.ComponentRefs, b.ncpRenderForDeployer(componentValues, dynamicValues))
 				if err != nil {
 					return nil, err
 				}
@@ -217,6 +246,11 @@ func (b *DefaultBundler) collectComponentReadiness(
 		testYAML, err := recipe.GetManifestContentWithContext(ctx, provider, path)
 		if err != nil {
 			if stderrors.Is(err, fs.ErrNotExist) {
+				if _, need := required[ref.Name]; need && !emitAll {
+					return nil, errors.New(errors.ErrCodeInvalidRequest,
+						fmt.Sprintf("component %s requires a NicClusterPolicy readiness gate, but %s is missing (#2499)",
+							ref.Name, path))
+				}
 				continue // component ships no readiness gate; skip
 			}
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
@@ -299,46 +333,39 @@ func componentGate(provider recipe.DataProvider, componentName string, bundle ga
 	return placement, reads, nil
 }
 
-// warnPeermemReadinessDisabled surfaces the partial-guarantee boundary of a
-// dependencyRefs edge for the legacy nvidia-peermem route (#2499). The edge
-// orders deployment units, but without readiness gates it does not wait for
-// Network Operator to report NicClusterPolicy.status.state=ready before GPU
-// Operator starts its driver pods.
+// requiredPeermemReadinessComponents returns the Network Operator components
+// whose NicClusterPolicy readiness gate a peermem GPU driver requires (#2499).
+// The dependencyRefs edge orders deployment units; the gate waits for
+// NicClusterPolicy.status.state=ready before the GPU driver starts.
 //
 // Detection uses the final filtered component inventory and effective values,
 // so it stays silent for DMA-BUF recipes, AKS azure-managed mode
-// (driver.enabled=false), readiness-enabled bundles, and subset bundles that
-// intentionally leave either operator to an external deployment. The NCP
-// manifest probe is the one readiness-gate emission uses, avoiding a warning
-// for kind/Talos recipes where Network Operator installs no OFED/DOCA policy;
-// under Flux it also renders each manifest chart, so an NCP a deployed
-// template includes from a partial counts.
-func (r *bundleRun) warnPeermemReadinessDisabled(
+// (driver.enabled=false), and subset bundles that intentionally leave either
+// operator to an external deployment. The NCP manifest probe is the one
+// readiness-gate emission uses, avoiding a required gate for kind/Talos
+// recipes where Network Operator installs no OFED/DOCA policy; under Flux it
+// also renders each manifest chart, so an NCP a deployed template includes
+// from a partial counts.
+func (b *DefaultBundler) requiredPeermemReadinessComponents(
 	ctx context.Context,
 	recipeResult *recipe.RecipeResult,
 	componentValues map[string]map[string]any,
 	dynamicValues map[string][]string,
-) error {
+) (map[string]struct{}, error) {
 
-	if r.Config == nil || r.Config.ReadinessHooks() || recipeResult == nil {
-		return nil
+	required := make(map[string]struct{})
+	if b.Config == nil || recipeResult == nil {
+		return required, nil
+	}
+	if componentValues == nil {
+		extracted, err := b.extractComponentValues(ctx, recipeResult)
+		if err != nil {
+			return nil, err
+		}
+		componentValues = extracted
 	}
 
-	var render *ncpChartRender
-	if r.Config.Deployer() == config.DeployerFlux {
-		// The namespace and chart version Flux's generator renders with.
-		namespace := r.Config.FluxNamespace()
-		if namespace == "" {
-			namespace = config.DefaultFluxNamespace
-		}
-		render = &ncpChartRender{
-			values:       componentValues,
-			dynamic:      dynamicValues,
-			namespace:    namespace,
-			chartVersion: deployer.NormalizeChartVersion(r.Config.Version()),
-			oci:          r.Config.OCISourceName() != "",
-		}
-	}
+	render := b.ncpRenderForDeployer(componentValues, dynamicValues)
 	for _, pair := range peermemManagedOFEDPairs {
 		gpuValues, gpuPresent := componentValues[pair.gpuOperator]
 		_, networkPresent := componentValues[pair.networkOperator]
@@ -352,31 +379,53 @@ func (r *bundleRun) warnPeermemReadinessDisabled(
 		ncpPresent, err := recipeAttachesNicClusterPolicy(ctx, recipeResult.DataProvider(),
 			recipeResult.ComponentRefs, render)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !ncpPresent {
 			continue
 		}
+		required[pair.networkOperator] = struct{}{}
+	}
+	return required, nil
+}
 
-		warning := fmt.Sprintf(
-			"%s installs a GPU-managed driver with %s=true and %s=true while %s installs "+
-				"OFED/DOCA, but component readiness gating is disabled. dependencyRefs only orders "+
-				"manifest submission. It does not wait for NicClusterPolicy.status.state=ready before "+
-				"deploying %s. Use --readiness-hooks with Helm, Argo CD or Terraform, or provide an equivalent "+
-				"external barrier. Argo CD waits for the gate only as \"Sync Waves and Child Health\" in "+
-				"the CLI reference describes. Flux, Helmfile, and the bundle REST API cannot request this "+
-				"gate yet (#2499).",
-			pair.gpuOperator, gpuDriverEnabledValuePath, gpuDriverRDMAEnabledValuePath,
-			pair.networkOperator, pair.gpuOperator)
-		slog.Warn(warning,
-			"gpu_operator", pair.gpuOperator,
-			"network_operator", pair.networkOperator,
-			"readiness_hooks", false)
-		r.appendWarning(warnPeermemReadinessGateDisabled, pair.gpuOperator, warning)
+// ncpRenderForDeployer returns the Flux chart render used to decide whether a
+// NicClusterPolicy is actually deployed. Other deployers skip Helm partials,
+// matching the manifests they install.
+func (b *DefaultBundler) ncpRenderForDeployer(componentValues map[string]map[string]any, dynamicValues map[string][]string) *ncpChartRender {
+	if b.Config == nil || b.Config.Deployer() != config.DeployerFlux {
 		return nil
 	}
+	namespace := b.Config.FluxNamespace()
+	if namespace == "" {
+		namespace = config.DefaultFluxNamespace
+	}
+	return &ncpChartRender{
+		values:       componentValues,
+		dynamic:      dynamicValues,
+		namespace:    namespace,
+		chartVersion: deployer.NormalizeChartVersion(b.Config.Version()),
+		oci:          b.Config.OCISourceName() != "",
+	}
+}
 
-	return nil
+// rejectUnsupportedRequiredReadiness fails closed when a peermem recipe needs
+// the NicClusterPolicy gate and the selected deployer cannot emit a local
+// readiness chart. Fleet GitRepo can; Fleet HelmOp cannot, because a HelmOp
+// needs a chart repository.
+func (b *DefaultBundler) rejectUnsupportedRequiredReadiness() error {
+	if b.Config.Deployer() != config.DeployerFleet {
+		return nil
+	}
+	mode := b.Config.FleetMode()
+	if mode == "" {
+		mode = config.FleetModeGitRepo
+	}
+	if mode != config.FleetModeHelmOp {
+		return nil
+	}
+	return errors.New(errors.ErrCodeInvalidRequest,
+		"peermem GPU drivers require the NicClusterPolicy readiness gate, which --fleet-mode helmop cannot deploy because a HelmOp needs a chart repository; use --fleet-mode gitrepo or another deployer (#2499)")
 }
 
 func componentBoolValue(values map[string]any, valuePath string) bool {

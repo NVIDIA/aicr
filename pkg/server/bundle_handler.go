@@ -190,7 +190,7 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 
 	// Parse all query parameters into a bundler config via the exported
 	// boundary so this handler stays byte-identical to the legacy one.
-	bundleConfig, err := bundler.ParseBundleConfig(r)
+	bundleConfig, err := parseServingBundleConfig(r, h.client)
 	if err != nil {
 		WriteErrorFromErr(w, r, err, "Invalid query parameters", nil)
 		return
@@ -350,6 +350,23 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.writeZipResponse(ctx, w, r, outputDir, output)
+}
+
+// parseServingBundleConfig parses POST /v1/bundle query parameters and stamps
+// the serving Client version. ParseBundleConfig has no version, so the config
+// would otherwise stay at the default "dev" and a required readiness gate
+// would pin unpublished aicr-gate:dev.
+func parseServingBundleConfig(r *http.Request, client *aicr.Client) (*bundlercfg.Config, error) {
+	cfg, err := bundler.ParseBundleConfig(r)
+	if err != nil {
+		return nil, err
+	}
+	if client != nil {
+		if version := client.Version(); version != "" {
+			bundlercfg.WithVersion(version)(cfg)
+		}
+	}
+	return cfg, nil
 }
 
 // markDeprecatedOverrides attaches the deprecation response headers for every

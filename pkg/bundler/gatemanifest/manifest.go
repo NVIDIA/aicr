@@ -398,16 +398,18 @@ func CheckReads(componentName string, testYAML []byte, reads []APIRead) error {
 
 func jobMetadataAnnotations(deployer config.DeployerType) string {
 	switch deployer {
-	case config.DeployerHelm, config.DeployerTerraform:
-		// Both install the gate through Helm itself, so the hook is what
+	case config.DeployerHelm, config.DeployerTerraform, config.DeployerFlux, config.DeployerHelmfile, config.DeployerFleet:
+		// These install the gate through Helm itself, so the hook is what
 		// makes it re-assert: a Job's spec.template is immutable, and
 		// before-hook-creation is the only thing that deletes and recreates
 		// it on upgrade. Helm also blocks on hook completion as part of the
-		// release, which is what the terraform module's dependents depend on.
+		// release. Helmfile and Fleet wait on that same Helm release, and
+		// Flux waits on the HelmRelease. A plain Job is not enough:
+		// helm --wait does not wait for Jobs unless the Job is a hook.
 		return `  annotations:
     helm.sh/hook: post-install,post-upgrade
     helm.sh/hook-delete-policy: before-hook-creation`
-	case config.DeployerArgoCD, config.DeployerArgoCDHelm, config.DeployerFlux, config.DeployerHelmfile, config.DeployerFleet:
+	case config.DeployerArgoCD, config.DeployerArgoCDHelm:
 		return ""
 	default:
 		return ""

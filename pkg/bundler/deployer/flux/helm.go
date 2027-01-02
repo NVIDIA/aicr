@@ -77,6 +77,9 @@ type HelmReleaseData struct {
 	// DisableWait emits spec.install.disableWait and spec.upgrade.disableWait.
 	// Set only for charts generated from recipe manifests. See NVIDIA/aicr#2585.
 	DisableWait bool
+	// Timeout is spec.timeout. Empty keeps Flux's default. Readiness gates
+	// set it to the gate max-wait plus the helm timeout buffer.
+	Timeout string
 }
 
 // ChartRefHelmReleaseData carries per-component data for the
@@ -97,6 +100,9 @@ type ChartRefHelmReleaseData struct {
 	// DisableWait emits spec.install.disableWait and spec.upgrade.disableWait.
 	// Set only for charts generated from recipe manifests. See NVIDIA/aicr#2585.
 	DisableWait bool
+	// Timeout is spec.timeout. Empty keeps Flux's default. Readiness gates
+	// set it to the gate max-wait plus the helm timeout buffer.
+	Timeout string
 }
 
 // ArtifactGeneratorData carries per-component data for the
@@ -342,7 +348,20 @@ func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.Comp
 // a manifest-only component, which has no upstream pin — see chartDataFor.
 func (g *Generator) generateManifestHelmChart(compName, dirName, namespace, compDir, payloadVersion string,
 	manifests map[string][]byte, gitSources map[string]*GitRepoSourceData,
-	dependsOn []DependsOnRef, output *deployer.Output) (bool, []string, error) {
+	dependsOn []DependsOnRef, timeout string, output *deployer.Output) (bool, []string, error) {
+
+	return g.generateManifestHelmChartWithValues(compName, dirName, namespace, compDir, payloadVersion,
+		manifests, gitSources, dependsOn, timeout, true, output)
+}
+
+// generateManifestHelmChartWithValues is generateManifestHelmChart with control
+// over value wrapping. Recipe manifests read index .Values "<component>".
+// Readiness gate templates read the component scheduling paths at the top
+// level, or under the chart name, so a readiness release must not wrap those
+// values under the component key.
+func (g *Generator) generateManifestHelmChartWithValues(compName, dirName, namespace, compDir, payloadVersion string,
+	manifests map[string][]byte, gitSources map[string]*GitRepoSourceData,
+	dependsOn []DependsOnRef, timeout string, wrapValues bool, output *deployer.Output) (bool, []string, error) {
 
 	// Create templates/ subdirectory for manifest files.
 	templatesDir, err := deployer.SafeJoin(compDir, "templates")
@@ -404,8 +423,13 @@ func (g *Generator) generateManifestHelmChart(compName, dirName, namespace, comp
 		values = static
 
 		// Wrap dynamic values under the component name key for manifest template compatibility.
-		wrappedDynamic := map[string]any{compName: dynamic}
-		cmName, cmErr := writeConfigMap(dirName, g.resolveNamespace(), wrappedDynamic, compDir, output)
+		var dynamicPayload map[string]any
+		if wrapValues {
+			dynamicPayload = map[string]any{compName: dynamic}
+		} else {
+			dynamicPayload = dynamic
+		}
+		cmName, cmErr := writeConfigMap(dirName, g.resolveNamespace(), dynamicPayload, compDir, output)
 		if cmErr != nil {
 			return false, nil, cmErr
 		}
@@ -417,7 +441,14 @@ func (g *Generator) generateManifestHelmChart(compName, dirName, namespace, comp
 	// other deployers render manifests with .Values.<component> always a map,
 	// and helm-controller renders these templates with spec.values alone, so
 	// a template that indexes the key would fail on a missing one.
-	yamlBytes, marshalErr := serializer.MarshalYAMLDeterministic(map[string]any{compName: values})
+	if values == nil {
+		values = map[string]any{}
+	}
+	valuesForRelease := any(values)
+	if wrapValues {
+		valuesForRelease = map[string]any{compName: values}
+	}
+	yamlBytes, marshalErr := serializer.MarshalYAMLDeterministic(valuesForRelease)
 	if marshalErr != nil {
 		return false, nil, errors.Wrap(errors.ErrCodeInternal,
 			fmt.Sprintf("failed to marshal values for %s", compName), marshalErr)
@@ -430,7 +461,7 @@ func (g *Generator) generateManifestHelmChart(compName, dirName, namespace, comp
 	// consume via spec.chartRef.
 	disableWait := manifestsDisableWait(manifests)
 	if g.OCISourceName != "" {
-		extraResources, ociErr := g.writeOCIArtifactPair(dirName, namespace, disableWait, dependsOn, valuesFrom, valuesYAML, compDir, output)
+		extraResources, ociErr := g.writeOCIArtifactPair(dirName, namespace, disableWait, dependsOn, valuesFrom, valuesYAML, timeout, compDir, output)
 		if ociErr != nil {
 			return false, nil, ociErr
 		}
@@ -446,6 +477,7 @@ func (g *Generator) generateManifestHelmChart(compName, dirName, namespace, comp
 		Chart:           "./" + dirName,
 		UpgradeCRDs:     g.ownsCRDs(dirName),
 		DisableWait:     disableWait,
+		Timeout:         timeout,
 		SourceKind:      "GitRepository",
 		SourceName:      sName,
 		DependsOn:       dependsOn,
@@ -583,7 +615,7 @@ func (g *Generator) generateVendoredHelmComponent(ctx context.Context, ref recip
 
 	// OCI mode: emit ArtifactGenerator + chartRef HelmRelease.
 	if g.OCISourceName != "" {
-		extraResources, ociErr := g.writeOCIArtifactPair(ref.Name, ref.Namespace, false, dependsOn, valuesFrom, valuesYAML, compDir, output)
+		extraResources, ociErr := g.writeOCIArtifactPair(ref.Name, ref.Namespace, false, dependsOn, valuesFrom, valuesYAML, "", compDir, output)
 		if ociErr != nil {
 			return false, localformat.VendorRecord{}, nil, ociErr
 		}
@@ -618,7 +650,7 @@ func (g *Generator) generateVendoredHelmComponent(ctx context.Context, ref recip
 // kustomization.yaml. Both generateManifestHelmChart and
 // generateVendoredHelmComponent delegate to this helper to avoid drift.
 func (g *Generator) writeOCIArtifactPair(name, targetNamespace string, disableWait bool,
-	dependsOn []DependsOnRef, valuesFrom []ValuesFromRef, valuesYAML string,
+	dependsOn []DependsOnRef, valuesFrom []ValuesFromRef, valuesYAML, timeout string,
 	compDir string, output *deployer.Output) ([]string, error) {
 
 	agName := name + "-chart"
@@ -641,6 +673,7 @@ func (g *Generator) writeOCIArtifactPair(name, targetNamespace string, disableWa
 		ChartRefName:    agName,
 		UpgradeCRDs:     g.ownsCRDs(name),
 		DisableWait:     disableWait,
+		Timeout:         timeout,
 		DependsOn:       dependsOn,
 		ValuesFrom:      valuesFrom,
 		ValuesYAML:      valuesYAML,

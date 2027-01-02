@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"aicr.run/pkg/bundler/deployer/localformat"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	helmutil "aicr.run/pkg/helm"
 )
@@ -210,6 +211,14 @@ func buildHelmfile(folders []localformat.Folder, namespaceByComponent map[string
 			if ov.TimeoutSeconds > 0 {
 				rel.Timeout = ov.TimeoutSeconds
 			}
+		}
+		// The gate Job is a Helm hook. helmfile's default 10m timeout would
+		// preempt the gate's own max-wait, so the readiness release waits
+		// and uses the same derived timeout as the helm deployer.
+		if f.IsReadiness() {
+			waitTrue := true
+			rel.Wait = &waitTrue
+			rel.Timeout = int((defaults.ReadinessGateMaxWait + defaults.ReadinessGateHelmTimeoutBuffer).Seconds())
 		}
 
 		// Override the global helmDefaults.createNamespace when this

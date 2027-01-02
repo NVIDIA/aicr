@@ -17,6 +17,8 @@ package bundler
 import (
 	"cmp"
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -106,7 +108,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), rr)
+		got, err := b.collectComponentReadiness(context.Background(), rr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -124,7 +126,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), rr)
+		got, err := b.collectComponentReadiness(context.Background(), rr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -166,7 +168,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), rr)
+		got, err := b.collectComponentReadiness(context.Background(), rr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -195,7 +197,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), olm)
+		got, err := b.collectComponentReadiness(context.Background(), olm, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -233,7 +235,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 			t.Fatalf("New: %v", err)
 		}
 		b.Config = cfg
-		_, err = b.collectComponentReadiness(context.Background(), rr)
+		_, err = b.collectComponentReadiness(context.Background(), rr, nil, nil)
 		if errorstest.ReportedCode(err) != aicrerrors.ErrCodeInvalidRequest {
 			t.Fatalf("collectComponentReadiness error = %v, want ErrCodeInvalidRequest", err)
 		}
@@ -269,7 +271,7 @@ func TestCollectComponentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), nrr)
+		got, err := b.collectComponentReadiness(context.Background(), nrr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -343,7 +345,7 @@ components:
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), nrr)
+		got, err := b.collectComponentReadiness(context.Background(), nrr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -385,7 +387,7 @@ components:
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), nrr)
+		got, err := b.collectComponentReadiness(context.Background(), nrr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -417,7 +419,7 @@ components:
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(context.Background(), nrr)
+		got, err := b.collectComponentReadiness(context.Background(), nrr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -472,7 +474,7 @@ components:
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
-			return b.collectComponentReadiness(context.Background(), rr)
+			return b.collectComponentReadiness(context.Background(), rr, nil, nil)
 		}
 
 		got, err := collect(t, "    deploy:\n      readinessReads:\n        - group: operator.example.com\n          resources: [widgets]\n")
@@ -503,7 +505,7 @@ components:
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		if _, err := b.collectComponentReadiness(context.Background(), badRR); err == nil {
+		if _, err := b.collectComponentReadiness(context.Background(), badRR, nil, nil); err == nil {
 			t.Fatal("expected error for malformed readiness.yaml")
 		}
 	})
@@ -772,27 +774,22 @@ func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
 	}
 }
 
-func TestWarnPeermemReadinessDisabled(t *testing.T) {
+func TestRequiredPeermemReadinessComponents(t *testing.T) {
 	tests := []struct {
 		name            string
 		criteria        recipe.Criteria
 		profile         string
-		readinessHooks  bool
 		removeComponent string
-		wantWarning     bool
-		wantGPUOperator string
-		wantNetworkOp   string
+		wantRequired    string
 	}{
 		{
-			name: "AKS operator-managed peermem warns",
+			name: "AKS operator-managed peermem requires the NCP gate",
 			criteria: recipe.Criteria{
 				Service: recipe.CriteriaServiceAKS, Accelerator: recipe.CriteriaAcceleratorH100,
 				Intent: recipe.CriteriaIntentTraining,
 			},
-			profile:         "gpuStack=operator-managed",
-			wantWarning:     true,
-			wantGPUOperator: gpuOperatorComponentName,
-			wantNetworkOp:   networkOperatorComponentName,
+			profile:      "gpuStack=operator-managed",
+			wantRequired: networkOperatorComponentName,
 		},
 		{
 			name: "AKS azure-managed driver is unaffected",
@@ -803,31 +800,12 @@ func TestWarnPeermemReadinessDisabled(t *testing.T) {
 			profile: "gpuStack=azure-managed",
 		},
 		{
-			name: "AKS operator-managed with readiness hooks is gated",
-			criteria: recipe.Criteria{
-				Service: recipe.CriteriaServiceAKS, Accelerator: recipe.CriteriaAcceleratorH100,
-				Intent: recipe.CriteriaIntentTraining,
-			},
-			profile:        "gpuStack=operator-managed",
-			readinessHooks: true,
-		},
-		{
-			name: "OCP peermem warns",
+			name: "OCP peermem requires the NCP gate",
 			criteria: recipe.Criteria{
 				Service: recipe.CriteriaServiceOCP,
 				Intent:  recipe.CriteriaIntentTraining,
 			},
-			wantWarning:     true,
-			wantGPUOperator: "gpu-operator-ocp",
-			wantNetworkOp:   networkOperatorOCPComponentName,
-		},
-		{
-			name: "OCP with readiness hooks is gated",
-			criteria: recipe.Criteria{
-				Service: recipe.CriteriaServiceOCP,
-				Intent:  recipe.CriteriaIntentTraining,
-			},
-			readinessHooks: true,
+			wantRequired: networkOperatorOCPComponentName,
 		},
 		{
 			name: "DMA-BUF EKS recipe is unaffected",
@@ -855,8 +833,7 @@ func TestWarnPeermemReadinessDisabled(t *testing.T) {
 				t.Fatalf("BuildFromCriteriaWithProfile() error = %v", err)
 			}
 
-			cfg := config.NewConfig(config.WithReadinessHooks(tt.readinessHooks))
-			b, err := New(WithConfig(cfg))
+			b, err := New(WithConfig(config.NewConfig()))
 			if err != nil {
 				t.Fatalf("New() error = %v", err)
 			}
@@ -866,37 +843,24 @@ func TestWarnPeermemReadinessDisabled(t *testing.T) {
 			}
 			delete(values, tt.removeComponent)
 
-			r := &bundleRun{DefaultBundler: b}
-			if err := r.warnPeermemReadinessDisabled(t.Context(), result, values, nil); err != nil {
-				t.Fatalf("warnPeermemReadinessDisabled() error = %v", err)
+			got, err := b.requiredPeermemReadinessComponents(t.Context(), result, values, nil)
+			if err != nil {
+				t.Fatalf("requiredPeermemReadinessComponents() error = %v", err)
 			}
-
-			if got := len(r.warnings); got != boolCount(tt.wantWarning) {
-				t.Fatalf("warnings = %v, want warning=%v", r.warnings, tt.wantWarning)
-			}
-			if !tt.wantWarning {
-				wantRecordedWarnings(t, r)
+			if tt.wantRequired == "" {
+				if len(got) != 0 {
+					t.Fatalf("required = %v, want none", got)
+				}
 				return
 			}
-			wantRecordedWarnings(t, r, recordWant{code: warnPeermemReadinessGateDisabled, component: tt.wantGPUOperator})
-			warning := r.warnings[0]
-			for _, want := range []string{
-				"Warning: ", tt.wantGPUOperator, tt.wantNetworkOp,
-				gpuDriverEnabledValuePath + "=true",
-				gpuDriverRDMAEnabledValuePath + "=true",
-				"dependencyRefs only orders manifest submission",
-				"NicClusterPolicy.status.state=ready",
-				"--readiness-hooks", "Sync Waves and Child Health", "Flux", "Helmfile", "REST API", "#2499",
-			} {
-				if !strings.Contains(warning, want) {
-					t.Errorf("warning = %q, want substring %q", warning, want)
-				}
+			if _, ok := got[tt.wantRequired]; !ok || len(got) != 1 {
+				t.Fatalf("required = %v, want only %s", got, tt.wantRequired)
 			}
 		})
 	}
 }
 
-func TestMakePeermemRecipeWithoutReadinessHooksSurfacesWarning(t *testing.T) {
+func TestMakePeermemRecipeWithoutReadinessHooksEmitsRequiredGate(t *testing.T) {
 	criteria := &recipe.Criteria{
 		Service: recipe.CriteriaServiceOCP,
 		Intent:  recipe.CriteriaIntentInference,
@@ -910,7 +874,8 @@ func TestMakePeermemRecipeWithoutReadinessHooksSurfacesWarning(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	output, err := b.Make(t.Context(), resolved, t.TempDir())
+	outDir := t.TempDir()
+	output, err := b.Make(t.Context(), resolved, outDir)
 	if err != nil {
 		t.Fatalf("Make() error = %v", err)
 	}
@@ -919,21 +884,134 @@ func TestMakePeermemRecipeWithoutReadinessHooksSurfacesWarning(t *testing.T) {
 	}
 
 	joined := strings.Join(output.Deployment.Notes, "\n")
-	for _, want := range []string{
-		"gpu-operator-ocp", "network-operator-ocp",
-		"NicClusterPolicy.status.state=ready", "--readiness-hooks",
-	} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("deployment notes = %q, want substring %q", joined, want)
+	if strings.Contains(joined, "PEERMEM_READINESS_GATE_DISABLED") || strings.Contains(joined, "readiness gating is disabled") {
+		t.Errorf("deployment notes still warn that the peermem gate is disabled: %s", joined)
+	}
+
+	entries, err := os.ReadDir(outDir)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	var networkSeq, gateSeq, gpuSeq string
+	var otherGates []string
+	for _, entry := range entries {
+		name := entry.Name()
+		switch {
+		case strings.HasSuffix(name, "-network-operator-ocp") && !strings.HasSuffix(name, "-readiness"):
+			networkSeq = name
+		case strings.HasSuffix(name, "-network-operator-ocp-readiness"):
+			gateSeq = name
+		case strings.HasSuffix(name, "-gpu-operator-ocp") && !strings.Contains(name, "olm"):
+			gpuSeq = name
+		case strings.HasSuffix(name, "-readiness") && !strings.Contains(name, "network-operator-ocp"):
+			otherGates = append(otherGates, name)
 		}
+	}
+	if networkSeq == "" || gateSeq == "" || gpuSeq == "" {
+		t.Fatalf("missing peermem barrier folders: network=%q gate=%q gpu=%q", networkSeq, gateSeq, gpuSeq)
+	}
+	if networkSeq >= gateSeq || gateSeq >= gpuSeq {
+		t.Errorf("folder order network=%s gate=%s gpu=%s, want network < gate < gpu", networkSeq, gateSeq, gpuSeq)
+	}
+	if len(otherGates) != 0 {
+		t.Errorf("emitted non-required readiness gates without --readiness-hooks: %v", otherGates)
 	}
 }
 
-func boolCount(value bool) int {
-	if value {
-		return 1
+func TestMakePeermemRequiredGateAcrossDeployers(t *testing.T) {
+	resolved, err := recipe.NewBuilder().BuildFromCriteria(t.Context(), &recipe.Criteria{
+		Service: recipe.CriteriaServiceOCP,
+		Intent:  recipe.CriteriaIntentInference,
+	})
+	if err != nil {
+		t.Fatalf("BuildFromCriteria() error = %v", err)
 	}
-	return 0
+
+	for _, deployer := range []config.DeployerType{
+		config.DeployerFlux, config.DeployerHelmfile, config.DeployerFleet,
+	} {
+		t.Run(string(deployer), func(t *testing.T) {
+			b, err := New(WithConfig(config.NewConfig(
+				config.WithVersion("v-test"),
+				config.WithDeployer(deployer),
+			)))
+			if err != nil {
+				t.Fatalf("New() error = %v", err)
+			}
+			outDir := t.TempDir()
+			if _, makeErr := b.Make(t.Context(), resolved, outDir); makeErr != nil {
+				t.Fatalf("Make() error = %v", makeErr)
+			}
+			found := false
+			err = filepathWalkHasReadiness(outDir, "network-operator-ocp-readiness", &found)
+			if err != nil {
+				t.Fatalf("walk: %v", err)
+			}
+			if !found {
+				t.Fatal("required NicClusterPolicy gate was not emitted")
+			}
+		})
+	}
+
+	t.Run("fleet-helmop", func(t *testing.T) {
+		b, err := New(WithConfig(config.NewConfig(
+			config.WithVersion("v-test"),
+			config.WithDeployer(config.DeployerFleet),
+			config.WithFleetMode(config.FleetModeHelmOp),
+		)))
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
+		_, err = b.Make(t.Context(), resolved, t.TempDir())
+		if err == nil {
+			t.Fatal("expected Fleet HelmOp to reject the peermem readiness gate")
+		}
+		if !strings.Contains(err.Error(), "helmop") {
+			t.Errorf("error = %v, want helmop rejection", err)
+		}
+	})
+}
+
+func TestRequiredPeermemGateFollowsSetOverride(t *testing.T) {
+	resolved, err := recipe.NewBuilder().BuildFromCriteria(t.Context(), &recipe.Criteria{
+		Service: recipe.CriteriaServiceOCP,
+		Intent:  recipe.CriteriaIntentTraining,
+	})
+	if err != nil {
+		t.Fatalf("BuildFromCriteria() error = %v", err)
+	}
+	b, err := New(WithConfig(config.NewConfig(
+		config.WithVersion("v-test"),
+		config.WithValueOverrides(map[string]map[string]string{
+			"gpuoperatorocp": {"driver.rdma.enabled": "false"},
+		}),
+	)))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	values, err := b.extractComponentValues(t.Context(), resolved)
+	if err != nil {
+		t.Fatalf("extractComponentValues() error = %v", err)
+	}
+	got, err := b.requiredPeermemReadinessComponents(t.Context(), resolved, values, nil)
+	if err != nil {
+		t.Fatalf("requiredPeermemReadinessComponents() error = %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("required = %v, want none after --set driver.rdma.enabled=false", got)
+	}
+}
+
+func filepathWalkHasReadiness(root, needle string, found *bool) error {
+	return filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if strings.Contains(path, needle) {
+			*found = true
+		}
+		return nil
+	})
 }
 
 // TestRecipeAttachesNicClusterPolicy_CanceledContext confirms an already-
@@ -1128,8 +1206,7 @@ func TestBuildDeployer_ReadinessHooksUnsupportedDeployer(t *testing.T) {
 
 // TestIncludedPartialNicClusterPolicyByDeployer pins which decisions follow
 // an include into a partial (#4256). Only Flux hands the partial to Helm, so
-// only its peermem warning counts the NCP; the readiness gate, which Flux
-// cannot request, never does.
+// only Flux treats that NCP as requiring the NicClusterPolicy gate.
 func TestIncludedPartialNicClusterPolicyByDeployer(t *testing.T) {
 	const ncpDefine = "{{- define \"review.ncp\" }}\napiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\nmetadata:\n  name: nic-cluster-policy\n{{- end }}\n"
 	provider := dataDirProvider(t, providertest.WriteDir(t, map[string][]byte{
@@ -1153,7 +1230,7 @@ func TestIncludedPartialNicClusterPolicyByDeployer(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		got, err := b.collectComponentReadiness(t.Context(), rr)
+		got, err := b.collectComponentReadiness(t.Context(), rr, nil, nil)
 		if err != nil {
 			t.Fatalf("collectComponentReadiness: %v", err)
 		}
@@ -1166,6 +1243,22 @@ func TestIncludedPartialNicClusterPolicyByDeployer(t *testing.T) {
 		gpuOperatorComponentName:     {"driver": map[string]any{"enabled": true, "rdma": map[string]any{"enabled": true}}},
 		networkOperatorComponentName: {},
 	}
+	t.Run("flux readiness gate follows a partial NCP", func(t *testing.T) {
+		b, err := New(WithConfig(config.NewConfig(
+			config.WithDeployer(config.DeployerFlux),
+			config.WithVersion("v-test"),
+		)))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		got, err := b.collectComponentReadiness(t.Context(), rr, values, nil)
+		if err != nil {
+			t.Fatalf("collectComponentReadiness: %v", err)
+		}
+		if _, present := got[networkOperatorComponentName]; !present {
+			t.Fatal("Flux must emit the required network-operator gate when a deployed partial includes the NicClusterPolicy")
+		}
+	})
 	for _, tt := range []struct {
 		deployer config.DeployerType
 		want     bool
@@ -1173,27 +1266,28 @@ func TestIncludedPartialNicClusterPolicyByDeployer(t *testing.T) {
 		{config.DeployerFlux, true},
 		{config.DeployerHelm, false},
 	} {
-		t.Run("peermem warning/"+string(tt.deployer), func(t *testing.T) {
+		t.Run("peermem required/"+string(tt.deployer), func(t *testing.T) {
 			b, err := New(WithConfig(config.NewConfig(config.WithDeployer(tt.deployer))))
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
-			r := &bundleRun{DefaultBundler: b}
-			if err := r.warnPeermemReadinessDisabled(t.Context(), rr, values, nil); err != nil {
-				t.Fatalf("warnPeermemReadinessDisabled: %v", err)
+			got, err := b.requiredPeermemReadinessComponents(t.Context(), rr, values, nil)
+			if err != nil {
+				t.Fatalf("requiredPeermemReadinessComponents: %v", err)
 			}
-			if got := len(r.warnings) == 1; got != tt.want {
-				t.Errorf("warnings = %v, want warning=%v", r.warnings, tt.want)
+			_, present := got[networkOperatorComponentName]
+			if present != tt.want {
+				t.Errorf("required = %v, want required=%v", got, tt.want)
 			}
 		})
 	}
 }
 
-// TestFluxPeermemWarningRenderInputs pins the inputs the Flux peermem warning
+// TestFluxPeermemRequiredRenderInputs pins the inputs the Flux peermem gate
 // derives from the bundle config: the release namespace for a ref without
 // one, the normalized chart version, and the digest-shaped chart version an
 // OCI source reconciles with.
-func TestFluxPeermemWarningRenderInputs(t *testing.T) {
+func TestFluxPeermemRequiredRenderInputs(t *testing.T) {
 	const ncpDefine = "{{- define \"review.ncp\" }}\napiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\nmetadata:\n  name: nic-cluster-policy\n{{- end }}\n"
 	provider := dataDirProvider(t, providertest.WriteDir(t, map[string][]byte{
 		recipe.RegistryFileName:               []byte(providertest.EmptyRegistryYAML),
@@ -1231,22 +1325,23 @@ func TestFluxPeermemWarningRenderInputs(t *testing.T) {
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
-			r := &bundleRun{DefaultBundler: b}
-			if err := r.warnPeermemReadinessDisabled(t.Context(), rr, values, nil); err != nil {
-				t.Fatalf("warnPeermemReadinessDisabled: %v", err)
+			got, err := b.requiredPeermemReadinessComponents(t.Context(), rr, values, nil)
+			if err != nil {
+				t.Fatalf("requiredPeermemReadinessComponents: %v", err)
 			}
-			if got := len(r.warnings) == 1; got != tt.want {
-				t.Errorf("warnings = %v, want warning=%v", r.warnings, tt.want)
+			_, present := got[networkOperatorComponentName]
+			if present != tt.want {
+				t.Errorf("required = %v, want required=%v", got, tt.want)
 			}
 		})
 	}
 }
 
-// TestMakeFluxPeermemWarningWithDynamicValues pins that Make hands the
-// bundle's dynamic values to the Flux peermem warning: a value set at install
-// time leaves the include undecided, so the warning counts the NCP its
+// TestMakeFluxPeermemGateWithDynamicValues pins that Make hands the
+// bundle's dynamic values to the Flux peermem gate: a value set at install
+// time leaves the include undecided, so the required gate counts the NCP its
 // partial defines.
-func TestMakeFluxPeermemWarningWithDynamicValues(t *testing.T) {
+func TestMakeFluxPeermemGateWithDynamicValues(t *testing.T) {
 	const ncpDefine = "{{- define \"review.ncp\" }}\napiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\nmetadata:\n  name: nic-cluster-policy\n{{- end }}\n"
 	provider := dataDirProvider(t, providertest.WriteDir(t, map[string][]byte{
 		recipe.RegistryFileName:           []byte(providertest.EmptyRegistryYAML),
@@ -1289,13 +1384,23 @@ func TestMakeFluxPeermemWarningWithDynamicValues(t *testing.T) {
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
-			output, err := b.Make(t.Context(), resolved, t.TempDir())
-			if err != nil {
-				t.Fatalf("Make: %v", err)
+			outDir := t.TempDir()
+			if _, makeErr := b.Make(t.Context(), resolved, outDir); makeErr != nil {
+				t.Fatalf("Make: %v", makeErr)
 			}
-			notes := strings.Join(output.Deployment.Notes, "\n")
-			if got := strings.Contains(notes, "NicClusterPolicy.status.state=ready"); got != tt.want {
-				t.Errorf("peermem warning = %v, want %v; notes: %s", got, tt.want, notes)
+			entries, err := os.ReadDir(outDir)
+			if err != nil {
+				t.Fatalf("ReadDir: %v", err)
+			}
+			got := false
+			for _, entry := range entries {
+				if strings.Contains(entry.Name(), "network-operator-ocp-readiness") {
+					got = true
+					break
+				}
+			}
+			if got != tt.want {
+				t.Errorf("peermem gate emitted = %v, want %v", got, tt.want)
 			}
 		})
 	}
