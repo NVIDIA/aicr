@@ -42,6 +42,7 @@
 package argocd
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"fmt"
@@ -230,6 +231,10 @@ const syncWaveStride = 4
 
 // ReadmeData contains data for rendering the README.
 type ReadmeData struct {
+	// PushBranch and PushTag are the pinned revision as shell words, empty
+	// when none is pinned.
+	PushBranch     string
+	PushTag        string
 	RecipeVersion  string
 	BundlerVersion string
 	Components     []ApplicationData
@@ -261,6 +266,11 @@ type Generator struct {
 
 	// TargetRevision is the target revision for the repo (default: "main").
 	TargetRevision string
+
+	// RepoBranch and RepoTag are what the user pinned; at most one is set, and
+	// it takes the place of TargetRevision.
+	RepoBranch string
+	RepoTag    string
 
 	// IncludeChecksums indicates whether to generate a checksums.txt file.
 	IncludeChecksums bool
@@ -497,10 +507,7 @@ func resolveRepoSettings(g *Generator) (repoURL, targetRevision string) {
 	if repoURL == "" {
 		repoURL = "https://github.com/YOUR-ORG/YOUR-REPO.git"
 	}
-	targetRevision = g.TargetRevision
-	if targetRevision == "" {
-		targetRevision = "main"
-	}
+	targetRevision = cmp.Or(g.RepoTag, g.RepoBranch, g.TargetRevision, "main")
 	return repoURL, targetRevision
 }
 
@@ -776,6 +783,8 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 
 	// Generate README.md
 	readmeData := ReadmeData{
+		PushBranch:     deployer.ShellWord(g.RepoBranch),
+		PushTag:        deployer.ShellWord(g.RepoTag),
 		RecipeVersion:  g.RecipeResult.Metadata.Version,
 		BundlerVersion: g.Version,
 		Components:     appDataList,

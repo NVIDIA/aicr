@@ -26,6 +26,7 @@ type GitRepoSourceData struct {
 	Namespace string // Flux install namespace (e.g. "flux-system")
 	URL       string
 	Branch    string
+	Tag       string // Set instead of Branch when a tag is pinned
 }
 
 // collectGitSources collects unique GitRepository sources.
