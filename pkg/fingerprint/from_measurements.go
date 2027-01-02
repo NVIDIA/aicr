@@ -211,6 +211,17 @@ func reconcileAccelerator(fp *Fingerprint, topo *measurement.Measurement) {
 	}
 
 	if hasMultiValueKeys(st, labelKeyGPUProduct) {
+		var products []string
+		for k, v := range st.Data {
+			if strings.HasPrefix(k, labelKeyGPUProduct+".") {
+				product, _ := parseLabelEncoding(v.String())
+				products = append(products, product)
+			}
+		}
+		if sku := commonGPUSKU(products); sku != "" {
+			fp.Accelerator = Dimension{Value: sku, Source: sourceTopologyGPU}
+			return
+		}
 		fp.Accelerator = Dimension{Source: sourceTopologyGPU, Note: noteMultiGPU}
 		return
 	}
@@ -239,20 +250,37 @@ func reconcileAccelerator(fp *Fingerprint, topo *measurement.Measurement) {
 // clear the accelerator with a spurious multi-gpu note.
 func reconcileAcceleratorFromItems(fp *Fingerprint, st *measurement.Subtype) {
 	values := distinctLabelValues(st, labelKeyGPUProduct)
-	if len(values) > 1 {
+	sku := commonGPUSKU(values)
+	if len(values) > 1 && sku == "" {
 		fp.Accelerator = Dimension{Source: sourceTopologyGPU, Note: noteMultiGPU}
 		return
 	}
 	if fp.Accelerator.Value != "" || len(values) == 0 {
 		return
 	}
-	if sku := ParseGPUSKU(values[0]); sku != "" {
+	if sku != "" {
 		fp.Accelerator = Dimension{Value: sku, Source: sourceTopologyGPU}
 		return
 	}
 	if fp.Accelerator.Note == "" {
 		fp.Accelerator = Dimension{Source: sourceTopologyGPU, Note: noteUnknownSKU}
 	}
+}
+
+// commonGPUSKU returns the SKU every gpu.product value maps to, or "" when the
+// values name different SKUs or any of them is unrecognized. Nodes with the
+// same GPU can report different values: GPU Feature Discovery appends the MIG
+// profile ("-MIG-1g.10gb") or "-SHARED" on the nodes that use them.
+func commonGPUSKU(products []string) string {
+	common := ""
+	for _, product := range products {
+		sku := ParseGPUSKU(product)
+		if sku == "" || (common != "" && sku != common) {
+			return ""
+		}
+		common = sku
+	}
+	return common
 }
 
 // distinctLabelValues returns the sorted distinct values of one label key.
