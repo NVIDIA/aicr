@@ -41,6 +41,9 @@ func TestBundleOptions_BundlerConfig_FoldsFlatFields(t *testing.T) {
 	opts := BundleOptions{
 		Deployer: bundlerconfig.DeployerArgoCD,
 		Repo:     "https://git.example.com/fleet",
+		// Only one of the two passes validation; folding is per field.
+		RepoBranch: "release",
+		RepoTag:    "v1",
 		ValueOverrides: []bundlerconfig.ComponentPath{
 			mustComponentPath(t, "gpu-operator:driver.version=570.86.16"),
 		},
@@ -84,6 +87,9 @@ func TestBundleOptions_BundlerConfig_FoldsFlatFields(t *testing.T) {
 	}
 	if got, want := bc.RepoURL(), "https://git.example.com/fleet"; got != want {
 		t.Errorf("RepoURL = %q, want %q", got, want)
+	}
+	if bc.RepoBranch() != "release" || bc.RepoTag() != "v1" {
+		t.Errorf("RepoBranch, RepoTag = %q, %q", bc.RepoBranch(), bc.RepoTag())
 	}
 	if got, want := bc.EstimatedNodeCount(), 12; got != want {
 		t.Errorf("EstimatedNodeCount = %d, want %d", got, want)
