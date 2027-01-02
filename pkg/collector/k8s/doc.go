@@ -15,7 +15,7 @@
 // Package k8s collects Kubernetes cluster configuration data.
 //
 // This collector gathers comprehensive cluster information including node
-// details, server version, deployed container images, GPU Operator
+// details, server version, deployed images, GPU Operator
 // ClusterPolicy configuration, Slinky Slurm declarations, official
 // MariaDB Operator API conflict evidence, OKE legacy device-plugin conflict
 // evidence, default StorageClass evidence, and Percona Operator for MongoDB
@@ -42,14 +42,15 @@
 //   - goVersion: Go version used to build Kubernetes
 //   - platform: OS/Architecture (linux/amd64)
 //
-// 3. image - Deployed container images:
+// 3. image - Images of deployed containers and image volumes:
 //   - Kubernetes core images (kube-apiserver, kube-controller-manager, etc.)
 //   - GPU Operator images (nvidia-driver, device-plugin, dcgm-exporter, etc.)
 //   - Network Operator images (ofed-driver, rdma-cni, etc.)
 //   - Application images from running pods
 //
-// 4. workload-images - Bounded requested images and runtime IDs for regular,
-// init, and ephemeral containers, with available Pod and Node context.
+// 4. workload-images - Bounded requested images for regular, init, and
+// ephemeral containers and for image volumes, with container runtime IDs and
+// available Pod and Node context.
 //
 // 5. policy - GPU Operator ClusterPolicy:
 //   - Complete ClusterPolicy spec if GPU Operator is installed

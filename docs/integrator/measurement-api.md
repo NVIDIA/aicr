@@ -146,7 +146,9 @@ drops the Talos subtype context.
 
 `K8s.workload-images` records requested images from regular, init, and
 ephemeral containers and the corresponding kubelet image IDs when reported.
-Older snapshots may lack this subtype.
+It also records the requested image of each image volume
+(`spec.volumes[].image`). Older snapshots may lack this subtype or its image
+volume rows.
 
 ```yaml
 type: K8s
@@ -170,9 +172,26 @@ subtypes:
           runtime-image-id: registry.invalid/team/worker@sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb
           runtime-digest: sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb
           status: observed
+      - context:
+          namespace: example
+          pod: worker-0
+          pod-uid: 7a2b4080-8596-42fc-9172-7c6500030abe
+          container-type: image-volume
+          volume: weights
+          node: node-a
+          node-uid: cbb0b822-9c2c-4111-83c7-620cb9d2cdf2
+          node-os: linux
+          node-architecture: arm64
+        data:
+          requested-image: registry.invalid/team/weights:v3
+          status: status-missing
 ```
 
-`data.coverage` is `complete` when all requested container rows fit
+An image volume row has `container-type: image-volume` and names the volume in
+`context.volume`. It has no `context.container`, and its `status` is always
+`status-missing`, because the runtime digest of a volume is not read.
+
+`data.coverage` is `complete` when all container and image volume rows fit
 and no Node fact already read was dropped for size, `limited` when a row
 or an already observed Node fact exceeds a budget, `partial` when
 a Pod list fails after an earlier page, or `unavailable` when no Pod page was
@@ -191,9 +210,12 @@ reliable only when `K8s.workload-images.coverage` is `complete`. When a row is
 omitted (for `limited`, `partial`, or `unavailable` coverage), the predicate
 matches nothing and the lookup returns not found. Overlay resolution treats
 that as an absent reading, excludes the overlay, and fails readiness, which is
-indistinguishable from the container not running. Raw
-and full-evidence snapshots retain Pod and Node identities and private image
-references. The minimal evidence policy drops the subtype. See the
+indistinguishable from the container not running. An index can select an image
+volume row, and so can a predicate on any key except `container`,
+`runtime-image-id`, or `runtime-digest`.
+
+Raw and full-evidence snapshots retain Pod and Node identities and private
+image references. The minimal evidence policy drops the subtype. See the
 [Go library guide](go-library.md#workload-image-observations) for collection
 limits and runtime digest interpretation.
 

@@ -82,7 +82,8 @@ const (
 // that limit is a deliberate future step.
 type Type string
 
-// SubtypeK8sWorkloadImages identifies per-container workload image observations.
+// SubtypeK8sWorkloadImages identifies the image observations of workload
+// containers and image volumes.
 const SubtypeK8sWorkloadImages = "workload-images"
 
 // String returns the string representation of the measurement Type.

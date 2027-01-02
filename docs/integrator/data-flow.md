@@ -39,9 +39,10 @@ Each `/proc` read (sysctl, `/proc/cmdline`, `/proc/modules`) is abandoned if it 
 **Kubernetes Cluster:**
 - Source: Kubernetes API via `client-go`
 - **server**: Version info from `/version` endpoint
-- **image**: Container image names and tags from Pods across namespaces
-- **workload-images**: Bounded per-container requested references and available
-  runtime image IDs with Pod and Node context
+- **image**: Image names and tags of containers and image volumes from Pods
+  across namespaces
+- **workload-images**: Bounded requested references per container and image
+  volume, with Pod and Node context and available container runtime image IDs
 - **policy**: GPU Operator ClusterPolicy custom resource
 - **slinky-slurm**: Controller presence plus a secret-safe, single-Controller
   projection of associated NodeSet, LoginSet, RestApi, and Accounting CRs

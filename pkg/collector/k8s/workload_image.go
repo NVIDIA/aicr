@@ -37,6 +37,7 @@ import (
 const (
 	workloadImageCoverageComplete = "complete"
 	workloadImageNodeKey          = "node"
+	workloadImageVolumeType       = "image-volume"
 )
 
 type workloadImageObservations struct {
@@ -59,7 +60,7 @@ func (o *workloadImageObservations) subtype() measurement.Subtype {
 		coverage = "limited"
 	}
 	slices.SortFunc(o.items, func(a, b measurement.ItemEntry) int {
-		for _, key := range []string{"namespace", "pod", "pod-uid", "container-type", "container"} {
+		for _, key := range []string{"namespace", "pod", "pod-uid", "container-type", "container", "volume"} {
 			if n := strings.Compare(a.Context[key], b.Context[key]); n != 0 {
 				return n
 			}
@@ -88,6 +89,13 @@ func (o *workloadImageObservations) recordPod(pod *corev1.Pod) {
 	}
 	for _, container := range pod.Spec.EphemeralContainers {
 		o.record(pod, "ephemeral", container.Name, container.Image, ephemeral)
+	}
+	// The kubelet pulls every image volume, mounted or not. It reports the
+	// runtime digest only behind an alpha feature gate, so none is read.
+	for _, volume := range pod.Spec.Volumes {
+		if volume.Image != nil {
+			o.record(pod, workloadImageVolumeType, volume.Name, volume.Image.Reference, nil)
+		}
 	}
 }
 
@@ -140,10 +148,16 @@ func (o *workloadImageObservations) record(
 	}
 	data["status"] = measurement.Str(state)
 
+	// A volume may share a container's name, and an item predicate on
+	// container must still match one row.
+	nameKey := "container"
+	if kind == workloadImageVolumeType {
+		nameKey = "volume"
+	}
 	item := measurement.ItemEntry{
 		Context: map[string]string{
 			"namespace": pod.Namespace, "pod": pod.Name, "pod-uid": string(pod.UID),
-			"container-type": kind, "container": name, workloadImageNodeKey: pod.Spec.NodeName,
+			"container-type": kind, nameKey: name, workloadImageNodeKey: pod.Spec.NodeName,
 		},
 		Data: data,
 	}
