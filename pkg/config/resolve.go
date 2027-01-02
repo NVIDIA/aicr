@@ -61,6 +61,11 @@ type BundleResolved struct {
 	// Repo is spec.bundle.deployment.repo.
 	Repo string
 
+	// RepoBranch and RepoTag are spec.bundle.deployment.repoBranch and
+	// repoTag. Resolve rejects a document that sets both.
+	RepoBranch string
+	RepoTag    string
+
 	// ValueOverrides is spec.bundle.deployment.set, parsed.
 	// Nil if config did not set the field; non-nil (possibly empty) if
 	// config provided an explicit list (including `set: []`).
@@ -187,6 +192,17 @@ func (b *BundleSpec) Resolve() (*BundleResolved, error) {
 
 	if b.Deployment != nil {
 		out.Repo = b.Deployment.Repo
+		var err error
+		if out.RepoBranch, err = pinnedRevision("repoBranch", b.Deployment.RepoBranch); err != nil {
+			return nil, err
+		}
+		if out.RepoTag, err = pinnedRevision("repoTag", b.Deployment.RepoTag); err != nil {
+			return nil, err
+		}
+		if out.RepoBranch != "" && out.RepoTag != "" {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				"spec.bundle.deployment.repoBranch and spec.bundle.deployment.repoTag are mutually exclusive")
+		}
 		if b.Deployment.Deployer != "" {
 			d, err := bundlercfg.ParseDeployerType(b.Deployment.Deployer)
 			if err != nil {
@@ -1106,4 +1122,18 @@ func cloneDocumented(in map[string]EvidenceCNCFDocumentedSpec) map[string]Eviden
 		out[k] = EvidenceCNCFDocumentedSpec{Evidence: append([]string(nil), v.Evidence...), Notes: v.Notes}
 	}
 	return out
+}
+
+// pinnedRevision returns spec.bundle.deployment.<field>, empty when the field
+// is not set. Set to "" is refused: a template whose variable is unset must not
+// fall back to tracking "main".
+func pinnedRevision(field string, value *string) (string, error) {
+	if value == nil {
+		return "", nil
+	}
+	if *value == "" {
+		return "", errors.New(errors.ErrCodeInvalidRequest,
+			"spec.bundle.deployment."+field+" is empty; remove the field to track \"main\"")
+	}
+	return *value, nil
 }
