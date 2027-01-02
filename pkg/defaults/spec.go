@@ -54,3 +54,13 @@ const (
 	// on control-plane nodes. Its presence, not its value, marks the node.
 	ControlPlaneNodeLabelKey = "node-role.kubernetes.io/control-plane"
 )
+
+// Manifest rendering bounds cap one manifest.Render or manifest.RenderChart
+// call: total bytes written across a chart render (each manifest and include
+// output stays within MaxSpecFileBytes), total template and include
+// invocations, and combined nesting depth across template and include calls.
+const (
+	MaxManifestChartRenderBytes int64 = 16 << 20
+	MaxManifestRenderCalls            = 10000
+	MaxManifestRenderDepth            = 1000
+)

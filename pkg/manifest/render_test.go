@@ -16,6 +16,7 @@ package manifest
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -582,6 +583,261 @@ func TestRenderChartRejectsOversizedFile(t *testing.T) {
 	big := []byte(strings.Repeat("a", int(defaults.MaxSpecFileBytes)+1))
 	_, err := RenderChart(map[string][]byte{"t/a.yaml": big}, RenderInput{})
 	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+}
+
+// buildDoublingTemplates builds a chain of helper definitions a0..aN where a0
+// renders leaf and each aK invokes a(K-1) twice using op ("template" or
+// "include").
+func buildDoublingTemplates(depth int, op, leaf string) string {
+	var b strings.Builder
+	b.WriteString(`{{- define "a0" }}`)
+	b.WriteString(leaf)
+	b.WriteString(`{{ end -}}`)
+	for i := 1; i <= depth; i++ {
+		cur := strconv.Itoa(i)
+		prev := strconv.Itoa(i - 1)
+		b.WriteString(`{{- define "a` + cur + `" }}{{ ` + op + ` "a` + prev + `" . }}{{ ` + op + ` "a` + prev + `" . }}{{ end -}}`)
+	}
+	return b.String()
+}
+
+func assertBudgetError(t *testing.T, err error, wantSub string) {
+	t.Helper()
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, wantSub)
+	if err == nil {
+		return
+	}
+	if IsFail(err) {
+		t.Errorf("IsFail(over-budget err) = true, want false: %v", err)
+	}
+	if strings.Contains(err.Error(), budgetEnterFunc) || strings.Contains(err.Error(), budgetLeaveFunc) {
+		t.Errorf("error %q leaks internal budget hook name", err.Error())
+	}
+}
+
+func TestRenderBudget(t *testing.T) {
+	chunk1K := strings.Repeat("x", 1024)
+
+	t.Run("output exact limit succeeds", func(t *testing.T) {
+		// 2^10 * 1024 = 1 MiB exact (2047 template calls, under call budget).
+		tmpl := buildDoublingTemplates(10, "template", chunk1K) + `{{ template "a10" . }}`
+		got, err := Render([]byte(tmpl), RenderInput{})
+		if err != nil {
+			t.Fatalf("Render at exact MaxSpecFileBytes error = %v", err)
+		}
+		if int64(len(got)) != defaults.MaxSpecFileBytes {
+			t.Errorf("len(output) = %d, want %d", len(got), defaults.MaxSpecFileBytes)
+		}
+	})
+
+	t.Run("output exceeding limit fails", func(t *testing.T) {
+		tmpl := buildDoublingTemplates(10, "template", chunk1K) + `{{ template "a10" . }}x`
+		_, err := Render([]byte(tmpl), RenderInput{})
+		assertBudgetError(t, err, "rendered manifest output exceeds limit")
+	})
+
+	t.Run("depth-30 output bomb stops before OOM", func(t *testing.T) {
+		tmpl := buildDoublingTemplates(30, "template", chunk1K) + `{{ template "a30" . }}`
+		_, err := Render([]byte(tmpl), RenderInput{})
+		assertBudgetError(t, err, "rendered manifest output exceeds limit")
+	})
+
+	t.Run("call budget exact boundary succeeds and +1 fails", func(t *testing.T) {
+		tmpl := `{{- define "leaf" }}{{ end }}{{ range .Values.app.items }}{{ template "leaf" . }}{{ end -}}`
+		if _, err := Render([]byte(tmpl), RenderInput{
+			ComponentName: "app",
+			Values:        map[string]any{"items": make([]int, defaults.MaxManifestRenderCalls)},
+		}); err != nil {
+			t.Fatalf("Render at exact MaxManifestRenderCalls error = %v", err)
+		}
+		_, err := Render([]byte(tmpl), RenderInput{
+			ComponentName: "app",
+			Values:        map[string]any{"items": make([]int, defaults.MaxManifestRenderCalls+1)},
+		})
+		assertBudgetError(t, err, "template and include calls")
+	})
+
+	t.Run("depth-30 zero-output template fan-out exceeds call budget", func(t *testing.T) {
+		tmpl := buildDoublingTemplates(30, "template", "") + `{{ template "a30" . }}`
+		_, err := Render([]byte(tmpl), RenderInput{})
+		assertBudgetError(t, err, "template and include calls")
+	})
+
+	t.Run("depth exact boundary succeeds and +1 fails", func(t *testing.T) {
+		tmpl := `{{- define "r" }}{{ if . }}{{ template "r" (slice . 1) }}{{ end }}{{ end -}}` +
+			`{{- template "r" .Values.app.steps -}}`
+		// Outer template call is depth 1; MaxManifestRenderDepth-1 recursive calls reach exact limit.
+		if _, err := Render([]byte(tmpl), RenderInput{
+			ComponentName: "app",
+			Values:        map[string]any{"steps": make([]int, defaults.MaxManifestRenderDepth-1)},
+		}); err != nil {
+			t.Fatalf("Render at exact MaxManifestRenderDepth error = %v", err)
+		}
+		_, err := Render([]byte(tmpl), RenderInput{
+			ComponentName: "app",
+			Values:        map[string]any{"steps": make([]int, defaults.MaxManifestRenderDepth)},
+		})
+		assertBudgetError(t, err, "nesting depth limit")
+	})
+
+	t.Run("unbounded template self-recursion stops at depth budget", func(t *testing.T) {
+		tmpl := `{{- define "loop" }}{{ template "loop" . }}{{ end }}{{ template "loop" . }}`
+		_, err := Render([]byte(tmpl), RenderInput{})
+		assertBudgetError(t, err, "nesting depth limit")
+	})
+
+	t.Run("nested control branches instrument template calls", func(t *testing.T) {
+		// Exercises else-if, with, and range-else branches.
+		tmpl := buildDoublingTemplates(20, "template", "") +
+			`{{- if false }}{{ else if true }}{{ with .Values.app }}{{ range .empty }}{{ else }}{{ template "a20" . }}{{ end }}{{ end }}{{ end -}}`
+		_, err := Render([]byte(tmpl), RenderInput{
+			ComponentName: "app",
+			Values:        map[string]any{"empty": []int{}},
+		})
+		assertBudgetError(t, err, "template and include calls")
+	})
+
+	t.Run("template pipeline variable declaration persists", func(t *testing.T) {
+		tmpl := `{{- define "noop" }}{{ end -}}` +
+			`{{- template "noop" $v := .Values.app.name -}}` +
+			`{{- $v -}}`
+		got, err := Render([]byte(tmpl), RenderInput{
+			ComponentName: "app",
+			Values:        map[string]any{"name": "persisted"},
+		})
+		if err != nil {
+			t.Fatalf("Render() error = %v", err)
+		}
+		if string(got) != "persisted" {
+			t.Errorf("Render() = %q, want %q", got, "persisted")
+		}
+	})
+
+	t.Run("block action counts toward call budget", func(t *testing.T) {
+		tmpl := buildDoublingTemplates(20, "template", "") + `{{ block "entry" . }}{{ template "a20" . }}{{ end }}`
+		_, err := Render([]byte(tmpl), RenderInput{})
+		assertBudgetError(t, err, "template and include calls")
+	})
+
+	t.Run("internal budget hook names cannot be called by user templates", func(t *testing.T) {
+		for _, fn := range []string{budgetEnterFunc, budgetLeaveFunc} {
+			_, err := Render([]byte("{{ "+fn+" }}"), RenderInput{})
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "failed to parse manifest template")
+		}
+	})
+}
+
+func TestRenderChartBudget(t *testing.T) {
+	chunk1K := strings.Repeat("x", 1024)
+
+	t.Run("multi-file chart above single-file limit but within chart limit succeeds", func(t *testing.T) {
+		// Mirrors real multi-CRD charts (e.g. kubeflow-training-operator ~1.2 MiB across 6 files).
+		chunk600K := strings.Repeat("a", 600*1024)
+		files := map[string][]byte{
+			"c/templates/a.yaml": []byte(chunk600K),
+			"c/templates/b.yaml": []byte(chunk600K),
+		}
+		got, err := RenderChart(files, RenderInput{})
+		if err != nil {
+			t.Fatalf("RenderChart() error = %v", err)
+		}
+		if len(got["c/templates/a.yaml"]) != len(chunk600K) || len(got["c/templates/b.yaml"]) != len(chunk600K) {
+			t.Errorf("unexpected rendered lengths: a=%d, b=%d", len(got["c/templates/a.yaml"]), len(got["c/templates/b.yaml"]))
+		}
+	})
+
+	t.Run("single file output exceeding per-manifest limit fails", func(t *testing.T) {
+		chunk512K := strings.Repeat("x", 512*1024)
+		files := map[string][]byte{
+			"c/templates/_helpers.tpl": []byte(`{{- define "half" }}` + chunk512K + `{{ end -}}`),
+			"c/templates/a.yaml":       []byte(`{{ include "half" . }}{{ include "half" . }}x`),
+		}
+		_, err := RenderChart(files, RenderInput{})
+		assertBudgetError(t, err, "rendered manifest output exceeds limit")
+	})
+
+	t.Run("depth-30 include output bomb stops before OOM", func(t *testing.T) {
+		files := map[string][]byte{
+			"c/templates/_helpers.tpl": []byte(buildDoublingTemplates(30, "include", chunk1K)),
+			"c/templates/a.yaml":       []byte(`{{ include "a30" . }}`),
+		}
+		_, err := RenderChart(files, RenderInput{})
+		assertBudgetError(t, err, "output exceeds limit")
+	})
+
+	t.Run("discarded include outputs exceed chart total byte limit", func(t *testing.T) {
+		chunk100K := strings.Repeat("z", 100*1024)
+		// 180 calls * 100 KiB = 18 MiB (> MaxManifestChartRenderBytes = 16 MiB), 0 bytes final output.
+		files := map[string][]byte{
+			"c/templates/_helpers.tpl": []byte(`{{- define "big" }}` + chunk100K + `{{ end -}}`),
+			"c/templates/a.yaml":       []byte(`{{- range .Values.app.items }}{{ $_ := include "big" $ }}{{ end -}}`),
+		}
+		_, err := RenderChart(files, RenderInput{
+			ComponentName: "app",
+			Values:        map[string]any{"items": make([]int, 180)},
+		})
+		assertBudgetError(t, err, "rendered chart output exceeds limit")
+	})
+
+	t.Run("many deployed files exceed chart total byte limit", func(t *testing.T) {
+		chunk900K := strings.Repeat("y", 900*1024)
+		// 20 files * 900 KiB = 18 MiB (> MaxManifestChartRenderBytes = 16 MiB).
+		files := make(map[string][]byte, 20)
+		for i := range 20 {
+			files["c/templates/f"+strconv.Itoa(i)+".yaml"] = []byte(chunk900K)
+		}
+		_, err := RenderChart(files, RenderInput{})
+		assertBudgetError(t, err, "rendered chart output exceeds limit")
+	})
+
+	t.Run("depth-30 zero-output include fan-out exceeds call budget", func(t *testing.T) {
+		files := map[string][]byte{
+			"c/templates/_helpers.tpl": []byte(buildDoublingTemplates(30, "include", "")),
+			"c/templates/a.yaml":       []byte(`{{ include "a30" . }}`),
+		}
+		_, err := RenderChart(files, RenderInput{})
+		assertBudgetError(t, err, "template and include calls")
+	})
+
+	t.Run("call budget spans across multiple deployed files", func(t *testing.T) {
+		halfPlus := defaults.MaxManifestRenderCalls/2 + 1
+		files := map[string][]byte{
+			"c/templates/_helpers.tpl": []byte(`{{- define "leaf" }}{{ end -}}`),
+			"c/templates/a.yaml":       []byte(`{{- range .Values.app.items }}{{ include "leaf" $ }}{{ end -}}`),
+			"c/templates/b.yaml":       []byte(`{{- range .Values.app.items }}{{ template "leaf" $ }}{{ end -}}`),
+		}
+		_, err := RenderChart(files, RenderInput{
+			ComponentName: "app",
+			Values:        map[string]any{"items": make([]int, halfPlus)},
+		})
+		assertBudgetError(t, err, "template and include calls")
+	})
+
+	t.Run("unbounded cross-include template recursion stops before stack overflow", func(t *testing.T) {
+		// Each cycle recurses 200 template frames before self-including. Because
+		// include resets text/template's per-execution depth guard, this would
+		// overflow the stack before a per-name include bound of 1000 stopped it.
+		var helpers strings.Builder
+		helpers.WriteString(`{{- define "hop0" }}{{ include "hop199" . }}{{ end -}}`)
+		for i := 1; i < 200; i++ {
+			cur := strconv.Itoa(i)
+			prev := strconv.Itoa(i - 1)
+			helpers.WriteString(`{{- define "hop` + cur + `" }}{{ template "hop` + prev + `" . }}{{ end -}}`)
+		}
+		files := map[string][]byte{
+			"c/templates/_helpers.tpl": []byte(helpers.String()),
+			"c/templates/a.yaml":       []byte(`{{ include "hop199" . }}`),
+		}
+		_, err := RenderChart(files, RenderInput{})
+		assertBudgetError(t, err, "nesting depth limit")
+	})
+
+	t.Run("internal budget hook names cannot be called by chart templates", func(t *testing.T) {
+		for _, fn := range []string{budgetEnterFunc, budgetLeaveFunc} {
+			_, err := RenderChart(map[string][]byte{"c/templates/a.yaml": []byte("{{ " + fn + " }}")}, RenderInput{})
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "failed to parse manifest template")
+		}
+	})
 }
 
 func TestHelmUndeployedFiles(t *testing.T) {
