@@ -872,7 +872,7 @@ two forms:
 - An image given as separate fields that the component's values make invalid,
   such as an unset `repository` inside an `image` mapping, or a `version` beside
   `image` that holds a truncated digest.
-- An image reference that does not parse, such as
+- An `image` that does not parse as a reference, such as
   `registry.example.com/app@sha256:abc`, from a value or in the file itself.
 
 Through v1.x each adds a warning to the component, `aicr mirror list` exits 0,
@@ -887,7 +887,9 @@ see that warning through `slog`. No identifier is deprecated, so `staticcheck`
 reports nothing. From v2.0.0 both fail with an `INVALID_REQUEST` error.
 
 Some images that lost a part to an unset value are in neither form, and get no
-warning. The [air-gap mirroring guide](air-gap-mirror.md#overview) lists them.
+warning. Nor does an operator's driver image, or an `args`, `command` or `env`
+value, that does not parse as a reference. The
+[air-gap mirroring guide](air-gap-mirror.md#overview) describes them.
 
 Two cases fail already. One is an image given as separate fields that is
 invalid in the manifest file itself. The other is a container image that does

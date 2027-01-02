@@ -4382,10 +4382,11 @@ tag or digest and a registry host that contains a `.` or is `localhost`
 hand).
 Recognized mapping-valued image descriptors with null, empty, or non-scalar
 members are rejected so the command cannot succeed with a known-incomplete
-image set. One that only a value makes invalid in a manifest, and a manifest image
-that is not a valid reference, are warnings on the component and fail the command
-from v2.0.0 (see
-[Deprecations](deprecations.md#invalid-images-in-a-manifest-aicr-mirror-list-reads)).
+image set. One that only a value makes invalid in a manifest, and a manifest's
+`image` that is not a valid reference, are warnings on the component and fail the
+command from v2.0.0 (see
+[Deprecations](deprecations.md#invalid-images-in-a-manifest-aicr-mirror-list-reads)
+for the exceptions).
 A YAML alias inside the node it refers to in a manifest file or in YAML embedded in a
 string value is rejected too. In a chart template, such an alias fails
 `helm template`, which is a warning on the component. A chart render or
