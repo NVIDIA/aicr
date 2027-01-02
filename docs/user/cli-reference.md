@@ -4223,38 +4223,74 @@ the full flag reference.
 
 ##### argocd
 
-Delete the parent `Application` that owns the bundle's child Applications
-(app-of-apps). By default AICR does **not** set the
-`resources-finalizer.argocd.argoproj.io` finalizer on generated
-Applications, so a plain `kubectl delete` removes only the Application CR
-and leaves the managed resources running. Bundles generated with
-`--argocd-cascade-delete` (see
-[Argo CD Deployer Options](#argo-cd-deployer-options)) are the exception:
-the finalizer is baked onto the parent and every child Application, so a
-plain `kubectl delete` on the parent already cascades to the managed
-resources. For default bundles, use one of the cascade-aware flows
-instead:
+Deleting the parent `Application` with cascade deletes its child Applications. A
+child then removes its component only if it carries the
+`resources-finalizer.argocd.argoproj.io` finalizer. Without it, the child goes
+and the component keeps running. Bundles built with `--argocd-cascade-delete`
+(see [Argo CD Deployer Options](#argo-cd-deployer-options)) carry the finalizer
+on the parent and every child, so skip step 1 for them, unless your own root
+Application deploys the bundle. Default bundles do not carry it, and
+`argocd app delete --cascade` adds it only to the Application it names.
 
-```bash
-APP="my-bundle"  # replace with the parent Application: --app-name, default aicr-stack (argocd-helm) or nvidia-stack (argocd)
+If a sync of the parent still runs, for example because the install is stuck, end
+it first with `argocd app terminate-op <parent>`, and wait until it has ended with
+`argocd app wait <parent> --operation`. Until then it can still create children,
+and in a default bundle those do not carry the finalizer. Step 1 then prints
+`NotFound` for each child that was never created. Ignore that error.
 
-# Argo CD CLI — cascade is the default; foreground waits for resources
-argocd app delete "${APP}" --cascade --propagation-policy foreground
-```
+1. Add the finalizer to the parent and to every child it lists. This needs `jq`
+   and is safe to repeat. Repeat it if a patch reports a conflict. Ignore the
+   warning about the name of the finalizer.
 
-If you can only use `kubectl`, add the finalizer first so the controller
-performs the cascade for you:
+   ```bash
+   APP="my-bundle"  # replace with the parent Application. Its name is --app-name, by default aicr-stack (argocd-helm) or nvidia-stack (argocd)
 
-```bash
-APP="my-bundle"  # replace with the parent Application: --app-name, default aicr-stack (argocd-helm) or nvidia-stack (argocd)
-kubectl -n argocd patch application "${APP}" --type=merge \
-  -p '{"metadata":{"finalizers":["resources-finalizer.argocd.argoproj.io"]}}'
-kubectl -n argocd delete application "${APP}"
-```
+   kubectl get application "${APP}" -n argocd \
+     -o jsonpath='{.metadata.name}{"\n"}{range .status.resources[?(@.kind=="Application")]}{.name}{"\n"}{end}' |
+     while read -r NAME; do
+       # Argo CD can hold finalizers of its own in this list. Keep them.
+       PATCH=$(kubectl get application "${NAME}" -n argocd -o json |
+         jq -c --arg f resources-finalizer.argocd.argoproj.io \
+           '{metadata: {resourceVersion: .metadata.resourceVersion, finalizers: ((.metadata.finalizers // []) - [$f] + [$f])}}')
+       kubectl patch application "${NAME}" -n argocd --type=merge -p "${PATCH}"
+     done
 
-The CRD and PVC notes from the **helm** walkthrough above still apply, but
-Argo CD does not run `helm uninstall` for Helm-templated children. It renders
-manifests with `helm template` and prunes rendered resources directly.
+   # Every child of the bundle in this list must have the finalizer
+   kubectl get applications -n argocd -o custom-columns='NAME:.metadata.name,FINALIZERS:.metadata.finalizers'
+   ```
+
+2. Read the names on the `patched` lines of step 1, if you ran it. If one is
+   neither the parent nor part of this bundle, do not delete the parent. Take the
+   finalizer off both with `kubectl edit application`, and follow the paragraph
+   on a root that also deploys other things under **argocd-helm** below.
+
+   Otherwise, delete the parent. A namespace that the bundle itself declares,
+   such as the `privileged-*` namespaces of a Talos recipe, goes too, with
+   everything in it. A `Delete=false` mark on an object in such a namespace does
+   not save it.
+
+   Argo CD removes the children in reverse deployment order, and the command
+   returns when the last one is gone. With the Argo CD CLI, use
+   `argocd app delete "${APP}" --cascade --wait`.
+
+   ```bash
+   APP="my-bundle"  # the same parent Application as in step 1
+   kubectl delete application "${APP}" -n argocd
+   ```
+
+If the delete waits for an Application whose sync still runs or retries, end that
+sync with `argocd app terminate-op` and the name of that Application.
+
+If you already deleted the parent and the components still run, install the same
+bundle again. Wait until `kubectl get applications -n argocd` shows a sync status
+for the parent and every child, and then follow both steps.
+
+Argo CD keeps every CRD, and the namespaces it created for the components. The
+CRD, PVC and namespace commands from the **helm** walkthrough above remove what
+is left. If the bundle deploys to another cluster (`--argocd-destination-server`),
+run them against that cluster. Argo CD does not run `helm uninstall` for
+Helm-templated children. It renders manifests with `helm template` and prunes
+rendered resources directly.
 For standalone PVCs, `Delete=false` (or the equivalent
 `helm.sh/resource-policy: keep`) prevents cleanup during Application deletion,
 while `Prune=false` prevents pruning during manual or automated sync after a PVC
@@ -4266,19 +4302,32 @@ for finalizer behavior, cascade modes, and selective deletion.
 
 ##### argocd-helm
 
-Same path as plain `argocd`: Argo CD uses Helm only to render charts into
-Kubernetes manifests (via `helm template`) and then manages those resources
-itself. Deleting the Application with cascade enabled prunes the resources
-Argo CD tracks; it does **not** run `helm uninstall`, and `helm ls` will
-not show the bundle's releases.
+If your own root Application deploys the bundle with
+`deployer.includeRootApp=false`, use that root as `APP` in the **argocd** steps
+above. Do not skip step 1, because `--argocd-cascade-delete` does not reach your
+root.
+
+If the root also deploys other things, keep the finalizer off the root and off
+its other Applications. In step 1, replace the `kubectl get` that feeds the loop
+with `printf '%s\n'` and the names of the bundle's children. In step 2, do not
+delete the parent. Take the bundle out of the root's source and sync the root
+with prune.
+
+In all other cases, follow the **argocd** steps as they are. `helm ls -A` shows
+no release for a component. It does show the bundle's own release, if you
+installed the bundle with `helm install`. Remove that release last, when the
+Applications are gone:
 
 ```bash
-APP="my-bundle"  # replace with the parent Application: --app-name, default aicr-stack (argocd-helm) or nvidia-stack (argocd)
-argocd app delete "${APP}" --cascade --propagation-policy foreground
+RELEASE="aicr-bundle"  # replace with the release name you gave helm install
+NAMESPACE="argocd"     # replace with the namespace you gave helm install
+helm uninstall "${RELEASE}" -n "${NAMESPACE}"
 ```
 
-The kubectl + finalizer-patch fallback from the **argocd** walkthrough
-applies here too, and CRD / PVC cleanup follows the **helm** notes above.
+`helm uninstall` deletes all the Applications at once. If you run it first, the
+components of a default bundle keep running. To install a bundle again while its
+release still exists, use `helm upgrade --install` with the same release name and
+values, because `helm install` refuses a name that is in use.
 
 If the parent was first installed from a bundle built with v1.5 or earlier,
 the parent can wait for itself, and the delete then never finishes. While the

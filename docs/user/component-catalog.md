@@ -187,13 +187,16 @@ helm uninstall nfd -n node-feature-discovery
 
 With `argocd` or `argocd-helm`, the hook needs Argo CD 3.4.1 or later, because earlier versions never finish deleting an Application whose post-delete hooks include cluster-scoped objects. On an earlier version, do not publish that revision. Run the commands below with the hook still disabled, then run the Helm prune that follows them.
 
-On Argo CD 3.4.1 or later, publish that revision the same way as the original and let the nfd Application sync. With `argocd-helm`, publish the chart under a new version and set the parent's `targetRevision` to it. Argo CD caches a chart by version, so republishing the same version leaves the nfd child on its old values. Before deleting the child, confirm `kubectl get application -n argocd "${CHILD}" -o jsonpath='{.spec.source.helm.values}'` shows `postDeleteCleanup: true`. The parent Application syncs every child with automated prune and self-heal, so it recreates a deleted nfd child. Generated children also carry no `resources-finalizer.argocd.argoproj.io` finalizer unless the bundle was built with `--argocd-cascade-delete`, so a plain delete leaves nfd running. Turn off the parent's auto-sync, then delete the child with cascade:
+On Argo CD 3.4.1 or later, publish that revision the same way as the original and let the nfd Application sync. With `argocd-helm`, publish the chart under a new version and set the parent's `targetRevision` to it. Argo CD caches a chart by version, so republishing the same version leaves the nfd child on its old values. Before deleting the child, confirm `kubectl get application -n argocd "${CHILD}" -o jsonpath='{.spec.source.helm.values}'` shows `postDeleteCleanup: true`. The parent Application syncs every child with automated prune and self-heal, so it recreates a deleted nfd child. Generated children also carry no `resources-finalizer.argocd.argoproj.io` finalizer unless the bundle was built with `--argocd-cascade-delete`, so a plain delete leaves nfd running. Turn off the parent's auto-sync. A sync of the parent that still runs can also recreate the child, so end it and wait until it has ended. Then delete the child with cascade:
 
 ```bash
 APP="nvidia-stack"  # replace with the parent Application: --app-name, default nvidia-stack (argocd) or aicr-stack (argocd-helm)
 CHILD="nfd"         # prepend the --argocd-name-prefix, if the bundle set one
 # With argocd-helm, Helm's --set appName=... or --set deployer.namePrefix=... at install time overrides both names.
 argocd app set "${APP}" --sync-policy none
+# Ends a sync of the parent that still runs. Ignore the error if it says that no operation is in progress.
+argocd app terminate-op "${APP}"
+argocd app wait "${APP}" --operation
 argocd app delete "${CHILD}" --cascade
 ```
 
@@ -2713,15 +2716,22 @@ CRDs underneath it.
    so the controller keeps running. The parent app-of-apps syncs with
    automated prune and self-heal. It recreates a child it still declares, and
    pruning a child it no longer declares is the same plain delete. Turn off
-   the parent's auto-sync, then delete the child with cascade. Argo CD deletes
-   everything the child rendered except its CRDs, which a cascading delete
-   never removes.
+   the parent's auto-sync. A sync of the parent that still runs can also
+   recreate the child, so end it and wait until it has ended. Then delete the
+   child with cascade. Argo CD deletes everything the child rendered except
+   its CRDs, which a cascading delete never removes.
+
+   If you changed the parent's sync policy yourself, note it first with
+   `argocd app get <parent> -o yaml`.
 
    ```bash
    APP="nvidia-stack"  # the parent Application: --app-name, default nvidia-stack (argocd) or aicr-stack (argocd-helm)
    CHILD="k8s-aibom"   # prepend the deployer namePrefix, if the bundle set one
    # With argocd-helm, Helm's --set appName=... at install time renames APP, and --set deployer.namePrefix=... prefixes CHILD.
    argocd app set "${APP}" --sync-policy none
+   # Ends a sync of the parent that still runs. Ignore the error if it says that no operation is in progress.
+   argocd app terminate-op "${APP}"
+   argocd app wait "${APP}" --operation
    argocd app delete "${CHILD}" --cascade
    ```
 
@@ -2730,10 +2740,33 @@ CRDs underneath it.
    reads the new revision syncs the cached one, which still declares the
    child and reinstalls it.
 
+   The rest of this step turns auto-sync back on with the default policy. If
+   auto-sync was off before, keep it off with these changes:
+
+   - For `argocd` with a branch, do not apply `app-of-apps.yaml`. With a fixed
+     tag, remove `automated` from its `syncPolicy` before you apply it.
+   - For `argocd-helm`, skip the `argocd app set` command. `helm upgrade`
+     changes the child Applications itself, before any sync. To see the new
+     ones first, run it with `--dry-run=server`. With Helm 4, add
+     `--server-side=false` to both runs. Without it, the upgrade can turn
+     auto-sync on, and a sync starts before you can review it. Auto-sync is
+     still off if the last command prints nothing or a policy with
+     `"enabled":false`.
+   - For a bundle built with `--vendor-charts`, remove `automated` from the
+     rendered parent before `kubectl replace`.
+   - When `Sync Status` names the new revision, check what a sync would change
+     with `argocd app diff "${APP}" --refresh`. Then run
+     `argocd app sync "${APP}"`. For `argocd-helm`, the diff can list
+     the parent itself. The sync does not change the parent.
+
+   If you noted a policy of your own, use it instead of the default one, in
+   `app-of-apps.yaml`, in the rendered parent, or in the flags of
+   `argocd app set`.
+
    For `argocd`, when the parent's `targetRevision` is a branch, hard-refresh
    the parent and check that `Sync Status` names the revision you just
-   published. Only then turn the parent's auto-sync back on by re-applying it
-   with `kubectl apply -f app-of-apps.yaml`.
+   published. Only then, if auto-sync was on before, turn it back on by
+   re-applying the parent with `kubectl apply -f app-of-apps.yaml`.
 
    ```bash
    argocd app get "${APP}" --hard-refresh
@@ -2742,14 +2775,15 @@ CRDs underneath it.
    When it is a fixed tag, such as that of a bundle pushed with
    `--output oci://<registry>/<path>:<tag>`, publishing never moves it. Push
    the regenerated bundle under a new tag and `kubectl apply` its
-   `app-of-apps.yaml`. That points the parent at the new tag and turns
-   auto-sync back on together.
+   `app-of-apps.yaml`. That points the parent at the new tag and, unless you
+   removed `automated`, turns auto-sync back on together.
 
    For `argocd-helm`, the parent reads its chart version from the
    `targetRevision` Helm value, so publishing alone never moves it. Push the
    regenerated chart as a new version, `helm upgrade` the bundle release with
    `targetRevision` set to that version, and check that `Sync Status` names
-   it. Then turn auto-sync back on with `argocd app set`. `helm upgrade` may
+   it. Then, if auto-sync was on before, turn it back on with
+   `argocd app set`. `helm upgrade` may
    not restore it, because Helm 3 patches a custom resource from its old
    manifest to its new one, and both declare `syncPolicy.automated`. For a
    bundle built with `--vendor-charts`, replace the parent Application as
@@ -2764,6 +2798,7 @@ CRDs underneath it.
      --set repoURL=oci://ghcr.io/myorg \
      --set targetRevision="${VERSION}"
    argocd app get "${APP}"
+   # Skip this command if auto-sync was off before.
    argocd app set "${APP}" --sync-policy automated --auto-prune --self-heal
    # Prints the automated policy. Empty output means auto-sync is still off.
    kubectl get application "${APP}" -n argocd -o jsonpath='{.spec.syncPolicy.automated}'
@@ -2774,7 +2809,11 @@ CRDs underneath it.
    `targetRevision`, publishing the regenerated bundle is enough. With a fixed
    tag, push it under a new tag and apply its `app-of-apps.yaml`. For
    `argocd-helm`, publish it and run the `helm upgrade` above, or replace the
-   parent Application if the bundle was built with `--vendor-charts`.
+   parent Application if the bundle was built with `--vendor-charts`. If
+   auto-sync was off before, make the changes above here too. For `argocd`
+   and for a bundle built with `--vendor-charts`, sync with
+   `argocd app sync "${APP}" --prune`, because the child stays without
+   `--prune`. `helm upgrade` removes the child itself.
 
    For Fleet, do not `helm uninstall` the release. Fleet still declares it and
    reinstalls it on the next reconcile. Remove it from Fleet instead, and leave
@@ -3853,16 +3892,19 @@ redirect the registry to the mirror. See
 **Uninstalling the Training Operator.** The five CRDs carry
 `helm.sh/resource-policy: keep` and
 `argocd.argoproj.io/sync-options: Delete=false,Prune=false`. Uninstalling the
-`kubeflow-training-operator` release or pruning its Argo CD Application
+`kubeflow-training-operator` release, or deleting its Argo CD Application with
+cascade as step 2 of the
+[k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) shows,
 therefore removes the operator and leaves the CRDs, and with them every
 `kubeflow.org/v1` job in the cluster. Nothing reconciles those jobs until an
 operator runs again; a reinstall takes the kept CRDs back into the release.
-Dropping the component from the recipe and redeploying removes nothing: AICR
-does not uninstall a component that leaves the bundle, so the operator and its
-five webhooks keep running until
-`helm uninstall kubeflow-training-operator -n kubeflow`. To remove the API for
-good, delete the CRDs yourself after the uninstall, which deletes every job of
-those kinds:
+Dropping the component from the recipe and redeploying removes nothing under
+`helm` and `helmfile`. The operator and its five webhooks keep running until
+`helm uninstall kubeflow-training-operator -n kubeflow`. Under `argocd` and
+`argocd-helm` they keep running too, unless the installed bundle was built with
+`--argocd-cascade-delete`, so delete the Application as above before you drop the
+component. To remove the API for good, delete the CRDs yourself after the
+uninstall, which deletes every job of those kinds:
 `kubectl delete crd jaxjobs.kubeflow.org paddlejobs.kubeflow.org pytorchjobs.kubeflow.org tfjobs.kubeflow.org xgboostjobs.kubeflow.org`.
 
 **A cluster that already runs Training Operator v1.** An operator installed
@@ -4164,11 +4206,21 @@ helm uninstall gpu-operator-post --namespace gpu-operator
 
 **Helmfile** — the new bundle no longer references `gpu-operator-post`, so `helmfile apply` will not prune it on its own. Run the `helm uninstall` above first, then `helmfile apply`.
 
-**Argo CD** — delete the stale Application (it will not self-prune unless an `ApplicationSet` was managing it), then sync the updated `gpu-operator` application:
+**Argo CD.** If you changed the parent Application's sync policy yourself, note it first with `argocd app get <parent> -o yaml`, and use it in place of the default one when you turn auto-sync back on. If the parent's auto-sync is on, turn it off, because the parent recreates a deleted child Application that its source still declares. A sync of the parent that still runs can do the same, so end it and wait until it has ended. Then delete the stale Application with cascade:
 
 ```bash
-argocd app delete gpu-operator-post --cascade
+APP="nvidia-stack"  # replace with the parent Application. Its name is --app-name, by default nvidia-stack (argocd) or aicr-stack (argocd-helm)
+CHILD="gpu-operator-post"  # prepend the deployer namePrefix, if the bundle set one
+argocd app set "${APP}" --sync-policy none
+# Ends a sync of the parent that still runs. Ignore the error if it says that no operation is in progress.
+argocd app terminate-op "${APP}"
+argocd app wait "${APP}" --operation
+argocd app delete "${CHILD}" --cascade
 ```
+
+Go on only when that Application is gone. Publish the new bundle and turn auto-sync back on, as step 2 of the [k8s-aibom uninstall](#k8s-aibom-upgrade-uninstall-and-troubleshooting) shows. That step skips auto-sync for a bundle built with `--argocd-cascade-delete`, but turn it back on here for such a bundle too. Argo CD then syncs the new bundle. If auto-sync was off before, leave it off and sync the parent by hand, as that step also shows.
+
+If the `gpu-operator` Application does not become `Synced` after that, sync it with `argocd app sync` and its name. Argo CD does not retry a failed sync of the same revision on its own.
 
 **Flux** — delete the stale `HelmRelease` so Flux uninstalls the release and removes the ConfigMap, then reconcile the updated `gpu-operator` HelmRelease. The example below assumes the Flux control plane runs in `flux-system`; substitute the namespace where your Flux installation lives:
 
