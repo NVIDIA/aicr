@@ -555,6 +555,36 @@ func TestMakeBundle_RejectsSizeMemoryWithoutNodes(t *testing.T) {
 
 // TestMakeBundle_ConfigSupersedesNegativeNodes fails when a negative flat
 // Nodes is rejected although Config, which supersedes the flat fields, is set.
+func TestClientVersion(t *testing.T) {
+	t.Parallel()
+
+	versioned, err := aicr.NewClient(
+		aicr.WithRecipeSource(aicr.EmbeddedSource()),
+		aicr.WithVersion("v1.5.0"),
+	)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = versioned.Close() })
+	if got := versioned.Version(); got != "v1.5.0" {
+		t.Errorf("Version() = %q, want v1.5.0", got)
+	}
+
+	unset, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()))
+	if err != nil {
+		t.Fatalf("NewClient without version: %v", err)
+	}
+	t.Cleanup(func() { _ = unset.Close() })
+	if got := unset.Version(); got != "" {
+		t.Errorf("Version() without WithVersion = %q, want empty", got)
+	}
+
+	var missing *aicr.Client
+	if got := missing.Version(); got != "" {
+		t.Errorf("nil Client Version() = %q, want empty", got)
+	}
+}
+
 func TestMakeBundle_PeermemGateUsesClientReleaseVersion(t *testing.T) {
 	t.Parallel()
 
