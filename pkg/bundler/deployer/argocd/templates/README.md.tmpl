@@ -59,15 +59,58 @@ before the next step, in one of these ways:
 
 Push this bundle to your GitOps repository:
 
+{{ if .PushBranch }}Use a branch that holds only AICR bundle files. The app of apps applies every
+`application.yaml` in any folder of the branch, with automated prune and
+self-heal, so another application kept there is taken over too.
+
+Start from a fresh clone:
+
 ```bash
+git clone YOUR_REPO_URL gitops
+cd gitops
+```
+
+If the branch already exists on the remote, check it out:
+
+```bash
+git checkout -B {{ .PushBranch }} origin/{{ .PushBranch }}
+```
+
+If it does not, create it empty, without the files of the branch the clone is on:
+
+```bash
+git switch --orphan {{ .PushBranch }}
+```
+
+Such a branch shares no history with the others, so `git merge` refuses to join
+it with them.
+
+If that branch holds an earlier AICR bundle, delete that bundle's files first: a
+component that was removed or renumbered would otherwise stay deployed.
+
+```bash
+cp -r /path/to/argocd-bundle/* .
+git add -A
+git commit -m "Add AICR manifests"
+git push origin HEAD:refs/heads/{{ .PushBranch }}
+```
+
+Use a branch name that no tag of the repository has: Argo CD gets the bare name
+and cannot tell the two apart.
+{{ else }}```bash
 cd <bundle-directory>
 git init
 git add .
 git commit -m "Add AICR manifests"
 git remote add origin YOUR_REPO_URL
-git push -u origin main
+{{ if .PushTag }}git tag {{ .PushTag }}
+git push origin tag {{ .PushTag }}{{ else }}git push -u origin main{{ end }}
 ```
-
+{{ if .PushTag }}
+Only the tag is pushed, so a protected branch does not stop it, and Argo CD reads
+the tag. Use a tag name that no branch of the repository has: Argo CD gets the
+bare name and cannot tell the two apart.
+{{ end }}{{ end }}
 ### 2. Update Repository URL
 
 `repoURL` is baked into both `app-of-apps.yaml` *and* every per-component
@@ -85,7 +128,7 @@ To avoid the rewrite, regenerate the bundle with `--repo` so the URL is
 populated at bundle time:
 
 ```bash
-aicr bundle --deployer argocd --repo YOUR_ACTUAL_REPO_URL ...
+aicr bundle --deployer argocd --repo YOUR_ACTUAL_REPO_URL{{ if .PushTag }} --repo-tag {{ .PushTag }}{{ else if .PushBranch }} --repo-branch {{ .PushBranch }}{{ end }} ...
 ```
 
 ### 3. Apply App of Apps
