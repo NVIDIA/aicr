@@ -8,5 +8,5 @@ metadata:
 spec:
   url: {{ .URL }}
   ref:
-    branch: {{ .Branch }}
+    {{ if .Tag }}tag: {{ yamlString .Tag }}{{ else }}branch: {{ yamlString .Branch }}{{ end }}
   interval: 10m

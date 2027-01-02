@@ -246,6 +246,101 @@ func TestNVIDIADriverCRMixinIsOptInManifestOnly(t *testing.T) {
 	}
 }
 
+func TestNVIDIADriverCRManifestCreateIsIndependentOfCRMode(t *testing.T) {
+	ctx, store := objectMonitorStore(t)
+	body, err := store.provider.ReadFile(ctx, nvidiaDriverCRManifest)
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	render := func(t *testing.T, mutate func(driver, nvidiaDriver map[string]any)) string {
+		t.Helper()
+		values := nvidiaDriverCRValues()
+		mutate(values["driver"].(map[string]any), values["nvidiaDriver"].(map[string]any))
+		rendered, renderErr := manifest.Render(body, manifest.RenderInput{
+			ComponentName: "gpu-operator",
+			Namespace:     "gpu-operator",
+			ChartName:     "gpu-operator",
+			ChartVersion:  "26.7.2",
+			Values:        values,
+		})
+		if renderErr != nil {
+			t.Fatalf("render manifest: %v", renderErr)
+		}
+		return string(rendered)
+	}
+	crMode := func(driver map[string]any, enabled bool) {
+		driver["nvidiaDriverCRD"].(map[string]any)["enabled"] = enabled
+	}
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(driver, nvidiaDriver map[string]any)
+		want   bool
+	}{
+		{
+			name: "staging with CR mode off",
+			mutate: func(driver, nvidiaDriver map[string]any) {
+				crMode(driver, false)
+				nvidiaDriver["create"] = true
+			},
+			want: true,
+		},
+		{
+			name: "create given as a string",
+			mutate: func(driver, nvidiaDriver map[string]any) {
+				crMode(driver, false)
+				nvidiaDriver["create"] = "true"
+			},
+			want: true,
+		},
+		{
+			name: "creation disabled with CR mode on",
+			mutate: func(_, nvidiaDriver map[string]any) {
+				nvidiaDriver["create"] = false
+			},
+		},
+		{
+			name: "creation disabled as a string",
+			mutate: func(_, nvidiaDriver map[string]any) {
+				nvidiaDriver["create"] = "false"
+			},
+		},
+		{
+			name: "host-managed driver",
+			mutate: func(driver, nvidiaDriver map[string]any) {
+				driver["enabled"] = false
+				crMode(driver, false)
+				nvidiaDriver["create"] = true
+			},
+		},
+		{
+			name: "chart default CR enabled",
+			mutate: func(driver, nvidiaDriver map[string]any) {
+				driver["nvidiaDriverCRD"].(map[string]any)["deployDefaultCR"] = true
+				crMode(driver, false)
+				nvidiaDriver["create"] = true
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rendered := render(t, tc.mutate)
+			if got := strings.Contains(rendered, "kind: NVIDIADriver"); got != tc.want {
+				t.Errorf("rendered NVIDIADriver = %t, want %t:\n%s", got, tc.want, rendered)
+			}
+		})
+	}
+
+	// Activation must not change the resource that was staged.
+	staged := render(t, func(driver, nvidiaDriver map[string]any) {
+		crMode(driver, false)
+		nvidiaDriver["create"] = true
+	})
+	activated := render(t, func(_, _ map[string]any) {})
+	if staged != activated {
+		t.Errorf("activation changed the staged resource:\nstaged:\n%s\nactivated:\n%s", staged, activated)
+	}
+}
+
 func TestNVIDIADriverCRManifestHelmRenderWithoutDaemonsets(t *testing.T) {
 	helmtest.RequireBinary(t)
 
