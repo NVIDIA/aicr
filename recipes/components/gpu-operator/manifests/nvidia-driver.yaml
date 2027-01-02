@@ -15,10 +15,17 @@
 # The consuming overlay owns the nvidiaDriver values and the switch from the
 # legacy ClusterPolicy driver fields. This post-manifest only materializes that
 # policy as a NVIDIADriver CR after the GPU Operator chart installs its CRD.
+# nvidiaDriver.create selects creation apart from CR mode: true emits the CR
+# while CR mode is still off, false omits it, and unset follows
+# driver.nvidiaDriverCRD.enabled.
 {{- $vals := index .Values "gpu-operator" }}
 {{- $driver := $vals.driver }}
 {{- $nvidiaDriver := $vals.nvidiaDriver }}
-{{- if and (ne (toString $driver.enabled) "false") $driver.nvidiaDriverCRD.enabled (eq (toString $driver.nvidiaDriverCRD.deployDefaultCR) "false") }}
+{{- $create := "" }}
+{{- if $nvidiaDriver }}
+{{- $create = toString $nvidiaDriver.create }}
+{{- end }}
+{{- if and (ne (toString $driver.enabled) "false") (ne $create "false") (or (eq $create "true") $driver.nvidiaDriverCRD.enabled) (eq (toString $driver.nvidiaDriverCRD.deployDefaultCR) "false") }}
 ---
 apiVersion: nvidia.com/v1alpha1
 kind: NVIDIADriver

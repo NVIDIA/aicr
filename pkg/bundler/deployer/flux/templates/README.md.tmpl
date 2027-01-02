@@ -28,7 +28,7 @@ Before deploying, either:
 
   ```bash
   aicr bundle -r recipe.yaml -o ./flux-bundle --deployer flux \
-    --repo https://github.com/<your-org>/<your-gitops-repo>.git
+    --repo https://github.com/<your-org>/<your-gitops-repo>.git{{ if .PushTag }} --repo-tag {{ .PushTag }}{{ else if .PushBranch }} --repo-branch {{ .PushBranch }}{{ end }}
   ```
 
 - Or manually update `sources/gitrepo-*.yaml` with your repository URL.
@@ -42,10 +42,30 @@ components reference paths relative to the repository root
 
 1. Push this bundle as the repository content:
 
+{{ if .PushBranch }}   Start from a fresh clone:
+
    ```bash
+   git clone https://github.com/<your-org>/<your-gitops-repo>.git
    cd <your-gitops-repo>
-   cp -r /path/to/flux-bundle/* .
-   git add . && git commit -m "Add AICR Flux bundle" && git push
+   ```
+
+   If the branch already exists on the remote, check it out:
+
+   ```bash
+   git checkout -B {{ .PushBranch }} origin/{{ .PushBranch }}
+   ```
+
+   If it does not, create it:
+
+   ```bash
+   git checkout -b {{ .PushBranch }}
+   ```
+
+   ```bash
+{{ else }}   ```bash
+   cd <your-gitops-repo>
+{{ end }}   cp -r /path/to/flux-bundle/* .
+   git add . && git commit -m "Add AICR Flux bundle" && {{ if .PushTag }}git tag {{ .PushTag }} && git push origin tag {{ .PushTag }}{{ else if .PushBranch }}git push origin HEAD:refs/heads/{{ .PushBranch }}{{ else }}git push{{ end }}
    ```
 
 2. Apply the entry-point `GitRepository` and `Kustomization` to your cluster:
@@ -59,7 +79,7 @@ components reference paths relative to the repository root
    spec:
      url: https://github.com/<your-org>/<your-gitops-repo>.git
      ref:
-       branch: main
+       {{ .RefField }}: {{ yamlString .RefValue }}
      interval: 10m
    ---
    apiVersion: kustomize.toolkit.fluxcd.io/v1

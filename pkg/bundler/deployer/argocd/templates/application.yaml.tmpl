@@ -18,7 +18,7 @@ spec:
 {{- if .IsLocalChart }}
   source:
     repoURL: '{{ .RepoURL }}'
-    targetRevision: {{ .TargetRevision }}
+    targetRevision: {{ yamlString .TargetRevision }}
     path: {{ .BundleDir }}
 {{- if .Vendored }}
     helm:
@@ -42,7 +42,7 @@ spec:
         valueFiles:
           - $values/{{ .BundleDir }}/values.yaml
     - repoURL: '{{ .RepoURL }}'
-      targetRevision: {{ .TargetRevision }}
+      targetRevision: {{ yamlString .TargetRevision }}
       ref: values
 {{- end }}
   destination:

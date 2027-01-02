@@ -17,10 +17,11 @@
 # consuming overlay owns the policy decision and must enable
 # driver.nvidiaDriverCRD, explicitly set deployDefaultCR to false, clear the
 # legacy driver identity/upgradePolicy, and provide the nvidiaDriver, gds, and
-# gdrcopy values consumed by the manifest. Keeping those values out of this
-# mixin and the shared component values avoids imposing one fleet's driver and
-# sidecar image versions or rollout policy on every AICR consumer. The manifest
-# renders in one pass for every deployer.
+# gdrcopy values consumed by the manifest. To create the CR before that switch,
+# set nvidiaDriver.create: true and keep CR mode off and the legacy fields.
+# Keeping those values out of this mixin and the shared component values avoids
+# imposing one fleet's driver and sidecar image versions or rollout policy on
+# every AICR consumer. The manifest renders in one pass for every deployer.
 kind: RecipeMixin
 apiVersion: aicr.run/v1beta1
 metadata:
