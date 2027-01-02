@@ -158,8 +158,6 @@ func addManifestPin(pins map[string]*manifestPin, images []string, by string) {
 //     since make bom-docs surveys only registry components.
 //   - The operatorComponent of values entries must be a Helm component of the
 //     registry.
-//   - No rendered item may have an enabledBy with a value yet, since the
-//     rendered pin check of make bom-docs does not read the key.
 func TestDeclaredImagesAnchored(t *testing.T) {
 	ctx := t.Context()
 	repoRoot := filepath.Join("..", "..")
@@ -628,18 +626,14 @@ func chartPins(name string, c *component, variants []bom.VariantResult, leaves [
 // a missing file, which is a problem, since only a component in
 // declaredRequiredComponents is checked without one. A file on a component the
 // registry deploys from a Kustomize source is the only problem reported for it,
-// since make bom-docs rejects the file outright. So is any other file with a
-// rendered image that has enabledBy, which make bom-docs rejects too. A
-// template on a manifests entry is a problem, as make bom-docs reports it.
+// since make bom-docs rejects the file outright. A template on a manifests entry
+// is a problem, as make bom-docs reports it.
 func declaredProblems(name string, d *bom.DeclaredImages, pins componentPins) []string {
 	if d == nil {
 		return []string{missingDeclaredImages(name).Error()}
 	}
 	if pins.registryKustomize {
 		_, err := d.LaunchedFor(bom.DeployedComponent{Type: kindKustomize})
-		return []string{err.Error()}
-	}
-	if err := renderedEnabledBy(name, d); err != nil {
 		return []string{err.Error()}
 	}
 	var problems []string
@@ -786,16 +780,6 @@ charts:
     chart: op
     sourceVersion: 0.9.0
     launched: [{image: "example.com/op/initc:0.9.0", enabledBy: initc.enabled, source: env}]
-`)
-	gated := parse(`component: op
-charts:
-  - repository: oci://example.com/charts
-    chart: op
-    sourceVersion: 1.0.0
-    launched: [{image: "example.com/op/initc:1.0.0", source: env}]
-  - repository: oci://example.com/charts
-    chart: op
-    sourceVersion: 0.9.0
     rendered: [{image: "example.com/op/cache:0.9.0", enabledBy: cache.enabled, pins: [{tag: cache.image.tag}]}]
 `)
 	manifestsFile := parse(`component: op
@@ -830,7 +814,6 @@ manifests:
 		manifestsFile bool // the file has the manifests entries, not the charts entries
 		kustomize     bool // the registry deploys the component from a Kustomize source
 		templated     bool // the file has a manifests entry with a template
-		gated         bool // the file has a rendered image with enabledBy
 		deployed      map[chartPin][]string
 		surveyed      map[chartPin][]string
 		manifests     []manifestPin
@@ -950,13 +933,6 @@ manifests:
 			manifests: []manifestPin{{images: []string{"example.com/op/operator:v1"}, by: sets.New("the registry")}},
 			want: []string{`component "op": launched image docker.io/library/alpine:3.10 of the ` +
 				"recipes/components/op/images.yaml entry for operator image example.com/op/operator:v1 has a template"}},
-		{name: "enabledBy on a component the registry deploys from a Kustomize source", gated: true, kustomize: true,
-			want: []string{`component "op" declares images in images.yaml, which does not support a Kustomize source`}},
-		{name: "enabledBy on a rendered image of a component whose pins all have an entry", gated: true,
-			deployed: map[chartPin][]string{current: {"the registry"}, bumped: {"leaf recipe c"}},
-			surveyed: map[chartPin][]string{previous: {"overlay-b"}},
-			want: []string{`component "op" gates rendered image example.com/op/cache:0.9.0 with enabledBy in ` +
-				`recipes/components/op/images.yaml, which the rendered pin check of make bom-docs does not read yet`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -966,9 +942,6 @@ manifests:
 			}
 			if tt.templated {
 				file = templated
-			}
-			if tt.gated {
-				file = gated
 			}
 			if tt.missing {
 				file = nil

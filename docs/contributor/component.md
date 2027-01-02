@@ -805,7 +805,8 @@ charts:
   or an image tag, even when the template resolves to `image`. A reference
   the operator compiles in, which no value changes, needs no template.
 - `rendered` lists the images the chart renders by tag at the component's
-  values, each with how to pin it by digest. An entry needs `launched` or
+  values, or with the value its `enabledBy` names on, each with how to pin
+  it by digest. An entry needs `launched` or
   `operators`, or a `rendered` list, or both. With no `operators`, a chart
   version whose operator launches no image and whose chart renders none by
   tag has no valid entry, so a file cannot
@@ -849,16 +850,18 @@ charts:
   registry pin and each overlay or mixin variant. It renders the chart with
   the component's `values.yaml`, and fails when the chart renders an image
   by tag that the list does not name, or the list names an image the chart
-  does not render. It then renders the chart once more, with each pin's
+  does not render. `enabledBy` below says how an item with that key is
+  checked. `make bom-docs` then renders the chart once more, with each pin's
   own probe digest, derived from its image and its place among that
   image's pins, written to its paths in its form, and compares the two
   renders value by value. Each value that carries a probe digest must
   have held that pin's image in the first render and show it with the
   tag the pin's form gives, each value that held a pinned image must
-  carry the digest of one of that image's pins, and every other value
-  must render the same image, in any spelling. So a path that sets an
-  image value of another image fails, even when that image still renders
-  elsewhere. The
+  carry the digest of one of that image's pins, unless another item
+  checked against the same render gives the image a `blockedBy`, and every
+  other value must render the same image, in any spelling. So a path that
+  sets an image value of another image fails, even when that image still
+  renders elsewhere. The
   pins are written together, so the check shows what writing every pin
   does to each value, not what one pin does without the others, such as
   set a value another image reads only when its own pin is absent. The
@@ -896,11 +899,13 @@ charts:
   does not render or the reverse, a rendered reference that does not
   parse, a probe render that fails or warns, a render whose image sites
   cannot be read, a value the probe render gets wrong, a pin whose
-  digest lands on no value, or a group of pinned images placed by
-  position. A problem one pin causes names that pin's image and path.
+  digest lands on no value, a group of pinned images placed by position,
+  an image with `enabledBy` that the chart also renders with that value
+  off, or a chart that does not render with that value turned on or off. A
+  problem one pin causes names that pin's image and path.
   When a value changes that no single pin explains, one line at the end
-  names every pin written. The probe lists its first 20 problems and
-  counts the rest.
+  names every pin written. Each probe render lists its first 20 problems
+  and counts the rest.
   `make bom-pinning-check` runs the BOM with `-skip-helm`, so it does not
   run this check, and neither does `make test`. The check covers the
   images the BOM lists. A reference with no tag, no digest and no registry
@@ -965,14 +970,31 @@ charts:
   and that value set to `true`, one render for each value, and fails when
   the chart does not render that way, or when `values.yaml` sets the value
   to anything but a bool or sets a value on its path that is not a map.
-  That render only resolves templates. An image that only it runs, such as
-  the workload of a subchart that `values.yaml` turns off, is not added to
-  the BOM.
-  `make bom-docs` still fails on a `rendered` item whose `enabledBy` has a
-  value, since its rendered pin check does not read the key yet, so
-  `TestDeclaredImagesAnchored` reports a file that has one. Reading the
-  key in the rendered pin check follows in
-  [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+
+  For each value that `rendered` items name, `make bom-docs` renders the
+  chart with that value the other way than `values.yaml` has it, and fails
+  for the same reasons. Each item's image must render with its value on. It
+  must not render with the value off, unless the list also names the image in
+  an item without the key, or in one whose value `values.yaml` turns on.
+
+  When `values.yaml` turns the value on, the item and its pins are checked
+  against the render with `values.yaml` alone, like an item without the key.
+  An image that only the render with the value off shows is neither checked
+  nor listed in the BOM.
+
+  When `values.yaml` leaves the value off, each image that turning it on adds
+  by tag needs an item that names that value. Once the render with
+  `values.yaml` alone passes, the pins of those items are probed against the
+  render with the value on, together with the pins of every item that
+  `values.yaml` alone renders. Each value is turned on alone, so a clash
+  between the pins of two values that `values.yaml` leaves off is not caught,
+  and an image that needs both values fails as listed but not rendered.
+
+  The BOM lists every image the chart renders with a value that `rendered`
+  items name on, those already pinned by digest included, other than driver
+  descriptors. When only a `launched` item names the value, the render just
+  resolves templates, and an image that only it runs, such as the workload of
+  a subchart that `values.yaml` turns off, is not added to the BOM.
 
   `aicr mirror list` reads the key of a `launched` item from the values it
   renders the chart with, overrides included. It leaves the image out only
@@ -1233,9 +1255,8 @@ registry, when a manifest of such a component does not render, uses what
 that rule refuses, or renders a template directive,
 `helm.sh/hook` or YAML that Kubernetes does not decode, such as a workload whose containers are not a valid pod spec or a
 container with no image, when the file is invalid, when a `manifests` entry has a
-template, when a `charts` entry has `operators`, when a `rendered` item has
-an `enabledBy` with a value, when a
-surveyed `launched` item has an `enabledBy` that the component's
+template, when a `charts` entry has `operators`, when an item of a
+surveyed `charts` entry has an `enabledBy` that the component's
 `values.yaml` does not parse, sets to a value that is not a bool, or sets a
 value on the path to that is not a map, when a Kustomize
 component has the file, or when a component in
@@ -1247,7 +1268,9 @@ An entry of a component in `launchingComponents` that lists no `launched`
 images makes the file invalid. `make bom-docs` also fails when a template
 does not resolve to its `image`, or reads a value from one of the
 component's manifests, and when the chart does not render with the
-`enabledBy` of a templated `launched` item set to `true`.
+`enabledBy` of a templated `launched` item set to `true`, when a
+`rendered` list does not match the chart, or when the chart does not render
+with the `enabledBy` of a `rendered` item turned on or off.
 
 `TestDeclaredImagesAnchored` in `tools/bom` fails `make test` when the file
 no longer matches the chart pins and manifests AICR ships. It looks up each
@@ -1301,8 +1324,7 @@ post-render or decode that way, when a rendered manifest does not read as
 or names no kind, which Helm rejects, or a line that starts with `---` and
 goes on with anything but blanks or a comment, which kubectl's decoder
 rejects though Helm splits there,
-when the file is invalid, when a `rendered` item has an `enabledBy` with a
-value, which `make bom-docs` does not read yet, when a manifest component deploys a
+when the file is invalid, when a manifest component deploys a
 manifest that is not a `.yaml` or `.yml` file in its own `manifests`
 directory, when a deployment of one
 names no namespace, or when a component in `launchingComponents` has no
@@ -1315,9 +1337,12 @@ that the entry exists and parses, not that what it lists matches.
 `make bom-docs` checks which images a `rendered` list names and, for each
 image value it extracts from the render, that writing every rendered pin
 together sets that value only to its own image's digest, for each version
-it surveys. It does not check a `launched` item's `pins`, compare driver
-descriptors, resolve a `launched` template with the pins written, or write
-one pin without the others. These are manual checks:
+it surveys. A value may keep its tag when an item checked against the same
+render gives its image a `blockedBy`. `make bom-docs` does not check a
+`launched` item's `pins`, compare driver descriptors, resolve a `launched`
+template with the pins written, write one pin without the others, or turn on
+two `enabledBy` values that `values.yaml` leaves off at once. These are
+manual checks:
 
 - Re-read the images the operator launches and the values paths their
   `pins` name.
@@ -1325,6 +1350,11 @@ one pin without the others. These are manual checks:
   template resolves to.
 - Check that no pin sets a value another image reads only when its own pin
   is absent.
+- Check that no pin of an item with `enabledBy` sets a value that an image
+  of another `enabledBy` reads, when `values.yaml` leaves both off.
+- When an image has both an item with `pins` and one with `blockedBy`, check
+  that the pins name every values path that renders it, since the check
+  passes a value that keeps the tag.
 - Check that no pin sets a label, which cannot hold a digest, unless the
   chart turns the value into a valid label. To tell, render the chart with
   a digest written through the pin and read the label.

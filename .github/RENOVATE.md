@@ -127,15 +127,23 @@ entry and not of the bumped one.
 `make bom-docs` checks which images a `rendered` list names and, for each
 image value it extracts from the render, that writing every rendered pin
 together sets that value only to its own image's digest, for each version
-it surveys. It does not check a `launched` item's `pins`, compare driver
-descriptors, resolve a `launched` template with the pins written, or write
-one pin without the others. These are manual checks:
+it surveys. A value may keep its tag when an item checked against the same
+render gives its image a `blockedBy`. `make bom-docs` does not check a
+`launched` item's `pins`, compare driver descriptors, resolve a `launched`
+template with the pins written, write one pin without the others, or turn on
+two `enabledBy` values that `values.yaml` leaves off at once. These are
+manual checks:
 
 - Re-read the launched images and the values paths their `pins` name.
 - Check that no pin changes a driver descriptor or what a `launched`
   template resolves to.
 - Check that no pin sets a value another image reads only when its own pin
   is absent.
+- Check that no pin of an item with `enabledBy` sets a value that an image
+  of another `enabledBy` reads, when `values.yaml` leaves both off.
+- When an image has both an item with `pins` and one with `blockedBy`, check
+  that the pins name every values path that renders it, since the check
+  passes a value that keeps the tag.
 - Check that no pin sets a label, which cannot hold a digest, unless the
   chart turns the value into a valid label. To tell, render the chart with
   a digest written through the pin and read the label.
