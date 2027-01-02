@@ -555,6 +555,89 @@ func TestMakeBundle_RejectsSizeMemoryWithoutNodes(t *testing.T) {
 
 // TestMakeBundle_ConfigSupersedesNegativeNodes fails when a negative flat
 // Nodes is rejected although Config, which supersedes the flat fields, is set.
+func TestMakeBundle_PeermemGateUsesClientReleaseVersion(t *testing.T) {
+	t.Parallel()
+
+	client, err := aicr.NewClient(
+		aicr.WithRecipeSource(aicr.EmbeddedSource()),
+		aicr.WithVersion("v1.5.0"),
+	)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	rec, err := client.ResolveRecipe(t.Context(), aicr.RecipeRequest{
+		Service: "ocp",
+		Intent:  "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipe: %v", err)
+	}
+
+	outDir := t.TempDir()
+	// Config left at the default "dev", the same shape POST /v1/bundle
+	// builds from query parameters before the serving version is stamped.
+	if _, makeErr := client.MakeBundle(t.Context(), rec, aicr.BundleOptions{
+		Config:    config.NewConfig(config.WithDeployer(config.DeployerHelm)),
+		OutputDir: outDir,
+	}); makeErr != nil {
+		t.Fatalf("MakeBundle: %v", makeErr)
+	}
+
+	gate := findGateManifest(t, outDir)
+	body, err := os.ReadFile(gate)
+	if err != nil {
+		t.Fatalf("read gate: %v", err)
+	}
+	text := string(body)
+	if !strings.Contains(text, "ghcr.io/nvidia/aicr-gate:v1.5.0") {
+		t.Errorf("gate image missing release tag in %s", gate)
+	}
+	if strings.Contains(text, "ghcr.io/nvidia/aicr-gate:dev") {
+		t.Errorf("gate image still uses unpublished :dev in %s", gate)
+	}
+
+	explicitDir := t.TempDir()
+	if _, makeErr := client.MakeBundle(t.Context(), rec, aicr.BundleOptions{
+		Config: config.NewConfig(
+			config.WithVersion("v9.9.9"),
+			config.WithDeployer(config.DeployerHelm),
+		),
+		OutputDir: explicitDir,
+	}); makeErr != nil {
+		t.Fatalf("MakeBundle explicit version: %v", makeErr)
+	}
+	explicit, err := os.ReadFile(findGateManifest(t, explicitDir))
+	if err != nil {
+		t.Fatalf("read explicit gate: %v", err)
+	}
+	if !strings.Contains(string(explicit), "ghcr.io/nvidia/aicr-gate:v9.9.9") {
+		t.Errorf("explicit config version was overridden: %s", explicit)
+	}
+}
+
+func findGateManifest(t *testing.T, root string) string {
+	t.Helper()
+	var found string
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(path, "readiness.yaml") && strings.Contains(path, "network-operator-ocp-readiness") {
+			found = path
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", root, err)
+	}
+	if found == "" {
+		t.Fatalf("no network-operator-ocp readiness gate under %s", root)
+	}
+	return found
+}
+
 func TestMakeBundle_ConfigSupersedesNegativeNodes(t *testing.T) {
 	t.Parallel()
 	client, rec := resolveEmbeddedTrainingRecipe(t)
