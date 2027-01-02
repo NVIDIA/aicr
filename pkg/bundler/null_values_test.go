@@ -63,25 +63,34 @@ func TestNullValuesReachTheChart(t *testing.T) {
 	type testCase struct {
 		name string
 		deployerCase
-		repo   string
-		vendor bool
+		repo    string
+		vendor  bool
+		dynamic map[string][]string
 	}
 	var tests []testCase
 	for _, dc := range allDeployerCases() {
-		tests = append(tests, testCase{dc.name, dc, gitRepo, false})
+		tests = append(tests, testCase{dc.name, dc, gitRepo, false, nil})
 		// HelmOp mode refuses vendored charts.
 		if dc.name != "fleet-"+config.FleetModeHelmOp {
-			tests = append(tests, testCase{dc.name + "-vendored", dc, gitRepo, true})
+			tests = append(tests, testCase{dc.name + "-vendored", dc, gitRepo, true, nil})
 		}
 		if dc.deployer == config.DeployerArgoCD {
 			tests = append(tests,
-				testCase{dc.name + "-oci", dc, ociRepo, false},
-				testCase{dc.name + "-oci-vendored", dc, ociRepo, true})
+				testCase{dc.name + "-oci", dc, ociRepo, false, nil},
+				testCase{dc.name + "-oci-vendored", dc, ociRepo, true, nil})
+		}
+	}
+	for _, tt := range tests {
+		// The argocd deployer refuses --dynamic.
+		if tt.deployer != config.DeployerArgoCD {
+			tt.name += "-dynamic"
+			tt.dynamic = map[string][]string{nullValuesComponent: {"queue"}}
+			tests = append(tests, tt)
 		}
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := tt.configFor(config.WithRepoURL(tt.repo), config.WithVendorCharts(tt.vendor))
+			cfg := tt.configFor(config.WithRepoURL(tt.repo), config.WithVendorCharts(tt.vendor), config.WithDynamicValues(tt.dynamic))
 			dir := t.TempDir()
 			output := generateNullValues(t, cfg, archive, dir)
 
@@ -283,17 +292,28 @@ func helmValuesFiles(t *testing.T, dt config.DeployerType, dir string, output *d
 		}
 	}
 
-	var inline any
+	var inline []any
 	switch dt {
 	case config.DeployerHelm:
 		match(filepath.Join(release.Path, "install.sh"), `-f (\S+\.yaml)`)
 	case config.DeployerHelmfile, config.DeployerTerraform:
 		match(output.Entrypoint, `/`+release.Path+`/([\w-]+\.yaml)`)
 	case config.DeployerFlux:
-		inline = dig(findObject(t, objects, "HelmRelease"), "spec", "values")
+		// The HelmRelease's own values win over those it takes from ConfigMaps.
+		release := findObject(t, objects, "HelmRelease")
+		sources, _ := dig(release, "spec", "valuesFrom").([]any)
+		for _, source := range sources {
+			ref, _ := source.(map[string]any)
+			for _, object := range objects {
+				if object.kind() == "ConfigMap" && dig(object.content, "metadata", "name") == ref["name"] {
+					inline = append(inline, dig(object.content, "data", "values.yaml"))
+				}
+			}
+		}
+		inline = append(inline, dig(release, "spec", "values"))
 	case config.DeployerFleet:
 		if release.Manifest == output.Entrypoint {
-			inline = dig(findObject(t, objects, "HelmOp"), "spec", "helm", "values")
+			inline = append(inline, dig(findObject(t, objects, "HelmOp"), "spec", "helm", "values"))
 			break
 		}
 		var fleetYAML map[string]any
@@ -309,23 +329,28 @@ func helmValuesFiles(t *testing.T, dt config.DeployerType, dir string, output *d
 		}
 		list(dig(source, "helm", "valueFiles"))
 		// Argo CD ignores values when valuesObject is set.
-		if inline = dig(source, "helm", "valuesObject"); inline == nil {
-			inline = dig(source, "helm", "values")
+		if object := dig(source, "helm", "valuesObject"); object != nil {
+			inline = append(inline, object)
+		} else {
+			inline = append(inline, dig(source, "helm", "values"))
 		}
 	default:
 		t.Fatalf("no reader for the values of deployer %q", dt)
 	}
 
-	out := make([]string, 0, len(names)+1)
+	out := make([]string, 0, len(names)+len(inline))
 	for _, name := range names {
 		out = append(out, filepath.Join(dir, release.Path, name))
 	}
-	if inline != nil {
-		text, isText := inline.(string)
+	for _, values := range inline {
+		if values == nil {
+			continue
+		}
+		text, isText := values.(string)
 		data := []byte(text)
 		if !isText {
 			var err error
-			if data, err = yaml.Marshal(inline); err != nil {
+			if data, err = yaml.Marshal(values); err != nil {
 				t.Fatal(err)
 			}
 		}
