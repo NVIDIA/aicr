@@ -31,7 +31,7 @@ twice and the parent Application will fail to resolve.
 ```bash
 # 1. Publish to your chart registry (any HTTPS OCI / Helm chart repo).
 helm package . --destination /tmp/
-helm push /tmp/aicr-bundle-*.tgz oci://<your-registry>/<path>
+helm push /tmp/aicr-bundle-1.0.0.tgz oci://<your-registry>/<path>
 
 # 2. Install from the published chart — supply repoURL (the
 #    parent namespace, NOT including the chart name) and
@@ -56,6 +56,23 @@ helm install aicr-bundle . -n argocd \
   --set targetRevision=<chart-version> \
   --set gpuoperator.driver.version=VALUE
 ```
+
+## Upgrade
+
+If you deployed the bundle with `helm install`, build the new version and
+publish it. Keep the `aicr bundle` settings of this one, such as
+`--app-name` and `--argocd-name-prefix`, because they become the new
+chart's defaults. Then run the install command from step 2 with
+`helm upgrade` in place of `helm install`. Set `--version` and
+`targetRevision` to the new version, and pass again every other value
+you set, which `helm get values aicr-bundle -n argocd` lists.
+
+With Helm 4, add `--server-side=false` to the first upgrade. Argo CD
+applies the child Applications too, and without the flag the upgrade
+fails with a conflict with `argocd-controller`. If that happened, the
+new version can already be rolling out. Run the upgrade again with the
+flag. Helm remembers the setting for later upgrades. Helm 3 does not
+need the flag and rejects it.
 
 ## Deployer Options
 

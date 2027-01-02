@@ -1728,7 +1728,7 @@ spec:
 //	# generate (URL-agnostic — no --repo / --target-revision needed)
 //	aicr bundle -r recipe.yaml --deployer argocd-helm -o ./bundle
 //	helm package ./bundle -d /tmp/
-//	helm push /tmp/aicr-bundle-*.tgz oci://ghcr.io/myorg
+//	helm push /tmp/aicr-bundle-<tag>.tgz oci://ghcr.io/myorg
 //
 //	# install — --set repoURL is the PARENT NAMESPACE (no chart name).
 //	# Both the parent App template and the path-based child templates
@@ -2536,7 +2536,7 @@ func (g *Generator) writeReadme(outputDir string) (string, int64, error) {
 	}
 	fmt.Fprintf(&buf, "# 1. Publish to %s.\n", registry)
 	buf.WriteString("helm package . --destination /tmp/\n")
-	fmt.Fprintf(&buf, "helm push /tmp/%s-*.tgz oci://<your-registry>/<path>\n\n", chartName)
+	fmt.Fprintf(&buf, "helm push /tmp/%s-%s.tgz oci://<your-registry>/<path>\n\n", chartName, g.chartVersion())
 	if g.VendorCharts {
 		writeVendoredInstallReadme(&buf, chartName, dynamicSetFlags)
 	} else {
@@ -2588,8 +2588,8 @@ func (g *Generator) writeReadme(outputDir string) (string, int64, error) {
 }
 
 // writeInstallReadme writes the Deploy steps that follow publishing a bundle
-// whose charts Argo CD fetches from their own repositories. It closes the
-// code block that the publish step opens.
+// whose charts Argo CD fetches from their own repositories, and the Upgrade
+// section. It closes the code block that the publish step opens.
 func writeInstallReadme(buf *strings.Builder, chartName string, dynamicSetFlags []string) {
 	buf.WriteString("# 2. Install from the published chart — supply repoURL (the\n")
 	buf.WriteString("#    parent namespace, NOT including the chart name) and\n")
@@ -2610,7 +2610,22 @@ func writeInstallReadme(buf *strings.Builder, chartName string, dynamicSetFlags 
 	if len(dynamicSetFlags) > 0 {
 		buf.WriteString(" \\\n  " + strings.Join(dynamicSetFlags, " \\\n  "))
 	}
-	buf.WriteString("\n```\n")
+	buf.WriteString("\n```\n\n")
+
+	buf.WriteString("## Upgrade\n\n" +
+		"If you deployed the bundle with `helm install`, build the new version and\n" +
+		"publish it. Keep the `aicr bundle` settings of this one, such as\n" +
+		"`--app-name` and `--argocd-name-prefix`, because they become the new\n" +
+		"chart's defaults. Then run the install command from step 2 with\n" +
+		"`helm upgrade` in place of `helm install`. Set `--version` and\n" +
+		"`targetRevision` to the new version, and pass again every other value\n" +
+		"you set, which `helm get values " + chartName + " -n argocd` lists.\n\n" +
+		"With Helm 4, add `--server-side=false` to the first upgrade. Argo CD\n" +
+		"applies the child Applications too, and without the flag the upgrade\n" +
+		"fails with a conflict with `argocd-controller`. If that happened, the\n" +
+		"new version can already be rolling out. Run the upgrade again with the\n" +
+		"flag. Helm remembers the setting for later upgrades. Helm 3 does not\n" +
+		"need the flag and rejects it.\n")
 }
 
 // writeVendoredInstallReadme writes the Deploy steps that follow publishing a
