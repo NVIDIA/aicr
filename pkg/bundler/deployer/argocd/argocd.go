@@ -240,9 +240,15 @@ type ReadmeData struct {
 	Components     []ApplicationData
 	UpgradeNotice  string
 	// AppName mirrors AppOfAppsData.AppName — the rendered README cites
-	// the parent Application name in its `argocd app get/sync` examples,
+	// the parent Application name in its `argocd app get/wait` examples,
 	// so the value must match what app-of-apps.yaml was templated with.
 	AppName string
+
+	// OCI selects the text for a bundle that Argo CD pulls from an OCI
+	// registry, at RepoURL and TargetRevision.
+	OCI            bool
+	RepoURL        string
+	TargetRevision string
 }
 
 // compile-time interface check
@@ -391,6 +397,8 @@ type Generator struct {
 	// when --deployer argocd targets oci://. Should remain off for
 	// argocdhelm's inner Generator. That path relies on the multi-source
 	// shape to transform it into a Helm template with dynamic merging.
+	// It also selects the README and deployment step text for an OCI
+	// repository.
 	InlineUpstreamValues bool
 
 	// UpgradeNotice is upgrade.WriteNotice output, inserted verbatim before the
@@ -790,6 +798,9 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		Components:     appDataList,
 		AppName:        appName,
 		UpgradeNotice:  g.UpgradeNotice,
+		OCI:            g.InlineUpstreamValues,
+		RepoURL:        repoURL,
+		TargetRevision: targetRevision,
 	}
 	readmePath, readmeSize, err := deployer.GenerateFromTemplate(readmeTemplate, readmeData, outputDir, "README.md")
 	if err != nil {
@@ -817,8 +828,12 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	output.Duration = time.Since(start)
 
 	// Populate deployment steps for CLI output
+	publishStep := "Push the generated files to your GitOps repository"
+	if g.InlineUpstreamValues {
+		publishStep = fmt.Sprintf("Publish the bundle to %s with tag %s, as its README.md describes", repoURL, targetRevision)
+	}
 	output.DeploymentSteps = []string{
-		"Push the generated files to your GitOps repository",
+		publishStep,
 		fmt.Sprintf("kubectl apply -f %s/%s", outputDir, fileAppOfApps),
 	}
 	// Add note if repo URL needs to be updated

@@ -142,11 +142,10 @@ func isInjectedRelease(r *Release) bool {
 // releaseValues reads one release's merged values, preferring the values-file
 // layout over the inlined one, except for a HelmOp (see readHelmOpValues).
 //
-// The preference is not arbitrary. Argo writes BOTH a values.yaml and an
-// Application that references it through spec.source.helm.valueFiles, so the
-// file is the live document there and the manifest merely points at it.
-// Reading the manifest first would work for flux and silently read a pointer
-// for Argo.
+// The preference is not arbitrary. An argocd bundle holds BOTH a values.yaml
+// and an Application. The Application points at the file, or in a bundle built
+// for an OCI repository inlines a copy of an upstream chart's values. Reading
+// the manifest first would work for flux and silently find no values for Argo.
 //
 // Un-nesting runs after whichever layout supplied the values, not inside one of
 // them: flux nests vendored values under the subchart key inside spec.values
@@ -328,9 +327,8 @@ func isHelmOpRelease(info *BundleInfo, r *Release) bool {
 // A HelmOp bundle still leaves values.yaml and cluster-values.yaml in each
 // release folder, but Fleet never reads them: it installs the values inlined
 // in the HelmOp, and that is the document the bundle README tells a user to
-// edit. Unlike Argo's Application, which only points at values.yaml, the
-// manifest is the live document here, so the folder files are never read.
-// Reading them instead would hand inheritance the pre-edit values.
+// edit. The manifest is the live document here, so the folder files are never
+// read. Reading them instead would hand inheritance the pre-edit values.
 //
 // Called only for a release isHelmOpRelease vouches for, so it fails closed: a
 // missing manifest, one with no HelmOp, or one with none or two for r is an

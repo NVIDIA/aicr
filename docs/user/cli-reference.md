@@ -3618,11 +3618,11 @@ The chart's `templates/aicr-stack.yaml` renders the parent Argo Application with
 
 Argo CD does not apply the parent from its own chart. See [Upgrading an argocd-helm bundle](#upgrading-an-argocd-helm-bundle) for how to change it.
 
-**Argo CD OCI prerequisites.** Path-based child Applications use Argo CD's generic OCI artifact source type (introduced in Argo CD v2.13). The argocd-helm bundle therefore requires:
-- Argo CD **≥ v2.13** on the target cluster.
+**Argo CD OCI prerequisites.** In a bundle published to an `oci://` registry, the parent Application and every path-based child use Argo CD's native OCI source type, which Argo CD added in v3.1.0. The argocd-helm bundle therefore requires:
+- Argo CD **v3.1.0 or later** on the target cluster.
 - A registry that serves Helm-pushed OCI artifacts through the generic OCI manifest fetch path (most modern registries — ECR, GHCR, GAR, Harbor, Artifactory, plain `oras`-compatible registries — support this).
 
-If the recipe is pure-Helm (no manifest-only / mixed components), path-based children are not exercised and the bundle can work on Argo CD versions older than v2.13. If path-based children are present, Argo CD v2.13+ is required. See the troubleshooting section below if `Failed to load target state` appears on `aicr-stack` or any `<component>-pre` / `<component>-post` Application.
+A pure-Helm recipe (no manifest-only / mixed components) has no path-based children, but its parent Application still needs that version. So does a bundle built with `--deployer argocd` for an `oci://` repository. See the troubleshooting section below if `Failed to load target state` appears on `aicr-stack` or any `<component>-pre` / `<component>-post` Application.
 
 **`helm install ./bundle` from a local directory** *also* works, but with a caveat: child Applications whose source is path-based require Argo's repo-server to fetch the bundle from a remote (git or OCI) — there is no local-filesystem source type for an Argo Application. Local `helm install` is therefore end-to-end only when the recipe contains pure-Helm components. For everything else, publish first.
 
@@ -3681,7 +3681,7 @@ Previous releases used a flat `<component>/` layout with `manifests/` siblings a
 
 The argocd deployer uses the same uniform `NNN-<component>/` folder layout as `--deployer helm`. Each folder carries an `application.yaml` whose Application shape is decided by the folder kind:
 
-- **`Chart.yaml` absent** (KindUpstreamHelm, for pure Helm components): today's multi-source Application pointing at the upstream Helm repository plus a values $ref to the user's git repo. Unchanged for current users. In a bundle built for an `oci://` repository, this Application has one source instead, with the component's values inlined as a string under `spec.source.helm.values`, because Argo CD resolves a values $ref only from Git. Argo CD does not read the folder's `values.yaml` in that case. To change a value there, rebuild the bundle with `--set`. The parent Application reverts an edit made on the cluster. Do not add `spec.source.helm.valuesObject`. Argo CD ignores `values` when `valuesObject` is set, so the component would lose every value in the bundle.
+- **`Chart.yaml` absent** (KindUpstreamHelm, for pure Helm components): today's multi-source Application pointing at the upstream Helm repository plus a values $ref to the user's git repo. Unchanged for current users. In a bundle built for an `oci://` repository, which needs Argo CD v3.1.0 or later, this Application has one source instead, with the component's values inlined as a string under `spec.source.helm.values`, because Argo CD resolves a values $ref only from Git. Argo CD does not read the folder's `values.yaml` in that case. To change a value there, rebuild the bundle with `--set`. The parent Application reverts an edit made on the cluster. Do not add `spec.source.helm.valuesObject`. Argo CD ignores `values` when `valuesObject` is set, so the component would lose every value in the bundle.
 - **`Chart.yaml` present** (KindLocalHelm, for manifest-only, kustomize-wrapped, mixed `-post` and vendored charts): single-source path-based Application with `source.path: NNN-<name>` against the user's repo. For a vendored chart it also lists the folder's `values.yaml` under `spec.source.helm.valueFiles`. Keep that entry. Without it, Helm 4 ignores a null that `values.yaml` sets to remove a chart default.
 
 The argocd deployer emits only what Argo CD's repo-server consumes: `application.yaml`, `values.yaml` (multi-source `helm.valueFiles` for upstream-helm, single-source `helm.valueFiles` for a vendored chart, the chart's own defaults for any other KindLocalHelm, and a record that only `--inherit-from` and `aicr upgrade-check` read where an `oci://` bundle inlines the values), and `Chart.yaml`/`templates/` for KindLocalHelm. The helm-deployer orchestration files (`install.sh`, `upstream.env`, `cluster-values.yaml`) are stripped. Argo doesn't run shell scripts or source shell env, and `--dynamic` is rejected with `--deployer argocd` (use `--deployer argocd-helm` for install-time values).
@@ -3808,7 +3808,7 @@ aicr bundle -r recipe.yaml \
   -o ./bundles
 ```
 
-Argo CD Applications use multi-source to:
+In a bundle published from Git, Argo CD Applications use multi-source to:
 1. Pull Helm charts from upstream repositories
 2. Apply values.yaml from your GitOps repository
 
@@ -5559,7 +5559,7 @@ aicr --debug bundle -r recipe.yaml
 **`--deployer argocd-helm`: `aicr-stack` or `<component>-pre` / `<component>-post` Application stuck at `Unknown` sync status / "Failed to load target state: ... `<registry>/<path>:<tag>: not found`"** — Argo CD cannot resolve the OCI artifact the parent or path-based child Application points at. Common causes:
 
 1. **Chart name doubled in `--set repoURL`.** Under the current contract, `--set repoURL` carries the **parent namespace only** (e.g., `oci://ghcr.io/myorg`). The parent Application appends `.Chart.Name` into its OCI `source.repoURL`, and path-based children append it directly into their rendered `source.repoURL`. For non-OCI Helm repositories, the parent uses `source.chart` instead. Passing `--set repoURL=oci://ghcr.io/myorg/aicr-bundle` produces a double-suffixed reference (`.../aicr-bundle/aicr-bundle:<tag>`) that does not exist. Drop the trailing chart segment.
-2. **Argo CD older than v2.13.** Path-based children rely on Argo CD's generic OCI artifact source type, added in v2.13. Older Argo treats the source as Git and fails to resolve. Check with `kubectl -n argocd get deploy argocd-repo-server -o jsonpath='{.spec.template.spec.containers[0].image}'`. Upgrade Argo, or use `--deployer helm` if Argo upgrade is not an option.
+2. **Argo CD older than v3.1.0.** The parent and the path-based children rely on Argo CD's native OCI source type, added in v3.1.0. Older Argo treats the source as Git and fails to resolve. Check with `kubectl -n argocd get deploy argocd-repo-server -o jsonpath='{.spec.template.spec.containers[0].image}'`. Upgrade Argo, or use `--deployer helm` if Argo upgrade is not an option.
 3. **Tag missing from the registry.** Verify the published artifact exists at the exact tag the parent expects: `oras manifest fetch <registry>/<path>/<chart>:<tag>`. If `aicr bundle` is invoked without a tag (`oci://<registry>/<path>/<chart>` with no `:<tag>` suffix), the CLI version is used as the default — make sure `--set targetRevision=<chart-version>` at install time matches.
 4. **Private registry credentials keyed to a different source URL.** Problem: Argo CD matches repository credentials against the source URL it dereferences.
 

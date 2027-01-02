@@ -24,17 +24,38 @@ The following components are included in deployment order:
 {{ if .UpgradeNotice }}{{ .UpgradeNotice }}{{ end -}}
 ## Prerequisites
 
-- Kubernetes cluster with Argo CD installed
+- Kubernetes cluster with Argo CD {{ if .OCI }}v3.1 or later {{ end }}installed
 - AICR's health check for `Application` objects in the `argocd-cm` ConfigMap.
   Without it, Argo CD does not wait for one sync wave to become healthy
   before it starts the next. See
   [Sync Waves and Child Health](https://github.com/NVIDIA/aicr/blob/main/docs/user/cli-reference.md#sync-waves-and-child-health).
 - Argo CD CLI (`argocd`) configured
+{{ if .OCI -}}
+- OCI registry that Argo CD can read, for storing this bundle
+{{ else -}}
 - Git repository for storing these manifests
+{{ end -}}
 - kubectl configured with cluster access
 
 ## Deployment Steps
 
+{{ if .OCI -}}
+### 1. Publish the Bundle
+
+Argo CD pulls this bundle from `{{ .RepoURL }}` at tag
+`{{ .TargetRevision }}`. If you built it with `--output oci://...` for that
+repository, `aicr bundle` has already pushed it there. Otherwise, publish it
+before the next step, in one of these ways:
+
+- Build it again with `--output {{ .RepoURL }}:{{ .TargetRevision }}`,
+  which pushes it.
+- Build it with `--repo {{ .RepoURL }}` and
+  `--output oci-layout:<directory>:{{ .TargetRevision }}`, which writes it to a
+  new directory, and copy it to the repository. See
+  [OCI Layout Output](https://github.com/NVIDIA/aicr/blob/main/docs/user/cli-reference.md#oci-layout-output).
+
+### 2. Apply App of Apps
+{{- else -}}
 ### 1. Prepare Git Repository
 
 Push this bundle to your GitOps repository:
@@ -112,30 +133,41 @@ aicr bundle --deployer argocd --repo YOUR_ACTUAL_REPO_URL{{ if .PushTag }} --rep
 ```
 
 ### 3. Apply App of Apps
+{{- end }}
 
 ```bash
 kubectl apply -f app-of-apps.yaml
 ```
 
-### 4. Monitor Deployment
+### {{ if .OCI }}3{{ else }}4{{ end }}. Monitor Deployment
 
 ```bash
 # Watch application sync status
 argocd app list
 
-# Get detailed status for a specific application
-argocd app get {{ .AppName }}
+# Refresh the parent application, so the next command does not read an old status
+argocd app get {{ .AppName }} --refresh
 
 # Watch sync progress
-argocd app sync {{ .AppName }} --watch
+argocd app wait {{ .AppName }}
 ```
+
+Argo CD stops retrying a sync that keeps failing, and `argocd app wait` then
+waits without end. Once the cause is fixed, start the sync again with
+`argocd app sync {{ .AppName }}`.
 
 ## Directory Structure
 
 Each `NNN-<component>/` folder is one of two kinds, distinguished by the
 presence of `Chart.yaml`. KindUpstreamHelm folders (no `Chart.yaml`) carry
+{{ if .OCI -}}
+just `values.yaml` and `application.yaml`. The Application has the upstream
+chart as its one source, with the values inlined under
+`spec.source.helm.values`. KindLocalHelm folders
+{{- else -}}
 just `values.yaml` + `application.yaml` — the Application is multi-source
 (upstream Helm repo + your git repo for values). KindLocalHelm folders
+{{- end }}
 (`Chart.yaml` + `templates/`) carry the wrapped chart bytes plus a
 path-based single-source `application.yaml`.
 
@@ -150,6 +182,9 @@ path-based single-source `application.yaml`.
 │   ├── templates/             # Rendered manifests
 │   ├── values.yaml            # Static values
 │   └── application.yaml       # Path-based Application (sync-wave: {{ .SyncWave }})
+{{- else if .InlineValues }}
+│   ├── values.yaml            # Record of the values, not read by Argo CD
+│   └── application.yaml       # Application with inlined values (sync-wave: {{ .SyncWave }})
 {{- else }}
 │   ├── values.yaml            # Static values (multi-source helm.valueFiles)
 │   └── application.yaml       # Multi-source Application (sync-wave: {{ .SyncWave }})
@@ -175,11 +210,30 @@ Prerequisites. Components are deployed in order using Argo CD sync-waves:
 
 ### Modifying Values
 
+{{ if .OCI -}}
+Rebuild the bundle with the flags it was built with, and add
+`--set <component>:<path>=<value>` for each change, or `--set-json` for a list or
+an object. Give a new tag in `--output`, as step 1 shows, because the tag is
+written into the bundle when it is built. Then apply the new `app-of-apps.yaml`.
+
+Do not edit `values.yaml` in a folder without a `Chart.yaml`. Argo CD does not
+read that file, so the edit changes nothing on the cluster. Argo CD reads the
+values inlined under `spec.source.helm.values` in the folder's
+`application.yaml`.
+{{- else -}}
 Edit the `values.yaml` file in each Helm component directory to customize the deployment.
+{{- end }}
 
 ### Changing Deployment Order
 
+{{ if .OCI -}}
+The sync waves follow `dependencyRefs` in the recipe, or `deploymentOrder` in a
+bundle built with `--serial`. Change the recipe, then rebuild and publish the
+bundle as under Modifying Values. A rebuild replaces any edit to the `sync-wave`
+annotation in an `application.yaml`.
+{{- else -}}
 Modify the `sync-wave` annotation in each `application.yaml` to change deployment order.
+{{- end }}
 
 ## Troubleshooting
 
