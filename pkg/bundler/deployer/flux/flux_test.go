@@ -1243,8 +1243,7 @@ func TestDeclaredDependsOn(t *testing.T) {
 	// mixed (chart + post-manifests) so its terminal release is
 	// cert-manager-post; nfd is chart-only (terminal nfd). gpu-operator declares
 	// both, so it gates on both terminals. network-operator declares ONLY nfd, so
-	// it gates on nfd alone — no phantom edge to cert-manager, unlike the
-	// tier-based argocd/helmfile deployers which would over-constrain it.
+	// it gates on nfd alone, with no edge to cert-manager.
 	refs := []recipe.ComponentRef{
 		{Name: "cert-manager", Namespace: "cert-manager", Type: recipe.ComponentTypeHelm,
 			Chart: "cert-manager", Source: "https://charts.jetstack.io"},

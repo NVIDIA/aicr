@@ -56,9 +56,12 @@ else, so independent components apply concurrently.
 
 That is a stronger guarantee than the tier-based deployers can give.
 `argocd` projects the graph onto integer sync-waves and `helmfile` onto nested
-level files; both are total orders, so a component ends up waiting for every
-sibling at the prior depth rather than for its own dependencies. Only `flux`
-(`dependsOn`) and this deployer keep the graph.
+level files. With `helmfile` a component ends up waiting for everything at the
+prior depth rather than for its own dependencies. With `argocd` it does so only
+under the conditions in
+[Sync Waves and Child Health](https://github.com/NVIDIA/aicr/blob/main/docs/user/cli-reference.md#sync-waves-and-child-health),
+and by default it does not wait for health at all. Only `flux` (`dependsOn`) and
+this deployer keep the graph.
 
 The edge sits on the module **call**, not on the `helm_release` inside it. A
 `depends_on` on a call is a fact about everything the module contains, so the

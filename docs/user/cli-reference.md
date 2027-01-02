@@ -3030,7 +3030,7 @@ These cases are still not ordered, or need care:
 - **A child that a sync window holds back.** It stays `Healthy` on its old version, so the next wave starts.
 - **A child that stays `OutOfSync` after a successful sync**, for example because another controller keeps changing a field, can hold every later wave until Argo CD next refreshes it. Remove the lasting difference.
 - **A child that is `Suspended`**, for example by a paused Deployment, holds every later wave until it resumes.
-- **An `argocd-helm` parent when Argo CD tracks resources by label.** The check recognizes a parent that manages itself by the tracking annotation, which is Argo CD's default. With `application.resourceTrackingMethod: label` the parent waits for itself.
+- **An `argocd-helm` parent from a bundle built with v1.5 or earlier, when Argo CD tracks resources by label.** The check recognizes a parent that manages itself by the tracking annotation. With label tracking there is no such annotation, so the parent waits for itself and holds every later wave. Argo CD before v3.0 and OpenShift GitOps 1.18 and earlier track by label by default. Use a bundle built with a later version of `aicr` there. If the parent already waits for itself, end that sync with `argocd app terminate-op <parent>` and then [upgrade the bundle](#upgrading-an-argocd-helm-bundle).
 - **A child with the same name as its parent, in another namespace.** The check takes it for a parent that manages itself, so nothing waits for it. AICR bundles do not contain one.
 
 #### List and Object Value Overrides
@@ -3310,7 +3310,7 @@ The parent Application does not manage itself. When the parent renders the chart
 
 **From a bundle built with v1.5 or earlier:** in those bundles the parent tracks itself, and a [cascade delete](#bundle-uninstall) of it never finishes. `kubectl replace` removes the tracking mark from the parent, but `helm upgrade` keeps it. After a `helm upgrade`, remove the mark once.
 
-The mark depends on how Argo CD tracks resources, which `application.resourceTrackingMethod` in the `argocd-cm` ConfigMap sets. Argo CD v3.0 and later use the annotation `argocd.argoproj.io/tracking-id` by default, and earlier versions use a label. The label is `app.kubernetes.io/instance` unless `application.instanceLabelKey` names another, which the Argo CD Helm chart does.
+The mark depends on how Argo CD tracks resources, which `application.resourceTrackingMethod` in the `argocd-cm` ConfigMap sets. Argo CD v3.0 and later use the annotation `argocd.argoproj.io/tracking-id` by default. Earlier versions use a label, and so does OpenShift GitOps 1.18 and earlier. The label is `app.kubernetes.io/instance` unless `application.instanceLabelKey` names another, which the Argo CD Helm chart does.
 
 ```shell
 APP="aicr-stack"  # replace with the parent Application, if --app-name or appName set another name

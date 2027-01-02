@@ -49,8 +49,7 @@ Terraform's depends_on is a native DAG, so the recipe's declared dependencyRefs
 project onto it exactly — the same fidelity the flux deployer gets from
 dependsOn, and strictly more than the tier-based argocd (integer sync-waves)
 and helmfile (nested level files) deployers, which can only approximate the
-graph as depth tiers and therefore make every component wait on every sibling
-at the prior depth.
+graph as depth tiers.
 
 Edges land in two places:
 
