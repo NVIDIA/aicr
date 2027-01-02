@@ -284,6 +284,14 @@ func TestFromMeasurements_AcceleratorReconciliation(t *testing.T) {
 			wantNote:  "multi-gpu",
 		},
 		{
+			name: "disambiguated keys naming one SKU resolve it",
+			labels: map[string]string{
+				"nvidia.com/gpu.product.NVIDIA-H100-80GB-HBM3":             "NVIDIA-H100-80GB-HBM3|node1",
+				"nvidia.com/gpu.product.NVIDIA-H100-80GB-HBM3-MIG-1g.10gb": "NVIDIA-H100-80GB-HBM3-MIG-1g.10gb|node2",
+			},
+			wantValue: "h100",
+		},
+		{
 			name: "single topology label backfills accelerator",
 			labels: map[string]string{
 				"nvidia.com/gpu.product": "NVIDIA-GB200|node1,node2",
@@ -570,6 +578,21 @@ func TestFromMeasurements_ItemsAccelerator(t *testing.T) {
 		{
 			name:     "two SKUs is genuinely multi-gpu",
 			readings: map[string][]string{labelKeyGPUProduct: {"NVIDIA-H100-80GB-HBM3", "NVIDIA-B200"}},
+			wantNote: noteMultiGPU,
+		},
+		{
+			name:      "MIG on some nodes is still one SKU",
+			readings:  map[string][]string{labelKeyGPUProduct: {"NVIDIA-H100-80GB-HBM3", "NVIDIA-H100-80GB-HBM3-MIG-1g.10gb"}},
+			wantValue: "h100",
+		},
+		{
+			name:      "time-slicing on some nodes is still one SKU",
+			readings:  map[string][]string{labelKeyGPUProduct: {"NVIDIA-L40S", "NVIDIA-L40S-SHARED"}},
+			wantValue: "l40s",
+		},
+		{
+			name:     "unrecognized value beside a known SKU stays multi-gpu",
+			readings: map[string][]string{labelKeyGPUProduct: {"NVIDIA-Graphics-Device", "NVIDIA-VR-NVL72"}},
 			wantNote: noteMultiGPU,
 		},
 		{
