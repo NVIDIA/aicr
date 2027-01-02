@@ -123,10 +123,9 @@ requirement, so `aicr recipe` and `aicr validate` accept other nodes. `aicr bund
 then warns with code `NODEWRIGHT_SETUP_OS_UNPINNED`:
 
 - If the GPU nodes run Ubuntu 24.04, generate the recipe with `--os ubuntu`. The
-  recipe then requires that release, and the warning goes away. If you generate
-  with `--snapshot` and the snapshot has no OS data, that command fails, because
-  the requirement cannot be checked. Take a new snapshot on a GPU node, or
-  generate without `--snapshot`.
+  recipe then requires that release, and the warning goes away. With
+  `--snapshot`, take the snapshot on a GPU node: one with no OS data fails, and
+  the error names the missing values.
 - Otherwise, disable the component with
   `--set nodewright-customizations:enabled=false` and set up the hosts another
   way.
