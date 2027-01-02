@@ -1003,14 +1003,29 @@ with `INVALID_REQUEST`, or cannot be read, with the read error.
 - **Kustomize component:** component values do not reach a Kustomize
   build, so change the setting in its Kustomize source.
 
-A component that installs an upstream chart keeps `--dynamic`, including
-one that also carries manifests. Its chart receives the install-time value.
-Under every deployer except `flux`, its own manifests (the `-pre` and
-`-post` releases) are rendered when the bundle is built, so a path that
-only those manifests read does not change them; set such a value at bundle
-time. `flux` renders those manifests at reconcile time, with the dynamic
-values from the ConfigMap that each `-pre` or `-post` HelmRelease
-references.
+A component can install an upstream Helm chart and also ship its own
+`-pre` or `-post` manifests. With `helm`, `helmfile`, `terraform`, Fleet
+GitRepo and `argocd-helm`, AICR renders those manifests when it builds
+the bundle. An install-time edit reaches only the chart.
+
+`aicr bundle` rejects `--dynamic` if the registry confirms that only the
+selected manifests read the path. The check uses the exact chart
+repository, name and version in the recipe. If the chart reads the path,
+a parent or a child, this check leaves the path alone. Other restrictions
+on `--dynamic` still apply.
+
+When AICR cannot tell whether the chart reads a path, it logs a warning
+and keeps the path dynamic. For example, the GPU Operator chart can
+evaluate templates in `extraObjects` that read other values. If you supply
+a nonempty `extraObjects` list or mark it dynamic, AICR warns about paths
+it would otherwise reject.
+
+To change a manifest, set the value at bundle time with `--set` or
+`--set-json`. For example, on OKE GB300 use
+`--set networkoperator:rdmaCni.enabled=true` to enable the RDMA CNI plugin.
+
+`flux` renders the manifests at reconcile time, with the dynamic values
+from the ConfigMap that each `-pre` or `-post` HelmRelease references.
 
 `aicr bundle` also renders the manifests of a `flux` bundle once, with the
 bundle-time values, and discards the result, so values that a template

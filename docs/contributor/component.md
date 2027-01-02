@@ -178,6 +178,7 @@ One-liner per field:
 | `ownsCRDs` | Audited assertion that the component solely owns every CRD its chart ships and none uses webhook conversion, so deployers may replace its CRDs on upgrade instead of leaving them at their first-install schema. Audited chart versions are pinned in `pkg/recipe/ownscrds_audit_test.go`. Per-deployer behavior is in the [component catalog](../user/component-catalog.md#upgrading-components-that-own-crds) |
 | `ownsCRDsExcludeSubcharts` | Bare subchart names whose CRDs an `ownsCRDs` component does not own. The bundle's `apply-crds.sh` otherwise collects every `crds/` directory in the chart, disabled subcharts included, and would re-apply a CRD another component owns at this chart's schema. `nvsentinel` lists `mongodb-store`, whose Percona CRDs belong to `psmdb-operator`; `nktp` lists `prometheus-crds`, whose CRDs belong to `prometheus-operator-crds`, and `opentelemetry-operator`, whose `conf/crds/` holds Helm templates the collection would otherwise pick up. `TestCRDExclusionsMatchChart` checks each entry against the pinned chart. Valid only with `ownsCRDs` |
 | `manifestFiles` | Default manifest YAML paths bundled when the componentRef declares none (ref-declared lists take precedence). No opt-out: an empty ref-declared list is indistinguishable from absent (len == 0 → defaults filled) — to suppress the defaults, declare a replacement list. Helm components only; the loader rejects the combination with `kustomize:` |
+| `manifestValues` | Check the chart templates and dependencies for each version, including values absent from `values.yaml`. Use a full version number. Keep the exact OCI tag and omit the leading `v` for HTTP repositories. List paths the chart reads in `chartReads`. Their parents and children also count as shared. In `manifestOnly`, list each manifest file and the paths it reads that the chart does not. Paths match exactly. For a map that the manifest reads in full, list `enroot.env` for the map and `enroot.env.*` for all its descendants. In `templateInputs`, list values the chart evaluates as templates, such as `extraObjects`. A nonempty or dynamic input turns a [bundle-time rejection](../user/bundling.md#overrides-that-cannot-take-effect-are-rejected) into a warning. |
 | `mixinSafeOverridePaths` | Exact dotted value paths (e.g. `global.tracing.enabled`) a `RecipeMixin` may set on this component via `Overrides`. Empty (the default) means the component hasn't opted into mixin overrides — a mixin introducing it fresh still has unrestricted `valuesFile`/`overrides`, but once the component is already in the chain (or has a non-empty allowlist), every mixin Overrides path is validated against this list ([recipe.md](recipe.md#mixin-composition)). A mixin introducing `dynamo-platform` fresh with other values only warns until v2.0.0 ([Deprecations](../user/deprecations.md#mixins-that-introduce-dynamo-platform-with-a-values-file-or-other-overrides)) |
 | `inferenceGateway` | Declares the component as the recipe's inference gateway: `gatewayClass` (required), `gateway` and `dataPlane`. Recipe resolution copies it onto the componentRef, filling each field the ref leaves empty. See [Declaring the inference gateway](../integrator/data-extension.md#declaring-the-inference-gateway) |
 | `telemetry.promql` | `monitorsFrom` (components whose monitors expose the data) and `series` (RE2 patterns on the scraped metric name) a component queries from the runtime Prometheus server ([recipe-development.md](../integrator/recipe-development.md#runtime-metrics-declarations)) |
@@ -568,6 +569,15 @@ regenerated file in the **same PR** whenever you:
 - Change a component's `images.yaml`
 - Change `MirrorExtraAPIVersions` in `pkg/defaults`, the API versions every
   chart is rendered with on top of Helm's own
+
+When you bump a chart version in the registry, an overlay or a mixin, check
+whether the component has a `manifestValues` entry. If it does, review the
+new chart's templates and dependencies for changes to the values they read.
+Record the result under the new version in `recipes/registry.yaml` and keep
+the entries for versions other recipes still use. If the registry default
+changed, update the pin in `TestManifestValuesChartVersions` too. Run
+`go test ./pkg/recipe -run TestManifestValues` to check the records against
+the chart versions we ship.
 
 The BOM's version column and component set are gated at PR time
 (`TestCommittedBOMVersionsMatchRegistry` plus the `bom-freshness`

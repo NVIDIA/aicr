@@ -3418,6 +3418,11 @@ helm upgrade --install gpu-operator ... \
 
 Before deploying, fill in `cluster-values.yaml` with cluster-specific values.
 
+Edits reach only the upstream chart. If AICR can verify that only the
+attached `-pre` or `-post` manifests read a value, it rejects `--dynamic`
+for that path. If chart use is uncertain, AICR accepts the path and logs
+a warning. To change a manifest, [set the value at bundle time](bundling.md#overrides-that-cannot-take-effect-are-rejected).
+
 Under this deployer, a manifest-only or Kustomize component has its templates rendered when the bundle is built, so `--dynamic` on it is rejected (`flux` renders manifest-only components at reconcile time and accepts it, unless the component's `images.yaml` has `manifests` entries). Set a manifest-only component's values with `--set` or `--set-json` instead; for a Kustomize component, change its Kustomize source, since component values do not reach the build.
 
 **Argo CD deployer behavior:**
