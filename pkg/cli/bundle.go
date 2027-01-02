@@ -49,6 +49,8 @@ type bundleCmdOptions struct {
 	kubeconfig                 string
 	deployer                   config.DeployerType
 	repoURL                    string
+	repoBranch                 string
+	repoTag                    string
 	valueOverrides             []config.ComponentPath
 	valueOverridesTyped        []config.TypedComponentPath
 	systemNodeSelector         map[string]string
@@ -236,6 +238,8 @@ func parseBundleCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*bundleCmdOption
 		recipeFilePath:            stringFlagOrConfig(cmd, "recipe", bundleInput.RecipePath),
 		kubeconfig:                cmd.String("kubeconfig"),
 		repoURL:                   stringFlagOrConfig(cmd, "repo", bundleOpts.Repo),
+		repoBranch:                stringFlagOrConfig(cmd, "repo-branch", bundleOpts.RepoBranch),
+		repoTag:                   stringFlagOrConfig(cmd, "repo-tag", bundleOpts.RepoTag),
 		attest:                    boolFlagOrConfig(cmd, "attest", bundleOpts.Attest),
 		vendorCharts:              boolFlagOrConfig(cmd, "vendor-charts", bundleOpts.VendorCharts),
 		readinessHooks:            cmd.Bool("readiness-hooks"),
@@ -499,6 +503,10 @@ func parseBundleCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*bundleCmdOption
 		}
 	}
 
+	if err = validateRepoRevisionOptions(cmd, opts); err != nil {
+		return nil, err
+	}
+
 	// Derive target revision: use OCI tag when available
 	if opts.ociRef != nil && opts.ociRef.Tag != "" {
 		opts.targetRevision = opts.ociRef.Tag
@@ -750,6 +758,32 @@ func signingTargetFromFlags(rekorURL, signingConfigPath string) (useTUF bool, er
 				" (or their env vars AICR_REKOR_URL / AICR_SIGNING_CONFIG, or spec.bundle.rekorURL in --config) are mutually exclusive")
 	}
 	return rekorURL == "" && signingConfigPath == "", nil
+}
+
+// validateRepoRevisionOptions checks --repo-branch and --repo-tag against the
+// deployer and the output, so a pin that would not reach the bundle fails
+// before the recipe is loaded.
+func validateRepoRevisionOptions(cmd *cli.Command, opts *bundleCmdOptions) error {
+	for _, name := range []string{"repo-branch", "repo-tag"} {
+		// An unset shell variable must not fall back to tracking "main".
+		if cmd.IsSet(name) && cmd.String(name) == "" {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("--%s needs a value", name))
+		}
+	}
+	if opts.repoBranch == "" && opts.repoTag == "" {
+		return nil
+	}
+	if opts.ociRef != nil {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--repo-branch and --repo-tag are not supported with OCI output: the --output tag already names the revision")
+	}
+	return config.NewConfig(
+		config.WithDeployer(opts.deployer),
+		config.WithRepoURL(opts.repoURL),
+		config.WithRepoBranch(opts.repoBranch),
+		config.WithRepoTag(opts.repoTag),
+		config.WithFleetMode(opts.fleetMode),
+	).ValidateRepoRevision()
 }
 
 // argoCDLayoutRepoURL returns repo, which must be the oci://<registry>/<repository>
@@ -1225,6 +1259,18 @@ Write the same artifact as an OCI image layout without pushing, then publish it:
 				Category: catDeployment,
 			},
 			&cli.StringFlag{
+				Name: "repo-branch",
+				Usage: "Git branch tracked by --deployer argocd, flux, or fleet (default: main). " +
+					"Cannot be combined with --repo-tag or with OCI output.",
+				Category: catDeployment,
+			},
+			&cli.StringFlag{
+				Name: "repo-tag",
+				Usage: "Git tag tracked by --deployer argocd, flux, or fleet, in place of a branch. " +
+					"Cannot be combined with --repo-branch or with OCI output.",
+				Category: catDeployment,
+			},
+			&cli.StringFlag{
 				Name: flagChartName,
 				Usage: "Helm chart name for --deployer argocd-helm with --output oci-layout: (default: aicr-bundle). " +
 					"With oci:// output the name is the repository's last path segment.",
@@ -1619,7 +1665,7 @@ func runBundleCmdWithDependencies(
 	deps = normalizeBundleCommandDependencies(deps)
 
 	// Validate single-value flags are not duplicated
-	if err := validateSingleValueFlags(cmd, "recipe", "config", "output", "deployer", "repo", "storage-class", "shared-storage-class", "dra-eviction-node-label", "app-name", flagChartName, flagFulcioURL, flagRekorURL, flagSigningKey); err != nil {
+	if err := validateSingleValueFlags(cmd, "recipe", "config", "output", "deployer", "repo", "repo-branch", "repo-tag", "storage-class", "shared-storage-class", "dra-eviction-node-label", "app-name", flagChartName, flagFulcioURL, flagRekorURL, flagSigningKey); err != nil {
 		return err
 	}
 	if err := validateSingleValueFlags(cmd, argoCDFlags...); err != nil {
@@ -1736,6 +1782,8 @@ func runBundleCmdWithDependencies(
 		config.WithVersion(version),
 		config.WithDeployer(opts.deployer),
 		config.WithRepoURL(opts.repoURL),
+		config.WithRepoBranch(opts.repoBranch),
+		config.WithRepoTag(opts.repoTag),
 		config.WithTargetRevision(opts.targetRevision),
 		config.WithAttest(opts.attest),
 		config.WithCertificateIdentityRegexp(opts.certificateIdentityRegexp),

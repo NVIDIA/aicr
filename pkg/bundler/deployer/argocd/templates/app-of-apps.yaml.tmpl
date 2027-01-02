@@ -11,7 +11,7 @@ spec:
   project: default
   source:
     repoURL: {{ .RepoURL }}
-    targetRevision: {{ .TargetRevision }}
+    targetRevision: {{ yamlString .TargetRevision }}
     path: {{ .Path }}
     directory:
       recurse: true

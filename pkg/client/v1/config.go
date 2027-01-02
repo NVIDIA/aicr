@@ -451,6 +451,8 @@ func (c *Config) BundleOptions() (BundleOptions, error) {
 	return BundleOptions{
 		Deployer:                   resolved.Deployer,
 		Repo:                       resolved.Repo,
+		RepoBranch:                 resolved.RepoBranch,
+		RepoTag:                    resolved.RepoTag,
 		ValueOverrides:             resolved.ValueOverrides,
 		DynamicValues:              resolved.DynamicValues,
 		SystemNodeSelector:         resolved.SystemNodeSelector,
