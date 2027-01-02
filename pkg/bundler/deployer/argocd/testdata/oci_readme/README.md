@@ -38,8 +38,9 @@ before the next step, in one of these ways:
 
 - Build it again with `--output oci://registry.example.com/aicr/bundle:v1.0.0`,
   which pushes it.
-- Build it with `--output oci-layout:<directory>:v1.0.0`, which
-  writes it to a new directory, and copy it to the repository. See
+- Build it with `--repo oci://registry.example.com/aicr/bundle` and
+  `--output oci-layout:<directory>:v1.0.0`, which writes it to a
+  new directory, and copy it to the repository. See
   [OCI Layout Output](https://github.com/NVIDIA/aicr/blob/main/docs/user/cli-reference.md#oci-layout-output).
 
 ### 2. Apply App of Apps
@@ -54,12 +55,16 @@ kubectl apply -f app-of-apps.yaml
 # Watch application sync status
 argocd app list
 
-# Get detailed status for a specific application
-argocd app get nvidia-stack
+# Refresh the parent application, so the next command does not read an old status
+argocd app get nvidia-stack --refresh
 
 # Watch sync progress
 argocd app wait nvidia-stack
 ```
+
+Argo CD stops retrying a sync that keeps failing, and `argocd app wait` then
+waits without end. Once the cause is fixed, start the sync again with
+`argocd app sync nvidia-stack`.
 
 ## Directory Structure
 

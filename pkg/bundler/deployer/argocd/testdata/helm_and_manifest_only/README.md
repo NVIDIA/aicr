@@ -74,12 +74,16 @@ kubectl apply -f app-of-apps.yaml
 # Watch application sync status
 argocd app list
 
-# Get detailed status for a specific application
-argocd app get nvidia-stack
+# Refresh the parent application, so the next command does not read an old status
+argocd app get nvidia-stack --refresh
 
 # Watch sync progress
 argocd app wait nvidia-stack
 ```
+
+Argo CD stops retrying a sync that keeps failing, and `argocd app wait` then
+waits without end. Once the cause is fixed, start the sync again with
+`argocd app sync nvidia-stack`.
 
 ## Directory Structure
 
