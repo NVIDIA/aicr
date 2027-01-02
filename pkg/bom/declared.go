@@ -50,16 +50,16 @@ const declaredValueRereadHint = "Add a values entry for that value and operator 
 
 const operatorsNotRead = "the entry that applies lists its launched images under operators, which this lookup does not read"
 
-// launchingComponents names the components whose operators launch images
-// that no render of their chart or manifests shows. A component belongs here
-// only if every entry of its images.yaml must list launched images. A
-// component whose entries hold only rendered images must not be added.
+// launchingComponents names the components for which every entry of an
+// images.yaml, a user's --data file included, must list a launched image or
+// an operator. It does not name every component whose operator launches
+// images. kube-prometheus-stack is not in it, since a user's file for that
+// component may list only rendered images.
 var launchingComponents = []string{"agentgateway", "grove", "kubeflow-training-operator", "runai-cluster"}
 
-// LaunchingComponents returns the components whose operators launch images
-// that no render of their chart or manifests shows. ParseDeclaredImages
-// rejects an entry of one of them that lists neither a launched image nor an
-// operator.
+// LaunchingComponents returns the components for which ParseDeclaredImages
+// rejects an entry that lists neither a launched image nor an operator. A
+// component whose operator launches images need not be one of them.
 func LaunchingComponents() []string {
 	return slices.Clone(launchingComponents)
 }

@@ -598,8 +598,8 @@ generate the deployment-specific manifest for a specific deployment.
 > `Init:ImagePullBackOff`. See
 > [Explicit vs. implicit images](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md#explicit-vs-implicit-images).
 > On the inference and the training recipes, Run:ai creates a Prometheus that
-> names no image, so the Prometheus operator starts it from its own default
-> image. `mirror list` lists that image as
+> sets no image or version, so the Prometheus operator starts it from its own
+> default image. `mirror list` lists that image as
 > `recipes/components/kube-prometheus-stack/images.yaml` names it. The stack's
 > `global.imageRegistry` alone does not relocate it. Redirect its registry on
 > the nodes in the same way, or bundle with both

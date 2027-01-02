@@ -1144,7 +1144,12 @@ charts:
   `bom-pinning-check`), `TestDeclaredImagesAnchored`, `aicr mirror list`,
   and `aicr bundle` under `flux` with a `--dynamic` path on a manifest-only
   component. Add a component there only if every entry must list launched
-  images.
+  images. `kube-prometheus-stack` is not there, since a user's `--data` file
+  for it may list only `rendered` images. `declaredRequiredComponents` in
+  `tools/bom/declared.go` holds the components in `launchingComponents` and
+  `kube-prometheus-stack`. `make bom-docs`, `make lint` and
+  `TestDeclaredImagesAnchored` fail when a `charts` entry of AICR's own file
+  for one of them lists no launched image, flat or under an operator.
 
 **Lookup.** The BOM lists each entry's `launched` images under the chart
 version it surveys, both the registry pin and every overlay or mixin
@@ -1239,12 +1244,12 @@ surveyed `launched` item has an `enabledBy` that the component's
 `values.yaml` does not parse, sets to a value that is not a bool, or sets a
 value on the path to that is not a map, when a Kustomize
 component has the file, or when a component in
-`launchingComponents` in `pkg/bom/declared.go` has no file. A Helm
+`declaredRequiredComponents` in `tools/bom/declared.go` has no file. A Helm
 component with only `manifests` entries fails with an error that names its
 chart, and a manifest component with only `charts` entries fails with an
 error that says to replace them with `manifests` entries.
-An entry of a component in `launchingComponents` that lists no `launched`
-images makes the file invalid. `make bom-docs` also fails when a template
+An entry of a component in that set that lists no `launched`
+images fails too. `make bom-docs` also fails when a template
 does not resolve to its `image`, or reads a value from one of the
 component's manifests, and when the chart does not render with the
 `enabledBy` of a templated `launched` item set to `true`.
@@ -1305,13 +1310,14 @@ when the file is invalid, when a `rendered` item has an `enabledBy` with a
 value, which `make bom-docs` does not read yet, when a manifest component deploys a
 manifest that is not a `.yaml` or `.yml` file in its own `manifests`
 directory, when a deployment of one
-names no namespace, or when a component in `launchingComponents` has no
-file. A pin bump, or a new tag or digest of a declared operator, therefore
+names no namespace, or when a component in `declaredRequiredComponents` has no
+file or has a `charts` entry that lists no `launched` images. A pin bump, or
+a new tag or digest of a declared operator, therefore
 cannot merge until it adds an entry for the new pin or image. An operator
 from another repository fails only when no other entry matches, or, once no
 deployment runs the old operator, through the old operator's stale entry,
-whose message asks for the replacement's entry first. The test checks only
-that the entry exists and parses, not that what it lists matches.
+whose message asks for the replacement's entry first. The test does not check
+that what an entry lists matches the chart.
 `make bom-docs` checks which images a `rendered` list names and, for each
 image value it extracts from the render, that writing every rendered pin
 together sets that value only to its own image's digest, for each version
