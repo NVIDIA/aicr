@@ -19,7 +19,7 @@ espeakng-loader==0.2.4
 flatbuffers==26.12.11
 joblib==1.6.0
 kokoro-onnx==0.7.0
-numpy==2.5.5
+numpy==2.6.0
 onnxruntime==1.32.0
 packaging==26.4
 phonemizer==3.6.0
