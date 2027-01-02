@@ -24,6 +24,10 @@ charts:
       # image of the CRD upgrade hook, so a digest written to it reaches both.
       - image: openpolicyagent/gatekeeper:v3.23.1
         blockedBy: https://github.com/open-policy-agent/gatekeeper/issues/4924
+      # The fix the linked issue asks for leaves this image on a tag, so closing
+      # the issue does not unblock it. AICR does not pin it through
+      # preInstall.crdRepository.image.repository, because the CRD upgrade hook
+      # would then ignore a user's own image.crdRepository.
       - image: openpolicyagent/gatekeeper-crds:v3.23.1
         blockedBy: https://github.com/open-policy-agent/gatekeeper/issues/4924
       - image: curlimages/curl:8.20.0
