@@ -24,6 +24,7 @@ import (
 
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 )
 
 const (
@@ -99,7 +100,7 @@ func runMirrorCheckCmd(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Args().Present() {
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"unexpected argument %q. Pass each file with its own --%s, and join a bool to its flag as in --%s=false",
-			cmd.Args().First(), flagPods, flagFailOnMismatch))
+			netutil.UnlessCredential(cmd.Args().First()), flagPods, flagFailOnMismatch))
 	}
 
 	client, err := embeddedClient(ctx)
@@ -122,7 +123,7 @@ func runMirrorCheckCmd(ctx context.Context, cmd *cli.Command) error {
 		}
 	}
 	for _, p := range report.EmptyPods {
-		slog.Warn("input holds no container, so it adds nothing to the comparison", "pods", p)
+		slog.Warn("input holds no container, so it adds nothing to the comparison", "pods", netutil.UnlessCredential(p))
 	}
 
 	var missing, mismatch []string

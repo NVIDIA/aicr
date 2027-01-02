@@ -320,6 +320,8 @@ func TestValidate_RecipeBundleHandoff(t *testing.T) {
 		{"only bundle.input set is fine", "", "in.yaml", ""},
 		{"matching paths is fine", "shared.yaml", "shared.yaml", ""},
 		{"mismatched paths rejected", "out.yaml", "different.yaml", "must reference the same file"},
+		{"mismatched values that can carry a credential withheld", "https://zuser:ZFAKESECRET@host.example/out.yaml", "https://host.example/in.yaml?token=ZFAKESECRET",
+			`spec.recipe.output.path ("(not shown because it can carry a credential)") and spec.bundle.input.recipe ("(not shown because it can carry a credential)")`},
 		{"equivalent relative forms accepted", "./recipe.yaml", "recipe.yaml", ""},
 		{"redundant separators accepted", "dir//file.yaml", "dir/file.yaml", ""},
 	}

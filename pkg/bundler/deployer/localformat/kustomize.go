@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/kustomize/kyaml/filesys"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/recipe"
 )
 
@@ -61,10 +62,12 @@ func kustomizeTarget(c Component) (string, error) {
 	}
 
 	if c.Repository == "" {
+		// A git URL given as the path by mistake can carry a credential.
+		shown := netutil.UnlessCredential(c.Path)
 		dir, err := filepath.Abs(c.Path)
 		if err != nil {
 			return "", errors.Wrap(errors.ErrCodeInternal,
-				fmt.Sprintf("kustomize component %q path %q cannot be resolved", c.Name, c.Path), err)
+				fmt.Sprintf("kustomize component %q path %q cannot be resolved", c.Name, shown), err)
 		}
 		// CleanedAbs is the check the build makes on a local target, so the
 		// two cannot disagree. Only "not a directory" is the caller's mistake;
@@ -75,7 +78,7 @@ func kustomizeTarget(c Component) (string, error) {
 
 			return "", errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("kustomize component %q path %q is not a local directory; "+
-					"set a source to build from a git repository", c.Name, c.Path))
+					"set a source to build from a git repository", c.Name, shown))
 		}
 		return dir, nil
 	}

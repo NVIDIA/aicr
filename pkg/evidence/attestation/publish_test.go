@@ -249,6 +249,26 @@ func TestPublish_InvalidPushReference(t *testing.T) {
 	wantInvalidRequest(t, err)
 }
 
+func TestPublish_WithholdsPushCredential(t *testing.T) {
+	logs := loggingtest.CaptureJSON(t, slog.LevelDebug)
+	err := Publish(t.Context(), PublishOptions{
+		BundleDir: emitUnsignedBundle(t),
+		Push:      "zuser:ZFAKESECRET@host.example/org/repo",
+		NoSign:    true,
+	})
+	wantInvalidRequest(t, err)
+	rec := loggingtest.FindRecord(t, logs.Bytes(), "publishing evidence bundle")
+	if want := "(not shown because it can carry a credential)"; rec["push"] != want {
+		t.Errorf("logged push = %v, want %q", rec["push"], want)
+	}
+	if strings.Contains(logs.String(), "ZFAKESECRET") {
+		t.Errorf("a log line holds the credential:\n%s", logs.String())
+	}
+	if err != nil && strings.Contains(err.Error(), "ZFAKESECRET") {
+		t.Errorf("error %q holds the credential", err)
+	}
+}
+
 func TestPublish_MissingBundleDir(t *testing.T) {
 	// A valid push ref but a directory with no bundle markers must fail
 	// before any network work.

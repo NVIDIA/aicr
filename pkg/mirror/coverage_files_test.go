@@ -261,7 +261,13 @@ func TestCompareFiles(t *testing.T) {
 }
 
 func TestCompareFilesInputErrors(t *testing.T) {
-	dir := providertest.WriteDir(t, map[string][]byte{"mirror.yaml": []byte(mirrorYAML), "pods.json": []byte(workloadPods)})
+	const (
+		secretURL = "https://zuser:ZFAKESECRET@host.example/export"
+		query     = "?token=ZFAKESECRET"
+		withheld  = "(not shown because it can carry a credential)"
+	)
+	dir := providertest.WriteDir(t, map[string][]byte{"mirror.yaml": []byte(mirrorYAML), "pods.json": []byte(workloadPods),
+		"bad.json" + query: []byte("images: []"), "dir" + query + "/pods.json": []byte(workloadPods)})
 	mirrorList, pods := filepath.Join(dir, "mirror.yaml"), filepath.Join(dir, "pods.json")
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -288,29 +294,44 @@ func TestCompareFilesInputErrors(t *testing.T) {
 			errors.ErrCodeTimeout, "timed out reading " + mirrorList},
 		{"read after a cancel", canceled, mirrorList, []string{pods},
 			errors.ErrCodeCanceled, "canceled while reading " + mirrorList},
+		{"missing file with a credential", t.Context(), secretURL, []string{pods},
+			errors.ErrCodeInvalidRequest, "read " + withheld + ": no such file"},
+		{"directory with a credential", t.Context(), mirrorList, []string{filepath.Join(dir, "dir"+query)},
+			errors.ErrCodeInvalidRequest, "read " + withheld + ": is a directory"},
+		{"malformed pods file with a credential", t.Context(), mirrorList, []string{filepath.Join(dir, "bad.json"+query)},
+			errors.ErrCodeInvalidRequest, "read " + withheld + ": "},
+		{"canceled read with a credential", canceled, secretURL, []string{pods},
+			errors.ErrCodeCanceled, "canceled while reading " + withheld},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := CompareFiles(tt.ctx, tt.mirror, tt.pods)
 			errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
+			if err != nil && strings.Contains(err.Error(), "ZFAKESECRET") {
+				t.Errorf("CompareFiles() error %q holds the credential", err)
+			}
 		})
 	}
 }
 
 func TestReadFileLimit(t *testing.T) {
-	dir := providertest.WriteDir(t, map[string][]byte{"in.json": []byte("12345")})
+	const secretName = "in.json?token=ZFAKESECRET"
+	dir := providertest.WriteDir(t, map[string][]byte{"in.json": []byte("12345"), secretName: []byte("12345")})
 	path := filepath.Join(dir, "in.json")
 	tests := []struct {
 		name    string
+		path    string
 		limit   int64
 		wantMsg string // empty when no error is expected
 	}{
-		{name: "input at the limit is read", limit: 5},
-		{name: "input over the limit", limit: 4, wantMsg: path + " exceeds 4 bytes"},
+		{name: "input at the limit is read", path: path, limit: 5},
+		{name: "input over the limit", path: path, limit: 4, wantMsg: path + " exceeds 4 bytes"},
+		{name: "input with a credential over the limit", path: filepath.Join(dir, secretName), limit: 4,
+			wantMsg: "(not shown because it can carry a credential) exceeds 4 bytes"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := readFile(t.Context(), path, tt.limit)
+			got, err := readFile(t.Context(), tt.path, tt.limit)
 			if tt.wantMsg != "" {
 				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
 				return

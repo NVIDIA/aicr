@@ -25,6 +25,7 @@ import (
 
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 )
@@ -286,7 +287,7 @@ func loadQueryRecipe(ctx context.Context, cmd *cli.Command, cfg *aicr.Config, cl
 	}
 
 	path := cmd.String(cmdNameRecipe)
-	slog.Info("loading recipe", "uri", path)
+	slog.Info("loading recipe", "uri", netutil.UnlessCredential(path))
 	return client.LoadRecipe(ctx, path, cmd.String("kubeconfig"))
 }
 
@@ -321,7 +322,7 @@ func buildRecipeFromCmdWithConfig(ctx context.Context, cmd *cli.Command, cfg *ai
 	snapFilePath := stringFlagOrConfig(cmd, "snapshot", cfg.SnapshotPath())
 
 	if snapFilePath != "" {
-		slog.Info("loading snapshot from", "uri", snapFilePath)
+		slog.Info("loading snapshot from", "uri", netutil.UnlessCredential(snapFilePath))
 		snap, loadErr := client.LoadSnapshot(ctx, snapFilePath, cmd.String("kubeconfig"))
 		if loadErr != nil {
 			return nil, loadErr
@@ -361,7 +362,7 @@ func buildRecipeFromCmdWithConfig(ctx context.Context, cmd *cli.Command, cfg *ai
 				fmt.Sprintf("snapshot %q yielded no recognizable criteria (criteria(any)); its measurements "+
 					"identify no service, accelerator, intent, os, or platform — recapture with \"aicr snapshot\", "+
 					"or state criteria explicitly via --service/--accelerator/--intent/--os/--platform/--nodes or --config",
-					snapFilePath))
+					netutil.UnlessCredential(snapFilePath)))
 		}
 
 		slog.Info("building recipe from snapshot", "criteria", criteria.String())

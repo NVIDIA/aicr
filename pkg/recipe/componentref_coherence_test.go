@@ -342,31 +342,6 @@ func TestKustomizeFieldProblemLeavesOutTheSource(t *testing.T) {
 	}
 }
 
-func TestURLCarriesCredential(t *testing.T) {
-	tests := []struct {
-		raw  string
-		want bool
-	}{
-		{"https://github.com/org/repo", false},
-		{"git@github.com:org/repo", false},
-		{"SSH://git@host.example/org/repo", false},
-		{"GIT::ssh://git@host.example/org/repo", false},
-		{"ssh://zfaketoken@github.com/org/repo", false},
-		{"https://zfaketoken@github.com/org/repo", true},
-		{"ssh://zuser:ZFAKESECRET@host.example/org/repo", true},
-		{"ssh://@host.example/org/repo", true},
-		{"git@host.example:org/a@b", true},
-		{"github.com/org/repo@v1", true},
-		{"https://host.example/org/repo?token=ZFAKESECRET", true},
-		{"ssh://git@host.example/org/repo?token=ZFAKESECRET", true},
-	}
-	for _, tt := range tests {
-		if got := URLCarriesCredential(tt.raw); got != tt.want {
-			t.Errorf("URLCarriesCredential(%q) = %v, want %v", tt.raw, got, tt.want)
-		}
-	}
-}
-
 // TestValidateCoherenceRefusesSourceCredential checks that an enabled or a
 // disabled ref is refused for a source or chart that can carry a credential,
 // without quoting it, and that a plain ssh login is not.
@@ -441,6 +416,40 @@ func TestBuildRecipeResultRefusesChartRepositoryCredential(t *testing.T) {
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `component "demo" has a chart repository URL`)
 			if err != nil && (strings.Contains(err.Error(), "ZFAKE") || strings.Contains(err.Error(), "zuser")) {
 				t.Errorf("BuildRecipeResult() = %v, which holds the credential", err)
+			}
+		})
+	}
+}
+
+// TestComponentRefCoherenceProblemLeavesOutCredentials checks that no refusal
+// repeats a path or tag that can carry a credential, as a URL given there can.
+func TestComponentRefCoherenceProblemLeavesOutCredentials(t *testing.T) {
+	const gitURL = "https://zuser:ZFAKESECRET@example.com/org/repo"
+	tests := []struct {
+		name string
+		ref  ComponentRef
+	}{
+		{"URL as the tag without a source", ComponentRef{Name: "a", Type: ComponentTypeKustomize, Tag: gitURL, Path: "deploy"}},
+		{"URL as the tag", ComponentRef{Name: "a", Type: ComponentTypeKustomize,
+			Source: "https://example.com/org/repo", Tag: gitURL, Path: "deploy"}},
+		{"URL with a control character as the path", ComponentRef{Name: "a", Type: ComponentTypeKustomize, Path: gitURL + "\x01"}},
+		{"URL as the path of a Helm ref", ComponentRef{Name: "a", Type: ComponentTypeHelm,
+			Source: "https://charts.example.com", Version: "1.0.0", Path: gitURL}},
+		{"URL with a query as the path", ComponentRef{Name: "a", Type: ComponentTypeKustomize,
+			Source: "https://example.com/org/repo", Path: "https://example.com/org/repo?token=ZFAKESECRET"}},
+		{"URL as a path outside the repository", ComponentRef{Name: "a", Type: ComponentTypeKustomize,
+			Source: "https://example.com/org/repo", Path: "../" + gitURL}},
+		{"URL with a git root marker as the path", ComponentRef{Name: "a", Type: ComponentTypeKustomize,
+			Source: "https://example.com/org/repo", Path: gitURL + "/_git/b"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.ref.coherenceProblem()
+			if !strings.Contains(got, `(not shown because it can carry a credential)`) {
+				t.Errorf("coherenceProblem() = %q, want the value left out", got)
+			}
+			if strings.Contains(got, "ZFAKESECRET") || strings.Contains(got, "zuser") {
+				t.Errorf("coherenceProblem() = %q, which holds the credential", got)
 			}
 		})
 	}

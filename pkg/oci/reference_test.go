@@ -18,9 +18,11 @@ import (
 	"context"
 	stderrors "errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	apperrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 func TestParseOutputTarget(t *testing.T) {
@@ -570,6 +572,32 @@ func TestHelmChartOptionsSourceFilesThreeStateHandoff(t *testing.T) {
 				!reflect.DeepEqual(opts.SourceFiles, tt.sourceFiles) {
 
 				t.Fatalf("caller Helm SourceFiles changed to %#v", opts.SourceFiles)
+			}
+		})
+	}
+}
+
+// TestParseOutputTargetWithholdsCredential covers a user name with a password,
+// and a query whose uppercase letters make the reference parser repeat it.
+func TestParseOutputTargetWithholdsCredential(t *testing.T) {
+	const note = "(not shown because it can carry a credential)"
+	tests := []struct {
+		name   string
+		target string
+		want   string
+	}{
+		{"query", "oci://host.example/org/repo?token=ZFAKESECRET", `invalid OCI reference "` + note + `", want oci://`},
+		{"user name and password", "oci://zuser:ZFAKESECRET@host.example/org/repo", `invalid OCI reference "` + note + `", want oci://`},
+		{"layout with a token", "oci-layout:https://ZFAKESECRET@host.example", `OCI layout directory name "` + note + `" must not contain`},
+		{"layout with a digest", "oci-layout:out@sha256:" + strings.Repeat("a", 64), `OCI layout directory name "` + note + `" must not contain`},
+		{"uppercase repository", "oci://host.example/ORG/repo", `invalid OCI reference "oci://host.example/ORG/repo", want oci://`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseOutputTarget(tt.target)
+			errorstest.WantError(t, err, apperrors.ErrCodeInvalidRequest, tt.want)
+			if err != nil && strings.Contains(err.Error(), "ZFAKESECRET") {
+				t.Errorf("error %q holds the credential", err)
 			}
 		})
 	}

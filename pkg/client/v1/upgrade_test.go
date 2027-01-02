@@ -214,6 +214,14 @@ func TestUpgradeCheckRejects(t *testing.T) {
 	}
 }
 
+func TestUpgradeCheckWithholdsCredential(t *testing.T) {
+	t.Parallel()
+
+	from := syntheticRecipe(t, filepath.Join(t.TempDir(), "recipe?token=ZFAKESECRET.yaml"), map[string]string{"synthetic-alpha": "1.0.0"})
+	_, err := upgradeCheckClient(t).UpgradeCheck(t.Context(), aicr.UpgradeCheckRequest{From: from})
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "(not shown because it can carry a credential) carries no criteria")
+}
+
 func TestUpgradeCheckGuards(t *testing.T) {
 	t.Parallel()
 

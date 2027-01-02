@@ -232,7 +232,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/header`, `pkg/version`, `pkg/diff` | Document header (`kind`, `apiVersion`, `metadata`) and apiVersion support gates for AICR artifacts, build version, snapshot/recipe diff |
 | `pkg/deprecation` | Runtime deprecation warnings (CLI/loader `slog` warnings, REST `Deprecation`/`Sunset` headers); policy in [RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md) |
 | `pkg/runid` | Run identifiers shared by the validator and the snapshot agent |
-| `pkg/netutil` | Small dependency-free networking helpers (CIDR checks) |
+| `pkg/netutil` | Small dependency-free networking helpers (CIDR checks, leaving a value that may carry a credential out of errors and logs) |
 | `pkg/valuepath` | Dependency-free lookup of a value at a dotted path in a Helm values map |
 | `pkg/digestform` | Dependency-free form check of a content digest string, against one table of the digest algorithms AICR accepts |
 | `pkg/fileformat` | Dependency-free YAML and JSON checks by file name extension, and the decode of a stream that must hold one document |

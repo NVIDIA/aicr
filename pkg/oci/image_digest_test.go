@@ -361,6 +361,15 @@ func TestParseImageReference(t *testing.T) {
 	}
 }
 
+func TestParseImageReferenceWithholdsCredential(t *testing.T) {
+	_, err := parseImageReference("zuser:ZFAKESECRET@host.example/org/app:v1")
+	errorstest.WantError(t, err, apperrors.ErrCodeInvalidRequest,
+		`invalid image reference "(not shown because it can carry a credential)"`)
+	if err != nil && strings.Contains(err.Error(), "ZFAKESECRET") {
+		t.Errorf("error %q holds the credential", err)
+	}
+}
+
 func TestImageResolverInvalidReferenceMakesNoRequest(t *testing.T) {
 	host, requests, _ := startTestRegistry(t, nil)
 	resolver := newTestImageResolver(t, host, true)

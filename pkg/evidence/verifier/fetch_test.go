@@ -179,6 +179,19 @@ func TestParseOCIReference(t *testing.T) {
 	}
 }
 
+func TestParseOCIReferenceWithholdsCredential(t *testing.T) {
+	for _, ref := range []string{"oci://host.example/org/repo?token=ZFAKESECRET", "ZFAKESECRET@host.example/org/repo:v1"} {
+		_, err := materializeOCIRefRequireDigest(t.Context(), ref, VerifyOptions{}, false)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest,
+			`invalid OCI reference "(not shown because it can carry a credential)", want <registry>`)
+		if err != nil && strings.Contains(err.Error(), "ZFAKESECRET") {
+			t.Errorf("error %q holds the credential", err)
+		}
+	}
+	_, err := materializeOCIRefRequireDigest(t.Context(), "host.example/ORG/repo:v1", VerifyOptions{}, false)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `invalid OCI reference "host.example/ORG/repo:v1", want`)
+}
+
 func TestPointerPullRef(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	tests := []struct {

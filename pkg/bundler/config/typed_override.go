@@ -19,6 +19,7 @@ import (
 	"fmt"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/serializer"
 )
 
@@ -77,12 +78,12 @@ func ParseTypedOverrides(specs []string, flagName string, decode func(raw string
 		}
 		if cp.Value == nil {
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("invalid format %q: %s requires 'component:path=value'", spec, flagName))
+				fmt.Sprintf("invalid format %q: %s requires 'component:path=value'", netutil.UnlessCredential(spec), flagName))
 		}
 		v, err := decode(*cp.Value)
 		if err != nil {
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("invalid %s %q", flagName, spec))
+				fmt.Sprintf("invalid %s %q", flagName, netutil.UnlessCredential(spec)))
 		}
 		result = append(result, TypedComponentPath{Component: cp.Component, Path: cp.Path, Value: v})
 	}

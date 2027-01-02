@@ -24,6 +24,7 @@ import (
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/serializer"
 	"gopkg.in/yaml.v3"
 )
@@ -66,6 +67,8 @@ func LoadFromFileWithProviderProfile(
 	sourceData, sourceFormat, err := serializer.ReadFileBytesWithKubeconfigContext(
 		ctx, path, kubeconfig,
 	)
+	// Every later use of path is in a message.
+	path = netutil.UnlessCredential(path)
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 			fmt.Sprintf("failed to load recipe from %q", path))

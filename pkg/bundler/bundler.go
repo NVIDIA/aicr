@@ -213,7 +213,7 @@ func validateConfig(cfg *config.Config) error {
 // host, as in git@host:org/repo, since git reads no other such form as ssh. A
 // ":" inside the brackets of an IPv6 host does not end it.
 func repoURLCarriesCredential(raw string) bool {
-	if recipe.URLCarriesCredential(raw) {
+	if netutil.URLCarriesCredential(raw) {
 		return true
 	}
 	login, rest, found := strings.Cut(raw, "@")
@@ -3975,7 +3975,7 @@ func RefuseCatalogCredentials(ctx context.Context, provider recipe.DataProvider)
 func catalogCredentialFields(data []byte) []string {
 	var found []string
 	check := func(component, field, value string) {
-		if !recipe.URLCarriesCredential(value) {
+		if !netutil.URLCarriesCredential(value) {
 			return
 		}
 		if name := fmt.Sprintf("%s of component %q", field, component); !slices.Contains(found, name) {

@@ -15,6 +15,8 @@
 package snapshotter
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -213,5 +215,25 @@ func TestLoadFromFile_CustomResourceDetectionRoundTrip(t *testing.T) {
 	mariaDB := k8s.GetSubtype("mariadb-operator")
 	if mariaDB == nil || mariaDB.Data["collection-state"].Any() != "absent" {
 		t.Fatalf("MariaDB subtype after round-trip = %+v", mariaDB)
+	}
+}
+
+func TestLoadFromFileWithholdsURLCredential(t *testing.T) {
+	for name, content := range map[string]string{
+		"another kind":           `{"kind":"AICRConfig"}`,
+		"unsupported apiVersion": `{"kind":"Snapshot","apiVersion":"zfake/v1"}`,
+		"no measurements":        `{"kind":"Snapshot","apiVersion":"` + header.GroupVersionV1 + `"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(content))
+			}))
+			defer srv.Close()
+			_, err := LoadFromFile(t.Context(), srv.URL+"/snapshot.json?token=ZFAKESECRET")
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `file "(not shown because it can carry a credential)"`)
+			if err != nil && strings.Contains(err.Error(), "ZFAKESECRET") {
+				t.Errorf("error %q holds the credential", err)
+			}
+		})
 	}
 }

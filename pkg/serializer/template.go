@@ -27,6 +27,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 )
 
 // TemplateWriter executes Go templates with snapshot data.
@@ -123,16 +124,18 @@ func ValidateTemplateFile(path string) error {
 		return nil
 	}
 
+	shown := netutil.UnlessCredential(path)
 	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return errors.New(errors.ErrCodeNotFound, fmt.Sprintf("template file not found: %s", path))
+			return errors.New(errors.ErrCodeNotFound, fmt.Sprintf("template file not found: %s", shown))
 		}
-		return errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to access template file %q", path), err)
+		return errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to access template file %q", shown),
+			netutil.CauseUnlessCredential(path, err))
 	}
 
 	if info.IsDir() {
-		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("template path is a directory, not a file: %s", path))
+		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("template path is a directory, not a file: %s", shown))
 	}
 
 	return nil
@@ -190,29 +193,32 @@ func readTemplateContent(ctx context.Context, path string) ([]byte, error) {
 			// Overwriting those with Unavailable made an operator abort
 			// transient again, undoing the classification one call down.
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeUnavailable,
-				fmt.Sprintf("failed to fetch template from URL %q", path))
+				fmt.Sprintf("failed to fetch template from URL %q", netutil.UnlessCredential(path)))
 		}
 		return content, nil
 	}
 
+	shown := netutil.UnlessCredential(path)
 	// Bound the read to prevent OOM from a malicious or runaway template file.
 	f, err := os.Open(filepath.Clean(path))
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, errors.New(errors.ErrCodeNotFound, fmt.Sprintf("template file not found: %s", path))
+			return nil, errors.New(errors.ErrCodeNotFound, fmt.Sprintf("template file not found: %s", shown))
 		}
-		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to open template file %q", path), err)
+		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to open template file %q", shown),
+			netutil.CauseUnlessCredential(path, err))
 	}
 	defer func() { _ = f.Close() }()
 
 	limited := io.LimitReader(f, defaults.MaxSpecFileBytes+1)
 	content, err := io.ReadAll(limited)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to read template file %q", path), err)
+		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to read template file %q", shown),
+			netutil.CauseUnlessCredential(path, err))
 	}
 	if int64(len(content)) > defaults.MaxSpecFileBytes {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("template file %q exceeds limit of %d bytes", path, defaults.MaxSpecFileBytes))
+			fmt.Sprintf("template file %q exceeds limit of %d bytes", shown, defaults.MaxSpecFileBytes))
 	}
 	return content, nil
 }

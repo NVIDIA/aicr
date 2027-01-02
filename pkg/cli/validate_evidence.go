@@ -22,6 +22,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	aicr "aicr.run/pkg/client/v1"
+	"aicr.run/pkg/netutil"
 )
 
 // recipeEvidenceConfig groups the inputs to `aicr validate --emit-attestation`.
@@ -114,7 +115,7 @@ func buildRecipeEvidenceConfig(cmd *cli.Command, att aicr.EvidenceOptions) (*rec
 func evidenceConfigForRunMode(noCluster bool, cfg *recipeEvidenceConfig) *recipeEvidenceConfig {
 	if noCluster && cfg != nil {
 		slog.Warn("skipping evidence emission: --no-cluster is an offline dry-run and must not sign or push an attestation",
-			"emitAttestation", cfg.OutDir, "push", cfg.Push)
+			"emitAttestation", cfg.OutDir, "push", netutil.UnlessCredential(cfg.Push))
 		return nil
 	}
 	return cfg

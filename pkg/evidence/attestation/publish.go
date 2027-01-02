@@ -30,6 +30,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/internal/boundedio"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
@@ -105,7 +106,7 @@ func Publish(ctx context.Context, opts PublishOptions) error {
 	slog.Info("publishing evidence bundle",
 		"summaryDir", bundle.SummaryDir,
 		"recipe", bundle.RecipeName,
-		"push", opts.Push)
+		"push", netutil.UnlessCredential(opts.Push))
 
 	out, err := signAndPush(ctx, bundle, signPushOptions{
 		Push:        opts.Push,

@@ -21,6 +21,8 @@ import (
 	"encoding/hex"
 	stderrors "errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -37,6 +39,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/lexpath"
+	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/oci"
 	"github.com/urfave/cli/v3"
 )
@@ -1961,13 +1964,16 @@ func TestParseBundleCmdOptions_Fleet(t *testing.T) {
 			prev := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
 			opts := captureBundleOpts(t, append(append([]string(nil), base...),
-				"--fleet-mode", tc.mode, "--repo", "https://example.com/fleet.git"))
+				"--fleet-mode", tc.mode, "--repo", "https://zuser:ZFAKESECRET@example.com/fleet.git"))
 			slog.SetDefault(prev)
 			if opts == nil {
 				t.Fatalf("%s: captureBundleOpts returned nil", tc.mode)
 			}
 			if got := strings.Contains(buf.String(), "--repo is ignored with --fleet-mode helmop"); got != tc.wantWarn {
 				t.Errorf("%s: warned = %v, want %v; log:\n%s", tc.mode, got, tc.wantWarn, buf.String())
+			}
+			if strings.Contains(buf.String(), "example.com") || strings.Contains(buf.String(), "ZFAKESECRET") {
+				t.Errorf("%s: log holds the --repo URL:\n%s", tc.mode, buf.String())
 			}
 		}
 	})
@@ -1981,6 +1987,58 @@ func TestParseBundleCmdOptions_Fleet(t *testing.T) {
 			t.Errorf("error = %v, want OCI rejection", err)
 		}
 	})
+}
+
+// TestParseBundleCmdOptions_MissingRecipeWithholdsCredential covers a URL that
+// is read as a file path because its scheme is in upper case.
+func TestParseBundleCmdOptions_MissingRecipeWithholdsCredential(t *testing.T) {
+	_, err := tryCaptureBundleOpts(t, []string{"--recipe", "HTTPS://zuser:ZFAKESECRET@example.com/recipe.yaml"})
+	errorstest.WantError(t, err, errors.ErrCodeNotFound, "recipe file not found: (not shown because it can carry a credential)")
+	if err != nil && (strings.Contains(err.Error(), "zuser") || strings.Contains(err.Error(), "ZFAKESECRET")) {
+		t.Errorf("error %q holds the credential", err)
+	}
+	_, err = tryCaptureBundleOpts(t, []string{"--recipe", "ZFAKESECRET@example.com/recipe.yaml"})
+	errorstest.WantError(t, err, errors.ErrCodeNotFound, "recipe file not found: (not shown because it can carry a credential)")
+	_, err = tryCaptureBundleOpts(t, []string{"--recipe", "recipe\x00?token=ZFAKESECRET"})
+	errorstest.WantError(t, err, errors.ErrCodeInternal,
+		"cannot access recipe file: (not shown because it can carry a credential): invalid argument")
+
+	workDir := filepath.Join(realTempDir(t), "job@2")
+	if err = os.Mkdir(workDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(workDir)
+	_, err = tryCaptureBundleOpts(t, []string{"--recipe", "recipe.yaml"})
+	errorstest.WantError(t, err, errors.ErrCodeNotFound, "recipe file not found: "+filepath.Join(workDir, "recipe.yaml"))
+}
+
+// TestBundleLogWithholdsCredentials covers a --recipe URL that carries a
+// credential, and an --output that can.
+func TestBundleLogWithholdsCredentials(t *testing.T) {
+	const withheld, output = "(not shown because it can carry a credential)", "out?token=ZFAKESECRET"
+	localRecipe := layoutTestRecipe(t)
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	recipeURL := strings.Replace(srv.URL, "://", "://zuser:ZFAKESECRET@", 1) + "/recipe.yaml"
+	logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
+	if err := runBundleInWorkDir(t, realTempDir(t), defaultBundleCommandDependencies(),
+		"--recipe", recipeURL, "--output", output); err == nil {
+		t.Fatal("expected the recipe fetch to fail")
+	}
+	rec := loggingtest.FindRecord(t, logs.Bytes(), "generating bundle")
+	if rec["recipe"] != withheld || rec["output"] != withheld {
+		t.Errorf("logged recipe %v and output %v, want %q for both", rec["recipe"], rec["output"], withheld)
+	}
+	if err := runBundleInWorkDir(t, realTempDir(t), defaultBundleCommandDependencies(),
+		"--recipe", localRecipe, "--output", output); err != nil {
+		t.Fatal(err)
+	}
+	if rec = loggingtest.FindRecord(t, logs.Bytes(), "bundle generated"); rec["output_dir"] != withheld {
+		t.Errorf("logged output_dir = %v, want %q", rec["output_dir"], withheld)
+	}
+	if strings.Contains(logs.String(), "ZFAKESECRET") {
+		t.Errorf("a log line holds the credential:\n%s", logs)
+	}
 }
 
 // TestParseBundleCmdOptions_Split covers --split: it flows to opts.split for

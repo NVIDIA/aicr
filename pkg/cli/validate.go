@@ -30,6 +30,7 @@ import (
 	"aicr.run/pkg/defaults"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/validator"
@@ -1610,7 +1611,7 @@ func loadValidateSnapshot(
 	}
 
 	if snapshotFilePath != "" {
-		slog.Info("loading snapshot", "uri", snapshotFilePath)
+		slog.Info("loading snapshot", "uri", netutil.UnlessCredential(snapshotFilePath))
 		return client.LoadSnapshot(ctx, snapshotFilePath, kubeconfig)
 	}
 
@@ -1762,7 +1763,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			}
 			defer func() { _ = client.Close() }()
 
-			slog.Info("loading recipe", "uri", recipeFilePath)
+			slog.Info("loading recipe", "uri", netutil.UnlessCredential(recipeFilePath))
 
 			rec, err := client.LoadRecipe(ctx, recipeFilePath, kubeconfig)
 			if err != nil {

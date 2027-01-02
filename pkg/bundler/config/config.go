@@ -25,6 +25,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/serializer"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -170,7 +171,8 @@ func ValidateAppName(name string) error {
 // non-empty value must parse as an absolute URL with an https scheme and a
 // host, and must not embed credentials. label names the field for the error
 // message (e.g. "fulcio URL"). Used to fail malformed signing endpoints at
-// bundle/parse time rather than at sign time. See #408.
+// bundle/parse time rather than at sign time. A value that can carry
+// a credential is left out of the error, as is net/url's error for it.
 func ValidateHTTPSURL(label, raw string) error {
 	if raw == "" {
 		return nil
@@ -178,7 +180,7 @@ func ValidateHTTPSURL(label, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("invalid %s %q", label, raw), err)
+			fmt.Sprintf("invalid %s %q", label, netutil.UnlessCredential(raw)), netutil.CauseUnlessCredential(raw, err))
 	}
 	// Reject embedded credentials: url.Parse stashes "user:pass@" in u.User
 	// while leaving Scheme/Host intact, so a scheme+host-only check would
@@ -189,7 +191,7 @@ func ValidateHTTPSURL(label, raw string) error {
 	// never a usable endpoint and must fail closed.
 	if u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
 		return errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("invalid %s %q: must be an absolute https:// URL with a hostname and without embedded credentials", label, raw))
+			fmt.Sprintf("invalid %s %q: must be an absolute https:// URL with a hostname and without embedded credentials", label, netutil.UnlessCredential(raw)))
 	}
 	return nil
 }
@@ -1378,7 +1380,7 @@ func ParseValueOverrides(overrides []string) ([]ComponentPath, error) {
 		}
 		if cp.Value == nil {
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("invalid format %q: --set requires 'bundler:path=value'", override))
+				fmt.Sprintf("invalid format %q: --set requires 'bundler:path=value'", netutil.UnlessCredential(override)))
 		}
 		result = append(result, cp)
 	}
@@ -1398,7 +1400,7 @@ func ParseDynamicValues(inputs []string) ([]ComponentPath, error) {
 		}
 		if cp.Value != nil {
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("invalid format %q: dynamic declaration does not accept '=value'", input))
+				fmt.Sprintf("invalid format %q: dynamic declaration does not accept '=value'", netutil.UnlessCredential(input)))
 		}
 		result = append(result, cp)
 	}

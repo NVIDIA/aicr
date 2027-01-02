@@ -1023,6 +1023,60 @@ func TestValidateHTTPSURL(t *testing.T) {
 	}
 }
 
+// TestRefusalsWithholdCredentials checks that a refused signing URL, Argo CD
+// destination server or value override that can carry a credential is not
+// quoted, nor is net/url's error for it.
+func TestRefusalsWithholdCredentials(t *testing.T) {
+	const withheld = `"(not shown because it can carry a credential)"`
+	const secretURL = "https://zuser:ZFAKESECRET@host.example/x?token=ZFAKESECRET"
+	setting := func(value string) func() error {
+		return func() error { _, err := ParseValueOverrides([]string{value}); return err }
+	}
+	tests := []struct {
+		name  string
+		check func() error
+		want  string
+	}{
+		{"signing URL", func() error { return ValidateHTTPSURL("fulcio URL", "http://host.example/?token=ZFAKESECRET") },
+			"invalid fulcio URL " + withheld + ": must be"},
+		{"signing URL that does not parse", func() error {
+			return ValidateHTTPSURL("fulcio URL", "https://zuser:ZFAKESECRET@fulcio\x00.example")
+		}, "invalid fulcio URL " + withheld},
+		{"destination server", func() error { return ValidateDestinationServer("https://host/zuser@ZFAKESECRET") },
+			"invalid Argo CD destination server " + withheld + ": must not contain"},
+		{"destination server with an uppercase scheme", func() error {
+			return ValidateDestinationServer("HTTPS://host/?token=ZFAKESECRET")
+		}, "invalid Argo CD destination server " + withheld + ": scheme must be lowercase"},
+		{"dynamic declaration with a value", func() error {
+			_, err := ParseDynamicValues([]string{"alloy:remote.url=" + secretURL})
+			return err
+		}, "invalid format " + withheld + ": dynamic declaration"},
+		{"override without a component", setting("remote.url=token?ZFAKESECRET"), "invalid format " + withheld + ": expected"},
+		{"override without a path", setting("alloy:=" + secretURL), "invalid format " + withheld + ": component and path"},
+		{"override with an empty value", setting("zuser:ZFAKESECRET@host="), "invalid format " + withheld + ": value cannot be empty"},
+		{"override without a value", setting("zuser@x?:ZFAKESECRET"), "invalid format " + withheld + ": --set requires"},
+		{"override with a URL in the path", setting("alloy:" + secretURL),
+			"invalid path segment " + withheld + " in " + withheld},
+		{"JSON override that does not decode", func() error {
+			_, err := ParseValueOverridesJSON([]string{"alloy:remote.url=" + secretURL})
+			return err
+		}, "invalid --set-json " + withheld},
+		{"JSON override without a value", func() error {
+			_, err := ParseValueOverridesJSON([]string{"zuser@x?:ZFAKESECRET"})
+			return err
+		}, "invalid format " + withheld + ": --set-json requires"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.check()
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+			if err != nil && strings.Contains(err.Error(), "ZFAKESECRET") {
+				t.Errorf("error %q holds the credential", err)
+			}
+		})
+	}
+}
+
 // TestWithBundleChartName verifies the override flows to BundleChartName,
 // that the default is empty (so the argocd-helm deployer falls back to
 // its own "aicr-bundle" default), and that the most-recent option wins

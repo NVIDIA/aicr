@@ -33,7 +33,7 @@ import (
 // still waiting on it returns and its goroutine ends.
 func fifo(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "config.fifo")
+	path := filepath.Join(t.TempDir(), "config?token=ZFAKESECRET")
 	if err := syscall.Mkfifo(path, 0o600); err != nil {
 		t.Fatalf("mkfifo: %v", err)
 	}
@@ -87,7 +87,8 @@ func TestReadFileReturnsWhenCanceledOnAFIFOWithoutAWriter(t *testing.T) {
 	cancel()
 	select {
 	case err := <-done:
-		errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+		errorstest.WantError(t, err, errors.ErrCodeCanceled,
+			`stopped reading config file "(not shown because it can carry a credential)"`)
 	case <-time.After(5 * time.Second):
 		t.Fatal("readFile still blocked 5s after its context was canceled")
 	}

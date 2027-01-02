@@ -23,6 +23,7 @@ import (
 	"github.com/distribution/reference"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 )
 
 // maxNameLength and namePattern repeat the catalog name grammar of pkg/recipe,
@@ -120,15 +121,16 @@ func (e *Entry) check(path string) error {
 // optional "oci://" and tag, and no digest. Every refusal is
 // ErrCodeInvalidRequest.
 func ParseBundleOCI(ref string) (reference.Named, error) {
+	named, err := reference.ParseNormalizedNamed(strings.TrimPrefix(ref, ociScheme))
+	if err != nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("%q is not an OCI reference, want registry/repository[:tag] with a lowercase repository and no digest",
+				netutil.UnlessCredential(ref)))
+	}
 	// A valid reference holds "@" only before a digest.
 	if strings.Contains(ref, "@") {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("%q must not carry a digest; set bundle.digest", ref))
-	}
-	named, err := reference.ParseNormalizedNamed(strings.TrimPrefix(ref, ociScheme))
-	if err != nil {
-		return nil, errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("%q is not an OCI reference: %v", ref, err))
 	}
 	return named, nil
 }

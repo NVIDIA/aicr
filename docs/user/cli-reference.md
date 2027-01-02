@@ -52,6 +52,8 @@ AICR supports three logging modes:
 
 In CLI Mode messages and in text tables and reports, control characters from a file or a cluster, such as terminal escape sequences, print escaped (`\x1b`). The value from `aicr query --selector` and the log lines of the snapshot agent pod print as they are.
 
+Most errors and log lines leave out a URL, reference, path or override value that can carry a credential, and print `(not shown because it can carry a credential)` in its place. That is a value with a `?`, or with an `@` other than the one in a plain ssh login such as `git@host:org/repo` or the one in front of the digest in `host/repo@sha256:abc`. The check looks only at the text, so a local path with one of these characters can be left out too.
+
 **Examples:**
 ```shell
 # Default: Clean CLI output

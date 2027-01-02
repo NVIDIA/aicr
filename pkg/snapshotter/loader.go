@@ -20,6 +20,7 @@ import (
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/serializer"
 )
 
@@ -56,6 +57,8 @@ func LoadFromFile(ctx context.Context, path string) (*Snapshot, error) {
 //     file as well as slices of only nil (- null) or typeless (- {}) entries.
 func LoadFromFileWithKubeconfig(ctx context.Context, path, kubeconfig string) (*Snapshot, error) {
 	snap, err := serializer.FromFileWithKubeconfigContext[Snapshot](ctx, path, kubeconfig)
+	// Every later use of path is in a message.
+	path = netutil.UnlessCredential(path)
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 			fmt.Sprintf("failed to load snapshot from %q", path))

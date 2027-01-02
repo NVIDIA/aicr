@@ -19,6 +19,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	stderrors "errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -37,6 +38,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/evidence/attestation"
+	"aicr.run/pkg/netutil"
 )
 
 // errReferrerFound is an unexported sentinel used to unwind the
@@ -437,7 +439,11 @@ func parseOCIReference(ref string) (registry, repo, target string, err error) {
 	clean := strings.TrimPrefix(ref, "oci://")
 	named, parseErr := reference.ParseNormalizedNamed(clean)
 	if parseErr != nil {
-		return "", "", "", errors.Wrap(errors.ErrCodeInvalidRequest, "invalid OCI reference", parseErr)
+		// With the scheme, a lone token before an "@" does not pass as an ssh login.
+		withScheme := "oci://" + clean
+		return "", "", "", errors.Wrap(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("invalid OCI reference %q, want <registry>/<repository> with a lowercase repository and a tag or digest",
+				strings.TrimPrefix(netutil.UnlessCredential(withScheme), "oci://")), netutil.CauseUnlessCredential(withScheme, parseErr))
 	}
 	registry = reference.Domain(named)
 	repo = reference.Path(named)

@@ -567,3 +567,15 @@ func TestWrite_KustomizeMalformedFieldsStopBeforeBuild(t *testing.T) {
 		}
 	})
 }
+
+// TestWrite_KustomizePathRefusalWithholdsCredential checks that a git URL
+// given as the path of a component with no source is refused without its
+// credential.
+func TestWrite_KustomizePathRefusalWithholdsCredential(t *testing.T) {
+	_, err := writeKustomize(t, Component{Path: "https://zuser:ZFAKESECRET@127.0.0.1:1/org/repo//deploy"})
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest,
+		`kustomize component "k" path "(not shown because it can carry a credential)" is not a local directory`)
+	if err != nil && strings.Contains(err.Error(), "ZFAKESECRET") {
+		t.Errorf("error %q holds the credential", err)
+	}
+}

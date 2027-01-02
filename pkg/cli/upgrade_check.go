@@ -28,6 +28,7 @@ import (
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 	"aicr.run/pkg/serializer"
 )
 
@@ -189,7 +190,8 @@ func runUpgradeCheckCmd(ctx context.Context, cmd *cli.Command) error {
 		}
 	}
 
-	slog.Debug("upgrade check", slog.String("from", req.From), slog.String("to", req.To),
+	slog.Debug("upgrade check", slog.String("from", netutil.UnlessCredential(req.From)),
+		slog.String("to", netutil.UnlessCredential(req.To)),
 		slog.String("deployer", req.Deployer), slog.Any("scanCluster", req.ScanAtRisk))
 
 	client, err := embeddedClient(ctx)

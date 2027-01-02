@@ -26,6 +26,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	apperrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/netutil"
 )
 
 // URIScheme is the URI scheme for OCI registry references
@@ -109,7 +110,9 @@ func ParseOutputTarget(target string) (*Reference, error) {
 	// Strip oci:// and parse as standard image reference
 	ref, err := reference.ParseNormalizedNamed(strings.TrimPrefix(target, uriScheme))
 	if err != nil {
-		return nil, apperrors.Wrap(apperrors.ErrCodeInvalidRequest, "invalid OCI reference", err)
+		return nil, apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("invalid OCI reference %q, want oci://<registry>/<repository> with a lowercase repository",
+				netutil.UnlessCredential(target)), netutil.CauseUnlessCredential(target, err))
 	}
 
 	// Extract components using the reference package
@@ -165,6 +168,8 @@ func checkLayoutDirName(name string) error {
 	if !strings.ContainsAny(name, ":@") {
 		return nil
 	}
+	// With the scheme, a lone token before an "@" does not pass as an ssh login.
+	name = strings.TrimPrefix(netutil.UnlessCredential(LayoutScheme+name), LayoutScheme)
 	return apperrors.New(apperrors.ErrCodeInvalidRequest,
 		fmt.Sprintf("OCI layout directory name %q must not contain ':' or '@': in %s<dir>[:tag], "+
 			"the text after the last ':' must be a valid OCI tag "+

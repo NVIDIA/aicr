@@ -30,6 +30,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/internal/boundedio"
+	"aicr.run/pkg/netutil"
 )
 
 // mirrorToolAPIVersions are the apiVersions of the hauler and zarf manifests
@@ -69,7 +70,7 @@ func CompareFiles(ctx context.Context, mirrorList string, pods []string) (Covera
 	for i, p := range pods {
 		images, perr := podImages(data[i+1])
 		if perr != nil {
-			return CoverageReport{}, errors.Wrap(errors.ErrCodeInvalidRequest, "read "+p, perr)
+			return CoverageReport{}, errors.Wrap(errors.ErrCodeInvalidRequest, "read "+netutil.UnlessCredential(p), perr)
 		}
 		if len(images) == 0 {
 			empty = append(empty, p)
@@ -94,19 +95,20 @@ func CompareFiles(ctx context.Context, mirrorList string, pods []string) (Covera
 // ErrCodeCanceled error when ctx is canceled first.
 func readFile(ctx context.Context, path string, limit int64) ([]byte, error) {
 	var data []byte
+	shown := netutil.UnlessCredential(path)
 	// Not boundedio.ReadFile, which refuses pipes and symlinks.
-	if err := boundedio.Do(ctx, path, func() error {
+	if err := boundedio.Do(ctx, shown, func() error {
 		f, err := os.Open(path) //nolint:gosec // operator-supplied path, read as given
 		if err != nil {
-			return errors.Wrap(errors.ErrCodeInvalidRequest, "read "+path, err)
+			return errors.Wrap(errors.ErrCodeInvalidRequest, "read "+shown, netutil.CauseUnlessCredential(path, err))
 		}
 		defer f.Close() // read-only handle
 		data, err = io.ReadAll(io.LimitReader(f, limit+1))
 		if err != nil {
-			return errors.Wrap(errors.ErrCodeInvalidRequest, "read "+path, err)
+			return errors.Wrap(errors.ErrCodeInvalidRequest, "read "+shown, netutil.CauseUnlessCredential(path, err))
 		}
 		if int64(len(data)) > limit {
-			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("%s exceeds %d bytes", path, limit))
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("%s exceeds %d bytes", shown, limit))
 		}
 		return nil
 	}); err != nil {

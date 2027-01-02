@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -33,6 +34,7 @@ import (
 
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/header"
+	"aicr.run/pkg/logging/loggingtest"
 )
 
 type unexpectedLoadProvider struct {
@@ -651,6 +653,43 @@ func TestLoadFromFile_ExtraDocument(t *testing.T) {
 			}
 			if !slices.Equal(*seen, want) {
 				t.Errorf("warned %v, want %v", *seen, want)
+			}
+		})
+	}
+}
+
+// TestLoadFromFileWithholdsURLCredential covers a recipe URL whose content
+// loads and one whose content is refused.
+func TestLoadFromFileWithholdsURLCredential(t *testing.T) {
+	const withheld = "(not shown because it can carry a credential)"
+	const overlay = `{"kind":"RecipeMetadata","apiVersion":"aicr.run/v1beta1","metadata":{"name":"leaf"},"spec":{"criteria":{"service":"eks"}}}`
+	tests := []struct{ name, content, wantErr string }{
+		{"overlay that loads", overlay, ""},
+		{"overlay without criteria", strings.Replace(overlay, `"criteria":{"service":"eks"}`, "", 1),
+			`overlay "` + withheld + `" has no criteria`},
+		{"unsupported apiVersion", `{"kind":"RecipeResult","apiVersion":"zfake/v1"}`, `recipe file "` + withheld + `"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tt.content))
+			}))
+			defer srv.Close()
+			logs := loggingtest.CaptureJSON(t, slog.LevelDebug)
+			_, err := LoadFromFileWithProvider(t.Context(), srv.URL+"/recipe.json?token=ZFAKESECRET", "", "test", nil)
+			if tt.wantErr != "" {
+				errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, tt.wantErr)
+			} else {
+				if err != nil {
+					t.Fatalf("LoadFromFileWithProvider() error = %v", err)
+				}
+				rec := loggingtest.FindRecord(t, logs.Bytes(), "input is a RecipeMetadata overlay; auto-hydrating via recipe builder")
+				if rec["file"] != withheld {
+					t.Errorf("logged file = %v, want %q", rec["file"], withheld)
+				}
+			}
+			if text := fmt.Sprint(err, logs); strings.Contains(text, "ZFAKESECRET") {
+				t.Errorf("the error or a log line holds the credential:\n%s", text)
 			}
 		})
 	}
