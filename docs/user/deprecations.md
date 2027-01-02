@@ -896,6 +896,66 @@ not parse, on a component whose `images.yaml` has `manifests` entries.
 **What to do.** Correct the value or the manifest file the warning names. A
 digest is `sha256:` and 64 lowercase hexadecimal characters.
 
+### Incomplete lists from `aicr mirror list`
+
+**Surface:** `aicr mirror list` ·
+**Deprecated in:** v1.6 · **Removed in:** v2.0.0
+
+`aicr mirror list` exits 0 when a problem leaves its list incomplete. Until
+v2.0.0 it still does for these problems, with a warning for each and one more
+per run that v2.0.0 fails:
+
+- A component's chart does not render, or its render does not parse.
+- A manifest does not parse as YAML once rendered with the component's values.
+- The recipe does not determine a driver's tag.
+- A component's `images.yaml` cannot be read, has no entry for the deployed
+  chart version or operator image, matches several entries from other
+  repositories, or has `charts` entries on a component that deploys no Helm
+  chart.
+- A declared image is listed at the reference its `images.yaml` names, because
+  its `template` does not resolve or there is no chart render.
+- A component deploys a Kustomize source, which the command does not build. v1.5
+  gave no warning for this one.
+
+From v2.0.0 the command exits 2 with an `INVALID_REQUEST` error that names each
+component and cause, and writes no list. `Client.MirrorInventory` in the Go SDK
+does not change. It returns the problems in `MirrorComponent.Gaps`, and
+`MirrorInventory.IncompleteError` turns them into an error.
+
+**What to do.** Fix the cause each warning names. If you accept the gaps and
+mirror the missing images yourself, pass `--allow-incomplete`, which keeps the
+exit code 0 in v2.0.0 too and stops the notice. To get the v2.0.0 behavior now,
+pass `--allow-incomplete=false`. See
+[Gaps in the List](air-gap-mirror.md#gaps-in-the-list).
+
+### `aicr mirror list` passing a manifest it cannot read
+
+**Surface:** `aicr mirror list` ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+When a manifest file the recipe names cannot be read, such as one that is
+missing from the `--data` directory, `aicr mirror list` exited 0 with a warning
+and without the images of that manifest. From v1.6.0 it exits 2 with an
+`INVALID_REQUEST` error that names the component and the file, and writes no
+list. This does not apply to a component whose `images.yaml` has `manifests`
+entries, which never exited 0.
+
+`aicr bundle` already rejects the same recipe with every deployer, so under
+[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+this aligns the permissive path with the strict one and has no notice window.
+`Client.MirrorInventory` in the Go SDK still returns the list, with the problem
+in `MirrorComponent.Gaps`.
+
+v1.5 rejects every component whose `images.yaml` has `manifests` entries. From
+v1.6.0 one that deploys no chart or Kustomize source is listed. When one of its
+manifests cannot be read, both the command and `Client.MirrorInventory` return an
+error, and `--allow-incomplete` does not change that.
+
+**What to do.** Add the file the error names, or pass the `--data` directory that
+holds it. For any other component, pass `--allow-incomplete` to get the list
+without that manifest's images, as before.
+
 ### Credentials in Kustomize source and GitOps repository URLs
 
 **Surface:** CLI, REST, Go SDK, bundle and artifact schemas ·

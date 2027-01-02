@@ -101,7 +101,8 @@ func ArchitectureForAccelerator(a recipe.CriteriaAcceleratorType) string {
 
 // qualifyDrivers returns the published references for drivers. A driver that
 // is switched off is skipped. One whose tag cannot be listed is omitted and
-// named in ci.Warnings, so the air-gap relocation does not silently lack it.
+// named in a warning and a gap added to ci, so the air-gap relocation does not
+// silently lack it.
 func qualifyDrivers(
 	drivers []bom.DriverImage,
 	target bom.DriverTarget,
@@ -125,9 +126,9 @@ func qualifyDrivers(
 		if !d.Precompiled && len(notes) > 0 {
 			reason += " (" + strings.Join(notes, ", ") + ")"
 		}
-		ci.Warnings = append(ci.Warnings, fmt.Sprintf(
+		ci.addGap(fmt.Sprintf(
 			"driver image %s not listed. The operator completes its tag as %s on each node, and %s. While the image is not listed, mirror the tag for your nodes yourself.",
-			d.Ref, d.TagPattern(), reason))
+			d.Ref, d.TagPattern(), reason), nil, false)
 	}
 	return refs
 }

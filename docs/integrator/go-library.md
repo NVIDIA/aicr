@@ -1321,6 +1321,26 @@ data, not errors: `WriteUpgradeReportTable` renders the table the CLI prints,
 and `FailsRun` makes the CLI's `--fail-on-error` decision. A record that cannot
 be read or is malformed fails the call rather than reporting `unknown`.
 
+### Refusing an incomplete mirror inventory
+
+`MirrorInventory` returns an inventory even when discovery could not find every
+image, such as when a chart does not render. Each such problem is in the
+component's `Gaps`. `IncompleteError` turns them into one error, as
+[`aicr mirror list`](../user/cli-reference.md#aicr-mirror-list) does:
+
+```go
+inventory, err := client.MirrorInventory(ctx, result)
+if err != nil {
+	log.Fatalf("mirror inventory: %v", err)
+}
+if err := inventory.IncompleteError(true); err != nil { // false counts only enforced gaps
+	log.Fatal(err)
+}
+```
+
+An invalid image in a manifest is in `Warnings` and is not a gap. `Gaps` and
+`IncompleteError` are not in v1.5.0 or earlier.
+
 ### Checking a mirror list against a cluster's pods
 
 `MirrorCheck` reports how a mirror list covers the images in exported pod lists.

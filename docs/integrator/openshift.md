@@ -463,7 +463,7 @@ The available intents and platforms follow the same overlay inheritance pattern 
 
 ### Mirroring the DOCA Driver Image
 
-The Network Operator completes the DOCA driver tag with the node's OS and architecture. The OS comes from two labels that NFD puts on each node, `feature.node.kubernetes.io/system-os_release.ID` and `feature.node.kubernetes.io/system-os_release.VERSION_ID`. The OpenShift recipes do not know these values, so `aicr mirror list` leaves the image out with a warning, and `aicr assess` reports `network-operator-ocp` as incomplete, until you state them.
+The Network Operator completes the DOCA driver tag with the node's OS and architecture. The OS comes from two labels that NFD puts on each node, `feature.node.kubernetes.io/system-os_release.ID` and `feature.node.kubernetes.io/system-os_release.VERSION_ID`. The OpenShift recipes do not know these values, so `aicr mirror list` leaves the image out with a warning, which fails the command from v2.0.0 unless you pass `--allow-incomplete`, and `aicr assess` reports `network-operator-ocp` as incomplete, until you state them.
 
 List them for every node, and use the values of the nodes that have an NVIDIA NIC:
 

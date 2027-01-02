@@ -343,9 +343,8 @@ metadata:
 
 Keys are sorted at every level: the renderer marshals through
 `serializer.MarshalYAMLDeterministic`, so given the same discovered inventory it
-produces byte-identical output. Discovery itself is best-effort and can omit a
-component's images without failing the command — see the completeness caveat
-under [Relationship to Container Image Inventory](#relationship-to-container-image-inventory).
+produces byte-identical output. Discovery itself can omit a component's images
+without failing the command. See [Gaps in the List](#gaps-in-the-list).
 
 ### 2. Create the Zarf package
 
@@ -425,7 +424,8 @@ a service has Ubuntu recipes, `aicr recipe --os ubuntu` sets them. The
 OpenShift recipes pin none, and [Mirroring the DOCA Driver Image](../integrator/openshift.md#mirroring-the-doca-driver-image)
 shows how to set them. The
 Hauler and Zarf formats carry no warnings, so there the driver is simply absent
-while the command still exits 0 (the warning is also logged to stderr). Run the
+while the command still exits 0 until v2.0.0 (the warning is also logged to
+stderr). Pass `--allow-incomplete=false` to fail instead, or run the
 YAML or JSON format first to see which driver tags you must add. A
 driver switched off with `driver.enabled=false` is not listed, and neither are
 its GDRCopy and GDS containers. GDRCopy and GDS also follow their own `enabled`
@@ -533,31 +533,50 @@ limited to the components and sub-components your recipe enables.
 Use the inventory for security audit and compliance. Use `mirror list` to
 generate the deployment-specific manifest for a specific deployment.
 
-> **Completeness caveat:** discovery is best-effort, not all-or-nothing. A
-> per-component failure to render the chart (`helm template`) or to
-> extract images from a manifest, a driver tag the recipe does not determine
-> (see above), an invalid image in a manifest (see
-> [Deprecations](deprecations.md#invalid-images-in-a-manifest-aicr-mirror-list-reads)),
-> or an `images.yaml` that cannot be read or has no entry for the
-> deployed chart version or operator image, is **non-fatal**. Only the images
-> that step would have found are omitted (for an undetermined driver tag, that
-> driver image), the failure is recorded as a warning, and the command still
-> exits 0. An
-> `images.yaml` that lists no `launched` images omits no declared image when it
-> has no entry, so it does not warn. A declared image whose `template` does not
-> resolve in the chart render, or whose chart does not render, is not omitted.
-> It is listed at the reference its `images.yaml` names, with a warning. Under
-> an override, that may not be the reference the operator pulls. The YAML and
-> JSON outputs carry these warnings in a `warnings` field; the Hauler and Zarf
-> outputs **omit them entirely**. Treat a tool-specific manifest as
-> authoritative only after confirming the YAML/JSON run reported no warnings —
-> otherwise the mirrored set may be silently incomplete. A run with no warnings
-> can still miss declared images. A component with no `images.yaml` in the data
+### Gaps in the List
+
+A gap is a problem that can leave an image out of the list, or name one at a
+reference other than the one deployed. `aicr mirror list` logs each gap as a
+warning. The YAML and JSON outputs also carry it in the component's `warnings`
+field, and the Hauler and Zarf outputs do not.
+
+A manifest file that cannot be read fails the command unless you pass
+`--allow-incomplete`. Each gap below is a warning, and fails the command from
+v2.0.0 unless you pass `--allow-incomplete`:
+
+- `helm template` does not render the chart, or its render does not parse.
+- A manifest does not parse as YAML once rendered.
+- The recipe does not determine a driver's tag (see
+  [Overriding Component Values](#overriding-component-values)).
+- An `images.yaml` cannot be read, has no entry for the deployed chart version
+  or operator image, matches several entries from other repositories, or has
+  `charts` entries on a component that deploys no Helm chart. An `images.yaml`
+  that lists no `launched` images omits no declared image when it has no entry,
+  so that is no gap.
+- A declared image is listed at the reference its `images.yaml` names, because
+  its `template` does not resolve in the chart render or there is no render.
+  Under an override, that may not be the reference the operator pulls.
+- The component deploys a Kustomize source, which `mirror list` does not build.
+
+To fail on any of these gaps today, pass `--allow-incomplete=false`. If you
+accept the gaps, pass `--allow-incomplete` and mirror the missing images
+yourself. A command that fails on a gap writes no list in any format. See
+[Deprecations](deprecations.md#incomplete-lists-from-aicr-mirror-list).
+
+An invalid image in a manifest also leaves images out with a warning. It is not
+a gap, so the command exits 0 even with `--allow-incomplete=false`. It fails the
+command from v2.0.0 (see
+[Deprecations](deprecations.md#invalid-images-in-a-manifest-aicr-mirror-list-reads)).
+
+> **Completeness caveat.** A run with no warnings can still miss declared
+> images. A component with no `images.yaml` in the data
 > source, such as an `--external-only` directory that does not provide one,
 > declares nothing and gives no warning. As a known limit, the
 > images an operator launches are also missing with no warning when the operator
 > you put in place of a declared one comes from another repository path and
-> another declared operator still runs. Invalid members in a recognized
+> another declared operator still runs.
+
+> **Errors `--allow-incomplete` does not cover.** Invalid members in a recognized
 > mapping-valued `image` or `scalingPodImage` descriptor of a chart render or of
 > a manifest file as written, a YAML alias inside the node it refers to in a
 > manifest file or in YAML embedded in a string value, a malformed
@@ -566,11 +585,10 @@ generate the deployment-specific manifest for a specific deployment.
 > manifest that does not render, manifests that cannot be read or run a
 > container image that is not a valid reference on a component with
 > `manifests` entries, component values that do not load, a value override
-> that does not apply, and an `images.yaml` read that times out or is
-> canceled, are the exception.
-> For these, `mirror list` exits nonzero instead of emitting a known-incomplete
-> image set. In a chart template, such an alias fails
-> `helm template`, which is a warning like any failed render. To find images a
+> that does not apply, and a run that times out or is canceled.
+> For these, `mirror list` always exits nonzero instead of emitting a
+> known-incomplete image set. In a chart template, such an alias fails
+> `helm template`, which is a gap like any failed render. To find images a
 > running cluster uses that the list misses, such as ones an operator launches
 > that no `images.yaml` declares, see
 > [Checking a Cluster Against the List](#checking-a-cluster-against-the-list).

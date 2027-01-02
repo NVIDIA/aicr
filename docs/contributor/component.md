@@ -1380,6 +1380,11 @@ other images, when:
   Helm chart.
 - the file cannot be read.
 
+Each of these warnings, and each one for an image listed at the reference the
+file names, is a gap that fails `mirror list` from v2.0.0, or now with
+`--allow-incomplete=false`. See
+[Gaps in the List](../user/air-gap-mirror.md#gaps-in-the-list).
+
 For a component with no Helm chart or Kustomize source, `mirror list` adds
 the `launched` images of each `manifests` entry whose `operatorImage` is the
 image of a container its manifests run. It renders the `manifestFiles` and

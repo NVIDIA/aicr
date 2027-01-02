@@ -99,9 +99,37 @@ type ComponentImages struct {
 	// one means Images may be incomplete or may name an image at a reference
 	// other than the one deployed, such as a chart that failed to render.
 	Warnings []string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
+	// Gaps holds the warnings that mean an image may be missing or listed at
+	// another reference, except those about a manifest image that is not valid.
+	// It is not part of mirror list's output.
+	Gaps []Gap `json:"-" yaml:"-"`
 	// Uses records, for each entry of Images, where discovery found it. It is
 	// not part of mirror list's output.
 	Uses map[string][]ImageUse `json:"-" yaml:"-"`
+}
+
+// Gap is one reason a component's images may be incomplete, or may name an image
+// at a reference other than the one deployed.
+type Gap struct {
+	// Err is an ErrCodeInvalidRequest error that names the component and wraps
+	// the cause.
+	Err error
+	// Enforced reports whether the gap fails aicr mirror list by default. Any
+	// other gap is a warning by default until v2.0.0.
+	Enforced bool
+}
+
+// addGap adds a warning made of msg and cause to ci, with a gap for it. A nil
+// cause leaves msg alone.
+func (ci *ComponentImages) addGap(msg string, cause error, enforced bool) {
+	ci.Gaps = append(ci.Gaps, Gap{
+		Err:      errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf("component %q: %s", ci.Component, msg), cause),
+		Enforced: enforced,
+	})
+	if cause != nil {
+		msg = fmt.Sprintf("%s: %v", msg, cause)
+	}
+	ci.Warnings = append(ci.Warnings, msg)
 }
 
 // Where discovery found an image: a chart render, a manifest file, a
