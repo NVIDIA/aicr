@@ -108,8 +108,12 @@ type MirrorValueOverride struct {
 	Path string
 
 	// Value is the override. Nil marks the path dynamic (the `--dynamic`
-	// form) rather than setting it, which is why this is a pointer: an empty
-	// string is a legitimate value distinct from "no value".
+	// form) rather than setting it, which is why this is a pointer. An empty
+	// string is a legitimate value distinct from "no value". Discovery renders
+	// with the value the path has otherwise, so it misses an image that is in
+	// the render only at another value. It lists a launched image of an
+	// images.yaml whose enabledBy is the path, or lies under it, whatever
+	// that value is.
 	Value *string
 }
 
@@ -149,12 +153,16 @@ type mirrorInventoryOptions struct {
 // the operator image its manifests run also changes which entry's images are
 // listed. Otherwise an image a component declares in its images.yaml follows
 // overrides only through a template that resolves in the chart render, or an
-// enabledBy, which leaves the image out when its value is false.
+// enabledBy, which leaves the image out when its value is false and no
+// override with a nil Value leaves it to install time.
 //
 // MirrorInventory returns an ErrCodeInvalidRequest error when an override with
 // a Value names a component the recipe does not declare, disables, or loses to
 // an "enabled" override of "false". This check accepts that override itself on
-// any component the recipe declares.
+// any component the recipe declares. An override with a nil Value has no effect
+// on a component the inventory does not list. MirrorInventory also returns an
+// error when there is an override and the recipe's component registry does not
+// load.
 func WithMirrorValueOverrides(overrides []MirrorValueOverride) MirrorInventoryOption {
 	return func(o *mirrorInventoryOptions) {
 		o.valueOverrides = overrides
@@ -196,10 +204,11 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 // the one it replaces, and with a warning because the images it launches are
 // unknown. There is no warning when it comes from another repository path and
 // another declared operator still runs. An image whose enabledBy the
-// component's values set to false is left out. An image with a template is
-// listed at the reference the template resolves to in the chart render, and
-// one with no template, or whose template does not resolve, at the reference
-// the file names, the latter with a warning. It fails on a component's values
+// component's values set to false is left out, unless an override with a nil
+// Value leaves it to install time. An image with a template is listed at the
+// reference the template resolves to in the chart render, and one with no
+// template, or whose template does not resolve, at the reference the file
+// names, the latter with a warning. It fails on a component's values
 // that do not load, on a value override that does not apply to them, on a
 // manifest that does not render, on a malformed images.yaml, on manifests
 // entries that have an image with a template or whose component deploys a chart
@@ -265,9 +274,15 @@ func (c *Client) MirrorInventory(
 		return nil, err
 	}
 
+	paths, err := installTimePaths(internal, settings.valueOverrides)
+	if err != nil {
+		return nil, err
+	}
+
 	lister := mirror.NewLister(
 		mirror.WithVersion(c.version),
 		mirror.WithValueResolver(resolver),
+		mirror.WithInstallTimePaths(paths),
 		mirror.WithKubeVersion(kubeVersion),
 	)
 
@@ -333,6 +348,29 @@ func mirrorValueResolver(ctx context.Context, rec *recipe.RecipeResult, settings
 		}
 	}
 	return resolver, nil
+}
+
+// installTimePaths returns the path of each override with a nil Value, keyed by
+// the name of the component it names by name or alias. It returns an error when
+// there is such an override and rec's component registry does not load.
+func installTimePaths(rec *recipe.RecipeResult, overrides []MirrorValueOverride) (map[string][]string, error) {
+	paths := make(map[string][]string)
+	for _, override := range overrides {
+		if override.Value != nil {
+			continue
+		}
+		registry, err := recipe.GetComponentRegistryFor(rec.DataProvider())
+		if err != nil {
+			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+				"failed to resolve component aliases for mirror overrides")
+		}
+		name := override.Component
+		if component := registry.GetByOverrideKey(name); component != nil {
+			name = component.Name
+		}
+		paths[name] = append(paths[name], override.Path)
+	}
+	return paths, nil
 }
 
 // toInternalOverrides projects facade overrides onto the bundler's shape.

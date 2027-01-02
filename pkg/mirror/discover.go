@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 
 	"aicr.run/pkg/bom"
+	"aicr.run/pkg/component"
 	"aicr.run/pkg/componentfiles"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
@@ -82,6 +83,14 @@ func WithValueResolver(r ValueResolver) Option {
 	return func(l *Lister) { l.valueResolver = r }
 }
 
+// WithInstallTimePaths sets the dotted value paths that an install sets, keyed
+// by component name. A declared image whose enabledBy is one of its
+// component's paths, or lies under one, is listed whatever the component's
+// values hold there. The component still renders with those values.
+func WithInstallTimePaths(paths map[string][]string) Option {
+	return func(l *Lister) { l.installTimePaths = paths }
+}
+
 // WithHelmRenderer sets a custom renderer (used in tests to inject
 // canned YAML without requiring the helm binary).
 func WithHelmRenderer(r helm.Renderer) Option {
@@ -90,10 +99,11 @@ func WithHelmRenderer(r helm.Renderer) Option {
 
 // Lister discovers container images and Helm charts from a recipe.
 type Lister struct {
-	version       string
-	kubeVersion   string
-	valueResolver ValueResolver
-	helmRenderer  helm.Renderer
+	version          string
+	kubeVersion      string
+	valueResolver    ValueResolver
+	installTimePaths map[string][]string
+	helmRenderer     helm.Renderer
 }
 
 // WithKubeVersion sets the Kubernetes version passed to `helm template
@@ -179,8 +189,9 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 // in the chart render, so it follows value overrides. One with no template, or
 // whose template does not resolve, is listed at the reference the file names,
 // the latter with a warning. An image whose enabledBy the component's values
-// set to false is left out. One whose enabledBy they do not set is listed. One
-// whose enabledBy they set to a value that is not a bool, or whose path to it
+// set to false is left out, unless WithInstallTimePaths leaves that value to
+// install time. One whose enabledBy they do not set is listed. One whose
+// enabledBy they set to a value that is not a bool, or whose path to it
 // holds a value that is not a map, is listed with a warning. An images.yaml
 // that is unreadable, has no entry for that version, matches several entries
 // from other repositories, or has charts entries on a component that deploys
@@ -510,7 +521,9 @@ func (l *Lister) DiscoverComponent(
 			func(i string) bool { return len(ci.Uses[i]) > 0 }), nil)
 		allImages = append(allImages, manifestImages...)
 	}
-	declared, declaredErr := declaredImages(compRef, declaredFile, declaredReadErr, manifestImages, values, renders, &ci)
+	// A gate an install sets is unknown here, so it reads as unset.
+	gateValues, _, _ := component.SplitDynamicValues(values, l.installTimePaths[compRef.Name])
+	declared, declaredErr := declaredImages(compRef, declaredFile, declaredReadErr, manifestImages, gateValues, renders, &ci)
 	if declaredErr != nil {
 		return nil, declaredErr
 	}
