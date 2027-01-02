@@ -16,6 +16,7 @@ package fleet
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed"
 	"fmt"
@@ -123,10 +124,11 @@ type ObjectMeta struct {
 
 // GitRepoSpec is the GitRepo spec subset this deployer emits.
 type GitRepoSpec struct {
-	Repo    string   `yaml:"repo"`
-	Branch  string   `yaml:"branch"`
-	Paths   []string `yaml:"paths"`
-	Targets []Target `yaml:"targets"`
+	Repo     string   `yaml:"repo"`
+	Branch   string   `yaml:"branch,omitempty"`
+	Revision string   `yaml:"revision,omitempty"`
+	Paths    []string `yaml:"paths"`
+	Targets  []Target `yaml:"targets"`
 }
 
 // Target selects the clusters a GitRepo deploys to.
@@ -153,6 +155,7 @@ type readmeData struct {
 	Namespace      string
 	IsLocal        bool
 	IsHelmOp       bool
+	IsTag          bool
 	BundleLabel    string
 	HasDynamic     bool
 	HasVendored    bool
@@ -192,6 +195,11 @@ type Generator struct {
 
 	// TargetRevision is the branch Fleet tracks. Defaults to main.
 	TargetRevision string
+
+	// RepoBranch and RepoTag are what the user pinned; at most one is set, and
+	// it takes the place of TargetRevision. A tag is written as spec.revision.
+	RepoBranch string
+	RepoTag    string
 
 	// IncludeChecksums indicates whether to generate a checksums.txt file.
 	IncludeChecksums bool
@@ -250,10 +258,7 @@ func (g *Generator) repoURL() string {
 }
 
 func (g *Generator) targetRevision() string {
-	if g.TargetRevision == "" {
-		return defaultTargetRevision
-	}
-	return g.TargetRevision
+	return cmp.Or(g.RepoTag, g.RepoBranch, g.TargetRevision, defaultTargetRevision)
 }
 
 // Generate writes the localformat folders and README.md, plus a fleet.yaml and
@@ -413,8 +418,12 @@ func (g *Generator) finalizeOutput(output *deployer.Output, crdOwnerNames []stri
 			TargetRevision: g.targetRevision(),
 			AppName:        g.appName(),
 		}
+		refKind := "branch"
+		if g.RepoTag != "" {
+			refKind = "tag"
+		}
 		output.DeploymentSteps = []string{
-			"Push this bundle to " + g.repoURL() + " (branch " + g.targetRevision() + ")",
+			"Push this bundle to " + g.repoURL() + " (" + refKind + " " + g.targetRevision() + ")",
 			"kubectl apply -f " + fileGitRepo,
 		}
 	}
@@ -512,15 +521,21 @@ func (g *Generator) buildGitRepo(folders []localformat.Folder) GitRepo {
 	for _, f := range folders {
 		paths = append(paths, f.Dir)
 	}
+	// Fleet clones spec.branch when both are set, so a tag leaves branch out.
+	branch, revision := g.targetRevision(), ""
+	if g.RepoTag != "" {
+		branch, revision = "", g.RepoTag
+	}
 	return GitRepo{
 		APIVersion: "fleet.cattle.io/v1alpha1",
 		Kind:       "GitRepo",
 		Metadata:   ObjectMeta{Name: g.appName(), Namespace: g.namespace()},
 		Spec: GitRepoSpec{
-			Repo:    g.repoURL(),
-			Branch:  g.targetRevision(),
-			Paths:   paths,
-			Targets: g.targets(),
+			Repo:     g.repoURL(),
+			Branch:   branch,
+			Revision: revision,
+			Paths:    paths,
+			Targets:  g.targets(),
 		},
 	}
 }
@@ -662,6 +677,7 @@ func (g *Generator) writeReadme(outputDir string, folders []localformat.Folder, 
 		Namespace:      g.namespace(),
 		IsLocal:        g.namespace() == localNamespace,
 		IsHelmOp:       g.mode() == ModeHelmOp,
+		IsTag:          g.RepoTag != "",
 		BundleLabel:    BundleLabel,
 		HasDynamic:     len(g.DynamicValues) > 0,
 		HasVendored:    hasVendored,

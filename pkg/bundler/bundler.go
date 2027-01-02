@@ -477,7 +477,7 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 			return nil, warnErr
 		}
 	}
-	if nicErr := r.checkNFDNICLabelMismatch(componentValues, dynamicValues); nicErr != nil {
+	if nicErr := r.checkNFDNICLabelMismatch(recipeResult, componentValues, dynamicValues); nicErr != nil {
 		return nil, nicErr
 	}
 	r.warnNRIManagementAllowlist(recipeResult, componentValues)
@@ -1519,6 +1519,8 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			Version:                b.Config.Version(),
 			RepoURL:                b.Config.RepoURL(),
 			TargetRevision:         b.Config.TargetRevision(),
+			RepoBranch:             b.Config.RepoBranch(),
+			RepoTag:                b.Config.RepoTag(),
 			IncludeChecksums:       false,
 			DataFiles:              dataFiles,
 			ComponentPreManifests:  componentPreManifests,
@@ -1586,6 +1588,8 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			Version:               b.Config.Version(),
 			RepoURL:               b.Config.RepoURL(),
 			TargetRevision:        b.Config.TargetRevision(),
+			RepoBranch:            b.Config.RepoBranch(),
+			RepoTag:               b.Config.RepoTag(),
 			IncludeChecksums:      false,
 			DataFiles:             dataFiles,
 			ComponentPreManifests: componentPreManifests,
@@ -1643,6 +1647,8 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			Mode:                   b.Config.FleetMode(),
 			RepoURL:                b.Config.RepoURL(),
 			TargetRevision:         b.Config.TargetRevision(),
+			RepoBranch:             b.Config.RepoBranch(),
+			RepoTag:                b.Config.RepoTag(),
 			IncludeChecksums:       false,
 			ComponentPreManifests:  componentPreManifests,
 			ComponentPostManifests: componentPostManifests,
