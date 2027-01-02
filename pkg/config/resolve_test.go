@@ -307,12 +307,14 @@ func TestBundleResolve_SigningKey(t *testing.T) {
 }
 
 func TestBundleResolve_AllFieldsPopulated(t *testing.T) {
+	tag := "v1"
 	b := &config.BundleSpec{
 		Input:  &config.BundleInputSpec{Recipe: "recipe.yaml"},
 		Output: &config.BundleOutputSpec{Target: "./out", ImageRefs: "refs.txt"},
 		Deployment: &config.DeploymentSpec{
 			Deployer: "argocd",
 			Repo:     "https://repo.example",
+			RepoTag:  &tag,
 			Set:      []string{"gpuoperator:driver.version=570.0.0"},
 			Dynamic:  []string{"gpuoperator:storage.class"},
 		},
@@ -365,6 +367,9 @@ func TestBundleResolve_AllFieldsPopulated(t *testing.T) {
 	}
 	if got.Repo != "https://repo.example" {
 		t.Errorf("Repo: got %q", got.Repo)
+	}
+	if got.RepoTag != "v1" || got.RepoBranch != "" {
+		t.Errorf("RepoBranch, RepoTag: got %q, %q", got.RepoBranch, got.RepoTag)
 	}
 	if len(got.ValueOverrides) != 1 {
 		t.Errorf("ValueOverrides count: got %d, want 1", len(got.ValueOverrides))
@@ -1475,5 +1480,27 @@ func TestValidateResolve_EvidenceCNCF(t *testing.T) {
 	}
 	if got.EvidenceCNCF.Vendor != nil || got.EvidenceCNCF.Documented != nil {
 		t.Errorf("absent vendor and documented must resolve nil: %+v", got.EvidenceCNCF)
+	}
+}
+
+func TestBundleResolve_RepoRevisionRejected(t *testing.T) {
+	branch, tag, empty := "release", "v1", ""
+	for _, tt := range []struct {
+		name        string
+		branch, tag *string
+		want        string
+	}{
+		{name: "both", branch: &branch, tag: &tag, want: "mutually exclusive"},
+		{name: "empty branch", branch: &empty, want: "repoBranch is empty"},
+		{name: "empty tag", tag: &empty, want: "repoTag is empty"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			b := &config.BundleSpec{
+				Deployment: &config.DeploymentSpec{Deployer: "flux", RepoBranch: tt.branch, RepoTag: tt.tag},
+			}
+			if _, err := b.Resolve(); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Resolve() error = %v, want %q", err, tt.want)
+			}
+		})
 	}
 }
