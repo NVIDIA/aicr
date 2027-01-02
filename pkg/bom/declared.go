@@ -674,7 +674,8 @@ func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredC
 	}
 	switch len(matches) {
 	case 0:
-		return nil, d.invalid("no entry for " + deployed + ". " + declaredRereadHint)
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf("declared images of component %q", d.Component),
+			noChartEntryError("no entry for "+deployed+". "+declaredRereadHint))
 	case 1:
 		return matches[0], nil
 	}
@@ -775,11 +776,12 @@ func (d *DeclaredImages) ValueFor(values map[string]any, chartVersions map[strin
 }
 
 // DeployedComponent describes how a component deploys, for
-// DeclaredImages.LaunchedFor. Type is TypeHelm, TypeKustomize or TypeManifest.
-// Repository, Chart and Version name the chart of a TypeHelm component. The
-// rest apply to a TypeManifest component. ManifestImages holds the container
-// images its manifests run, Values its resolved values, and ChartVersions the
-// chart version of each Helm component deployed with it, by component name.
+// DeclaredImages.LaunchedFor and CombineDeclaredImages. Type is TypeHelm,
+// TypeKustomize or TypeManifest. Repository, Chart and Version name the chart
+// of a TypeHelm component. The rest apply to a TypeManifest component.
+// ManifestImages holds the container images its manifests run, Values its
+// resolved values, and ChartVersions the chart version of each Helm component
+// deployed with it, by component name.
 type DeployedComponent struct {
 	Type           string
 	Repository     string
