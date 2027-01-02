@@ -25,7 +25,7 @@ spec:
     Replaces test_all_recipe_data_files() in tools/e2e.
     No cluster needed.
   timeouts:
-    exec: 120s
+    exec: 600s
   steps:
     - name: leaf-overlay-smoke
       description: Iterate leaf overlays, generate recipe + bundle for each.

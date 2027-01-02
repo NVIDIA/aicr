@@ -20,16 +20,18 @@ you must supply `--data` again on each `mirror list` run that needs the
 overlay. The output is available in four formats — two general-purpose
 (YAML, JSON) and two tool-specific (Hauler, Zarf).
 
-An image is found in a container's `image:` field, and in its
-`args`, `command` and `env` values. Such a value is listed when it is a whole
+The list includes container `image:` fields and image volume references under
+`volumes[].image.reference`. It also checks container `args`, `command` and
+`env` values. Such a value is listed when it is a whole
 image reference. In `args` and `command`, the part after the first `=` in an
 element that starts with `-` is also checked, such as kube-prometheus-stack's
 `--prometheus-config-reloader=<image>`. An `env` value is checked only as a
 whole, and one that a later entry of the same name always replaces is
 skipped. In these three fields the reference must carry a tag or digest, and its
 registry host must contain a `.` or be `localhost`, optionally with a port. A
-container's `image` needs none of these. A chart passes an operator an image it
-launches at run time as such an argument or environment value.
+container image or image volume reference needs none of these. A chart can
+pass an operator an image to launch at run time as an argument or environment
+value.
 
 By default, the `aws-ebs-csi-driver` chart deploys its snapshotter sidecar only
 on a cluster that serves a `snapshot.storage.k8s.io` API. The list names the

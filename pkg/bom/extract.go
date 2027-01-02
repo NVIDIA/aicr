@@ -60,6 +60,9 @@ const (
 	imageTagKey             = "tag"
 	imageDigestKey          = "digest"
 	imagePullPolicyKey      = "imagePullPolicy"
+	imageReferenceKey       = "reference"
+	volumePullPolicyKey     = "pullPolicy"
+	volumeListKey           = "volumes"
 	imageVersionKey         = "version"
 	containerSHAKey         = "containerSHA"
 
@@ -119,13 +122,14 @@ func stripHelmTemplates(data []byte) []byte {
 }
 
 // ExtractImagesFromYAML walks every YAML document in data and returns the
-// sorted, de-duplicated set of container image references. It recognizes both
-// scalar `image:` values and operator-style `image: {name, repository, tag}`
-// mappings. Empty or null scalar `image:` values and values still containing an
-// unrendered Go template directive are skipped. One with no tag, digest or
-// registry host, such as nvidia/app, is returned as written when a container
-// or init container holds it, in any object. Elsewhere it is skipped, since it
-// can be the placeholder of a section that is turned off. A recognized structured
+// sorted, de-duplicated set of image references. It recognizes scalar
+// `image:` values, operator-style `image: {name, repository, tag}` mappings,
+// and the `image.reference` of entries in a `volumes` list. Empty or null
+// image values and values containing an unrendered Go template directive are
+// skipped. A name with no tag, digest or registry host, such as nvidia/app, is
+// returned as written when a container, init container or image volume names
+// it. Elsewhere it is skipped, since it can be a disabled section's placeholder.
+// A recognized structured
 // descriptor returns an invalid-request error when a present name or
 // repository field is null, empty, or non-scalar, when a tag or digest field
 // is non-scalar, or when a registry member is present (which cannot be folded
@@ -318,8 +322,7 @@ type DriverImage struct {
 
 // ImageUse is a manifest document that references an image: its kind, its
 // metadata.name, for a Helm hook its helm.sh/hook annotation, such as
-// pre-upgrade, and the imagePullPolicy of the container that names the image,
-// when it sets one.
+// pre-upgrade, and the pull policy of the container or image volume when set.
 type ImageUse struct {
 	Kind       string
 	Name       string
@@ -624,9 +627,8 @@ func scalarValue(n *yaml.Node) string {
 	return strings.TrimSpace(text)
 }
 
-// add records img as referenced by the document being walked, by a container
-// with the given imagePullPolicy, at leaf below the node being walked. list
-// names the field below that node that places leaf by position, or is empty.
+// add records img at leaf below the node being walked, with its pull policy
+// when set. list names the field that places leaf by position, or is empty.
 func (x *extraction) add(img, pullPolicy, leaf, list string) {
 	x.seen[img] = struct{}{}
 	use := x.use
@@ -899,6 +901,14 @@ func walkSequence(n *yaml.Node, parentKey string, x *extraction) error {
 				x.lists = append(x.lists, site)
 			}
 			x.site = x.siteOf(elementKey(name, i))
+		}
+		if parentKey == volumeListKey {
+			if image := containerFieldsOf(c, x.containers).image; image != nil {
+				source := containerFieldsOf(image, x.containers)
+				if ref := scalarValue(source.volumeReference); mayBeImage(ref) {
+					x.add(ref, scalarValue(source.volumePullPolicy), imageKey+"."+imageReferenceKey, "")
+				}
+			}
 		}
 		if err := walkForImages(c, parentKey, x); err != nil {
 			return err
@@ -1425,11 +1435,13 @@ func envShadowed(env []envEntry, i int) bool {
 }
 
 // containerFields holds the value nodes of the members containerValueImages
-// and walkForImages read, directly or through a merge key. Each is nil when
+// and the image walk read, directly or through a merge key. Each is nil when
 // the mapping does not set it. repository, version and containerSHA mark a
-// CRD-style image descriptor rather than a container.
+// CRD-style image descriptor; volumeReference and volumePullPolicy belong
+// to an image volume's source.
 type containerFields struct {
 	image, args, command, env, pullPolicy, repository, version, containerSHA *yaml.Node
+	volumeReference, volumePullPolicy                                        *yaml.Node
 }
 
 // containerFieldsOf returns the containerFields value nodes of mapping n after
@@ -1475,6 +1487,10 @@ func containerFieldsOf(n *yaml.Node, memo map[*yaml.Node]*containerFields) conta
 			f.env = v
 		case imagePullPolicyKey:
 			f.pullPolicy = v
+		case imageReferenceKey:
+			f.volumeReference = v
+		case volumePullPolicyKey:
+			f.volumePullPolicy = v
 		case imageRepositoryKey:
 			f.repository = v
 		case imageVersionKey:
@@ -1489,6 +1505,8 @@ func containerFieldsOf(n *yaml.Node, memo map[*yaml.Node]*containerFields) conta
 		f.command = cmp.Or(f.command, m.command)
 		f.env = cmp.Or(f.env, m.env)
 		f.pullPolicy = cmp.Or(f.pullPolicy, m.pullPolicy)
+		f.volumeReference = cmp.Or(f.volumeReference, m.volumeReference)
+		f.volumePullPolicy = cmp.Or(f.volumePullPolicy, m.volumePullPolicy)
 		f.repository = cmp.Or(f.repository, m.repository)
 		f.version = cmp.Or(f.version, m.version)
 		f.containerSHA = cmp.Or(f.containerSHA, m.containerSHA)

@@ -20,8 +20,8 @@
 //   - ExtractImagesFromYAML walks rendered Helm output (or any K8s manifest
 //     bundle) and returns the unique sorted set of scalar `image:` references
 //     plus recognized structured `image:` and `scalingPodImage:` descriptors,
-//     and the tagged or digested references a container passes to its
-//     process as a whole `args`, `command` or `env` value, or as the part
+//     image volume references, and the tagged or digested references a
+//     container passes to its process as a whole `args`, `command` or `env` value, or as the part
 //     after the first "=" in an `args` or `command` element that starts with
 //     "-". Shell commands are not parsed, so a reference inside one is not
 //     returned. Such a reference is returned when its registry host contains

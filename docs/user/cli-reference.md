@@ -4380,6 +4380,8 @@ tag or digest and a registry host that contains a `.` or is `localhost`
 (optionally with a port), and its tag must not be a Kubernetes taint effect
 (see [Air-Gapped Mirroring](air-gap-mirror.md#overview) for what to mirror by
 hand).
+The list also includes images mounted as pod volumes
+(`volumes[].image.reference`).
 Recognized mapping-valued image descriptors with null, empty, or non-scalar
 members are rejected so the command cannot succeed with a known-incomplete
 image set. One that only a value makes invalid in a manifest, and a manifest image

@@ -121,6 +121,40 @@ spec:
 			want: []string{"busybox:1.36", "ghcr.io/foo/bar:v1"},
 		},
 		{
+			name: "image volume references",
+			in: `apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          image: example.com/app:v1
+      volumes:
+        - name: plugin
+          image:
+            reference: &plugin registry.k8s.io/example/plugin:v1
+        - name: duplicate
+          image:
+            reference: *plugin
+        - name: tools
+          image:
+            <<: {reference: busybox}
+        - name: config
+          configMap:
+            name: app-config
+        - name: unrendered
+          image:
+            reference: "{{ .Values.model.image }}"
+---
+kind: ConfigMap
+data:
+  image:
+    reference: example.com/not-a-volume:v1
+`,
+			want: []string{"busybox", "example.com/app:v1", "registry.k8s.io/example/plugin:v1"},
+		},
+		{
 			name: "multi-document yaml",
 			in: `apiVersion: v1
 kind: Pod
@@ -2394,6 +2428,10 @@ spec:
               value: $(HELPER)
             - name: HELPER
               value: example.com/helper:2
+      volumes:
+        - name: config
+          image:
+            reference: example.com/config:1
 ---
 apiVersion: example.com/v1
 kind: Custom
@@ -2414,7 +2452,8 @@ data:
 `
 	const web = "apps/v1 Deployment ns/web:spec.template.spec."
 	want := map[string]ImageSite{
-		web + "containers[app].image": {Images: []string{"example.com/app:1"}},
+		web + "containers[app].image":           {Images: []string{"example.com/app:1"}},
+		web + "volumes[config].image.reference": {Images: []string{"example.com/config:1"}},
 		web + "containers[app].command[1]": {Images: []string{"example.com/cmd:1"},
 			Lists: []string{web + "containers[app].command"}},
 		web + "containers[app].args[--image]": {Images: []string{"example.com/flag:1"}},
