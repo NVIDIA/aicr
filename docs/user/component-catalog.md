@@ -258,8 +258,9 @@ The signal is a single-node sample: the snapshotter Job runs on one `nvidia.com/
 
 The `gpu-operator-nvidia-driver-cr` mixin adds a post-manifest that renders a
 separately managed `NVIDIADriver/default` resource. The mixin itself hard-codes
-no driver version or rollout policy: the consuming overlay must enable
-`driver.nvidiaDriverCRD.enabled`, explicitly set `deployDefaultCR: false`, clear
+no driver version or rollout policy. To move driver ownership to the resource,
+the consuming overlay must enable `driver.nvidiaDriverCRD.enabled`,
+explicitly set `deployDefaultCR: false`, clear
 the legacy ClusterPolicy driver identity and `upgradePolicy`, and provide a
 complete `nvidiaDriver` value tree. The required keys are `repository`, `image`,
 `version`, `manager`, and every `upgradePolicy` member: `autoUpgrade`,
@@ -270,8 +271,49 @@ and `podSelector`), `gpuPodDeletion` (`force`, `timeoutSeconds`, and
 mapped to `spec.upgradePolicy.podDeletion`. `imagePullPolicy`,
 `imagePullSecrets`, `driverType`, `kernelModuleType`, and `usePrecompiled` are
 optional. Omitting `deployDefaultCR` does not opt in. The manifest renders only
-when the GPU Operator still manages the driver and all three guards are
-satisfied.
+when the GPU Operator still manages the driver, `deployDefaultCR` is `false`,
+and either CR mode is enabled or `nvidiaDriver.create` is `true`.
+
+`nvidiaDriver.create` selects creation of the resource apart from CR mode. Left
+unset, it follows `driver.nvidiaDriverCRD.enabled`. Set it to `false` to omit
+the resource and manage `NVIDIADriver` resources outside AICR. To stage the
+resource while `ClusterPolicy` still owns the drivers, build two bundles:
+
+1. Staging: set `nvidiaDriver.create: true`, keep
+   `driver.nvidiaDriverCRD.enabled: false` and `deployDefaultCR: false`, and
+   keep the existing `ClusterPolicy` driver fields. The GPU Operator does not
+   reconcile `NVIDIADriver` resources while CR mode is off.
+2. Activation: set `driver.nvidiaDriverCRD.enabled: true`, clear
+   `driver.repository`, `driver.image`, `driver.version` and
+   `driver.upgradePolicy`, and keep the same `nvidiaDriver` values. Keep the other
+   `driver` settings, such as `rdma`, `licensingConfig`, `kernelModuleConfig`,
+   `repoConfig`, `certConfig`, `env`, `args` and `resources`: the resource reads
+   them.
+
+**Warning: `create: false` can delete an installed resource and its drivers.** If
+an earlier bundle installed `NVIDIADriver/default`, the next bundle no longer
+renders it, so the upgrade deletes it. The resource owns the driver DaemonSets, so
+Kubernetes deletes them too. To hand it over to external management, annotate the
+installed resource before you deploy the `create: false` bundle.
+
+For the `helm`, `helmfile` and `flux` deployers:
+
+```bash
+kubectl annotate nvidiadriver default helm.sh/resource-policy=keep
+```
+
+For the `argocd` and `argocd-helm` deployers:
+
+```bash
+kubectl annotate nvidiadriver default argocd.argoproj.io/sync-options=Prune=false,Delete=false
+```
+
+If the resource already has a `sync-options` annotation, `kubectl annotate`
+refuses to replace it. Add `Prune=false,Delete=false` to the existing value and
+write the combined list with `--overwrite`.
+
+Argo CD then reports the application as out of sync, because it skips the prune.
+This procedure does not cover the `fleet` and `terraform` deployers.
 
 The post-manifest resolves in one Helm pass for every deployer. Driver identity,
 pull secrets, and rollout policy come from `nvidiaDriver`; the existing `gds`
@@ -371,7 +413,7 @@ spec:
 ```
 
 This is an advanced ownership mode, not a stock recipe default. Do not enable
-it alongside the chart-generated default CR or leave the legacy
+CR mode alongside the chart-generated default CR or leave the legacy
 `ClusterPolicy.spec.driver` identity populated; either combination creates two
 sources of truth for the same driver rollout.
 
