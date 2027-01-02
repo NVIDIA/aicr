@@ -49,7 +49,7 @@ type unpinnedKind string
 //     even when one names its repository at another tag, or each that does has
 //     an enabledBy the values do not turn on.
 //   - unpinnedLookupFailed: an item the plan uses for the image has pins, and
-//     its digest could not be looked up.
+//     the lookup gave no digest they can hold.
 //   - unpinnedInvalidReference: the render shows a string where an image is
 //     expected that is not a valid image reference. Outside a container it has a
 //     tag, a digest or a registry host.
@@ -65,13 +65,16 @@ const (
 // a container, a reference with no tag, no digest and no registry host, such as
 // busybox. An image the render shows by digest, with or without a tag, needs no
 // pin and is in neither list. An image is in both when the plan uses an item
-// with pins and another with a blockedBy for it.
+// whose pins can hold its digest and another with a blockedBy or with pins that
+// cannot.
 type imagePinPlan struct {
 	// Pins holds the items to pin, in the order the images.yaml rendered list
 	// names them. The items of one image have the same Digest.
 	Pins []plannedPin
 	// Unpinned holds the images that stay on a tag, sorted by Reference. An
-	// image with several items is in it once for each different reason.
+	// image the plan uses several items for is in it once for each different
+	// blockedBy of those items, and at most once for a failed lookup, with the
+	// reason of the first item that failed.
 	Unpinned []unpinnedImage
 }
 
@@ -111,9 +114,10 @@ type unpinnedImage struct {
 	Reason    string
 	// BlockedBy is the blockedBy URL of an unpinnedBlockedUpstream image.
 	BlockedBy string
-	// Err is the lookup error of an unpinnedLookupFailed image, or an
-	// ErrCodeInternal error when the resolver returned no error and no
-	// digest digestform.IsAccepted accepts.
+	// Err is the lookup error of an unpinnedLookupFailed image. When the
+	// resolver returned no error, it is an ErrCodeInternal error for a digest
+	// digestform.IsAccepted refuses, and an ErrCodeInvalidRequest error for
+	// another digest the pins of an item of the image cannot hold.
 	Err error
 }
 
@@ -129,12 +133,12 @@ type unpinnedImage struct {
 // docker.io/library/busybox:1.36 are one image, and a reference with no tag
 // is read at latest. The plan uses the items that name an image the render
 // shows by tag, at that tag, and whose enabledBy bom.GateOn finds on in values.
-// Each with pins is a pin when the image's digest is found. The image is
-// unpinned when an item has no pins, the digest is not found or the plan uses
-// no item, with the kind that says why. A failed lookup, including a result
-// with neither an error nor a digest digestform.IsAccepted accepts, is an
-// unpinnedLookupFailed image, not an error. An item whose image the render
-// does not show is ignored.
+// Each is a pin when its pins can hold the digest found for the image. The
+// image is unpinned when an item has no pins or pins that cannot hold the
+// digest, when no digest is found or when the plan uses no item, with the kind
+// that says why. A failed lookup, including a result with no error and a digest
+// the item's pins cannot hold, is an unpinnedLookupFailed image, not an error.
+// An item whose image the render does not show is ignored.
 // resolver is called once, with the image of each item to pin, and not at all
 // when no image needs a lookup. The plan writes no values and logs nothing.
 //
@@ -334,9 +338,13 @@ func resolvePins(ctx context.Context, scope string, items []bom.PinnableImage, t
 		}
 		lookupErr := r.Err
 		if lookupErr == nil {
-			if !digestform.IsAccepted(r.Digest) {
-				lookupErr = errors.New(errors.ErrCodeInternal,
-					fmt.Sprintf("the resolver returned %q for %s, which is not a digest AICR accepts", r.Digest, items[i].Image))
+			if reason := digestProblem(items[i], r.Digest); reason != "" {
+				code := errors.ErrCodeInvalidRequest
+				if !digestform.IsAccepted(r.Digest) {
+					code = errors.ErrCodeInternal
+				}
+				lookupErr = errors.New(code,
+					fmt.Sprintf("the resolver returned an unusable digest for %s: %s", items[i].Image, reason))
 			}
 		}
 		if lookupErr != nil {

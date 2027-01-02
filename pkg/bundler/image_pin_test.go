@@ -99,6 +99,16 @@ func TestPinImageWrites(t *testing.T) {
 			}}},
 		},
 		{
+			name: "sha256Hex replaces an empty value and keeps the tag",
+			item: pinItem(&bom.ImagePin{SHA256Hex: pinPath("server.image.sha")}),
+			values: map[string]any{"server": map[string]any{"image": map[string]any{
+				"sha": "", "tag": "v1.2.0",
+			}}},
+			want: map[string]any{"server": map[string]any{"image": map[string]any{
+				"sha": strings.Repeat("a", 64), "tag": "v1.2.0",
+			}}},
+		},
+		{
 			name:   "tag into empty values",
 			item:   pinItem(&bom.ImagePin{Tag: pinPath("sidecar.image.tag")}),
 			values: map[string]any{},
@@ -207,6 +217,12 @@ func TestPinImageRefuses(t *testing.T) {
 			want: "is not a digest AICR accepts",
 		},
 		{
+			name: "sha512 digest through a sha256Hex pin",
+			item: pinItem(&bom.ImagePin{SHA256Hex: pinPath("operator.sha")}),
+			dgst: "sha512:" + strings.Repeat("a", 128),
+			want: `path "operator.sha" takes the hex of a sha256 digest`,
+		},
+		{
 			name: "blocked item",
 			item: bom.PinnableImage{Image: pinTestImage, BlockedBy: pinPath("https://example.com/issues/1")},
 			dgst: pinTestDigest,
@@ -302,6 +318,12 @@ func TestPinImageRefuses(t *testing.T) {
 		{
 			name: "clearTag beside a tag",
 			item: pinItem(&bom.ImagePin{Tag: pinPath("operator.version"), ClearTag: pinPath("operator.tag")}),
+			dgst: pinTestDigest,
+			want: "a path their form does not write",
+		},
+		{
+			name: "clearTag beside a sha256Hex",
+			item: pinItem(&bom.ImagePin{SHA256Hex: pinPath("operator.sha"), ClearTag: pinPath("operator.tag")}),
 			dgst: pinTestDigest,
 			want: "a path their form does not write",
 		},

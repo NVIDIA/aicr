@@ -831,6 +831,9 @@ charts:
       pins:
         - digest: webhook.image.digest  # the value holds sha256:<digest>
           clearTag: webhook.image.tag   # optional, set to ""
+    - image: registry.example.com/example/server:v1.2.0
+      pins:
+        - sha256Hex: server.image.sha  # the value holds bare hex, and the chart adds sha256:
     - image: registry.example.com/example/sidecar:v1.2.0
       pins:  # two values render this image
         - tag: controller.sidecar.image.tag  # the value holds <tag>@sha256:<digest>
@@ -840,10 +843,12 @@ charts:
   ```
 
   Read each path from the chart's templates at that version, not from the
-  value's name. An entry with no `rendered` list, or an empty one, has not
-  recorded its rendered images. A non-empty list must name every image the
-  chart renders that is not already pinned by digest, and no other, apart
-  from the images the check below does not cover.
+  value's name. A value named `sha` may take a whole digest, which `digest`
+  writes, or bare hex, which `sha256Hex` writes. `sha256Hex` takes no
+  `clearTag`, and pins only by a sha256 digest. An entry with no `rendered`
+  list, or an empty one, has not recorded its rendered images. A non-empty
+  list must name every image the chart renders that is not already pinned by
+  digest, and no other, apart from the images the check below does not cover.
 
   `make bom-docs` checks the list of each chart version it surveys, the
   registry pin and each overlay or mixin variant. It renders the chart with
@@ -889,8 +894,9 @@ charts:
   checked, so give every item a `blockedBy` URL for the upstream issue
   asking the chart to change that. The `reference` form and the `digest`
   form with `clearTag` give no tag, the `tag` form keeps the image's
-  tag, and the `digest` form alone may do either. A `blockedBy` item is
-  not probed, so a list of only `blockedBy` items makes no probe render.
+  tag, and the `sha256Hex` form and the `digest` form alone may do either.
+  A `blockedBy` item is not probed, so a list of only `blockedBy` items
+  makes no probe render.
   The failure names the component and chart version, then lists one
   problem per line. A problem is an image the list names that the chart
   does not render or the reverse, a rendered reference that does not

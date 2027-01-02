@@ -228,6 +228,21 @@ func TestPlanImagePins(t *testing.T) {
 			wantCalls: [][]string{{planTestApp}},
 		},
 		{
+			name: "a sha512 digest is pinned by the item that can hold it and not by those with a sha256Hex pin",
+			items: []bom.PinnableImage{
+				planGated("a", planItem(planTestApp, &bom.ImagePin{SHA256Hex: pinPath("app.sha")})),
+				planItem(planTestApp),
+				planGated("b", planItem(planTestApp, &bom.ImagePin{SHA256Hex: pinPath("sidecar.sha")})),
+			},
+			values:   planGates(true, true),
+			render:   planRender(planTestApp),
+			digests:  map[string]string{planTestApp: digest.SHA512.FromString(planTestApp).String()},
+			wantPins: []string{planTestApp},
+			wantUnpinned: []wantUnpinned{{ref: planTestApp, kind: unpinnedLookupFailed,
+				reason: `path "app.sha" takes the hex of a sha256 digest`, code: errors.ErrCodeInvalidRequest}},
+			wantCalls: [][]string{{planTestApp, planTestApp, planTestApp}},
+		},
+		{
 			name:   "a failed lookup reports the image as the render spells it",
 			items:  []bom.PinnableImage{planItem("docker.io/library/busybox:1.36")},
 			render: planRender("busybox:1.36"),
@@ -840,6 +855,7 @@ func TestPlanImagePinsPinsAreWritable(t *testing.T) {
 		{"digest", &bom.ImagePin{Digest: pinPath("operator.image.digest")}},
 		{"digest with clearTag", &bom.ImagePin{Digest: pinPath("operator.image.digest"),
 			ClearTag: pinPath("operator.image.tag")}},
+		{"sha256Hex", &bom.ImagePin{SHA256Hex: pinPath("operator.image.sha")}},
 		{"tag", &bom.ImagePin{Tag: pinPath("operator.image.tag")}},
 	}
 	for _, tt := range tests {

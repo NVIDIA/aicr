@@ -416,12 +416,12 @@ func probeValues(items []bom.PinnableImage) (map[string]any, []probePin) {
 // tagFits reports whether rendered, the tag of an image rendered at its probe
 // digest, is the tag pin's form gives an image tagged tag. The reference
 // form and the digest form with clearTag give no tag, the tag form keeps the
-// tag, and the digest form alone may do either.
+// tag, and the sha256Hex form and the digest form alone may do either.
 func tagFits(pin *bom.ImagePin, tag, rendered string) bool {
 	switch {
 	case pin.Tag != nil:
 		return rendered == tag
-	case pin.Digest != nil && pin.ClearTag == nil:
+	case pin.SHA256Hex != nil, pin.Digest != nil && pin.ClearTag == nil:
 		return rendered == "" || rendered == tag
 	}
 	return rendered == ""

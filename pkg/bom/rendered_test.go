@@ -41,6 +41,7 @@ func TestParseDeclaredImagesRendered(t *testing.T) {
       {image: "example.com/a:1", pins: [{reference: a.image}]},
       {image: "example.com/b:1", pins: [{digest: b.digest, clearTag: b.tag}]},
       {image: "example.com/c:1", pins: [{digest: c.digest}]},
+      {image: "example.com/g:1", pins: [{sha256Hex: g.sha}]},
       {image: "example.com/d:1", pins: [{tag: d.tag}]},
       {image: "example.com/e:1", blockedBy: "https://github.com/example/e/issues/1"}]`), ""},
 		{"entry with launched and rendered", `component: c
@@ -156,6 +157,8 @@ charts:
 			"pin 1 names several forms"},
 		{"pin with three forms", renderedDoc(`[{image: "a:1", pins: [{reference: a.image, digest: a.digest, tag: a.tag}]}]`),
 			"pin 1 names several forms"},
+		{"clearTag with sha256Hex", renderedDoc(`[{image: "a:1", pins: [{sha256Hex: a.sha, clearTag: a.tag}]}]`),
+			"pin 1 sets clearTag without digest"},
 		{"clearTag with tag", renderedDoc(`[{image: "a:1", pins: [{tag: a.tag, clearTag: a.other}]}]`),
 			"pin 1 sets clearTag without digest"},
 		{"clearTag with reference", renderedDoc(`[{image: "a:1", pins: [{reference: a.image, clearTag: a.tag}]}]`),
@@ -378,6 +381,11 @@ func TestPinnableImagePinValues(t *testing.T) {
 			want: map[string]string{"a.digest": dgst, "a.tag": ""},
 		},
 		{
+			name: "sha256Hex",
+			item: RenderedImage{Image: "example.com/a:1", Pins: []*ImagePin{{SHA256Hex: ptr("a.sha")}}},
+			want: map[string]string{"a.sha": strings.Repeat("1", 64)},
+		},
+		{
 			name: "tag",
 			item: RenderedImage{Image: "example.com/a:v1.7.0", Pins: []*ImagePin{{Tag: ptr("a.tag")}}},
 			want: map[string]string{"a.tag": "v1.7.0@" + dgst},
@@ -456,6 +464,7 @@ func TestImagePinForm(t *testing.T) {
 	}{
 		{"reference", &ImagePin{Reference: ptr("a.image")}, "reference", "a.image"},
 		{"digest with clearTag", &ImagePin{Digest: ptr("a.digest"), ClearTag: ptr("a.tag")}, "digest", "a.digest"},
+		{"sha256Hex", &ImagePin{SHA256Hex: ptr("a.sha")}, "sha256Hex", "a.sha"},
 		{"tag", &ImagePin{Tag: ptr("a.tag")}, "tag", "a.tag"},
 		{"no form", &ImagePin{}, "", ""},
 		{"nil", nil, "", ""},
