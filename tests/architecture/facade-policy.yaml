@@ -129,6 +129,11 @@ constrained:
       (ADR-026) follow the second use: the CLI takes each RuntimeMetrics list
       from its --runtime-metrics-* flag or the config file and passes the
       result with WithRuntimeMetrics; the bundler validates it.
+      The pinned Git revision (#1875) also follows the second use: the CLI
+      passes --repo-branch or --repo-tag, or the config file's value, with
+      WithRepoBranch and WithRepoTag. It calls Config.ValidateRepoRevision
+      before it loads the recipe, so a pin the deployer cannot use fails up
+      front; the bundler runs the same check for every other caller.
     permanent: true
     symbols:
       ArgoCDSettings: type
@@ -137,6 +142,7 @@ constrained:
       Config: type
       Config.LegacyDeployerNotice: behavioral
       Config.Split: behavioral
+      Config.ValidateRepoRevision: behavioral
       Config.ValueOverrides: behavioral
       Config.VendorCharts: behavioral
       DefaultFleetNamespace: const
@@ -188,6 +194,8 @@ constrained:
       WithOCISourceName: behavioral
       WithReadinessHooks: behavioral
       WithSizeMemory: behavioral
+      WithRepoBranch: behavioral
+      WithRepoTag: behavioral
       WithRepoURL: behavioral
       WithRuntimeMetrics: behavioral
       WithSerial: behavioral
