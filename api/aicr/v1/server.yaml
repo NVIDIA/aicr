@@ -1364,6 +1364,11 @@ components:
         starting, since it reads its whole catalog then. A recipe that
         carries a
         Kustomize component is rejected whatever the parameters.
+        AICR also returns HTTP 400 if it can verify that only the chart's
+        selected pre- or post-manifests read a dynamic path and the deployer
+        renders them at bundle time. This check allows shared paths. If AICR
+        cannot tell whether the chart reads a path, it accepts it and logs
+        a warning.
         Certain
         gate- or contract-owned paths on present
         components are also rejected (driver-ownership paths, GPU

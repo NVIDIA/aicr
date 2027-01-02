@@ -145,6 +145,52 @@ components:
     manifestsUseChartCRDs: true
     healthCheck:
       assertFile: checks/gpu-operator/health-check.yaml
+    manifestValues:
+      "26.7.3":
+        templateInputs: [extraObjects]
+        chartReads:
+          - driver.enabled
+          - driver.nvidiaDriverCRD.enabled
+          - driver.nvidiaDriverCRD.deployDefaultCR
+          - driver.rdma.enabled
+          - driver.rdma.useHostMofed
+          - driver.startupProbe
+          - driver.kernelModuleConfig
+          - driver.repoConfig
+          - driver.certConfig
+          - driver.licensingConfig
+          - driver.resources
+          - driver.env
+          - driver.args
+          - daemonsets.tolerations
+        manifestOnly:
+          components/gpu-operator/manifests/nvidia-driver.yaml:
+            - driver.useOpenKernelModules
+            - nvidiaDriver
+            - nvidiaDriver.repository
+            - nvidiaDriver.image
+            - nvidiaDriver.version
+            - nvidiaDriver.manager
+            - nvidiaDriver.manager.*
+            - nvidiaDriver.imagePullPolicy
+            - nvidiaDriver.imagePullSecrets
+            - nvidiaDriver.driverType
+            - nvidiaDriver.kernelModuleType
+            - nvidiaDriver.usePrecompiled
+            - nvidiaDriver.upgradePolicy
+            - nvidiaDriver.upgradePolicy.autoUpgrade
+            - nvidiaDriver.upgradePolicy.maxParallelUpgrades
+            - nvidiaDriver.upgradePolicy.maxUnavailable
+            - nvidiaDriver.upgradePolicy.waitForCompletion
+            - nvidiaDriver.upgradePolicy.waitForCompletion.*
+            - nvidiaDriver.upgradePolicy.gpuPodDeletion
+            - nvidiaDriver.upgradePolicy.gpuPodDeletion.*
+            - nvidiaDriver.upgradePolicy.drain
+            - nvidiaDriver.upgradePolicy.drain.enable
+            - nvidiaDriver.upgradePolicy.drain.force
+            - nvidiaDriver.upgradePolicy.drain.podSelector
+            - nvidiaDriver.upgradePolicy.drain.timeoutSeconds
+            - nvidiaDriver.upgradePolicy.drain.deleteEmptyDir
     upgrades:
       file: components/gpu-operator/upgrades.yaml
     sizing:
@@ -224,6 +270,37 @@ components:
     # disableValidation: true on the -post wrapper release only.
     # See issues #914 and #929 for the pattern.
     manifestsUseChartCRDs: true
+    # The OKE GB300 attachment and installer own this switch. The chart's
+    # similarly named SR-IOV image setting is under a different key.
+    manifestValues:
+      "26.7.1":
+        manifestOnly:
+          components/network-operator/manifests/rdma-cni-oke-gb300.yaml: [rdmaCni, rdmaCni.enabled]
+          components/network-operator/manifests/rdma-net-oke-gb300.yaml: [rdmaCni, rdmaCni.enabled]
+          components/network-operator/manifests/nic-cluster-policy-generic-gb300.yaml:
+            - nicClusterPolicy
+            - nicClusterPolicy.deploymentNodeAffinity
+            - nicClusterPolicy.deploymentNodeAffinity.*
+            - nicClusterPolicy.deploymentTolerations
+            - nicClusterPolicy.tolerations
+            - ofedDriver
+            - ofedDriver.repoConfig
+            - ofedDriver.repoConfig.name
+            - ofedDriver.upgradePolicy
+            - ofedDriver.upgradePolicy.maxParallelUpgrades
+            - ofedDriver.upgradePolicy.drain
+            - ofedDriver.upgradePolicy.drain.timeoutSeconds
+            - nicConfigurationOperator
+            - nicConfigurationOperator.configurationDaemon
+            - nicConfigurationOperator.configurationDaemon.resources
+            - nicConfigurationOperator.configurationDaemon.resources.*
+      "26.10.0":
+        manifestOnly:
+          components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml:
+            - nicConfigurationOperator
+            - nicConfigurationOperator.configurationDaemon
+            - nicConfigurationOperator.configurationDaemon.resources
+            - nicConfigurationOperator.configurationDaemon.resources.*
     validations:
       # Advisory: the snapshot's RDMA network namespace mode
       # (metadata.rdmaNamespaceMode) and rdmaCni.enabled disagree. Only the
@@ -1237,6 +1314,9 @@ components:
       - prometheusadapter
     healthCheck:
       assertFile: checks/prometheus-adapter/health-check.yaml
+    manifestValues:
+      "5.5.0":
+        chartReads: [serviceAccount.name, dnsPolicy]
     upgrades:
       file: components/prometheus-adapter/upgrades.yaml
     helm:
@@ -1282,6 +1362,10 @@ components:
     hasSelfRefCRDs: true
     valueOverrideKeys:
       - nktp
+    manifestValues:
+      "0.5.0":
+        manifestOnly:
+          components/nktp/manifests/nodewright-servicemonitor.yaml: [nodewrightServiceMonitor.enabled]
     healthCheck:
       assertFile: checks/nktp/health-check.yaml
     upgrades:
@@ -1505,6 +1589,9 @@ components:
     # with alpha.12's replacement). Verified live on EKS, 2026-09-02.
     healthCheck:
       assertFile: checks/grove/health-check.yaml
+    manifestValues:
+      "v0.1.0-alpha.17":
+        chartReads: [serviceAccount.name]
     upgrades:
       file: components/grove/upgrades.yaml
     helm:
@@ -1711,6 +1798,11 @@ components:
       # renovate: datasource=docker depName=cr.agentgateway.dev/charts/agentgateway
       defaultVersion: v1.8.1
       defaultNamespace: agentgateway-system
+    manifestValues:
+      "v1.8.1":
+        chartReads: [nodeSelector, tolerations]
+        manifestOnly:
+          components/agentgateway/manifests/inference-gateway.yaml: [serviceType, allowedSourceRanges]
     nodeScheduling:
       system:
         nodeSelectorPaths:
@@ -1911,6 +2003,27 @@ components:
       # renovate: datasource=docker depName=ghcr.io/kubeflow/charts/kubeflow-trainer
       defaultVersion: 2.4.0
       defaultNamespace: kubeflow
+    manifestValues:
+      "2.4.0":
+        manifestOnly:
+          components/kubeflow-trainer/manifests/torch-distributed-cluster-training-runtime.yaml:
+            - acceleratedNodeSelector
+            - acceleratedNodeSelector.*
+            - acceleratedTolerations
+          components/kubeflow-trainer/manifests/torch-distributed-rdma-cluster-training-runtime.yaml:
+            - acceleratedNodeSelector
+            - acceleratedNodeSelector.*
+            - acceleratedTolerations
+          components/kubeflow-trainer/manifests/torch-distributed-tcpxo-cluster-training-runtime.yaml:
+            - acceleratedNodeSelector
+            - acceleratedNodeSelector.*
+            - acceleratedTolerations
+      "2.2.1":
+        manifestOnly:
+          components/kubeflow-trainer/manifests/torch-distributed-cluster-training-runtime.yaml:
+            - acceleratedNodeSelector
+            - acceleratedNodeSelector.*
+            - acceleratedTolerations
     nodeScheduling:
       system:
         nodeSelectorPaths:
@@ -2328,6 +2441,27 @@ components:
       # renovate: datasource=docker depName=ghcr.io/slinkyproject/charts/slurm
       defaultVersion: "1.2.6"
       defaultNamespace: slurm
+    manifestValues:
+      "1.2.6":
+        templateInputs: [extraObjects]
+        manifestOnly:
+          components/slinky-slurm/manifests/enroot-config.yaml:
+            - enroot
+            - enroot.config
+            - enroot.config.*
+            - enroot.env
+            - enroot.env.*
+          components/slinky-slurm/manifests/shared-storage-pvcs.yaml:
+            - storage
+            - storage.enabled
+            - storage.home
+            - storage.home.name
+            - storage.home.size
+            - storage.home.storageClassName
+            - storage.data
+            - storage.data.name
+            - storage.data.size
+            - storage.data.storageClassName
     sharedStorageClassPaths:
       - storage.home.storageClassName
       - storage.data.storageClassName

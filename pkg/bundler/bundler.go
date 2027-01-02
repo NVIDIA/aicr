@@ -457,6 +457,9 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if dynamicErr := rejectFluxDynamicManifestOperator(ctx, recipeResult, r.Config.Deployer(), dynamicValues); dynamicErr != nil {
 		return nil, dynamicErr
 	}
+	if dynamicErr := rejectMixedDynamicManifestValues(recipeResult, r.Config, dynamicValues, componentValues); dynamicErr != nil {
+		return nil, dynamicErr
+	}
 
 	// Bundler-derived integration values that must reflect the final resolved
 	// recipe state are applied AFTER extractComponentValues so global

@@ -17,6 +17,8 @@ package recipe
 import (
 	"context"
 	"fmt"
+	"io/fs"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -27,6 +29,7 @@ import (
 	"aicr.run/pkg/digestform"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
+	"github.com/Masterminds/semver/v3"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -172,6 +175,10 @@ type ComponentConfig struct {
 	// → defaults filled), so `manifestFiles: []` silently receives the
 	// defaults back.
 	ManifestFiles []string `yaml:"manifestFiles,omitempty"`
+
+	// ManifestValues records what the chart and attached manifests read,
+	// keyed by the chart version whose templates were checked.
+	ManifestValues map[string]ManifestValueRules `yaml:"manifestValues,omitempty"`
 
 	// GKECriticalPriority signals that the component's default chart manifests
 	// include pods with `priorityClassName: system-node-critical` or
@@ -766,6 +773,9 @@ func loadComponentRegistryFor(provider DataProvider) (*ComponentRegistry, error)
 		if err := validateHelmDefaultDigest(comp); err != nil {
 			return nil, err
 		}
+		if err := validateManifestValues(comp); err != nil {
+			return nil, err
+		}
 		if err := validateComponentClass(comp); err != nil {
 			return nil, err
 		}
@@ -839,17 +849,103 @@ func validateHelmDefaultDigest(comp *ComponentConfig) error {
 	return nil
 }
 
+// ManifestValueRules describes reads verified in a specific chart and
+// its dependencies. An unlisted path is unknown, even if values.yaml omits it.
+type ManifestValueRules struct {
+	// ChartReads includes paths shared with an attached manifest.
+	ChartReads []string `yaml:"chartReads,omitempty"`
+	// TemplateInputs holds values the chart evaluates with Helm's tpl
+	// function. A user-supplied template can read any other value.
+	TemplateInputs []string `yaml:"templateInputs,omitempty"`
+	// ManifestOnly maps each attached file to paths the chart does not
+	// read. A trailing .* covers all entries in a map.
+	ManifestOnly map[string][]string `yaml:"manifestOnly,omitempty"`
+}
+
+func validateManifestValues(comp *ComponentConfig) error {
+	if len(comp.ManifestValues) == 0 {
+		return nil
+	}
+	h := comp.Helm
+	if comp.GetType() != ComponentTypeHelm || h.DefaultRepository == "" || h.DefaultChart == "" || h.DefaultVersion == "" {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("registry component %q declares manifestValues without a pinned Helm chart", comp.Name))
+	}
+	for _, version := range slices.Sorted(maps.Keys(comp.ManifestValues)) {
+		rules := comp.ManifestValues[version]
+		// A version range can select templates that were never checked.
+		_, err := semver.StrictNewVersion(strings.TrimPrefix(version, "v"))
+		if err != nil || manifestChartVersion(h.DefaultRepository, version) != version {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("component %q: manifestValues requires an exact chart version, got %q", comp.Name, version))
+		}
+		if len(rules.ManifestOnly) == 0 && len(rules.ChartReads) == 0 {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("component %q: manifestValues requires at least one file or chart read for %q", comp.Name, version))
+		}
+		for _, path := range slices.Concat(rules.ChartReads, rules.TemplateInputs) {
+			if !validManifestPath(path) {
+				return errors.New(errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("component %q: manifestValues for %q has an invalid chart path %q", comp.Name, version, path))
+			}
+		}
+		if err := validateManifestValuePaths(comp.Name, rules.ManifestOnly); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validManifestPath(path string) bool {
+	return IsWellFormedValuePath(path) && !strings.Contains(path, "*") && strings.TrimSpace(path) == path
+}
+
+func validateManifestValuePaths(name string, files map[string][]string) error {
+	for _, file := range slices.Sorted(maps.Keys(files)) {
+		paths := files[file]
+		if !fs.ValidPath(file) || file == "." || len(paths) == 0 {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("component %q: manifestValues requires a relative manifest file and at least one value path for %q", name, file))
+		}
+		for _, path := range paths {
+			if !validManifestPath(strings.TrimSuffix(path, ".*")) {
+				return errors.New(errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("component %q: manifestValues for %q has an invalid value path %q", name, file, path))
+			}
+		}
+	}
+	return nil
+}
+
 // UsesRegistryChart reports whether ref names the exact chart archive cfg
 // pins: the same repository, chart and version, ignoring a "v" version prefix
 // and the repository alias ApplyRegistryDefaults strips from defaultChart.
 // Any mismatch, a nil cfg, or an entry with no Helm chart reports false.
 func UsesRegistryChart(ref ComponentRef, cfg *ComponentConfig) bool {
-	if cfg == nil || cfg.Helm.DefaultChart == "" {
-		return false
-	}
-	return ref.Source == cfg.Helm.DefaultRepository &&
-		ref.EffectiveChart() == registryChartName(cfg.Helm.DefaultChart) &&
+	return cfg.matchesChartSource(ref) &&
 		strings.TrimPrefix(ref.Version, "v") == strings.TrimPrefix(cfg.Helm.DefaultVersion, "v")
+}
+
+func (cfg *ComponentConfig) matchesChartSource(ref ComponentRef) bool {
+	return cfg != nil && cfg.Helm.DefaultChart != "" && ref.Source == cfg.Helm.DefaultRepository &&
+		ref.EffectiveChart() == registryChartName(cfg.Helm.DefaultChart)
+}
+
+// ManifestValuesFor returns the files and paths checked against this
+// exact chart. Some recipes pin a different version from the default.
+func (cfg *ComponentConfig) ManifestValuesFor(ref ComponentRef) ManifestValueRules {
+	if !cfg.matchesChartSource(ref) {
+		return ManifestValueRules{}
+	}
+	return cfg.ManifestValues[manifestChartVersion(ref.Source, ref.Version)]
+}
+
+// OCI tags are literal. An HTTP chart index accepts a leading v.
+func manifestChartVersion(source, version string) string {
+	if strings.HasPrefix(source, "oci://") {
+		return version
+	}
+	return strings.TrimPrefix(version, "v")
 }
 
 // registryChartName reduces a registry defaultChart to the form a resolved

@@ -657,6 +657,32 @@ ones do, a recipe file, an omitted `--to`, and a bundle with no
 `bundle-info.yaml`. Such a manifest counts as unchanged with no warning, and
 still does from v2.0.0. Compare the two manifests yourself.
 
+### `--dynamic` on values read only by a chart's attached manifests
+
+**Surface:** CLI, Go SDK, aicrd ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.6.0 (entry moves to Removed when its tag lands)
+
+From v1.6.0, `aicr bundle` rejects `--dynamic` when it can verify that
+only the selected `-pre` or `-post` manifests read the value. This applies to
+`helm`, `helmfile`, `terraform`, Fleet GitRepo and `argocd-helm`. These
+deployers render the manifests at bundle time, so an install-time edit
+could never change them. Plain `argocd` already rejects every `--dynamic`
+declaration. Closing this gap requires no notice period under
+[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal).
+
+The CLI exits 2 with `INVALID_REQUEST` for an affected `--dynamic` or
+`spec.bundle.deployment.dynamic` entry. `POST /v1/bundle` returns HTTP 400
+for `dynamic`. The Go SDK returns `INVALID_REQUEST` for
+`BundleOptions.DynamicValues`. If the chart reads the path, a parent or a
+child, this check leaves the path alone. When AICR cannot tell whether
+the chart reads the path, it accepts the declaration and logs a warning.
+Flux still renders the manifests at reconcile time.
+
+**What to do.** Set the value when building the bundle with `--set` for a
+scalar or `--set-json` for a list or object. See
+[Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
+
 ### Flux `--dynamic` on a manifest-only component with `manifests` entries
 
 **Surface:** CLI, Go SDK, aicrd ·

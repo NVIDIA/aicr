@@ -1966,6 +1966,149 @@ func TestLoadComponentRegistry_DiffAPIVersions(t *testing.T) {
 	}
 }
 
+func TestManifestValuesChartVersions(t *testing.T) {
+	// Recheck the chart templates and their dependencies before updating
+	// a pin here. A new chart may start using a formerly ignored value.
+	const nvidia = "https://helm.ngc.nvidia.com/nvidia"
+	checked := map[string]struct{ source, chart, version string }{
+		"agentgateway":       {"oci://cr.agentgateway.dev/charts", "agentgateway", "v1.8.1"},
+		"grove":              {"oci://ghcr.io/ai-dynamo/grove", "grove-charts", "v0.1.0-alpha.17"},
+		"prometheus-adapter": {"https://prometheus-community.github.io/helm-charts", "prometheus-adapter", "5.5.0"},
+		"gpu-operator":       {nvidia, "gpu-operator", "v26.7.3"},
+		"kubeflow-trainer":   {"oci://ghcr.io/kubeflow/charts", "kubeflow-trainer", "2.4.0"},
+		"network-operator":   {nvidia, "network-operator", "26.7.1"},
+		"nktp":               {nvidia, "nktp", "0.5.0"},
+		"slinky-slurm":       {"oci://ghcr.io/slinkyproject/charts", "slurm", "1.2.6"},
+	}
+	registry, err := GetComponentRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range checked {
+		comp := registry.Get(name)
+		ref := ComponentRef{Name: name}
+		ref.ApplyRegistryDefaults(comp)
+		rules := comp.ManifestValuesFor(ref)
+		if ref.Source != want.source || ref.EffectiveChart() != want.chart || ref.Version != want.version ||
+			len(rules.ManifestOnly)+len(rules.ChartReads) == 0 {
+
+			t.Errorf("recheck manifestValues for %s against %s/%s %s", name, ref.Source, ref.EffectiveChart(), ref.Version)
+		}
+	}
+	gateway := registry.Get("agentgateway")
+	ref := ComponentRef{Name: "agentgateway", Version: "1.8.1"}
+	ref.ApplyRegistryDefaults(gateway)
+	if gateway.ManifestValuesFor(ref).ManifestOnly != nil {
+		t.Error("OCI tags 1.8.1 and v1.8.1 must not share rules")
+	}
+	ref.Version, ref.Chart = "v1.8.1", "replacement"
+	if gateway.ManifestValuesFor(ref).ManifestOnly != nil {
+		t.Error("a replacement chart must not inherit the original chart's rules")
+	}
+}
+
+func TestManifestValuesCoverShippedVersions(t *testing.T) {
+	registry, err := GetComponentRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := loadMetadataStore(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(source string, ref ComponentRef) {
+		comp := registry.Get(ref.Name)
+		if comp == nil || len(comp.ManifestValues) == 0 {
+			return
+		}
+		ref.ApplyRegistryDefaults(comp)
+		// Nebius ships a different chart with a static NIC policy. Its tag
+		// must not be recorded as a version of NVIDIA's chart.
+		const nebius = "oci://cr.eu-north1.nebius.cloud/marketplace/nebius/nvidia-network-operator/chart"
+		const policy = "components/network-operator/manifests/nic-cluster-policy-nebius-b300.yaml"
+		if ref.Name == "network-operator" && ref.Source == nebius &&
+			ref.EffectiveChart() == "network-operator" && ref.Version == "25.7.0" &&
+			len(ref.PreManifestFiles) == 0 && slices.Equal(ref.ManifestFiles, []string{policy}) {
+
+			data, err := GetEmbeddedFS().ReadFile(policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(data, []byte("{{")) {
+				t.Errorf("%s now uses a template. Recheck manifestValues for the Nebius chart", policy)
+			}
+			return
+		}
+		rules := comp.ManifestValuesFor(ref)
+		if len(rules.ManifestOnly)+len(rules.ChartReads) == 0 {
+			t.Errorf("%s pins %s to %s/%s %s without a matching manifestValues entry. "+
+				"Recheck the chart templates and dependencies and update recipes/registry.yaml",
+				source, ref.Name, ref.Source, ref.EffectiveChart(), ref.Version)
+		}
+	}
+	for _, name := range registry.Names() {
+		check("registry", ComponentRef{Name: name})
+	}
+	// An overlay can keep an older chart after the registry moves on.
+	checkRefs := func(source string, refs []ComponentRef) {
+		for _, ref := range refs {
+			if ref.Version != "" || ref.Source != "" || ref.Chart != "" {
+				check(source, ref)
+			}
+		}
+	}
+	if store.Base != nil {
+		checkRefs(baseSource(), store.Base.Spec.ComponentRefs)
+	}
+	for name, overlay := range store.Overlays {
+		checkRefs(overlaySource(name), overlay.Spec.ComponentRefs)
+	}
+	for name, mixin := range store.Mixins {
+		checkRefs(mixinSource(name), mixin.Spec.ComponentRefs)
+	}
+}
+
+func TestManifestValuesRequireExactVersion(t *testing.T) {
+	registry, err := GetComponentRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	comp := *registry.Get("gpu-operator")
+	comp.ManifestValues = map[string]ManifestValueRules{"26.x": {ChartReads: []string{"driver.enabled"}}}
+	errorstest.WantError(t, validateManifestValues(&comp), errors.ErrCodeInvalidRequest, "exact chart version")
+}
+
+func TestLoadComponentRegistry_ManifestValues(t *testing.T) {
+	const pin = "helm: {defaultRepository: https://charts.example.com, defaultChart: example, defaultVersion: 1.0.0}"
+	for _, tt := range []struct {
+		name, helm, declaration, wantErr string
+	}{
+		{"valid", pin, "manifestOnly: {pre.yaml: [agent.create, agent.env.*]}", ""},
+		{"shared only", pin, "chartReads: [agent.name]", ""},
+		{"invalid chart read", pin, "chartReads: [agent.*]", "invalid chart path"},
+		{"invalid template input", pin, "chartReads: [agent.name]\n      templateInputs: [agent..extra]", "invalid chart path"},
+		{"missing file", pin, "{}", "at least one file"},
+		{"interior wildcard", pin, "manifestOnly: {pre.yaml: [agent.*.create]}", "invalid value path"},
+		{"chart not pinned", "", "manifestOnly: {pre.yaml: [agent.create]}", "without a pinned Helm chart"},
+		{"invalid file", pin, "manifestOnly: {../pre.yaml: [agent.create]}", "relative manifest file"},
+		{"no values", pin, "manifestOnly: {pre.yaml: []}", "at least one value path"},
+		{"malformed path", pin, "manifestOnly: {pre.yaml: [agent..create]}", "invalid value path"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			registry := fmt.Sprintf("apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n"+
+				"- name: example\n  %s\n  manifestValues:\n    \"1.0.0\":\n      %s\n", tt.helm, tt.declaration)
+			dp := newInMemoryProvider(tt.name, map[string][]byte{RegistryFileName: []byte(registry)})
+			t.Cleanup(func() { EvictCachedRegistry(dp) })
+			_, err := GetComponentRegistryFor(dp)
+			if tt.wantErr != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // TestLoadComponentRegistry_HelmDefaultDigest pins the load-time contract for
 // helm.defaultDigest: the SHA-256 of the pinned chart archive, written
 // sha256:<64 lowercase hex>, and only on an entry that pins both a chart and
