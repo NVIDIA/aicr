@@ -160,8 +160,8 @@ func mirrorImages(data []byte) ([]string, []ComponentImages, error) {
 }
 
 // podImages returns the image of every regular, init and ephemeral container
-// in data, a `kubectl get pods -o json` list. It returns an
-// ErrCodeInvalidRequest error when data is not a list of pods.
+// and of every image volume in data, a `kubectl get pods -o json` list. It
+// returns an ErrCodeInvalidRequest error when data is not a list of pods.
 func podImages(data []byte) ([]string, error) {
 	var list struct {
 		Items []corev1.Pod `json:"items"`
@@ -185,6 +185,11 @@ func podImages(data []byte) ([]string, error) {
 		}
 		for _, c := range p.Spec.EphemeralContainers {
 			images = append(images, c.Image)
+		}
+		for _, v := range p.Spec.Volumes {
+			if v.Image != nil {
+				images = append(images, v.Image.Reference)
+			}
 		}
 	}
 	return images, nil

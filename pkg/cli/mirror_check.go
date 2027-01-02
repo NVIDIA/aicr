@@ -39,9 +39,9 @@ func mirrorCheckCmd() *cli.Command {
 		DisableSliceFlagSeparator: true,
 		Usage:                     "Report images a cluster's pods request that a mirror list does not cover.",
 		Description: `Compares a file aicr mirror list wrote with one or more exported pod lists.
-It checks the image of every regular, init and ephemeral container in the
-exports, injected containers included. It reads only these files and contacts
-no cluster or registry.
+It checks the image of every regular, init and ephemeral container and of every
+image volume in the exports, injected ones included. It reads only these files
+and contacts no cluster or registry.
 
 It prints one tab-separated line per image the list does not cover:
   missing   <image>           the list does not name the image
@@ -54,13 +54,18 @@ nothing to stdout. A flag that cannot be parsed exits 1 and prints this help.
 With --fail-on-mismatch=false only a missing image fails.
 
 Generate the mirror list with the aicr release, --data directory and overrides
-the deployed bundle used. A pod that is absent at export time is not checked.
+the deployed bundle used. A mirror list does not include image volumes, so their
+images can print as missing. Mirror those by hand. A pod that is absent at
+export time is not checked.
+
+An export holds inline environment values. The umask in the example makes a new
+file readable only by you, and an existing file keeps its permissions.
 
 Examples:
 
 Check a cluster against the list its images were mirrored from:
   aicr mirror list --recipe recipe.yaml --format json --output mirror.json
-  kubectl get pods -A -o json > pods.json
+  (umask 077 && kubectl get pods -A -o json > pods.json)
   aicr mirror check --mirror-list mirror.json --pods pods.json
 
 Check several exports, such as one per namespace:
@@ -101,6 +106,13 @@ func runMirrorCheckCmd(ctx context.Context, cmd *cli.Command) error {
 			"unexpected argument %q. Pass each file with its own --%s, and join a bool to its flag as in --%s=false",
 			cmd.Args().First(), flagPods, flagFailOnMismatch))
 	}
+	mirrorList, pods := cmd.String(flagMirrorList), cmd.StringSlice(flagPods)
+	if mirrorList == "" {
+		return errors.New(errors.ErrCodeInvalidRequest, "--"+flagMirrorList+" is required")
+	}
+	if len(pods) == 0 || slices.Contains(pods, "") {
+		return errors.New(errors.ErrCodeInvalidRequest, "--"+flagPods+" is required, and no value may be empty")
+	}
 
 	client, err := embeddedClient(ctx)
 	if err != nil {
@@ -109,8 +121,8 @@ func runMirrorCheckCmd(ctx context.Context, cmd *cli.Command) error {
 	defer func() { _ = client.Close() }()
 
 	report, err := client.MirrorCheck(ctx, aicr.MirrorCheckRequest{
-		MirrorList: cmd.String(flagMirrorList),
-		Pods:       cmd.StringSlice(flagPods),
+		MirrorList: mirrorList,
+		Pods:       pods,
 	})
 	if err != nil {
 		return err

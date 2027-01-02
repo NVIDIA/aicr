@@ -1348,7 +1348,9 @@ if report.FailsRun(true) { // false lets a mismatch pass
 An uncovered image is data, not an error. `EmptyPods` names the pods files that
 hold no container, and `ListWarnings` the components whose discovery warned when
 the list was made. Neither fails the run, so check them where a gap matters.
-Not in v1.5.0 or earlier.
+The pod export holds inline environment values. Create it as
+[Checking a Cluster Against the List](../user/air-gap-mirror.md#checking-a-cluster-against-the-list)
+shows, so that other users cannot read it. Not in v1.5.0 or earlier.
 
 ### Sweeping stale validation resources
 

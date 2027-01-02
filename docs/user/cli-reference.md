@@ -4486,11 +4486,14 @@ aicr mirror list --recipe recipe.yaml --set-file gpuoperator:driver=driver.yaml
 Report the images a cluster's pods request that a mirror list does not cover.
 `aicr mirror check` compares a file `aicr mirror list` wrote with one or more
 exported pod lists. It checks the image of every regular, init and ephemeral
-container, injected ones included. It reads only those files and contacts no
-cluster or registry.
+container and of every image volume, injected ones included. It reads only those
+files and contacts no cluster or registry. `aicr mirror list` does not list
+image volumes, so their images can print as missing. Mirror those by hand.
 
-The pod export holds inline environment values, so treat it as sensitive. For how
-to generate a list that matches a deployed bundle and which pods to export, see
+The pod export holds inline environment values, so treat it as sensitive. The
+`umask` in the example makes a new file readable only by you, and an existing
+file keeps its permissions. For how to generate a list that matches a deployed
+bundle and which pods to export, see
 [Checking a Cluster Against the List](air-gap-mirror.md#checking-a-cluster-against-the-list).
 
 **Synopsis:**
@@ -4531,7 +4534,7 @@ mismatches first. A covered image prints nothing.
 ```shell
 # Check a cluster against the list its images were mirrored from
 aicr mirror list --recipe recipe.yaml --format json --output mirror.json
-kubectl get pods -A -o json > pods.json
+(umask 077 && kubectl get pods -A -o json > pods.json)
 aicr mirror check --mirror-list mirror.json --pods pods.json
 
 # Check several exports, such as one per namespace

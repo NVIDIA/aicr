@@ -601,9 +601,10 @@ Kubernetes taint effect such as `NoSchedule`.
 `aicr mirror check` prints each image a cluster's pods request that the
 list does not name in the requested form. It compares the image of every
 regular, init and ephemeral container in the pod specs, injected ones such as
-`grove-initc` included. Pods absent at export time are not compared, such as
-those of a Deployment or GPU node pool scaled to zero, or a Helm hook Job
-deleted after it succeeds.
+`grove-initc` included, and of every image volume. `aicr mirror list` does not
+list image volumes, so their images can print as missing. Pods absent at export
+time are not compared, such as those of a Deployment or GPU node pool scaled to
+zero, or a Helm hook Job deleted after it succeeds.
 
 A declared image with no `template`, or whose template does not resolve, is
 listed at the reference its `images.yaml` names (see
@@ -681,10 +682,10 @@ form, or by confirming the mirror tool serves it that way. Then pass
 `--fail-on-mismatch=false` so that a mismatch does not fail the run.
 
 The output also lists images no component deploys, such as a model server,
-the CNI, kube-proxy and a managed provider's add-ons. Images mounted as pod
-volumes are not compared, and neither is the container runtime's sandbox
-(pause) image, which no pod spec names. The command logs each `mirror list`
-discovery warning, since that component may be missing images.
+the CNI, kube-proxy and a managed provider's add-ons. The container runtime's
+sandbox (pause) image is not compared, since no pod spec names it. The command
+logs each `mirror list` discovery warning, since that component may be missing
+images.
 
 ## Declared Images
 

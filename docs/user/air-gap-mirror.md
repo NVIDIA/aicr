@@ -480,12 +480,14 @@ it.
 
 ```shell
 aicr mirror list --recipe recipe.yaml --format json --output mirror.json
-kubectl get pods -A -o json > pods.json
+(umask 077 && kubectl get pods -A -o json > pods.json)
 aicr mirror check --mirror-list mirror.json --pods pods.json
 ```
 
 The export needs `kubectl` and permission to list pods in the namespaces it
-covers.
+covers. It holds pod specs, including inline environment values. The `umask`
+makes a new file readable only by you, and an existing file keeps its
+permissions, so write each export to a new file. Delete it afterward.
 
 Generate the list with the `aicr` release, `--data` directory and overrides you
 bundled with. An image you overrode in the bundle and not in the list prints as
@@ -506,10 +508,12 @@ each file with its own `--pods`. A narrower export checks less:
   namespace, is logged as a warning and does not fail the run when another file
   has one.
 
+The check also covers image volumes, which `aicr mirror list` does not list, so
+their images can print as missing. Mirror those by hand.
+
 A pod that is absent at export time is not checked, such as one of a Deployment
 or GPU node pool scaled to zero, or of a Helm hook Job deleted after it
-succeeds. The export holds pod specs, including inline environment values, so
-delete it afterward.
+succeeds.
 
 Compare pods that name the upstream references. If an admission webhook such as
 Zarf's agent rewrites them, the check reports nearly every image. See
