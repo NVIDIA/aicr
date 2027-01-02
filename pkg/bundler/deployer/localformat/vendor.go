@@ -489,18 +489,12 @@ func checkEgressPolicy(ctx context.Context, repoURL string) error {
 // consult the request-body debug log path.
 const unparseableURLPlaceholder = "[redacted: unparseable url]"
 
-// redactURL masks userinfo (password) in caller-supplied URLs before they
-// reach any log line or client-visible error message. A caller could
-// submit `Repository: "https://user:secret@repo.example/charts"` via
-// POST /v1/bundle; without this shim the secret would appear verbatim
-// in stderr logs and in the JSON error body returned to the client.
+// redactURL returns raw with the password of any userinfo masked, for use in a
+// log line or a client-visible error. A URL from a repository index or a
+// redirect can carry one. For a component's Repository it is a second line of
+// defense.
 //
-// url.URL.Redacted returns the URL with the password replaced by
-// "xxxxx" — the standard net/url masking. On parse failure the input is
-// replaced by unparseableURLPlaceholder rather than returned raw so an
-// invalid-URL error path cannot leak credentials that happened to
-// survive into the input. Callers still pass the redacted value through
-// %s / %q as usual.
+// It returns unparseableURLPlaceholder if raw does not parse.
 func redactURL(raw string) string {
 	if raw == "" {
 		return raw
@@ -766,6 +760,13 @@ func defaultFetchIndexYAML(ctx context.Context, indexURL string) ([]byte, error)
 		"vendor-charts: index pre-check exhausted retry budget without result")
 }
 
+// indexAuthHint ends the error for every 401 or 403 from an index request,
+// whether or not the credential was sent. A difference between the two would
+// tell an API caller which host the operator allows.
+const indexAuthHint = ". A private https repository needs " + defaults.EnvHelmRepositoryUsername + ", " +
+	defaults.EnvHelmRepositoryPassword + " and " + defaults.EnvHelmRepositoryHost + " set where the bundle is made. " +
+	defaults.EnvHelmRepositoryHost + " must equal the host in the repository URL, with its port if it has one"
+
 // doFetchIndexYAMLAttempt performs a single HTTP GET attempt for the index.
 // Returns body on success. Returns a StructuredError with code indicating
 // retryability: ErrCodeUnavailable for transient errors, other codes for
@@ -809,19 +810,19 @@ func doFetchIndexYAMLAttempt(ctx context.Context, indexURL string) ([]byte, erro
 		//   - 408 / 429       -> Unavailable       (retryable — request timeout / rate-limited)
 		//   - other 4xx       -> InvalidRequest    (caller-shaped problem)
 		//   - 5xx / everything else -> Unavailable (transient upstream)
-		code := errors.ErrCodeUnavailable
+		code, hint := errors.ErrCodeUnavailable, ""
 		switch {
 		case resp.StatusCode == http.StatusNotFound:
 			code = errors.ErrCodeNotFound
 		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-			code = errors.ErrCodeUnauthorized
+			code, hint = errors.ErrCodeUnauthorized, indexAuthHint
 		case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests:
 			code = errors.ErrCodeUnavailable
 		case resp.StatusCode >= http.StatusBadRequest && resp.StatusCode < http.StatusInternalServerError:
 			code = errors.ErrCodeInvalidRequest
 		}
 		return nil, errors.New(code,
-			fmt.Sprintf("vendor-charts: index pre-check GET %s returned HTTP %d", redactURL(indexURL), resp.StatusCode))
+			fmt.Sprintf("vendor-charts: index pre-check GET %s returned HTTP %d%s", redactURL(indexURL), resp.StatusCode, hint))
 	}
 	limited := io.LimitReader(resp.Body, defaults.HelmChartIndexBodyLimit+1)
 	body, err := io.ReadAll(limited)
@@ -1204,7 +1205,7 @@ func classifyHelmCLIError(c Component, runErr error, stderrText string) error {
 		strings.Contains(combined, "unauthorized") ||
 		strings.Contains(combined, "forbidden"):
 		return errors.Wrap(errors.ErrCodeUnauthorized,
-			fmt.Sprintf("vendor-charts: authentication failed pulling %q from %q (see chart repository authentication in the deployment docs): %s",
+			fmt.Sprintf("vendor-charts: authentication failed pulling %q from %q (see \"Vendoring Charts for Air-Gap\" in docs/user/cli-reference.md): %s",
 				c.ChartName, redactURL(c.Repository), strings.TrimSpace(stderrText)),
 			runErr)
 	case strings.Contains(combined, "context deadline") ||
