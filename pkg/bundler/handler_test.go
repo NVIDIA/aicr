@@ -626,8 +626,8 @@ func TestStreamZipResponseContext_CanceledBeforeStage(t *testing.T) {
 	if err == nil {
 		t.Fatal("StreamZipResponseContext() expected error, got nil")
 	}
-	if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-		t.Errorf("StreamZipResponseContext() error = %v, want ErrCodeTimeout", err)
+	if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+		t.Errorf("StreamZipResponseContext() error = %v, want ErrCodeCanceled", err)
 	}
 	if writer.committed() {
 		t.Fatal("canceled archive committed the response")
@@ -643,8 +643,8 @@ func TestStreamZipResponseContext_CopyCancellation(t *testing.T) {
 	if err == nil {
 		t.Fatal("copyZipEntryContext() expected error, got nil")
 	}
-	if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-		t.Errorf("copyZipEntryContext() error = %v, want ErrCodeTimeout", err)
+	if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+		t.Errorf("copyZipEntryContext() error = %v, want ErrCodeCanceled", err)
 	}
 	if reader.reads != 1 {
 		t.Errorf("source reads = %d, want 1", reader.reads)
@@ -735,8 +735,8 @@ func TestStreamZipResponseContext_CleanupFailure(t *testing.T) {
 		deps, warnCalls := newDependencies(t, cancel)
 		writer := newTrackingResponseWriter()
 		err := streamZipResponseContextWithDependencies(ctx, writer, dir, &result.Output{}, deps)
-		if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-			t.Fatalf("StreamZipResponseContext primary error = %v, want ErrCodeTimeout", err)
+		if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+			t.Fatalf("StreamZipResponseContext primary error = %v, want ErrCodeCanceled", err)
 		}
 		if stderrors.Is(err, cleanupFailure) {
 			t.Errorf("primary error was joined with cleanup failure: %v", err)

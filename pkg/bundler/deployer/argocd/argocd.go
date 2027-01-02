@@ -716,7 +716,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	for i, f := range folders {
 		select {
 		case <-ctx.Done():
-			return nil, errors.PropagateOrWrap(ctx.Err(), errors.ErrCodeTimeout, "context cancelled")
+			return nil, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "context cancelled")
 		default:
 		}
 

@@ -891,7 +891,7 @@ func (p *ComposedDataProvider) ownerOf(rel string) (int, error) {
 // validators/catalog.yaml are the merged documents.
 func (p *ComposedDataProvider) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, fmt.Sprintf("context canceled before reading %q", path), err)
+		return nil, aicrerrors.WrapCtxErr(err, aicrerrors.ErrCodeTimeout, fmt.Sprintf("context canceled before reading %q", path))
 	}
 	rel := cleanCatalogPath(path)
 	switch rel {
@@ -919,7 +919,7 @@ func (p *ComposedDataProvider) ReadFile(ctx context.Context, path string) ([]byt
 // directory in every catalog.
 func (p *ComposedDataProvider) WalkDir(ctx context.Context, root string, fn fs.WalkDirFunc) error {
 	if err := ctx.Err(); err != nil {
-		return aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, fmt.Sprintf("context canceled before walking %q", root), err)
+		return aicrerrors.WrapCtxErr(err, aicrerrors.ErrCodeTimeout, fmt.Sprintf("context canceled before walking %q", root))
 	}
 	seen := make(map[string]bool)
 	var skipped []string

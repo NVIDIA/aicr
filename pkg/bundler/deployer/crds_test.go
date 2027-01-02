@@ -187,8 +187,8 @@ func TestResolveCRDOwners_ContextCancelled(t *testing.T) {
 	if err == nil {
 		t.Fatalf("ResolveCRDOwners on a cancelled context returned no error (owners=%v)", owners)
 	}
-	if errorstest.ReportedCode(err) != errors.ErrCodeTimeout {
-		t.Errorf("error code = %v, want ErrCodeTimeout", err)
+	if errorstest.ReportedCode(err) != errors.ErrCodeCanceled {
+		t.Errorf("error code = %v, want ErrCodeCanceled", err)
 	}
 	if owners != nil {
 		t.Errorf("owners = %v, want nil on error", owners)

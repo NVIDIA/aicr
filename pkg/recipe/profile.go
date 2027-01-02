@@ -939,8 +939,8 @@ func (r *RecipeResult) validateProfileValuesWithContext(
 	components := slices.Sorted(maps.Keys(lockSet))
 	for _, component := range components {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, errors.Wrap(
-				errors.ErrCodeTimeout, "profile value validation canceled", ctxErr)
+			return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout,
+				"profile value validation canceled")
 		}
 		paths := lockSet[component]
 		ref := r.GetComponentRef(component)
@@ -1300,8 +1300,8 @@ func (r *RecipeResult) ValidateProfileLock(
 	components := slices.Sorted(maps.Keys(lockSet))
 	for _, component := range components {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return errors.Wrap(
-				errors.ErrCodeTimeout, "profile lock validation canceled", ctxErr)
+			return errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout,
+				"profile lock validation canceled")
 		}
 		paths := lockSet[component]
 		presenceOwned := slices.Contains(paths, profileComponentEnabledPath)

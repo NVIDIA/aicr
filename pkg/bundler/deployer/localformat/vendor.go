@@ -198,8 +198,7 @@ func (p *CLIChartPuller) helmBinary() string {
 // Pull invokes `helm pull` for c, reads the resulting .tgz from a
 // temporary destination, computes its SHA256, and returns the bytes plus
 // a VendorRecord. The temp directory is removed before returning even on
-// error. ctx cancellation interrupts the helm subprocess via os.Interrupt
-// (exec.CommandContext default).
+// error. When ctx ends, the helm subprocess is killed.
 func (p *CLIChartPuller) Pull(ctx context.Context, c Component) ([]byte, VendorRecord, string, error) {
 	if err := validateForPull(c); err != nil {
 		return nil, VendorRecord{}, "", err
@@ -274,6 +273,11 @@ func (p *CLIChartPuller) Pull(ctx context.Context, c Component) ([]byte, VendorR
 	cmd.Stdout = stderr // capture both streams in one place for error reporting
 
 	if runErr := cmd.Run(); runErr != nil {
+		// helm's own error for a canceled pull says only that it was killed.
+		if ctxErr := ctx.Err(); stderrors.Is(ctxErr, context.Canceled) {
+			return nil, VendorRecord{}, "", errors.Wrap(errors.ErrCodeCanceled,
+				fmt.Sprintf("vendor-charts: pull canceled for %q from %q", c.ChartName, redactURL(c.Repository)), ctxErr)
+		}
 		return nil, VendorRecord{}, "", classifyHelmCLIError(c, runErr, stderr.String())
 	}
 
@@ -459,8 +463,8 @@ func checkEgressPolicy(ctx context.Context, repoURL string) error {
 		// Resolution failure is not a security decision — surface as
 		// Unavailable so operators can distinguish DNS outage from
 		// policy rejection. helm would fail the same way downstream.
-		return errors.Wrap(errors.ErrCodeUnavailable,
-			fmt.Sprintf("vendor-charts: cannot resolve repository host %q", host), err)
+		return errors.WrapCtxErr(err, errors.ErrCodeUnavailable,
+			fmt.Sprintf("vendor-charts: cannot resolve repository host %q", host))
 	}
 	if len(ips) == 0 {
 		return errors.New(errors.ErrCodeUnavailable,
@@ -688,8 +692,8 @@ func defaultFetchIndexYAML(ctx context.Context, indexURL string) ([]byte, error)
 				return nil, err
 			}
 			// Don't retry if at budget limit. Remap parent-context errors so a
-			// ctx-canceled lookupIP wrapped as Unavailable surfaces as
-			// Canceled/Timeout rather than a transient-looking failure.
+			// lookup past the caller's deadline surfaces as Timeout rather
+			// than a transient-looking failure.
 			if attempt == defaults.HelmChartIndexRetryBudget {
 				if ctxErr := remapParentCtxErr(ctx, "vendor-charts: index pre-check"); ctxErr != nil {
 					return nil, ctxErr

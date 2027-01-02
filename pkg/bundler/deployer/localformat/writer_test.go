@@ -1250,8 +1250,8 @@ func TestWrite_ContextCancellation(t *testing.T) {
 	if !stderrors.As(err, &structErr) {
 		t.Fatalf("expected *errors.StructuredError, got %T: %v", err, err)
 	}
-	if structErr.Code != errors.ErrCodeTimeout {
-		t.Errorf("code = %v, want ErrCodeTimeout", structErr.Code)
+	if structErr.Code != errors.ErrCodeCanceled {
+		t.Errorf("code = %v, want ErrCodeCanceled", structErr.Code)
 	}
 }
 

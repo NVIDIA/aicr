@@ -41,8 +41,8 @@ func ResolveRequiredDynamicPaths(
 		return map[string][]string{}, nil
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, errors.Wrap(errors.ErrCodeTimeout,
-			"context cancelled before resolving required dynamic paths", ctxErr)
+		return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout,
+			"context cancelled before resolving required dynamic paths")
 	}
 	registry, regErr := recipe.GetComponentRegistryFor(dp)
 	if regErr != nil {

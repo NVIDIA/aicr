@@ -311,7 +311,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	}
 
 	if err := ctx.Err(); err != nil {
-		return nil, errors.Wrap(errors.ErrCodeTimeout, "context cancelled before generation", err)
+		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled before generation")
 	}
 
 	output := &deployer.Output{}
@@ -419,7 +419,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	// Generate per-component resources.
 	for _, ref := range sortedRefs {
 		if err := ctx.Err(); err != nil {
-			return nil, errors.Wrap(errors.ErrCodeTimeout, "context cancelled during component generation", err)
+			return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled during component generation")
 		}
 		compResources, compErr := g.generateComponentResources(
 			ctx, ref, depsByComponent, outputDir, helmSources, gitSources, puller, chartDigests[ref.Name], output)

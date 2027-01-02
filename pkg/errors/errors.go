@@ -154,6 +154,12 @@ func IsTransient(err error) bool {
 		stderrors.Is(err, New(ErrCodeTimeout, ""))
 }
 
+// IsContextEnded reports whether err carries ErrCodeCanceled or ErrCodeTimeout
+// anywhere in its Unwrap chain. A bare context error carries neither code.
+func IsContextEnded(err error) bool {
+	return stderrors.Is(err, New(ErrCodeCanceled, "")) || stderrors.Is(err, New(ErrCodeTimeout, ""))
+}
+
 // PropagateOrWrap returns err as-is when it already carries a *StructuredError
 // in its Unwrap chain (preserving the inner Code), otherwise wraps it with the
 // supplied fallback code and message. Use this when the called function may

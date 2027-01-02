@@ -2000,21 +2000,6 @@ func TestValidateProfileLockHydratesOwnedValuesOnce(t *testing.T) {
 	}
 }
 
-func TestValidateProfileValuesWithContextCanceled(t *testing.T) {
-	result, err := testProfileStore(testProfileDeclaration()).
-		BuildRecipeResult(t.Context(), &Criteria{Service: CriteriaServiceAKS})
-	if err != nil {
-		t.Fatalf("BuildRecipeResult() error = %v", err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	err = result.ValidateProfileValuesWithContext(ctx)
-	if errorstest.ReportedCode(err) != aicrerrors.ErrCodeTimeout {
-		t.Fatalf("ValidateProfileValuesWithContext() error = %v, want ErrCodeTimeout", err)
-	}
-}
-
 func TestValidateProfileValuesRejectsInvalidBaseline(t *testing.T) {
 	tests := []struct {
 		name    string

@@ -91,6 +91,9 @@
 // Message and Cause are not compared; for cause-chain matching, rely
 // on Unwrap as usual.
 //
+// IsContextEnded reports whether an error carries ErrCodeCanceled or
+// ErrCodeTimeout this way.
+//
 // Tests asserting the code an error reports should use package
 // errorstest instead. errors.Is matches a code anywhere in the chain, but
 // consumers such as ExitCodeFromError read the outermost one.

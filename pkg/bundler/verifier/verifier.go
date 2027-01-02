@@ -51,7 +51,7 @@ func readBoundedFile(path string) ([]byte, error) {
 // MaxSigstoreBundleSize bytes, and honors caller cancellation.
 func readBoundedFileContext(ctx context.Context, path string) ([]byte, error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, errors.Wrap(errors.ErrCodeTimeout, "verifier file read canceled", ctxErr)
+		return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "verifier file read canceled")
 	}
 	ctx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
 	defer cancel()
@@ -89,7 +89,7 @@ func readBoundedFileContext(ctx context.Context, path string) ([]byte, error) {
 	buffer := make([]byte, verifierFileReadBufferSize)
 	for {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, errors.Wrap(errors.ErrCodeTimeout, "verifier file read canceled", ctxErr)
+			return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "verifier file read canceled")
 		}
 		read, readErr := f.Read(buffer)
 		if read > 0 {
@@ -107,7 +107,7 @@ func readBoundedFileContext(ctx context.Context, path string) ([]byte, error) {
 		}
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, errors.Wrap(errors.ErrCodeTimeout, "verifier file read canceled", ctxErr)
+		return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "verifier file read canceled")
 	}
 	after, err := os.Lstat(path)
 	if err != nil {
@@ -388,7 +388,7 @@ func verifyWithDependencies(
 
 	deps = normalizeVerifierDependencies(deps)
 	if err := ctx.Err(); err != nil {
-		return nil, errors.Wrap(errors.ErrCodeTimeout, "context cancelled before verification", err)
+		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled before verification")
 	}
 
 	// Resolve and validate options before touching the filesystem so a malformed
@@ -493,7 +493,7 @@ func verifyStagedSnapshot(
 	// Step 3: Verify bundle attestation with sigstore-go, binding to the
 	// checksums.txt digest from the staged inventory.
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, errors.Wrap(errors.ErrCodeTimeout, "context cancelled during verification", ctxErr)
+		return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "context cancelled during verification")
 	}
 
 	var (
@@ -506,7 +506,7 @@ func verifyStagedSnapshot(
 		bundleCreator, err = verifySigstoreBundle(ctx, bundleAttestPath, checksumDigest, bundleSource)
 	}
 	if err != nil {
-		if stderrors.Is(err, errors.New(errors.ErrCodeTimeout, "")) {
+		if errors.IsContextEnded(err) {
 			return nil, err
 		}
 		result.Errors = append(result.Errors, fmt.Sprintf("bundle attestation verification failed: %v", err))
@@ -558,8 +558,8 @@ func verifyStagedSnapshot(
 //     substantiated — a hard failure, not a degraded success).
 //
 // Returns done=true when Verify should return the populated result as-is
-// (verification outcome, nil error); a non-nil error is a hard fault
-// (unsafe path), for which Verify returns no result.
+// (verification outcome, nil error). A non-nil error is a hard fault
+// (an unsafe path or an ended context), for which Verify returns no result.
 func verifyBinaryStep(ctx context.Context, bundleDir, bundleAttestPath, identityPattern string, result *VerifyResult) (bool, error) {
 	binaryAttestPath, joinErr := deployer.SafeJoin(bundleDir, attestation.BinaryAttestationFile)
 	if joinErr != nil {
@@ -577,7 +577,7 @@ func verifyBinaryStep(ctx context.Context, bundleDir, bundleAttestPath, identity
 	// version than the one that created the bundle.
 	binaryDigest, err := extractBinaryDigestContext(ctx, bundleAttestPath)
 	if err != nil {
-		if stderrors.Is(err, errors.New(errors.ErrCodeTimeout, "")) {
+		if errors.IsContextEnded(err) {
 			return false, err
 		}
 		result.Errors = append(result.Errors, fmt.Sprintf("could not extract binary digest from bundle attestation: %v", err))
@@ -587,7 +587,7 @@ func verifyBinaryStep(ctx context.Context, bundleDir, bundleAttestPath, identity
 
 	binaryBuilder, err := VerifyBinaryAttestation(ctx, binaryAttestPath, identityPattern, binaryDigest)
 	if err != nil {
-		if stderrors.Is(err, errors.New(errors.ErrCodeTimeout, "")) {
+		if errors.IsContextEnded(err) {
 			return false, err
 		}
 		result.Errors = append(result.Errors, fmt.Sprintf("binary attestation verification failed: %v", err))
@@ -668,7 +668,7 @@ func verifyChecksumStepWithDependencies(
 }
 
 func checksumStepFailure(err error, result *VerifyResult) (*verificationSnapshot, bool, error) {
-	if stderrors.Is(err, errors.New(errors.ErrCodeTimeout, "")) {
+	if errors.IsContextEnded(err) {
 		return nil, false, err
 	}
 	if stderrors.Is(err, errors.New(errors.ErrCodeInternal, "")) {
@@ -749,7 +749,7 @@ func extractToolVersion(bundlePath string) string {
 func extractToolVersionContext(ctx context.Context, bundlePath string) (string, error) {
 	stmtJSON, err := parseDSSEPayloadContext(ctx, bundlePath)
 	if err != nil {
-		if stderrors.Is(err, errors.New(errors.ErrCodeTimeout, "")) {
+		if errors.IsContextEnded(err) {
 			return "", err
 		}
 		return "", nil
@@ -819,7 +819,7 @@ func extractBinaryDigestContext(ctx context.Context, bundlePath string) ([]byte,
 // Returns the signer identity on success.
 func verifySigstoreBundle(ctx context.Context, bundlePath string, artifactDigest []byte, src attestation.TrustedRootSource) (string, error) {
 	if err := ctx.Err(); err != nil {
-		return "", errors.Wrap(errors.ErrCodeTimeout, "context cancelled before bundle attestation verification", err)
+		return "", errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled before bundle attestation verification")
 	}
 
 	data, err := readBoundedFileContext(ctx, bundlePath)
@@ -877,7 +877,7 @@ func verifyKeySignedBundle(ctx context.Context, bundlePath string, artifactDiges
 // the given artifact digest. Returns the signer identity on success.
 func VerifyBinaryAttestation(ctx context.Context, bundlePath string, identityPattern string, artifactDigest []byte) (string, error) {
 	if err := ctx.Err(); err != nil {
-		return "", errors.Wrap(errors.ErrCodeTimeout, "context cancelled before binary attestation verification", err)
+		return "", errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled before binary attestation verification")
 	}
 
 	data, err := readBoundedFileContext(ctx, bundlePath)
@@ -904,7 +904,7 @@ func ReadBinaryAttestation(ctx context.Context, path string) ([]byte, error) {
 // avoiding a verify-then-reread window.
 func VerifyBinaryAttestationData(ctx context.Context, data []byte, identityPattern string, artifactDigest []byte) (string, error) {
 	if err := ctx.Err(); err != nil {
-		return "", errors.Wrap(errors.ErrCodeTimeout, "context cancelled before binary attestation verification", err)
+		return "", errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled before binary attestation verification")
 	}
 
 	// Pin identity to the AICR release workflow using the provided pattern

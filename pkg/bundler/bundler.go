@@ -1387,7 +1387,7 @@ func (r *bundleRun) selectUpgradeNotes(ctx context.Context, rr *recipe.RecipeRes
 	if err != nil {
 		// Cancellation is the caller stopping the bundle, not a record fault.
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, "", errors.Wrap(errors.ErrCodeTimeout, "context cancelled during upgrade record loading", ctxErr)
+			return nil, "", errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "context cancelled during upgrade record loading")
 		}
 		recordMsg, warning := upgradeGuidanceUnavailableWarning(err)
 		slog.Warn(warning)
@@ -1994,7 +1994,7 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 
 	for _, ref := range recipeResult.ComponentRefs {
 		if err := ctx.Err(); err != nil {
-			return nil, errors.Wrap(errors.ErrCodeTimeout, "context cancelled during component value extraction", err)
+			return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled during component value extraction")
 		}
 
 		resolved, err := b.resolveComponentValues(ctx, recipeResult, ref)
@@ -3430,8 +3430,8 @@ func (r *bundleRun) warnMissingStorageClassForPVCs(ctx context.Context, recipeRe
 
 	for _, ref := range recipeResult.ComponentRefs {
 		if err := ctx.Err(); err != nil {
-			return errors.Wrap(errors.ErrCodeTimeout,
-				"context cancelled during storage class warning evaluation", err)
+			return errors.WrapCtxErr(err, errors.ErrCodeTimeout,
+				"context cancelled during storage class warning evaluation")
 		}
 
 		comp := registry.Get(ref.Name)
@@ -4260,7 +4260,7 @@ func (b *DefaultBundler) binaryAttestation(ctx context.Context) ([]byte, error) 
 	}
 	binaryBuilder, verifyErr := verify(ctx, binaryAttestData, identityPattern, binaryDigest)
 	if verifyErr != nil {
-		if stderrors.Is(verifyErr, errors.New(errors.ErrCodeTimeout, "")) {
+		if errors.IsContextEnded(verifyErr) {
 			return nil, verifyErr
 		}
 		return nil, errors.Wrap(errors.ErrCodeUnauthorized,
@@ -4583,8 +4583,8 @@ func (b *DefaultBundler) collectComponentManifestsByPhase(
 
 	for _, ref := range recipeResult.ComponentRefs {
 		if err := ctx.Err(); err != nil {
-			return nil, errors.Wrap(errors.ErrCodeTimeout,
-				"context cancelled while collecting component manifests", err)
+			return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
+				"context cancelled while collecting component manifests")
 		}
 
 		var paths []string

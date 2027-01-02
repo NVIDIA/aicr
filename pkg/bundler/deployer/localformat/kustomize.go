@@ -123,11 +123,11 @@ func resolveKustomizeTargets(components []Component, postManifests map[string]ma
 // cancellation that fires mid-build is observed only after Run returns;
 // for bundle overlays Run completes in milliseconds, so this is acceptable.
 //
-// Returns ErrCodeInternal on kustomize build or YAML marshal failure;
-// ErrCodeTimeout if the context is canceled before invocation.
+// Returns ErrCodeInternal on kustomize build or YAML marshal failure, and
+// ErrCodeCanceled or ErrCodeTimeout if the context ends before invocation.
 func buildKustomize(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, errors.Wrap(errors.ErrCodeTimeout, "context cancelled", err)
+		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled")
 	}
 	fs := filesys.MakeFsOnDisk()
 	k := krusty.MakeKustomizer(krusty.MakeDefaultOptions())

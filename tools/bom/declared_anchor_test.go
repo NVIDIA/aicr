@@ -307,7 +307,7 @@ func TestAnchorLeavesKeepsTheResolveCode(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	_, err := anchorLeaves(ctx, recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""))
-	errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 }
 
 func TestProfileLeaves(t *testing.T) {

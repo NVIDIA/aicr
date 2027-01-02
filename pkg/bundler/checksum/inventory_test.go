@@ -280,7 +280,7 @@ func TestVerifyBundle(t *testing.T) {
 		cancel()
 
 		_, _, err := VerifyBundle(ctx, dir, data, InventoryOptions{})
-		requireInventoryErrorCode(t, err, errors.ErrCodeTimeout)
+		requireInventoryErrorCode(t, err, errors.ErrCodeCanceled)
 	})
 
 	t.Run("context canceled during multi file walk", func(t *testing.T) {
@@ -295,7 +295,7 @@ func TestVerifyBundle(t *testing.T) {
 		ctx := &cancelAfterErrContext{Context: context.Background(), cancelAfter: 180}
 
 		_, _, err := VerifyBundle(ctx, dir, data, InventoryOptions{})
-		requireInventoryErrorCode(t, err, errors.ErrCodeTimeout)
+		requireInventoryErrorCode(t, err, errors.ErrCodeCanceled)
 		if got := ctx.calls.Load(); got <= ctx.cancelAfter {
 			t.Errorf("context Err() calls = %d, want more than %d", got, ctx.cancelAfter)
 		}
@@ -1341,7 +1341,7 @@ func TestValidateOutputRoot(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		err := ValidateOutputRoot(ctx, t.TempDir())
-		requireInventoryErrorCode(t, err, errors.ErrCodeTimeout)
+		requireInventoryErrorCode(t, err, errors.ErrCodeCanceled)
 	})
 }
 

@@ -286,8 +286,7 @@ func probeSites(ctx context.Context, repoRoot string, c component, r helm.Render
 	switch {
 	case ctx.Err() != nil:
 		return nil, "", errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "render with probe digests")
-	case stderrors.Is(err, errors.New(errors.ErrCodeTimeout, "")),
-		stderrors.Is(err, errors.New(errors.ErrCodeCanceled, "")):
+	case errors.IsContextEnded(err):
 		return nil, "", err
 	case err != nil:
 		warnings = append(warnings, err.Error())

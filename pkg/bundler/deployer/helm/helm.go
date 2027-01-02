@@ -267,8 +267,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	// Generate root README.md
 	readmePath, readmeSize, err := g.generateRootREADME(ctx, components, writeResult.Folders, outputDir)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal,
-			"failed to generate README.md", err)
+		return nil, errors.WrapCtxErr(err, errors.ErrCodeInternal, "failed to generate README.md")
 	}
 	output.Files = append(output.Files, readmePath)
 	output.TotalSize += readmeSize
@@ -276,8 +275,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	// Generate deploy.sh
 	deployPath, deploySize, err := g.generateDeployScript(ctx, components, outputDir)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal,
-			"failed to generate deploy.sh", err)
+		return nil, errors.WrapCtxErr(err, errors.ErrCodeInternal, "failed to generate deploy.sh")
 	}
 	output.Files = append(output.Files, deployPath)
 	output.TotalSize += deploySize

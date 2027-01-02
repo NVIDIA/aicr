@@ -2974,7 +2974,7 @@ func TestEvictCachedStore_Refetches(t *testing.T) {
 //
 // Acceptance criteria: the second call succeeds without a manual
 // EvictCachedStore. The error from the first call carries the
-// structured ErrCodeTimeout code (preserved by PropagateOrWrap in
+// structured ErrCodeCanceled code (preserved by PropagateOrWrap in
 // builder.go callers).
 func TestLoadMetadataStoreFor_TransientErrorIsNotCached(t *testing.T) {
 	t.Cleanup(ResetMetadataStoreForTesting)
@@ -2982,8 +2982,8 @@ func TestLoadMetadataStoreFor_TransientErrorIsNotCached(t *testing.T) {
 	dp := buildProviderWithOverlays(t, "transient-cancel.yaml")
 
 	// First call with a pre-canceled context. The WalkDir guard
-	// inside buildMetadataStore returns aicrerrors.Wrap(ErrCodeTimeout,
-	// ctx.Err()); LoadMetadataStoreFor then CompareAndDeletes the
+	// inside buildMetadataStore returns an ErrCodeCanceled error wrapping
+	// ctx.Err(). LoadMetadataStoreFor then CompareAndDeletes the
 	// poisoned entry so subsequent calls don't see the canceled state.
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -2996,14 +2996,14 @@ func TestLoadMetadataStoreFor_TransientErrorIsNotCached(t *testing.T) {
 	// transient-eviction logic in LoadMetadataStoreFor keys on
 	// stderrors.Is(err, context.Canceled), which still works for any
 	// wrap chain that keeps the cancellation, but downstream callers
-	// (builder.BuildFromCriteria) depend on the ErrCodeTimeout shape
-	// for their own retry/timeout signaling.
+	// (builder.BuildFromCriteria) depend on the ErrCodeCanceled shape
+	// to report a cancellation.
 	var firstSE *aicrerrors.StructuredError
 	if !errors.As(firstErr, &firstSE) {
 		t.Fatalf("first call: expected structured error, got %T: %v", firstErr, firstErr)
 	}
-	if firstSE.Code != aicrerrors.ErrCodeTimeout {
-		t.Fatalf("first call: expected ErrCodeTimeout, got %s", firstSE.Code)
+	if firstSE.Code != aicrerrors.ErrCodeCanceled {
+		t.Fatalf("first call: expected ErrCodeCanceled, got %s", firstSE.Code)
 	}
 
 	// Second call with a healthy context must succeed — if the

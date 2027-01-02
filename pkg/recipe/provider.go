@@ -296,7 +296,7 @@ func NewEmbeddedDataProvider(efs embed.FS, prefix string) *EmbeddedDataProvider 
 // ReadFile reads a file from the embedded filesystem.
 func (p *EmbeddedDataProvider) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, fmt.Sprintf("context canceled before reading %q", path), err)
+		return nil, aicrerrors.WrapCtxErr(err, aicrerrors.ErrCodeTimeout, fmt.Sprintf("context canceled before reading %q", path))
 	}
 	fullPath := filepath.ToSlash(filepath.Clean(filepath.Join(p.prefix, path)))
 	slog.Debug("reading file from embedded provider", "path", path, "fullPath", fullPath)

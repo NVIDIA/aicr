@@ -129,7 +129,7 @@ func findingMessages(findings []Finding) []string {
 func runValidations(ctx context.Context, componentName string, validations []recipe.ComponentValidationConfig, recipeResult *recipe.RecipeResult, bundlerConfig *config.Config) (warnings []Finding, errors []error) {
 	for _, validation := range validations {
 		if err := ctx.Err(); err != nil {
-			return warnings, append(errors, aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, "context cancelled during validation", err))
+			return warnings, append(errors, aicrerrors.WrapCtxErr(err, aicrerrors.ErrCodeTimeout, "context cancelled during validation"))
 		}
 
 		fn, builtIn := lookup(validation.Function)
@@ -252,7 +252,7 @@ func RunComponentValidationFindings(ctx context.Context, recipeResult *recipe.Re
 	var allWarnings []Finding
 	for _, ref := range recipeResult.ComponentRefs {
 		if err := ctx.Err(); err != nil {
-			return allWarnings, aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, "context cancelled during validation", err)
+			return allWarnings, aicrerrors.WrapCtxErr(err, aicrerrors.ErrCodeTimeout, "context cancelled during validation")
 		}
 
 		comp := componentRegistry.Get(ref.Name)

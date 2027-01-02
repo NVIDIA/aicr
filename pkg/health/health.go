@@ -486,8 +486,8 @@ func classifyResolve(err error) (state, detail string) {
 // unknown rather than penalized.
 //
 // ErrCodeInternal is deliberately excluded. On the resolve path
-// (BuildFromCriteria) cancellation and per-combo timeouts are both wrapped as
-// ErrCodeTimeout (pkg/recipe builder.go, metadata_store.go), while
+// (BuildFromCriteria) a cancellation is wrapped as ErrCodeCanceled and a
+// per-combo timeout as ErrCodeTimeout, both with the context error as cause.
 // ErrCodeInternal is reserved for deterministic structural defects — e.g. a
 // registry healthCheck.assertFile pointing at a missing path, flattened to
 // ErrCodeInternal in finalizeRecipeResult. Re-running never clears those, so

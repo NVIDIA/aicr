@@ -102,7 +102,8 @@ func (s *MetadataStore) ListCatalog(filter *Criteria) []CatalogEntry {
 // effective inherited/co-matched profile declaration. It reuses the same
 // pre-filter declaration resolver as recipe generation so discovery cannot
 // disagree with selection, and fails without a partial result when ctx is
-// canceled.
+// canceled. A cancellation during projection returns ErrCodeTimeout, which the
+// Go SDK documents.
 func (s *MetadataStore) ListCatalogWithProfiles(
 	ctx context.Context,
 	filter *Criteria,
